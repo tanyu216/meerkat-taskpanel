@@ -3,7 +3,7 @@
  *
  * Both verbs are local by construction: no board, no token, no identity. `sync`
  * is the supervisor's writer (stdin, full replacement, idempotent by content);
- * `list` is the reader the `meerkat` skill uses as the assignee range.
+ * `list` is the reader the `meerkat-cli` skill uses as the assignee range.
  *
  * Run with: node --test
  */
@@ -236,31 +236,31 @@ describe("cli/role — sync", () => {
     const codeOf = (result) => JSON.parse(result.stdout).error?.code ?? null;
 
     const missing = run(dir, ["role", "sync", "--json"]);
-    assert.equal(missing.status, 2, missing.stderr);
+    assert.equal(missing.status, 5, missing.stderr);
     assert.equal(codeOf(missing), "CLI_USAGE");
     assert.match(missing.stdout, /--file/);
 
     const notJson = run(dir, ["role", "sync", "--file", "-", "--json"], { input: "{nope" });
-    assert.equal(notJson.status, 1, notJson.stderr);
+    assert.equal(notJson.status, 2, notJson.stderr);
     assert.equal(codeOf(notJson), "CLI_IO");
 
     const unreadable = run(dir, ["role", "sync", "--file", join(dir, "missing.json"), "--json"]);
-    assert.equal(unreadable.status, 1, unreadable.stderr);
+    assert.equal(unreadable.status, 2, unreadable.stderr);
     assert.equal(codeOf(unreadable), "CLI_IO");
 
     const wrongSchema = run(dir, ["role", "sync", "--file", "-", "--json"], {
       input: JSON.stringify({ schema: "meerkat-role-catalog/2", roles: [] }),
     });
-    assert.equal(wrongSchema.status, 2, wrongSchema.stderr);
+    assert.equal(wrongSchema.status, 5, wrongSchema.stderr);
     assert.equal(codeOf(wrongSchema), "CLI_USAGE");
   });
 
-  it("preserves the record setup-meerkat wrote", () => {
+  it("preserves the record meerkat-setup wrote", () => {
     const dir = configDir();
     const file = join(dir, "roles.json");
     const seeded = {
       ...payload([role("jobs", "Jobs")]),
-      record: { updated_at: "2026-01-02T00:00:00.000Z", updated_by: "setup-meerkat", orphans: [] },
+      record: { updated_at: "2026-01-02T00:00:00.000Z", updated_by: "meerkat-setup", orphans: [] },
     };
     seeded.roles[0].recorded_on = ["claude"];
     writeFileSync(file, JSON.stringify(seeded), "utf8");
@@ -273,7 +273,7 @@ describe("cli/role — sync", () => {
 
     const after = JSON.parse(readFileSync(file, "utf8"));
     assert.deepEqual(after.roles[0].recorded_on, ["claude"]);
-    assert.equal(after.record.updated_by, "setup-meerkat");
+    assert.equal(after.record.updated_by, "meerkat-setup");
   });
 
   it("moves a vanished recorded role to orphans instead of erasing it", () => {
@@ -281,7 +281,7 @@ describe("cli/role — sync", () => {
     const file = join(dir, "roles.json");
     const seeded = {
       ...payload([role("jobs", "Jobs"), role("old", "Old")]),
-      record: { updated_at: null, updated_by: "setup-meerkat", orphans: [] },
+      record: { updated_at: null, updated_by: "meerkat-setup", orphans: [] },
     };
     seeded.roles.find((entry) => entry.id === "jobs").recorded_on = ["claude"];
     const old = seeded.roles.find((entry) => entry.id === "old");

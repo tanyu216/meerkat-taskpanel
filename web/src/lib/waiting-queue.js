@@ -47,7 +47,7 @@
  */
 import { kindLabel } from "./actor-kind.js";
 import { feedTime } from "./activity-feed.js";
-import { ACCEPTANCE_MODE, BLOCKED_REASON, COMMENT_KIND, HUMAN_KIND, STATUS } from "./board-enums.js";
+import { ACCEPTANCE_MODE, AWAITING, AWAITING_CATEGORIES, BLOCKED_REASON, COMMENT_KIND, HUMAN_KIND, STATUS, TASK_KIND } from "./board-enums.js";
 import { identifierText } from "./identifier.js";
 
 /**
@@ -123,7 +123,34 @@ export function payloadCommentOf(comments) {
 }
 
 /** The awaiting categories the core writes — declared once in `board-enums.js`. */
-export { AWAITING_CATEGORIES } from "./board-enums.js";
+export { AWAITING_CATEGORIES };
+
+/**
+ * Extract the E1–E5 escalation gate when a waiting task records one.
+ *
+ * @param {{awaiting_reason?: string|null}} [task]
+ * @returns {string|null}
+ */
+function awaitingCategoryOf(task) {
+  const raw = String(task?.awaiting_reason ?? "").trim();
+  return AWAITING_CATEGORIES.includes(raw) ? raw : null;
+}
+
+/**
+ * Remainder of a comment body past the first-sentence preview, so multi-line
+ * options and rationale can render inline without altering `[data-waiting-preview]`.
+ *
+ * @param {unknown} body
+ * @param {string} preview
+ */
+function bodyRestOf(body, preview) {
+  const fullBody = String(body ?? "").trim();
+  if (!fullBody || !preview || fullBody === preview) {
+    return { fullBody, bodyRest: "", hasExtraBody: false };
+  }
+  const rest = fullBody.startsWith(preview) ? fullBody.slice(preview.length).trim() : fullBody;
+  return { fullBody, bodyRest: rest, hasExtraBody: rest.length > 0 };
+}
 
 /**
  * A card the loop parked on a decision: `blocked` + `blocked_reason=decision`.
@@ -245,6 +272,8 @@ export function sinceOf(task, payload) {
  */
 export function waitingRow(task, payload = null) {
   const reasonKind = reasonKindOf(task);
+  const preview = firstSentence(payload?.body);
+  const { fullBody, bodyRest, hasExtraBody } = bodyRestOf(payload?.body, preview);
   return {
     id: task.id,
     identifier: task.identifier,
@@ -257,6 +286,17 @@ export function waitingRow(task, payload = null) {
     actor: task.assignee?.display_name ?? "",
     // The design attribute's two values: is the assignee *not* the human?
     actorKind: kindLabel(task.assignee?.kind),
+    // TP-0661 — the row is board-wide now, so it names the project it waits in
+    // (`annotateProject` resolves the badge's prefix + name off the project list).
+    projectId: task.project_id ?? null,
+    priority: task.priority ?? "none",
+    cardKind: task.role ?? task.kind ?? TASK_KIND.TASK,
+    awaitingCategory: awaitingCategoryOf(task),
+    blockedReason: task.status === STATUS.BLOCKED ? (task.blocked_reason ?? null) : null,
+    deliveryRound: Number.isInteger(task.delivery_round) && task.delivery_round > 0 ? task.delivery_round : null,
+    subtaskTotal: Number(task.subtask_total) || 0,
+    subtaskDone: Number(task.subtask_done) || 0,
+    labels: Array.isArray(task.labels) ? task.labels.slice(0, 3) : [],
     reasonKind,
     reasonKey: reasonKeyOf(reasonKind),
     // A question (or a block) is answered on Activity, where the composer is.
@@ -265,7 +305,10 @@ export function waitingRow(task, payload = null) {
     openKey: openKeyOf(reasonKind),
     // The ask: the triggering comment's first sentence. The comment is already
     // read for `since`, so the preview costs no second request.
-    preview: firstSentence(payload?.body),
+    preview,
+    fullBody,
+    bodyRest,
+    hasExtraBody,
     previewKey: null,
     previewRound: null,
     previewCount: null,
@@ -318,6 +361,7 @@ function acceptanceCountOf(task) {
  * @param {object} task a wire card whose `in_review` delivery is the human's
  */
 export function acceptanceRow(task) {
+  const round = deliveryRoundOf(task);
   return {
     id: task.id,
     identifier: task.identifier,
@@ -326,6 +370,15 @@ export function acceptanceRow(task) {
     // The agent that delivered it, not the human it waits for.
     actor: task.assignee?.display_name ?? "",
     actorKind: kindLabel(task.assignee?.kind),
+    projectId: task.project_id ?? null,
+    priority: task.priority ?? "none",
+    cardKind: task.role ?? task.kind ?? TASK_KIND.TASK,
+    awaitingCategory: null,
+    blockedReason: null,
+    deliveryRound: round,
+    subtaskTotal: Number(task.subtask_total) || 0,
+    subtaskDone: Number(task.subtask_done) || 0,
+    labels: Array.isArray(task.labels) ? task.labels.slice(0, 3) : [],
     reasonKind: "acceptance",
     reasonKey: reasonKeyOf("acceptance"),
     // The delivery the human must judge is on the drawer's Acceptance panel.
@@ -336,8 +389,11 @@ export function acceptanceRow(task) {
     // Both are already on the list wire (`delivery_round`, `acceptance_count`);
     // no report read is added for the conclusion.
     preview: "",
+    fullBody: "",
+    bodyRest: "",
+    hasExtraBody: false,
     previewKey: "waiting.preview.acceptance",
-    previewRound: deliveryRoundOf(task),
+    previewRound: round,
     previewCount: acceptanceCountOf(task),
     since: acceptanceSinceOf(task),
     payload: null,
@@ -388,4 +444,320 @@ export function mergeWaitingRows(awaitingRows, acceptanceRows) {
   return [...(Array.isArray(awaitingRows) ? awaitingRows : []), ...(Array.isArray(acceptanceRows) ? acceptanceRows : [])]
     .map((item) => ({ ...item, kind: item.kind ?? "question" }))
     .sort((a, b) => (row(a) === row(b) ? 0 : row(a) < row(b) ? -1 : 1));
+}
+
+/* --------------------------------------------- TP-0661 · the inbox desk */
+
+/**
+ * The wait ladder's two named thresholds, stated once (the card's
+ * 「单一定名规则」): a wait past 12 hours reads amber, past 72 hours red. No
+ * per-hour ramp — colour noise is exactly what the two named bands avoid.
+ */
+export const WAIT_AGE = Object.freeze({ warnHours: 12, staleHours: 72 });
+
+/**
+ * Which band a row's wait falls in, from the instant the row already carries.
+ *
+ * @param {string} since the row's own instant (`row.since`)
+ * @param {number} [now] epoch ms — injected by the tests, never by the app
+ * @returns {"fresh"|"warn"|"stale"}
+ */
+export function waitAgeOf(since, now = Date.now()) {
+  const at = Date.parse(String(since ?? ""));
+  if (!Number.isFinite(at)) return "fresh";
+  const hours = (now - at) / 3_600_000;
+  if (hours > WAIT_AGE.staleHours) return "stale";
+  if (hours > WAIT_AGE.warnHours) return "warn";
+  return "fresh";
+}
+
+/**
+ * Resolve every row's project badge off the board's project list.
+ *
+ * A row carries only `projectId` (the wire's `project_id`); the badge's prefix
+ * and name are the project's own wire fields, so the resolution happens once,
+ * here, and an unknown project degrades to the id with empty faces rather than
+ * inventing a name.
+ *
+ * @param {object[]} rows the merged queue
+ * @param {{id: string, prefix?: string, name?: string}[]} projects the board's project list
+ * @returns {object[]} new rows, each carrying `project: {id, prefix, name}`
+ */
+export function annotateProject(rows, projects) {
+  const byId = new Map((Array.isArray(projects) ? projects : []).map((project) => [project.id, project]));
+  return (Array.isArray(rows) ? rows : []).map((row) => {
+    const project = byId.get(row.projectId);
+    return { ...row, project: { id: row.projectId ?? null, prefix: project?.prefix ?? "", name: project?.name ?? "" } };
+  });
+}
+
+/**
+ * The desk's owed count per project — the sidebar badge's and the rail badge's
+ * one derivation. Input is the queue's own derivations (the union of
+ * `waitingTasks` and `acceptanceTasks`), so a badge can never disagree with the
+ * view and the pill that read the same halves.
+ *
+ * @param {object[]} tasks the queue's cards
+ * @returns {Map<string, number>} project id → owed count (the empty key for an unprojected card)
+ */
+export function waitingCountsByProject(tasks) {
+  const counts = new Map();
+  for (const task of Array.isArray(tasks) ? tasks : []) {
+    const id = task?.project_id ?? "";
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * The board pulse: one entry per project, in the board's own order, with the
+ * numbers both of the desk's surfaces read — the rail's 进行/在审 band and the
+ * duty board's 进行/在审/待办 band plus the next card.
+ *
+ * One projection, two renders: a second derivation for the duty board would be
+ * a second answer to the same question, and the two would drift. 「待办」 is
+ * backlog and todo as one band (the two stages the reader plans from, the same
+ * merge the duty cell prints), and the next card is the project's first
+ * backlog/todo card in the reading's own order — the server's weight order, so
+ * the desk names the card the board would claim next.
+ *
+ * Projects the reading names but the board's list does not are skipped: the
+ * pulse is rendered from the board's project list, and a card of an unknown
+ * project still counts in the totals (`pulseTotalsOf`).
+ *
+ * @param {object[]} tasks the inbox reading (the board-wide non-terminal set)
+ * @param {{id: string, prefix?: string, name?: string}[]} projects the board's project list
+ * @returns {{project: object, running: number, review: number, todo: number, next: {identifier: string, title: string, actor: string}|null}[]}
+ */
+export function projectPulse(tasks, projects) {
+  const reading = Array.isArray(tasks) ? tasks : [];
+  return (Array.isArray(projects) ? projects : []).map((project) => {
+    const cards = reading.filter((task) => task?.project_id === project.id);
+    const next = cards.find((task) => task?.status === STATUS.BACKLOG || task?.status === STATUS.TODO) ?? null;
+    const running = cards.filter((task) => task?.status === STATUS.IN_PROGRESS).length;
+    const review = cards.filter((task) => task?.status === STATUS.IN_REVIEW).length;
+    const todo = cards.filter((task) => task?.status === STATUS.BACKLOG || task?.status === STATUS.TODO).length;
+    const blocked = cards.filter((task) => task?.status === STATUS.BLOCKED).length;
+    const awaiting = cards.filter((task) => task?.status === AWAITING).length;
+    const activeTotal = running + awaiting + review + todo + blocked;
+    const pct = (n) => (activeTotal > 0 ? Math.round((n / activeTotal) * 100) : 0);
+
+    const agentSet = new Set();
+    let liveCount = 0;
+    for (const card of cards) {
+      if (card?.live_session === true) liveCount += 1;
+      if (
+        (card?.status === STATUS.IN_PROGRESS || card?.status === STATUS.IN_REVIEW || card?.status === AWAITING) &&
+        kindLabel(card?.assignee?.kind) === "agent" &&
+        typeof card?.assignee?.display_name === "string" &&
+        card.assignee.display_name !== ""
+      ) {
+        agentSet.add(card.assignee.display_name);
+      }
+    }
+
+    return {
+      project,
+      running,
+      review,
+      todo,
+      blocked,
+      awaiting,
+      activeTotal,
+      segments: {
+        runningPct: pct(running + awaiting),
+        reviewPct: pct(review),
+        todoPct: pct(todo),
+        blockedPct: pct(blocked),
+      },
+      agents: [...agentSet].sort(),
+      liveCount,
+      next: next
+        ? { identifier: next.identifier, title: next.title ?? "", actor: next.assignee?.display_name ?? "" }
+        : null,
+    };
+  });
+}
+
+/**
+ * The board-wide totals the rail's foot prints (进行中/在审/待办/受阻). Board-
+ * wide, not the pulse's sum: a card of a project the list does not name still
+ * counts — the sentence says 「此刻全板」 and must not undercount.
+ *
+ * @param {object[]} tasks the inbox reading
+ * @returns {{running: number, review: number, todo: number, blocked: number}}
+ */
+export function pulseTotalsOf(tasks) {
+  const reading = Array.isArray(tasks) ? tasks : [];
+  const by = (statuses) => reading.filter((task) => statuses.includes(task?.status)).length;
+  return {
+    running: by([STATUS.IN_PROGRESS]),
+    review: by([STATUS.IN_REVIEW]),
+    todo: by([STATUS.BACKLOG, STATUS.TODO]),
+    blocked: by([STATUS.BLOCKED]),
+  };
+}
+
+/**
+ * Four-card global inbox desk summary strip (`WaitingView.vue`).
+ *
+ * Derived purely from the merged waiting queue (`rows`) and `board.inboxTasks`
+ * — zero extra HTTP requests.
+ *
+ * @param {object[]} rows merged waiting rows with `reasonKind` and `age`
+ * @param {object[]} inboxTasks board-wide non-terminal tasks
+ */
+export function waitingSummaryOf(rows, inboxTasks) {
+  const queue = Array.isArray(rows) ? rows : [];
+  const tasks = Array.isArray(inboxTasks) ? inboxTasks : [];
+
+  let question = 0;
+  let blocked = 0;
+  let acceptance = 0;
+  let warn = 0;
+  let stale = 0;
+  for (const row of queue) {
+    if (row?.reasonKind === WAITING_REASON_KINDS[1]) blocked += 1;
+    else if (row?.reasonKind === "acceptance") acceptance += 1;
+    else question += 1;
+    if (row?.age === "warn") warn += 1;
+    else if (row?.age === "stale") stale += 1;
+  }
+
+  let inProgress = 0;
+  let live = 0;
+  const activeAgentNames = new Set();
+  let inReview = 0;
+  let readyForHuman = 0;
+  let otherBlocked = 0;
+  let stalled = 0;
+  let todo = 0;
+  let backlog = 0;
+
+  for (const task of tasks) {
+    const status = task?.status;
+    if (task?.live_session === true) live += 1;
+    if (task?.stall !== null && task?.stall !== undefined) stalled += 1;
+
+    if (
+      (status === STATUS.IN_PROGRESS || status === STATUS.IN_REVIEW || status === AWAITING) &&
+      kindLabel(task?.assignee?.kind) === "agent" &&
+      typeof task?.assignee?.display_name === "string" &&
+      task.assignee.display_name !== ""
+    ) {
+      activeAgentNames.add(task.assignee.display_name);
+    }
+
+    if (status === STATUS.IN_PROGRESS) inProgress += 1;
+    else if (status === STATUS.IN_REVIEW) {
+      inReview += 1;
+      if (isAcceptanceWaiting(task)) readyForHuman += 1;
+    } else if (status === STATUS.BLOCKED) {
+      if (!isBlockedDecision(task)) otherBlocked += 1;
+    } else if (status === STATUS.TODO) todo += 1;
+    else if (status === STATUS.BACKLOG) backlog += 1;
+  }
+
+  return {
+    waiting: {
+      total: queue.length,
+      question,
+      blocked,
+      acceptance,
+      warn,
+      stale,
+    },
+    running: {
+      inProgress,
+      live,
+      activeAgents: activeAgentNames.size,
+    },
+    review: {
+      inReview,
+      auditing: Math.max(0, inReview - readyForHuman),
+      readyForHuman,
+    },
+    pool: {
+      otherBlocked,
+      stalled,
+      todo,
+      backlog,
+    },
+  };
+}
+
+/**
+ * Project one active board task onto a compact watchlist row for the lower desk.
+ */
+function watchRowOf(task, byProject, now) {
+  const proj = byProject.get(task?.project_id);
+  const instant = task?.status_changed_at ?? task?.updated_at ?? "";
+  return {
+    id: task.id,
+    identifier: task.identifier ?? "",
+    display: identifierText(task.identifier ?? ""),
+    title: task.title ?? "",
+    status: task.status ?? STATUS.TODO,
+    priority: task.priority ?? "none",
+    cardKind: task.role ?? task.kind ?? TASK_KIND.TASK,
+    actor: task.assignee?.display_name ?? "",
+    actorKind: kindLabel(task.assignee?.kind),
+    live: task.live_session === true,
+    deliveryRound: Number.isInteger(task.delivery_round) && task.delivery_round > 0 ? task.delivery_round : null,
+    reviewOf: task.review_target?.identifier ?? task.review_of ?? null,
+    reviewRound: Number.isInteger(task.review_round) && task.review_round > 0 ? task.review_round : null,
+    blockedReason: task.status === STATUS.BLOCKED ? (task.blocked_reason ?? null) : null,
+    stallReason: typeof task.stall?.reason === "string" ? task.stall.reason : null,
+    stallNext: typeof task.stall?.next_step === "string" ? task.stall.next_step : "",
+    project: {
+      id: task.project_id ?? null,
+      prefix: proj?.prefix ?? "",
+      name: proj?.name ?? "",
+    },
+    instant,
+    stamp: feedTime(instant, now),
+  };
+}
+
+/**
+ * Always-on lower desk watchlist (`WaitingView.vue`): active work moving across
+ * all projects that is NOT already sitting in the human waiting queue above.
+ *
+ *   * `inFlight` — `in_progress` and non-human-ready `in_review` cards (live
+ *     sessions first, then most recently updated);
+ *   * `holdsAndNext` — non-decision `blocked` holds first, followed by the
+ *     next claimable `todo` cards in board weight order.
+ *
+ * @param {object[]} inboxTasks
+ * @param {object[]} projects
+ * @param {number} [now]
+ * @param {number} [limit]
+ */
+export function waitingWatchlistOf(inboxTasks, projects, now = Date.now(), limit = 8) {
+  const reading = Array.isArray(inboxTasks) ? inboxTasks : [];
+  const byProject = new Map((Array.isArray(projects) ? projects : []).map((p) => [p.id, p]));
+
+  const notInQueue = reading.filter(
+    (task) => task && task.status !== AWAITING && !isBlockedDecision(task) && !isAcceptanceWaiting(task),
+  );
+
+  const inFlightRaw = notInQueue
+    .filter((task) => task.status === STATUS.IN_PROGRESS || task.status === STATUS.IN_REVIEW)
+    .sort((a, b) => {
+      if ((a.live_session === true) !== (b.live_session === true)) return a.live_session === true ? -1 : 1;
+      const ta = a.updated_at ?? a.status_changed_at ?? "";
+      const tb = b.updated_at ?? b.status_changed_at ?? "";
+      return ta === tb ? 0 : ta > tb ? -1 : 1;
+    });
+
+  const nonDecisionBlocked = notInQueue.filter((task) => task.status === STATUS.BLOCKED);
+  const readyTodo = notInQueue.filter((task) => task.status === STATUS.TODO);
+  const holdsAndNextRaw = [...nonDecisionBlocked, ...readyTodo];
+
+  return {
+    inFlight: inFlightRaw.slice(0, limit).map((task) => watchRowOf(task, byProject, now)),
+    inFlightTotal: inFlightRaw.length,
+    holdsAndNext: holdsAndNextRaw.slice(0, limit).map((task) => watchRowOf(task, byProject, now)),
+    holdsAndNextTotal: holdsAndNextRaw.length,
+  };
 }

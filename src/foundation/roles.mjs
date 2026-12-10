@@ -37,14 +37,20 @@ import {
 } from "node:fs";
 import { extname, isAbsolute, join, sep } from "node:path";
 
+import {
+  LOOP_ACTOR_KINDS,
+  inlineSkillKinds,
+  skillOpenerKinds,
+} from "./actor-kinds.mjs";
 import { AGENT_DIRS } from "./agent-paths.mjs";
 import { ROLE_LANE } from "./board-vocabulary.mjs";
+import { DIRECTOR_SKILL_NAME } from "./constants.mjs";
 
 /** The marker every role skill carries; anything else is not a role. */
 const ROLE_SCHEMA = "meerkat-role";
 
 /** The kinds the supervisor scans and may dispatch on, in fixed preference order. */
-export const ROLE_KINDS = Object.freeze(["claude", "codex", "pi"]);
+export const ROLE_KINDS = LOOP_ACTOR_KINDS;
 
 /**
  * A full preference permutation from a configured order. Unknown entries are
@@ -92,14 +98,14 @@ export function effectiveKindOrder(primaryKind, kindOrder) {
  * message opener. The send path stays for a future host with no injection
  * point; adding one here is the only way to reach it.
  */
-export const SKILL_OPENER_KINDS = Object.freeze([]);
+export const SKILL_OPENER_KINDS = skillOpenerKinds();
 
 /**
  * The kinds whose adapter loads the role skill into the session when it opens
  * (Claude and Pi `--append-system-prompt`, Codex `developerInstructions`), so
  * no message command is sent.
  */
-export const INLINE_SKILL_KINDS = Object.freeze(["claude", "codex", "pi"]);
+export const INLINE_SKILL_KINDS = inlineSkillKinds();
 
 /** @param {unknown} kind */
 export function supportsSkillOpener(kind) {
@@ -221,24 +227,27 @@ function resolveRoleFile(root, rel) {
   return resolveInside(root, rel, [".md"]);
 }
 
-/** The files one installed copy contributes. */
+/** The carrier files and per-platform config one installed copy contributes. */
 function variantOf(role) {
   return {
     skillDir: role.skillDir ?? null,
     workflow: role.workflow ?? null,
     selfCheck: role.selfCheck ?? null,
     reviewerHandoff: role.reviewerHandoff ?? null,
+    nativeAgent: nonEmptyString(role.nativeAgent) ? role.nativeAgent.trim() : (role.id ?? null),
+    systemPrompt: typeof role.systemPrompt === "string" ? role.systemPrompt : "",
   };
 }
 
 /**
- * The files for one axis of dispatch: the selected kind's copy when it was
- * discovered, else the role's own (useful for hand-built test fixtures and for
- * an explicit roles directory, which is primary-kind by definition).
+ * The carrier files and per-platform config for one axis of dispatch: the
+ * selected kind's copy when it was discovered, else the role's own (useful for
+ * hand-built test fixtures and for an explicit roles directory, which is
+ * primary-kind by definition).
  *
  * @param {object} role
  * @param {string|null|undefined} kind
- * @returns {{skillDir: string|null, workflow: string|null, selfCheck: string|null, reviewerHandoff: string|null}}
+ * @returns {{skillDir: string|null, workflow: string|null, selfCheck: string|null, reviewerHandoff: string|null, nativeAgent: string|null, systemPrompt: string}}
  */
 export function roleVariant(role, kind) {
   const variant = typeof kind === "string" ? role?.variants?.[kind] : null;
@@ -335,23 +344,34 @@ function normalizeRole(raw, skillDir, kind, warnings) {
     warnings.push(`role ${id}: reviewer_prompt is not read; rename it to reviewer_handoff`);
   }
 
+  const systemPrompt = boundedString(raw.system_prompt, ROLES_LIMITS.systemPromptBytes);
   return {
     id,
     agent,
     nativeAgent,
     lanes,
-    // The per-kind files, so a dispatch on a fallback kind points at that
-    // kind's copy of the skill instead of the primary kind's.
-    variants: { [kind]: variantOf({ skillDir, workflow, selfCheck, reviewerHandoff }) },
+    // The per-kind files and carrier config (`nativeAgent`, `systemPrompt`), so
+    // a dispatch on a secondary or fallback kind uses that kind's copy instead
+    // of being overwritten by the first scanned platform (ADR 0052).
+    variants: {
+      [kind]: variantOf({
+        id,
+        skillDir,
+        workflow,
+        selfCheck,
+        reviewerHandoff,
+        nativeAgent,
+        systemPrompt,
+      }),
+    },
     title: nonEmptyString(raw.title) ? raw.title.trim() : agent,
     summary: nonEmptyString(raw.summary) ? raw.summary.trim() : "",
     responsibilities: stringList(raw.responsibilities, ROLES_LIMITS.responsibilities),
     boundaries: stringList(raw.boundaries, ROLES_LIMITS.boundaries),
     shapes: stringList(raw.shapes, ROLES_LIMITS.shapes),
-    // The static half of the card-session system prompt; the supervisor formats
-    // the runtime half at open time. A role-level field: the first kind hit wins
-    // (the same rule as `title`/`boundaries`), so it never enters `variantOf`.
-    systemPrompt: boundedString(raw.system_prompt, ROLES_LIMITS.systemPromptBytes),
+    // The static half of the card-session system prompt; top-level keeps the
+    // first-hit default while each kind's own value lives in `variants[kind]`.
+    systemPrompt,
     skillDir,
     platform: kind,
     installedOn: [kind],
@@ -450,14 +470,22 @@ export function loadRoles(input = {}) {
     }
   }
 
-  // Merge by id, preferring the first hit (the scan is primary-first). Every
-  // later hit only adds its kind to installedOn.
+  // Merge by id, preferring the first hit (the scan is primary-first). Each
+  // cross-kind hit adds its kind to `installedOn` and stores its own variant
+  // (including `nativeAgent` and `systemPrompt`, ADR 0052); a duplicate inside
+  // the same kind warns and keeps the first copy.
   const roles = [];
   const byId = new Map();
   const byAgent = new Map();
   for (const role of collected) {
     const seen = byId.get(role.id);
     if (seen) {
+      if (Object.hasOwn(seen.variants, role.platform)) {
+        warnings.push(
+          `duplicate role ${role.id} on ${role.platform} (agent ${role.agent}); keeping the first copy`,
+        );
+        continue;
+      }
       if (!seen.installedOn.includes(role.platform)) seen.installedOn.push(role.platform);
       seen.variants[role.platform] = variantOf(role);
       if (seen.agent.toLowerCase() !== role.agent.toLowerCase()) {
@@ -539,7 +567,7 @@ export function renderRoutingTable(roles) {
 }
 
 /**
- * Where the `meerkat-director` skill actually lives.
+ * Where the `director` skill actually lives.
  *
  * Installation location is the routing for the director too: `install.sh` places it on
  * the primary kind, but the runtime finds it wherever it is installed (primary first,
@@ -547,7 +575,7 @@ export function renderRoutingTable(roles) {
  *
  * The director is not a role, so the role scan (a `role.json` marker) does not see
  * it; this scan is the director's own discovery. It names only the skill entry
- * point: the files under `references/` belong to the skill, not to the runner.
+ * point: any internal files belong to the skill, not to the runner.
  *
  * @param {string|null} home
  * @param {string} primaryKind
@@ -560,13 +588,13 @@ export function resolveDirectorSkill(home, primaryKind, kindOrder) {
     return { kind: primary, skillDir: null, exists: false };
   }
   for (const kind of kindsToScan(primary, kindOrder)) {
-    const skillDir = join(home, AGENT_DIRS[kind] ?? `.${kind}`, "skills", "meerkat-director");
+    const skillDir = join(home, AGENT_DIRS[kind] ?? `.${kind}`, "skills", DIRECTOR_SKILL_NAME);
     if (!existsSync(join(skillDir, "SKILL.md"))) continue;
     return { kind, skillDir, exists: true };
   }
   // Keep the old fallback shape: a caller that reports the expected location
   // still names the primary kind's path, even when nothing is installed.
-  const fallback = join(home, AGENT_DIRS[primary] ?? `.${primary}`, "skills", "meerkat-director");
+  const fallback = join(home, AGENT_DIRS[primary] ?? `.${primary}`, "skills", DIRECTOR_SKILL_NAME);
   return { kind: primary, skillDir: fallback, exists: false };
 }
 

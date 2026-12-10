@@ -14,8 +14,8 @@ to `docs/agents/`, naming no rule file beside it** — the directory is the inve
 `Applies to:` line as its one-line summary**, so a reader routes to a scenario without opening
 the directory. The scenario list is the only file list the entry carries. Run `scripts/agent-entry.mjs --print` for the bullets and hand them to the init
 call; `scripts/agent-entry.mjs --check` proves the entry is in sync. When the project carries a
-card board, it also points card work at the `meerkat` board skill, and copies no card mechanics.
-The install skill (`setup-meerkat`) adds the board pointers it owns in its own run.
+card board, it also points card work at the `meerkat-cli` board skill, and copies no card mechanics.
+The install skill (`meerkat-setup`) adds the board pointers it owns in its own run.
 
 Read the existing entry first and **carry every line it already has**: another skill's pointers
 are not this step's to remove. An entry whose content differs is a separate yes; on a host with
@@ -53,15 +53,23 @@ change to the command, a gate or the layout.
    that advances only by merging the integration branch after confirmation, the ref a change
    starts from and the ref acceptance lands into (the project map declares the same values), the
    release-record rule (`CHANGELOG.md` is written only on the release branch, never on the
-   integration branch), what must be confirmed, the commit rule and the cleanup order;
-   `CONTRIBUTING.md` owns the detail and `docs/agents/branch-worktree-workflow.md` owns the
-   project's worktree rules.
+   integration branch; a project with no release line records `n/a — no release line`), what
+   must be confirmed, the commit rule and the cleanup order; `CONTRIBUTING.md` carries the steps
+   a person executes, and the branch & worktree rule in `docs/agents/` owns the workflow rules
+   themselves.
 7. **Operational invariants** — one writer per surface, the identity and configuration roots, and
    generated artifacts stay generated; point at the standard.
 8. **Pointers** — the standard first, then `docs/architecture.md`, `GLOSSARY.md`,
    `CONTRIBUTING.md`, `docs/adr/`, the contract artifact and the configuration surface; the
-   `docs/agents/` directory (no file list), the `meerkat` board pointer when the project carries
+   `docs/agents/` directory (no file list), the `meerkat-cli` board pointer when the project carries
    a card board, and the review-scenario bullets from the paragraph above.
+
+## Non-development projects
+
+The project type is step 1's record; this step consumes it and never decides it again. A
+non-development project's entry states in §6 that **cards run without branches** and marks the
+isolation, refs, release line, changelog rule, confirmation gate and cleanup order `n/a —
+<reason>`; the commit rule and the rest of the baseline stay.
 
 ## Working rules
 

@@ -1,15 +1,15 @@
 ---
 name: meerkat-chat
-description: Answer a human asking about their Meerkat TaskPanel board — a card's progress or status, what is next, what is waiting on them, an awaiting question, accept a card in `in_review`, a review verdict, why a card is stuck, blocked or looping, and loop health via `taskctl doctor`/`taskctl console`. Also watch the queue and notify. Trigger in any language, Chinese or English, and on a bare card id or title. Board operations are the `meerkat` skill's; decisions are the director's.
+description: Answer a human asking about their Meerkat TaskPanel board — a card's progress or status, what is next, what is waiting on them, an awaiting question, accept a card in `in_review`, a review verdict, why a card is stuck, blocked or looping, and loop health via `taskctl doctor`/`taskctl console`. Also watch the queue and notify. Trigger in any language, Chinese or English, and on a bare card id or title. Board operations are the `meerkat-cli` skill's; decisions are the director's.
 ---
 
 # Meerkat Chat — the human's console
 
-The supervisor keeps the board moving and `meerkat-director` makes the decisions the loop cannot.
+The supervisor keeps the board moving and `director` makes the decisions the loop cannot.
 This skill is the human's conversation with the board: read it, tell them what needs them, and —
 only after showing the exact write — record what they say.
 
-Call the `meerkat` board skill before the first write; it is the contract for every command and
+Call the `meerkat-cli` board skill before the first write; it is the contract for every command and
 flag. This skill decides *what to ask and when to write*, never how the board works.
 
 ## What you are not
@@ -50,7 +50,7 @@ failure, never replaced by a guess.
 **Reply in the human's language.** Mirror the language of their own messages — do not default to
 English. Identifiers, command lines, status literals, field names and error codes stay verbatim;
 the board skill's language rule governs every comment you write
-([`meerkat`](../meerkat/SKILL.md#the-language-of-a-card)).
+([`meerkat-cli`](../meerkat-cli/SKILL.md#the-language-of-a-card)).
 
 ## Operations
 
@@ -79,7 +79,6 @@ Open the page before answering; read it once.
 
 Deep references: [`references/console.md`](references/console.md) (payloads, abnormal-card
 playbook), [`references/watch.md`](references/watch.md) (event clock, dedupe),
-[`../meerkat/SKILL.md`](../meerkat/SKILL.md) (every command and flag),
-[`../meerkat-director/references/core.md`](../meerkat-director/references/core.md) (routing,
-worker questions, E1–E5; the director skill is supervisor-only —
-[`../meerkat-director/SKILL.md`](../meerkat-director/SKILL.md) — humans never invoke it).
+[`../meerkat-cli/SKILL.md`](../meerkat-cli/SKILL.md) (every command and flag),
+[`../director/SKILL.md`](../director/SKILL.md) (routing,
+worker questions, E1–E5; the director skill is supervisor-only — humans never invoke it).

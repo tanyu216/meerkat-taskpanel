@@ -46,9 +46,10 @@ function runCommon(snippet, { input = "" } = {}) {
 describe("_common.sh: the install-time kind order", () => {
   it("a direct per-kind run makes its own kind primary and appends the rest", () => {
     for (const [kind, agentDir, expected] of [
-      ["claude", ".claude", "claude,codex,pi"],
-      ["codex", ".codex", "codex,claude,pi"],
-      ["pi", ".agents", "pi,claude,codex"],
+      ["claude", ".claude", "claude,codex,pi,antigravity"],
+      ["codex", ".codex", "codex,claude,pi,antigravity"],
+      ["pi", ".agents", "pi,claude,codex,antigravity"],
+      ["antigravity", ".gemini/config", "antigravity,claude,codex,pi"],
     ]) {
       const result = runCommon(
         `unset MEERKAT_TASKPANEL_AGENT_KIND_ORDER; export MEERKAT_TASKPANEL_DRY_RUN=1; export_tp_env ${JSON.stringify(agentDir)} ${JSON.stringify(kind)}; printf '%s\\n' "$TP_KIND_ORDER"`,
@@ -221,12 +222,12 @@ describe("supervisor: the scheduler and the identifiers", () => {
     assert.match(plist, /<string>com\.meerkat-taskpanel\.\{\{AGENT\}\}\.\{\{ACTOR_KIND\}\}\.ping<\/string>/);
   });
 
-  it("the helper's three actions and the three loop agent kinds are the contract's, and openclaw is not one", () => {
+  it("the helper's three actions and the four loop agent kinds are the contract's, and openclaw is not one", () => {
     // `none` is the installer's "leave it alone" spelling: _common.sh resolves it to an
     // empty request, so it never reaches the helper.
     assert.deepEqual([...ACTIONS], ["enable", "disable", "status"]);
     assert.deepEqual([...SCHEDULERS], ["auto", "launchd", "systemd", "cron"]);
-    assert.deepEqual([...LOOP_KINDS], ["claude", "codex", "pi"]);
+    assert.deepEqual([...LOOP_KINDS], ["claude", "codex", "pi", "antigravity"]);
     assert.ok(!LOOP_KINDS.includes("openclaw"), "openclaw is an actor identity, not a loop kind");
   });
 
@@ -782,7 +783,7 @@ describe("supervisor: the docs and the implementation agree", () => {
     assert.match(install, /--supervisor=enable/, "docs/ops/install.md must name the action");
     assert.match(install, /--supervisor=disable|`disable`/, "docs/ops/install.md must name the way out");
     assert.match(install, /--supervisor=none/, "docs/ops/install.md must name 'leave it alone'");
-    for (const relative of ["skills/meerkat-director/SKILL.md"]) {
+    for (const relative of ["skills/director/SKILL.md"]) {
       const text = doc(relative);
       assert.doesNotMatch(text, /install\.sh/, `${relative} must not carry installation instructions`);
       assert.doesNotMatch(text, /--supervisor=/, `${relative} must not carry supervisor enable/disable/status`);

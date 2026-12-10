@@ -68,15 +68,19 @@ one word are one label. Unused labels are collected after a TTL.
 _Avoid_: tag, category, keyword
 
 **Actor**:
-Anyone or anything that can be recorded as having done something — a human, an agent or
-the board. Actors are created by use and are never renamed or deleted.
+Anyone or anything that can be recorded as having done something — a human, an agent role or
+the board. Actors hold accountable identity (`UNIQUE(normalized_name)`, never split per platform,
+ADR 0052), are created by use, and are never renamed or deleted.
 _Avoid_: user, owner, person
 
 **Actor kind**:
-Which application wrote: a platform slug (`claude`, `codex`, `pi`, `openclaw`), the board's
+Which application wrote: a platform slug (`claude`, `codex`, `pi`, `antigravity`, `openclaw`), the board's
 own `system`, or `human` — the one reserved value a caller may not
-declare. It is recorded on every write and read back as `author_kind` / `owner_kind`;
-the CLI flag is `--actor-kind`. It is **not** the identity: that is the actor id
+declare. Under three-layer decoupling (ADR 0052), `actor_kind` is a per-execution runtime
+attribute (orthogonal to `Actor` identity and runtime `model`), recorded on every write and read
+back as `claimed_kind` / `author_kind` / `owner_kind`; on `tasks.assignee_kind` a concrete platform
+locks claims to that platform, whereas `'agent'` allows any concrete agent platform carrying the
+same role to claim. The CLI flag is `--actor-kind`. It is **not** the identity: that is the actor id
 (`--agent jobs|linus|…`). Every automated write carries the kind `system` under the one
 automation identity `Board`; `system` itself is never an actor id (ADR 0018).
 _中文_: actor kind（平台）
@@ -182,17 +186,20 @@ _Avoid_: ping, keepalive, poll
 
 **Session**:
 The record of which conversation is doing the work on a card. It is the trail that answers
-"which agent, in which run, touched this", and it is distinct from the actor. Its row pairs
-`owner` with `owner_kind` — the owner's platform kind, the same `kind` an actor reference
-carries elsewhere. The loop writes one stable row per card per segment; a rework round keeps
+"which agent, on which platform, in which run, touched this", and it is distinct from the actor.
+Its row pairs `owner` with `owner_kind` — the owner's platform kind, the same `kind` an actor
+reference carries elsewhere — and its natural key is `(task_id, seg, owner_kind, owner)` (ADR 0052),
+so the same role running on two platforms keeps independent session rows and telemetry snapshots.
+The loop writes one stable row per card per segment per platform; a same-platform rework round keeps
 that identity (`meta.round` moves, the conversation continues), so the trail reads as one
-conversation per card, not one per delivery round.
+conversation per card per platform, not one per delivery round.
 _中文_: 会话
 _Avoid_: connection, run, thread
 
 **Segment** (`seg`):
 The discriminator that lets one card have several concurrent working conversations. A
-session is identified by the card, the owner and the segment together. The loop's segments
+session is identified by the card, the segment, the owner kind and the owner together
+`(task_id, seg, owner_kind, owner)`. The loop's segments
 are stable lane names — `worker` and `reviewer` — never a round number.
 _Avoid_: part, shard, chunk
 
@@ -339,7 +346,7 @@ _Avoid_: 史诗, milestone, theme, umbrella
 A project's optional `docs/agents/epic-graphs.md`: an epic-level acceptance mode and named
 stages with their role, mode, dependencies and acceptance items for a multi-role epic. It is
 guidance, not board data — `taskd` never reads it and nothing is stored or inherited; the
-`meerkat` skill's epic recipe instantiates it.
+`meerkat-cli` skill's epic recipe instantiates it.
 _中文_: epic 图
 _Avoid_: template, workflow, pipeline, DAG
 
@@ -385,6 +392,16 @@ session is resumed by id when the answer lands). It is not a claim, a card state
 queue.
 _中文_: 等待
 _Avoid_: poll, sleep, idle, lock
+
+**Dispatch reject reason**:
+The stable enum a dispatch refusal carries, decided **at the branch that refuses** — poll
+claim-identity gates, project admission, and the dispatch/handoff refusals
+(`DISPATCH_REJECT_REASON`, `src/foundation/loop-state.mjs`). The deferral ledger's `code` and a
+parked card's `meta.loop_hold_code` are its faces; `ADMISSION_FAILED` is the deny-by-default
+fallback. It is not the turn-failure `failure_reason` (which classifies a settled turn) and not
+the board's `DomainError` codes.
+_中文_: 派发拒因
+_Avoid_: error code (the board's `DomainError` codes are a different vocabulary), reject message, hold reason (that is `blocked_reason`)
 
 **Question lane**:
 The supervisor's path for an unanswered agent `question` on an `in_progress` card: poll
@@ -519,12 +536,20 @@ _Avoid_: worker pool, daemon, agent team
 
 **Primary agent kind**:
 The explicit `--supervisor=enable` actor kind when one is named, else the first
-`claude|codex|pi` in normalized `--target` order (`--target all` → `claude`). It is the kind
-`install.sh` gives the team skills — the director, the chat console, `setup-meerkat`,
+`claude|codex|pi|antigravity` in normalized `--target` order (`--target all` → `claude`). It is the kind
+`install.sh` gives the team skills — the director, the chat console, `meerkat-setup`,
 `coding-init` and a fresh install's role skills. An upgrade refreshes a role on the kind that already carries it
 instead.
 _中文_: 主 agent kind
 _Avoid_: main platform, default agent, config key
+
+**Skill host**:
+A personal-assistant install target (`openclaw`, `workbuddy`, `doubao-gui`) that receives only
+the board skill (`meerkat-cli`) and the chat console (`meerkat-chat`). A skill host is not a
+loop actor kind: it carries no team or role skills, no per-kind config, and no scheduling unit,
+and `--target all` never includes it.
+_中文_: 技能宿主
+_Avoid_: agent kind (a skill host never runs the loop), platform
 
 **Intake request**:
 A human's free-text description of work, submitted before any card exists (`0007`). It is
@@ -567,7 +592,7 @@ _Avoid_: team manifest, role prompt, subagent definition
 **Role catalog**:
 The **local** projection of the discovered roles at `<config root>/roles.json`, written by
 `taskctl role sync` and read by `taskctl role list`. It is the assignee range humans and the
-`meerkat` skill use; it is never board state and never the routing source (the supervisor
+`meerkat-cli` skill use; it is never board state and never the routing source (the supervisor
 routes by the set it discovered). Besides `installed_on` it carries the install record
 (`recorded_on`, `record.orphans`), preserved by every sync and maintained by
 `taskctl role record` / `taskctl role migrate`. `MEERKAT_TASKPANEL_CONFIG_DIR` relocates it.
@@ -768,6 +793,14 @@ the director reads from. Distinct cards are never merged; a handoff is removed o
 after its subagent is recorded in the ledger.
 _中文_: 交接队列
 _Avoid_: job queue, work queue
+
+**Failure reason**:
+The stable enum a settled turn failure carries on its queue row (`failure_reason`). Only
+infrastructure reasons auto-retry; an agent-class failure, a spawn failure, or anything
+unclassifiable parks the card on the first failure. The whitelist is deny-by-default —
+`unknown` never retries.
+_中文_: 失败原因
+_Avoid_: error code (the board's `DomainError` codes are a different vocabulary), error text
 
 **Self-check**:
 A role's pre-delivery audit. For a worker: re-read the card and frozen acceptance, map every

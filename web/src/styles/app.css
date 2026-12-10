@@ -125,6 +125,7 @@
 [data-agent-brand="grok"] { --agent-color: var(--brand-agent-grok); }
 [data-agent-brand="hermes"] { --agent-color: var(--brand-agent-hermes); }
 [data-agent-brand="gemini"] { --agent-color: var(--brand-agent-gemini); }
+[data-agent-brand="antigravity"] { --agent-color: var(--brand-agent-antigravity); }
 
 /* ------------------------------------------------------------- primitives */
 
@@ -1243,6 +1244,24 @@ svg[data-token-icon][hidden] { display: none; }
   border: 1px solid var(--brand-border);
   border-radius: 999px;
 }
+.td-count[hidden] {
+  display: none;
+}
+
+/* TP-0661 — sidebar project waiting badge. Replaces `.td-count` when a project
+   has waiting items (>0); brand teal from `--color-primary`, zero new tokens. */
+.td-project-waiting {
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--color-primary);
+  border-radius: 999px;
+}
+.td-project-waiting[hidden] {
+  display: none;
+}
 
 /* ------------------------------------------------------------------- list */
 
@@ -1793,6 +1812,14 @@ svg[data-token-icon][hidden] { display: none; }
 [data-waiting-reason-kind="acceptance"] {
   --status-color: var(--brand-st-done);
 }
+/* TP-0661 — wait-age threshold binding (single named rule: >12h warn, >72h
+   stale). Colours read existing semantic tokens; zero new tokens. */
+[data-waiting-age="warn"] {
+  --waiting-age-color: var(--color-warning);
+}
+[data-waiting-age="stale"] {
+  --waiting-age-color: var(--color-error);
+}
 
 /* R12x · B27 — the Waiting view's own rules. Its row shell is B26's by
    measurement, not by class: the same 30px line, the same 12px/11px type,
@@ -1817,8 +1844,28 @@ svg[data-token-icon][hidden] { display: none; }
   display: flex;
   flex: none;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   min-width: 0;
+}
+.td-waiting-head-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.td-waiting-scope {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--brand-accent);
+  background-color: var(--brand-accent-soft);
+  border-radius: var(--radius-full);
 }
 .td-waiting-title {
   margin: 0;
@@ -1847,7 +1894,6 @@ svg[data-token-icon][hidden] { display: none; }
   display: inline-flex;
   flex: none;
   align-items: center;
-  margin-left: auto;
   height: 18px;
   padding: 0 6px;
   font-family: var(--font-mono);
@@ -1862,20 +1908,141 @@ svg[data-token-icon][hidden] { display: none; }
   display: none;
 }
 
-/* --- B27.1 the queue ---------------------------------------------- */
-/* The box hugs its rows and only scrolls once they outgrow the view: a queue
-   of five items inside 850px of border reads as an empty panel, not as a
-   list. `flex: 0 1 auto` + `min-height: 0` is what makes it both hug and
-   shrink — with `overflow-y` doing the rest when the queue is long. */
+/* --- B27.0 global desk summary strip ------------------------------ */
+.td-waiting-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+.td-waiting-summary[hidden] {
+  display: none;
+}
+.td-waiting-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-box);
+}
+.td-waiting-stat[data-waiting-stat-active="true"] {
+  border-color: color-mix(in oklab, var(--brand-accent) 45%, var(--brand-border));
+  background-color: color-mix(in oklab, var(--brand-accent-soft) 35%, var(--brand-surface));
+}
+.td-waiting-stat-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.td-waiting-stat-label {
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--brand-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-waiting-stat-badges {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.td-waiting-stat-value {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--brand-text);
+}
+.td-waiting-stat-sub {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--brand-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-waiting-age-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: var(--radius-full);
+}
+.td-waiting-age-warn {
+  color: var(--color-warning);
+  background-color: color-mix(in oklab, var(--color-warning) 14%, transparent);
+}
+.td-waiting-age-stale {
+  color: var(--color-error);
+  background-color: color-mix(in oklab, var(--color-error) 14%, transparent);
+}
+.td-waiting-live-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 17px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-success);
+  background-color: color-mix(in oklab, var(--color-success) 13%, transparent);
+  border-radius: var(--radius-full);
+}
+.td-waiting-live-dot {
+  width: 5px;
+  height: 5px;
+  background-color: var(--color-success);
+  border-radius: var(--radius-full);
+}
+
+/* --- B27 tabs + two-column body (TP-0661) ------------------------- */
+.td-waiting-tabs {
+  align-self: flex-start;
+}
+.td-waiting-tabs[hidden] {
+  display: none;
+}
+.td-waiting-tab-count {
+  margin-left: 4px;
+  font-size: 11px;
+  opacity: 0.7;
+}
+.td-waiting-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 264px;
+  gap: 16px;
+  align-items: start;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.td-waiting-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* --- B27.1 the grouped queue -------------------------------------- */
 .td-waiting-list {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
+  gap: 14px;
   min-height: 0;
+}
+.td-waiting-list.td-waiting-skeleton {
+  gap: 0;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
   list-style: none;
   background-color: var(--brand-surface);
   border: 1px solid var(--brand-border);
@@ -1887,15 +2054,54 @@ svg[data-token-icon][hidden] { display: none; }
 .td-waiting-list[hidden] {
   display: none;
 }
+.td-waiting-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.td-waiting-group[hidden] {
+  display: none;
+}
+.td-waiting-group-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brand-text);
+}
+.td-waiting-group-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--brand-text-3);
+}
+.td-waiting-group-hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--brand-text-3);
+}
+.td-waiting-group-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-field);
+}
 .td-waiting-item {
   display: flex;
   flex: none;
   flex-wrap: wrap;
   align-items: center;
   column-gap: 8px;
-  row-gap: 2px;
+  row-gap: 4px;
   min-height: 30px;
-  padding: 4px 10px;
+  padding: 8px 10px;
   cursor: pointer;
   border-top: 1px solid var(--brand-border);
 }
@@ -1905,6 +2111,32 @@ svg[data-token-icon][hidden] { display: none; }
 }
 .td-waiting-item:hover {
   background-color: var(--brand-hover);
+}
+.td-waiting-project {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px 1px 3px;
+  font-size: 11px;
+  color: var(--brand-text-2);
+  background-color: var(--brand-hover);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-full);
+}
+.td-waiting-project-code {
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--brand-text-2);
+  background-color: var(--brand-sunken);
+  border-radius: var(--radius-full);
+}
+.td-waiting-project-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .td-waiting-actor {
   flex: none;
@@ -1979,6 +2211,11 @@ svg[data-token-icon][hidden] { display: none; }
   color: var(--brand-text-3);
   text-align: right;
 }
+.td-waiting-item[data-waiting-age="warn"] .td-waiting-since,
+.td-waiting-item[data-waiting-age="stale"] .td-waiting-since {
+  color: var(--waiting-age-color);
+  font-weight: 600;
+}
 /* The second line — the ask itself. It takes the row's full width and always
    starts a line of its own (`order` past every first-line field), so the first
    line keeps its actor / act / title / wait / opener rhythm and the preview
@@ -1994,6 +2231,95 @@ svg[data-token-icon][hidden] { display: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.td-waiting-context {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  order: 7;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 2px;
+}
+.td-waiting-meta-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--brand-text-2);
+  background-color: var(--brand-sunken);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-selector);
+}
+.td-waiting-gate-chip {
+  color: var(--brand-accent);
+  background-color: var(--brand-accent-soft);
+  border-color: color-mix(in oklab, var(--brand-accent) 28%, var(--brand-border));
+}
+.td-waiting-pri-dot {
+  width: 6px;
+  height: 6px;
+  background-color: var(--pri-color, var(--brand-text-3));
+  border-radius: var(--radius-full);
+}
+.td-waiting-tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  color: var(--brand-text-3);
+  background-color: var(--brand-hover);
+  border-radius: var(--radius-full);
+}
+.td-waiting-fullbody {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  order: 8;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 4px;
+  padding: 8px 10px;
+  background-color: var(--brand-sunken);
+  border: 1px solid var(--brand-border);
+  border-inline-start: 2px solid var(--brand-accent);
+  border-radius: var(--radius-selector);
+}
+.td-waiting-fullbody-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--brand-text-3);
+}
+.td-waiting-fullbody-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--brand-text);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+/* Inline reply seat on `question` rows (TP-0661). Rides below the preview & context. */
+.td-waiting-reply {
+  display: flex;
+  flex: 1 1 100%;
+  order: 9;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.td-waiting-reply-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.td-waiting-reply-send {
+  flex: none;
+}
 .td-waiting-open {
   flex: none;
   width: auto;
@@ -2007,25 +2333,388 @@ svg[data-token-icon][hidden] { display: none; }
   line-height: 1;
 }
 
-/* --- B27.3 the empty state --------------------------------------- */
-/* R17 — the block sits at the **top** of the view, the same answer B26 now
-   gives an empty feed and B12 gives an empty board. The vertical centring this
-   rule used to ask for (`align-self: center` + `margin: auto`) put the queue's
-   one line in the middle of a tall box, which reads as a fault rather than as
-   an answer. R17 also kept a 420px horizontal cap and centred the block across
-   it, on the argument that a dashed rule stretched across 1300px reads as the
-   shape of a drop target rather than the shape of an answer. That cap is
-   withdrawn (2026-10-15), mirroring `design/prototype/src/input.css`: the
-   queue's own header and rows span the view, so the box standing in for them
-   spans it too and the three empty states read as one family — B12's
-   no-results box has been full-width since M2. The hairline is the answer's
-   box, not a target: this queue offers no drop. */
+/* --- B27.3 the empty state + duty board --------------------------- */
 .td-waiting-empty {
   flex: none;
   width: 100%;
 }
 .td-waiting-empty[hidden] {
   display: none;
+}
+.td-waiting-duty {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+.td-waiting-duty[hidden] {
+  display: none;
+}
+.td-waiting-duty-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--brand-text);
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-box);
+}
+.td-waiting-duty-cell:hover {
+  background-color: var(--brand-hover);
+  border-color: var(--brand-border-strong);
+}
+.td-waiting-duty-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brand-text);
+}
+.td-waiting-duty-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-waiting-duty-nums {
+  font-size: 11px;
+  color: var(--brand-text-3);
+}
+.td-waiting-duty-next {
+  padding-top: 6px;
+  border-top: 1px dashed var(--brand-border);
+  font-size: 11px;
+  color: var(--brand-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- B27.4 always-on pipeline watch ------------------------------- */
+.td-waiting-watch {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 4px;
+}
+.td-waiting-watch[hidden] {
+  display: none;
+}
+.td-waiting-watch-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.td-waiting-watch-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--brand-text);
+}
+.td-waiting-watch-sub {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--brand-text-3);
+}
+.td-waiting-watch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+  min-width: 0;
+}
+.td-waiting-watch-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-box);
+  overflow: hidden;
+}
+.td-waiting-watch-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--brand-text-2);
+  background-color: var(--brand-sunken);
+  border-bottom: 1px solid var(--brand-border);
+}
+.td-waiting-watch-count {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--brand-text-3);
+}
+.td-waiting-watch-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.td-waiting-watch-li + .td-waiting-watch-li {
+  border-top: 1px solid var(--brand-border);
+}
+.td-waiting-watch-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 12px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: var(--brand-text);
+}
+.td-waiting-watch-row:hover {
+  background-color: var(--brand-hover);
+}
+.td-waiting-watch-row:focus-visible {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: -2px;
+}
+.td-waiting-watch-id {
+  flex: none;
+  font-size: 11px;
+  color: var(--brand-text-3);
+}
+.td-waiting-watch-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--brand-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-waiting-watch-actor {
+  flex: none;
+  max-width: 72px;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--brand-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-waiting-watch-time {
+  flex: none;
+  font-size: 11px;
+  color: var(--brand-text-3);
+}
+.td-waiting-watch-empty {
+  margin: 0;
+  padding: 16px 12px;
+  font-size: 12px;
+  color: var(--brand-text-3);
+}
+
+/* --- B27 board pulse rail ----------------------------------------- */
+.td-waiting-rail {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-box);
+}
+.td-waiting-rail[hidden] {
+  display: none;
+}
+.td-waiting-rail-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--brand-text-3);
+}
+.td-waiting-rail-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.td-waiting-rail-row + .td-waiting-rail-row {
+  border-top: 1px solid var(--brand-border);
+}
+.td-waiting-rail-link {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  width: 100%;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  color: var(--brand-text-2);
+}
+.td-waiting-rail-link:hover {
+  color: var(--brand-text);
+}
+.td-waiting-rail-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+.td-waiting-rail-bar {
+  display: flex;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  background-color: var(--brand-sunken);
+  border-radius: var(--radius-full);
+}
+.td-waiting-rail-seg {
+  height: 100%;
+}
+.td-waiting-rail-seg-run {
+  background-color: var(--brand-st-progress);
+}
+.td-waiting-rail-seg-rev {
+  background-color: var(--brand-st-review);
+}
+.td-waiting-rail-seg-blk {
+  background-color: var(--brand-st-blocked);
+}
+.td-waiting-rail-seg-todo {
+  background-color: var(--brand-st-todo);
+}
+.td-waiting-rail-agents {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.td-waiting-rail-agent {
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--brand-text-2);
+  background-color: var(--brand-sunken);
+  border-radius: var(--radius-selector);
+}
+.td-waiting-rail-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--color-success);
+}
+.td-waiting-rail-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-waiting-rail-stats {
+  flex: none;
+  font-size: 11px;
+  color: var(--brand-text-3);
+  white-space: nowrap;
+}
+.td-waiting-rail-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  font-size: 10.5px;
+  font-weight: 600;
+  background-color: var(--color-primary);
+  color: var(--color-primary-content);
+}
+.td-waiting-rail-badge[data-waiting-rail-zero="true"] {
+  background-color: transparent;
+  border: 1px dashed var(--brand-border-strong);
+  color: var(--brand-text-3);
+}
+.td-waiting-rail-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--brand-border);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--brand-text-3);
+}
+.td-waiting-rail-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--brand-text-2);
+}
+.td-waiting-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.td-waiting-legend-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+}
+.td-waiting-legend-fresh {
+  background-color: var(--brand-text-3);
+}
+.td-waiting-legend-warn {
+  background-color: var(--color-warning);
+}
+.td-waiting-legend-stale {
+  background-color: var(--color-error);
+}
+
+@media (max-width: 1080px) {
+  .td-waiting-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .td-waiting-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .td-waiting-rail {
+    position: static;
+  }
+}
+
+@media (max-width: 860px) {
+  .td-waiting-watch-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .td-waiting-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* --- narrow band --------------------------------------------------
@@ -2038,8 +2727,11 @@ svg[data-token-icon][hidden] { display: none; }
     height: auto;
     min-height: 30px;
     flex-wrap: wrap;
-    padding: 6px 10px;
-    row-gap: 2px;
+    padding: 8px 10px;
+    row-gap: 4px;
+  }
+  .td-waiting-project {
+    order: 0;
   }
   .td-waiting-actor {
     order: 1;
@@ -2414,15 +3106,41 @@ button.td-prop-value:hover {
   gap: var(--space-2);
   min-width: 0;
 }
+.td-rel-category {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.td-rel-category + .td-rel-category {
+  margin-top: var(--space-1);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--brand-border);
+}
 .td-rel-group {
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
 }
+.td-rel-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
 .td-rel-group-title {
   font-size: var(--text-12);
   color: var(--brand-text-3);
+}
+.td-rel-group-count {
+  font-size: var(--text-11);
+  color: var(--brand-text-3);
+  font-variant-numeric: tabular-nums;
+}
+.td-rel-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 /* One gloss line under a group title (the 后置 group states its direction).
    One step quieter than the title it explains; the group's own 4px gap is the
@@ -3741,4 +4459,491 @@ button.td-prop-value:hover {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border-width: 0;
+}
+
+/* ============================================================================
+   B28 · Agents view (TP-0613 / TP-0614 · design/fidelity-agents-view.md)
+   ============================================================================
+   Zero new tokens, zero hex literals: every colour resolves through the
+   existing `--brand-*` / `--color-*` registry, and the run outcome dot reads
+   `--status-color` via `[data-run-outcome]` just like `[data-waiting-reason-kind]`. */
+
+.td-presence {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: var(--brand-text-4);
+}
+.td-presence[data-presence="running"] {
+  background-color: var(--color-success);
+}
+.td-presence[data-presence="idle"] {
+  background-color: var(--brand-text-4);
+}
+
+.td-agents-view {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+.td-agents-view[hidden] {
+  display: none;
+}
+
+.td-agents-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.td-agents-head-text {
+  min-width: 0;
+}
+.td-agents-title {
+  margin: 0;
+  font-size: var(--text-16);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-title);
+  color: var(--brand-text);
+}
+.td-agents-sub {
+  margin: 2px 0 0;
+  font-size: var(--text-12);
+  color: var(--brand-text-3);
+}
+
+/* B28.0 · 7d fleet pulse strip */
+.td-agents-pulse {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+.td-agents-pulse-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px 12px;
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-box);
+}
+.td-agents-pulse-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.td-agents-pulse-label {
+  overflow: hidden;
+  font-size: var(--text-11);
+  font-weight: var(--weight-medium);
+  color: var(--brand-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-agents-pulse-sub {
+  flex: none;
+  font-size: var(--text-11);
+  color: var(--brand-text-3);
+}
+.td-agents-pulse-value {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: var(--text-20);
+  font-weight: var(--weight-semibold);
+  line-height: 1.2;
+  color: var(--brand-text);
+}
+.td-agents-pulse-denom {
+  font-size: var(--text-13);
+  font-weight: var(--weight-medium);
+  color: var(--brand-text-3);
+}
+.td-agents-pulse-pill,
+.td-agents-pulse-window {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  border-radius: var(--radius-full);
+}
+.td-agents-pulse-pill {
+  color: var(--brand-accent);
+  background-color: var(--brand-accent-soft);
+}
+.td-agents-pulse-window {
+  color: var(--brand-text-2);
+  background-color: var(--brand-sunken);
+  border: 1px solid var(--brand-border);
+}
+.td-agents-pulse-live {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  color: var(--color-success);
+  background-color: color-mix(in oklab, var(--color-success) 13%, transparent);
+  border-radius: var(--radius-full);
+}
+.td-agents-pulse-livedot {
+  width: 5px;
+  height: 5px;
+  background-color: var(--color-success);
+  border-radius: var(--radius-full);
+}
+.td-agents-pulse-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.td-agents-pulse-platform {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.td-agents-pulse-pcount {
+  font-size: 10.5px;
+  color: var(--brand-text-3);
+}
+.td-agents-pulse-meter {
+  display: flex;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  background-color: var(--brand-sunken);
+  border-radius: var(--radius-full);
+}
+.td-agents-pulse-seg {
+  height: 100%;
+}
+.td-agents-pulse-seg-ok {
+  background-color: var(--brand-st-done);
+}
+.td-agents-pulse-seg-fail {
+  background-color: var(--brand-st-blocked);
+}
+.td-agents-pulse-seg-int {
+  background-color: var(--brand-text-4);
+}
+.td-agents-pulse-foot {
+  overflow: hidden;
+  font-size: var(--text-11);
+  color: var(--brand-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1080px) {
+  .td-agents-pulse {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .td-agents-pulse {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* B28.1 · roster */
+.td-agents-roster {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-field);
+}
+.td-agents-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--brand-border);
+}
+.td-agents-row:first-child {
+  border-top: 0;
+}
+.td-agents-row:hover {
+  background-color: var(--brand-hover);
+}
+.td-agents-row-btn {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  background-color: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+}
+.td-agents-row-btn:focus-visible {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 1px;
+}
+.td-agents-row-btn[aria-current="true"] .td-agents-name {
+  color: var(--brand-accent);
+}
+.td-agents-name {
+  flex: none;
+  font-size: var(--text-12);
+  font-weight: var(--weight-medium);
+  color: var(--brand-text);
+}
+.td-agents-now {
+  flex: none;
+  padding: 0 6px;
+  font-size: 10px;
+  line-height: 18px;
+  color: var(--brand-text-2);
+  background-color: var(--brand-sunken);
+  border: 1px solid var(--brand-border);
+  border-radius: 999px;
+}
+.td-agents-strip {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.td-agents-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+.td-agents-metric-label {
+  overflow: hidden;
+  font-size: var(--text-11);
+  color: var(--brand-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-agents-metric-value {
+  overflow: hidden;
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+  color: var(--brand-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* B28.2 · recent runs */
+.td-agents-runs {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.td-agents-runs-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.td-agents-runs-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--text-13);
+  font-weight: var(--weight-semibold);
+  color: var(--brand-text);
+}
+.td-agents-runs-role {
+  padding: 0 6px;
+  font-size: 10px;
+  line-height: 18px;
+  color: var(--brand-accent);
+  background-color: var(--brand-accent-soft);
+  border-radius: 999px;
+}
+.td-agents-runs-role[hidden] {
+  display: none;
+}
+.td-agents-runs-all {
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: var(--weight-medium);
+  line-height: 18px;
+  color: var(--brand-text-2);
+  background-color: var(--brand-sunken);
+  border: 1px solid var(--brand-border);
+  border-radius: 999px;
+}
+.td-agents-runs-reset {
+  padding: 2px 8px;
+  font-size: var(--text-11);
+  color: var(--brand-accent);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-selector);
+  cursor: pointer;
+}
+.td-agents-runs-reset:hover {
+  background-color: var(--brand-accent-soft);
+}
+.td-agents-runs-reset:focus-visible {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 1px;
+}
+.td-agents-runs-hint {
+  margin: 0;
+  padding: 14px 2px;
+  font-size: var(--text-12);
+  color: var(--brand-text-3);
+}
+.td-agents-runs-hint[hidden] {
+  display: none;
+}
+.td-agents-runs-empty {
+  flex: none;
+  width: 100%;
+}
+.td-agents-runs-empty[hidden] {
+  display: none;
+}
+.td-agents-runs-table {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-field);
+}
+.td-agents-runs-table[hidden] {
+  display: none;
+}
+.td-agents-run-group[hidden] {
+  display: none;
+}
+.td-agents-run-head,
+.td-agents-run {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.6fr) 110px 130px 90px 90px;
+  gap: 10px;
+  align-items: center;
+}
+.td-agents-run-head {
+  flex: none;
+  padding: 6px 10px;
+  font-size: var(--text-11);
+  color: var(--brand-text-3);
+  background-color: var(--brand-sunken);
+}
+.td-agents-run {
+  min-height: 34px;
+  padding: 5px 10px;
+  font-size: var(--text-11);
+  border-top: 1px solid var(--brand-border);
+}
+.td-agents-run-group:first-child .td-agents-run:first-child {
+  border-top: 0;
+}
+.td-agents-run:hover {
+  background-color: var(--brand-hover);
+}
+.td-agents-run-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+.td-agents-run-owner {
+  flex: none;
+  font-size: var(--text-11);
+  font-weight: var(--weight-medium);
+  color: var(--brand-text);
+}
+.td-agents-run-id .td-copy {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-agents-run-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--brand-text-2);
+  white-space: nowrap;
+}
+.td-agents-run-dot {
+  width: 6px;
+  height: 6px;
+  background-color: var(--status-color);
+  border-radius: 999px;
+}
+.td-agents-run-duration {
+  color: var(--brand-text-2);
+  white-space: nowrap;
+}
+.td-agents-run-cost {
+  color: var(--brand-text-2);
+}
+.td-agents-run-started {
+  color: var(--brand-text-3);
+  text-align: right;
+}
+.td-agents-run[data-run-outcome="running"] {
+  --status-color: var(--brand-st-progress);
+}
+.td-agents-run[data-run-outcome="completed"] {
+  --status-color: var(--brand-st-done);
+}
+.td-agents-run[data-run-outcome="failed"] {
+  --status-color: var(--brand-st-blocked);
+}
+
+@media (max-width: 760px) {
+  .td-agents-row {
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    row-gap: 6px;
+  }
+  .td-agents-row-btn {
+    flex-basis: 100%;
+  }
+  .td-agents-strip {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .td-agents-run-head,
+  .td-agents-run {
+    grid-template-columns: minmax(140px, 1.4fr) 96px 110px 76px 76px;
+    gap: 8px;
+  }
 }

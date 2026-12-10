@@ -18,12 +18,10 @@
  * like the landing-hold ledger's.
  */
 
-import { existsSync } from "node:fs";
-
 import { COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
 import { UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { statePathsForDir } from "../foundation/loop-state.mjs";
-import { readJsonFile, writeJsonFile } from "./queue.mjs";
+import { createCardLedgerStore } from "./loop-store.mjs";
 
 export const STALL_NOTIFY_VERSION = 1;
 
@@ -35,8 +33,14 @@ export function stallLedgerPath(stateDir) {
   return statePathsForDir(stateDir).stallNotified;
 }
 
+const stallLedgerStore = createCardLedgerStore({
+  pathOf: stallLedgerPath,
+  version: STALL_NOTIFY_VERSION,
+  label: "stall-notification ledger",
+});
+
 export function emptyStallLedger() {
-  return { version: STALL_NOTIFY_VERSION, cards: {} };
+  return stallLedgerStore.empty();
 }
 
 /**
@@ -46,29 +50,12 @@ export function emptyStallLedger() {
  * @returns {{value: {version: number, cards: object}, error: string|null}}
  */
 export function readStallLedger(stateDir) {
-  const path = stallLedgerPath(stateDir);
-  if (!existsSync(path)) return { value: emptyStallLedger(), error: null };
-  const read = readJsonFile(path, null);
-  if (read.error !== null) return { value: emptyStallLedger(), error: read.error };
-  const value = read.value;
-  const cards = value?.cards;
-  if (
-    value === null ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    (cards !== undefined && (cards === null || typeof cards !== "object" || Array.isArray(cards)))
-  ) {
-    return { value: emptyStallLedger(), error: `${path}: not a stall-notification ledger` };
-  }
-  return { value: { version: STALL_NOTIFY_VERSION, cards: cards ?? {} }, error: null };
+  return stallLedgerStore.read(stateDir);
 }
 
 /** @param {string} stateDir @param {{version: number, cards: object}} ledger */
 export function writeStallLedger(stateDir, ledger) {
-  return writeJsonFile(stallLedgerPath(stateDir), {
-    version: STALL_NOTIFY_VERSION,
-    cards: ledger?.cards ?? {},
-  });
+  return stallLedgerStore.write(stateDir, ledger);
 }
 
 /**
@@ -127,7 +114,7 @@ function isoNow(now) {
  * Write the detector's records onto the board, once each.
  *
  * @param {{
- *   invoke: (args: string[]) => {ok: boolean, error?: string|null},
+ *   invoke: (args: string[], options?: object) => {ok: boolean, error?: string|null},
  *   stateDir: string, records?: object[], complete?: boolean,
  *   now?: number|string, log?: (line: string, meta?: object) => void,
  * }} input `complete: false` means the caller's board read was a page: an
@@ -161,7 +148,10 @@ export function announceStalls(input) {
       );
       continue;
     }
-    const wrote = invoke(["comment", "add", ref, "--kind", COMMENT_KIND.NOTE, "--body", stallCommentBody(record)]);
+    const wrote = invoke(
+      ["comment", "add", ref, "--kind", COMMENT_KIND.NOTE, "--file", "-"],
+      { input: stallCommentBody(record) },
+    );
     if (!wrote.ok) {
       log(
         `stall: could not write the ${record.reason ?? "stall"} note on ${ref} ` +

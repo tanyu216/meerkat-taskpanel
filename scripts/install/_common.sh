@@ -5,9 +5,9 @@
 #
 # The skills are distributed by kind, and each agent kind takes the ones that fit it:
 #
-#   * `meerkat` — the board. Every agent kind installs it (`install_skill`). It was
+#   * `meerkat-cli` — the board. Every agent kind installs it (`install_skill`). It was
 #     `meerkat-taskpanel` before the rename; `install_skill` migrates a legacy directory.
-#   * `meerkat-director`, `meerkat-chat`, `setup-meerkat`, `coding-init` — the team layer.
+#   * `meerkat-director`, `meerkat-chat`, `meerkat-setup`, `coding-init` — the team layer.
 #     They follow the **primary** agent kind (`install_team_skills`): the explicit
 #     `--supervisor=enable` actor kind when one is named, else the first claude|codex|pi in
 #     normalized --target order.
@@ -170,7 +170,11 @@ script_dir() { cd "$(dirname "$0")" && pwd; }
 # script — so a helper called from `install.sh` (which sources this file) must not
 # build a path from it: `$0` there is the repository root.
 common_dir() { cd "$(dirname "${BASH_SOURCE[0]}")" && pwd; }
-repo_root() { cd "$(script_dir)/../.." && pwd; }
+# Always resolve from `common_dir` (where `_common.sh` lives), never `script_dir`
+# (`$0`): `install.sh` sources this file from the repository root, so `$0/../..`
+# would escape two levels above the checkout while sub-installers resolved the
+# checkout itself.
+repo_root() { cd "$(common_dir)/../.." && pwd; }
 
 # config_root — the one directory holding machine-local config: the program root
 # (`MEERKAT_TASKPANEL_REPO` for a combined install), unless
@@ -204,7 +208,9 @@ unit_path_helper() { printf '%s\n' "$(script_dir)/lib/unit-path.mjs"; }
 # the symlink's own directory is the answer — never its target. A name with no slash is
 # not a PATH hit at all (a builtin, a function), so it yields nothing rather than a guess.
 resolve_agent_cli_dir() {
-  cli_path="$(command -v "$1" 2>/dev/null || true)"
+  cli_bin="$1"
+  [ "$cli_bin" = "antigravity" ] && cli_bin="agy"
+  cli_path="$(command -v "$cli_bin" 2>/dev/null || true)"
   case "$cli_path" in
     */*) printf '%s\n' "${cli_path%/*}" ;;
     *) : ;;
@@ -214,15 +220,21 @@ resolve_agent_cli_dir() {
 # board_skill_name / chat_skill_name / director_skill_name / setup_skill_name /
 # coding_init_skill_name — the skills this installer distributes. coding-init is the
 # command-only system-initialization skill; it follows the primary kind with the team layer.
-board_skill_name() { printf '%s\n' "meerkat"; }
+board_skill_name() { printf '%s\n' "meerkat-cli"; }
 chat_skill_name() { printf '%s\n' "meerkat-chat"; }
-director_skill_name() { printf '%s\n' "meerkat-director"; }
-setup_skill_name() { printf '%s\n' "setup-meerkat"; }
+director_skill_name() { printf '%s\n' "director"; }
+setup_skill_name() { printf '%s\n' "meerkat-setup"; }
 coding_init_skill_name() { printf '%s\n' "coding-init"; }
+
+# retired_team_skill_names — team and role skill directories retired by the roles redesign
+# (`meerkat-director` -> `director`, `linus` -> `developer`, `turing` -> `tester`, `jobs` removed).
+retired_team_skill_names() {
+  printf '%s\n' "meerkat-director" "jobs" "linus" "turing"
+}
 
 # skill_host_valid <surface> — is this a personal-assistant skill host target?
 #
-# A skill host is **not** an agent kind: it gets only the board contract (`meerkat`) and the
+# A skill host is **not** an agent kind: it gets only the board contract (`meerkat-cli`) and the
 # human console (`meerkat-chat`) — no team skills, no taskctl shim, no per-kind config and no
 # scheduling unit, because the host's own agent runs `taskctl` from PATH. One row per surface
 # here plus one row in docs/ops/install.md § Personal-assistant skill hosts.
@@ -269,10 +281,13 @@ role_skill_names() {
   done
 }
 
-# legacy_board_skill_name <skill> — the directory the board skill had before it was
-# renamed to `meerkat`. Empty for the other two skills, which were never renamed.
-legacy_board_skill_name() {
+# legacy_board_skill_names <skill> — the directories the board skill had before its
+# current name, newest first. Empty for the other skills, which were never renamed.
+# A machine can carry any of them: the `meerkat-taskpanel` era is still out there
+# behind the `meerkat-cli` one.
+legacy_board_skill_names() {
   [ "$1" = "$(board_skill_name)" ] || return 0
+  printf '%s\n' "meerkat"
   printf '%s\n' "meerkat-taskpanel"
 }
 
@@ -395,6 +410,14 @@ export_tp_env() {
   # One log for every actor kind, at the config root (the install root for a
   # combined install).
   TP_LOG="$TP_CONFIG_DIR/logs/supervisor.log"
+  # The alert notifier: one script per install at the config root, emitted beside
+  # the units (install_scheduling writes it) and pointed at by every unit that
+  # can emit an alert. The script is inert by contract — it appends the JSON to
+  # logs/alerts.log and raises a best-effort desktop notification, always exit 0 —
+  # so a machine with no notification permission still gets the durable record,
+  # and a failed notification never fails the loop pass. Deleting the flag from a
+  # unit is the whole opt-out.
+  TP_NOTIFY="$TP_CONFIG_DIR/notify.mjs"
   TP_ENV="$TP_CONFIG_DIR/.env.$label"
   TP_LEGACY_ENV="$TP_AGENT_BASE/meerkat-taskpanel.env"
   TP_SCHED="$(target_home)/$agent_dir/scheduling"
@@ -414,7 +437,7 @@ export_tp_env() {
   TP_KIND_ORDER="${MEERKAT_TASKPANEL_AGENT_KIND_ORDER:-}"
   if [ -z "$TP_KIND_ORDER" ]; then
     TP_KIND_ORDER="$label"
-    for kind in claude codex pi; do
+    for kind in claude codex pi antigravity; do
       [ "$kind" = "$label" ] && continue
       TP_KIND_ORDER="$TP_KIND_ORDER,$kind"
     done
@@ -505,7 +528,7 @@ export_tp_env() {
 
   export TP_AGENT TP_HUMAN TP_REPO TP_SHIM TP_HOOK
   export TP_ACTOR_KIND TP_AGENT_BASE TP_LOOP TP_LEGACY_STATE_DIR TP_STATE_DIR TP_CLI TP_LOG TP_ENV TP_SCHED TP_CLAIM_UNASSIGNED TP_KIND_ORDER
-  export TP_CONFIG_DIR TP_LEGACY_ENV
+  export TP_CONFIG_DIR TP_LEGACY_ENV TP_NOTIFY
   export TP_RECOVER_STALE TP_WORKFLOW TP_REVIEWER
   export TP_PING_INTERVAL TP_CONTINUE_INTERVAL TP_CONTINUE TP_PING_CRON TP_CONTINUE_CRON
   export TP_NODE TP_UNIT_PATH_LAUNCHD TP_UNIT_PATH_CRON TP_CLI_ON_PATH
@@ -668,7 +691,7 @@ supervisor_value() {
 primary_agent_kind() {
   for primary_target in $1; do
     case "$primary_target" in
-      claude | codex | pi) printf '%s\n' "$primary_target"; return 0 ;;
+      claude | codex | pi | antigravity) printf '%s\n' "$primary_target"; return 0 ;;
     esac
   done
   return 0
@@ -706,7 +729,7 @@ supervisor_actor_kinds_value() {
       IFS=','
       case "$entry" in
         "") ;;
-        claude | codex | pi)
+        claude | codex | pi | antigravity)
           case " $resolved " in
             *" $entry "*) ;;
             *) resolved="$resolved $entry" ;;
@@ -719,7 +742,7 @@ supervisor_actor_kinds_value() {
           ;;
         *)
           IFS="$old_ifs"
-          echo "invalid --supervisor-actor-kinds: $entry (expected claude|codex|pi)" >&2
+          echo "invalid --supervisor-actor-kinds: $entry (expected claude|codex|pi|antigravity)" >&2
           return 1
           ;;
       esac
@@ -751,7 +774,7 @@ supervisor_actor_kinds_value() {
   resolved=""
   for target in $targets; do
     case "$target" in
-      claude | codex | pi) ;;
+      claude | codex | pi | antigravity) ;;
       *) continue ;;
     esac
     case "$action" in
@@ -907,6 +930,11 @@ install_scheduling() {
     echo "$TP_ACTOR_KIND: $TP_ACTOR_KIND is not on PATH — the scheduling units will carry the shim directory and node's,"
     echo "$TP_ACTOR_KIND:   so a woken $TP_ACTOR_KIND would not resolve. Install it, then re-run this install with --force."
   fi
+
+  # The notifier exists before the units that point at it: a first install renders
+  # units whose `--notify` target is already on disk. Idempotent like every emit,
+  # and safe to repeat across agent kinds — one file per install at the config root.
+  emit_file "notify.mjs" "$TP_CONFIG_DIR/notify.mjs" --exec
 
   emit_sched_file "scheduling/launchd/com.meerkat-taskpanel.ping.plist" "$TP_SCHED/launchd/com.meerkat-taskpanel.ping.plist"
   emit_sched_file "scheduling/launchd/com.meerkat-taskpanel.continue.plist" "$TP_SCHED/launchd/com.meerkat-taskpanel.continue.plist"
@@ -1181,7 +1209,7 @@ ensure_agent_config_keys() {
 # keep_unlisted_env_keys <saved> <target> — re-append KEY=VALUE lines from <saved>
 #   whose key is absent from <target>. This installer owns the keys its template
 #   carries; every other key in the file belongs to the operator, or to the tool that
-#   wrote it — `setup-meerkat` records the team list here. A forced rewrite must not
+#   wrote it — `meerkat-setup` records the team list here. A forced rewrite must not
 #   delete those. Requires TP_ACTOR_KIND for the report line.
 keep_unlisted_env_keys() {
   saved="$1"
@@ -1236,7 +1264,7 @@ migrate_legacy_agent_config() {
 write_agent_config() {
   migrate_legacy_agent_config
   # A forced reinstall re-renders this file from the installer's template, so every
-  # key the template does not carry — the team list `setup-meerkat` writes, an
+  # key the template does not carry — the team list `meerkat-setup` writes, an
   # operator's own setting — would be deleted with it. Carry those across. A forced
   # run skips the migration above, so the legacy file is the only copy when the
   # program-root one does not exist yet.
@@ -1269,13 +1297,14 @@ write_agent_config() {
 # ---------------------------------------------------------------------------
 
 # migrate_legacy_skill <agent_dir> <label> <skill> <dest> <link>
-#   The board skill used to install as `skills/meerkat-taskpanel/`; it installs as
-#   `skills/meerkat/` now. An upgrade must not leave the old directory behind to shadow
-#   the new one, but the operator's `roles/` must survive: it moves in, and only where
-#   the new directory does not already hold it (the newer copy wins). A
-#   `projects.json` there is machine-local and belongs at the config root now, so it
-#   is *merged* into that root (target wins, unknown keys kept) and then removed —
-#   never moved into the skill, where the next `rm -rf` would delete it.
+#   The board skill was renamed twice — `meerkat-taskpanel/`, then `meerkat/`, now
+#   `meerkat-cli/` — and an upgrade must not leave any old directory behind to shadow
+#   the new one. Every legacy name gets the same treatment: the operator's `roles/`
+#   moves into the new directory, and only where the new directory does not already
+#   hold it (the newer copy wins). A `projects.json` there is machine-local and
+#   belongs at the config root now, so it is *merged* into that root (target wins,
+#   unknown keys kept) and then removed — never moved into the skill, where the next
+#   `rm -rf` would delete it.
 #   A linked install is left alone: moving through the symlink would write into the
 #   checkout the link points at.
 migrate_legacy_skill() {
@@ -1285,8 +1314,22 @@ migrate_legacy_skill() {
   dest="$4"
   link="${5:-}"
 
-  legacy_name="$(legacy_board_skill_name "$skill")"
-  [ -n "$legacy_name" ] || return 0
+  # Newest first; a machine can carry any subset of the old names. The names are
+  # literals without spaces, so word splitting is the whole loop.
+  for legacy_name in $(legacy_board_skill_names "$skill"); do
+    migrate_one_legacy_skill "$agent_dir" "$label" "$dest" "$link" "$legacy_name"
+  done
+}
+
+# migrate_one_legacy_skill <agent_dir> <label> <dest> <link> <legacy_name>
+#   The migration body for one legacy directory name.
+migrate_one_legacy_skill() {
+  agent_dir="$1"
+  label="$2"
+  dest="$3"
+  link="$4"
+  legacy_name="$5"
+
   legacy="$target_home/$agent_dir/skills/$legacy_name"
   [ -e "$legacy" ] || [ -L "$legacy" ] || return 0
 
@@ -1363,6 +1406,25 @@ migrate_project_map() {
   return 0
 }
 
+# verify_skill_copy <dest> <label> — reconcile the copy after the write (BM-18).
+#
+# An install may only call a target done when the installed skill's `SKILL.md` is
+# a readable regular file *through the destination* — the one artifact a partial
+# `cp -R`, a failed `ln -s` or a dangling link actually breaks, and the file every
+# consumer opens first. A linked install is reconciled through the link, so a
+# dangling link is caught too (`-f` follows symlinks). A full per-file compare is
+# deliberately not done: the source tree is guarded by the skill tests, and this
+# is the failure mode a copy produces. The message names the remedy (`--force` re-copies).
+verify_skill_copy() {
+  verify_dest="$1"
+  verify_label="$2"
+  if [ ! -f "$verify_dest/SKILL.md" ] || [ ! -r "$verify_dest/SKILL.md" ]; then
+    echo "$verify_label: reconcile failed: $verify_dest/SKILL.md is missing or unreadable after the install — the copy did not land; re-run with --force" >&2
+    return 1
+  fi
+  return 0
+}
+
 # install_skill <agent_dir> <label> [skill] [copy-only] [destination]
 #   <agent_dir>  the agent's config directory under the target home, e.g. ".claude"
 #   <label>      human-readable actor kind, e.g. "claude"
@@ -1427,7 +1489,7 @@ install_skill() {
       return 0
     fi
     # Two things in a skill directory are authored by the operator, never shipped by
-    # this installer: the roles root (`setup-meerkat` writes it) and `projects.json`
+    # this installer: the roles root (`meerkat-setup` writes it) and `projects.json`
     # (the project → directory map). A forced reinstall replaces the skill, not them.
     # (A linked skill is skipped: moving through it would move the source's files.)
     if [ -d "$dest" ] && [ ! -L "$dest" ]; then
@@ -1450,6 +1512,10 @@ install_skill() {
     echo "$label: copied  $dest"
   fi
 
+  # Reconcile the write (BM-18) before anything else touches the destination:
+  # the target is only done when the skill actually landed.
+  verify_skill_copy "$dest" "$label" || return 1
+
   if [ -n "$kept_user_data" ]; then
     for entry in roles projects.json; do
       [ -e "$kept_user_data/$entry" ] || continue
@@ -1464,6 +1530,30 @@ install_skill() {
   if [ -z "$explicit_dest" ]; then
     migrate_legacy_skill "$agent_dir" "$label" "$skill" "$dest" "$link"
   fi
+}
+
+# retire_legacy_team_skills <agent_dir> <label>
+#   Remove retired team/role skill directories (`meerkat-director`, `jobs`, `linus`, `turing`)
+#   left behind by earlier installs so `loadRoles` never discovers zombie roles.
+#   Symlinks are left alone so a linked checkout is never touched.
+retire_legacy_team_skills() {
+  retire_agent_dir="$1"
+  retire_label="$2"
+  retire_home="$(target_home)"
+  for retired_name in $(retired_team_skill_names); do
+    retired_path="$retire_home/$retire_agent_dir/skills/$retired_name"
+    [ -e "$retired_path" ] || [ -L "$retired_path" ] || continue
+    if [ -L "$retired_path" ]; then
+      echo "$retire_label: retired skill symlink kept: $retired_path (remove it by hand)"
+      continue
+    fi
+    if [ -n "${MEERKAT_TASKPANEL_DRY_RUN:-}" ]; then
+      echo "$retire_label: would remove retired skill $retired_path"
+      continue
+    fi
+    rm -rf "$retired_path"
+    echo "$retire_label: removed retired skill $retired_path"
+  done
 }
 
 # install_team_skills <agent_dir> <label>
@@ -1487,6 +1577,8 @@ install_team_skills() {
     team_primary=1
   fi
 
+  retire_legacy_team_skills "$team_agent_dir" "$team_label"
+
   if [ "$team_primary" = "1" ]; then
     install_skill "$team_agent_dir" "$team_label" "$(director_skill_name)" copy
     install_skill "$team_agent_dir" "$team_label" "$(chat_skill_name)" copy
@@ -1509,6 +1601,10 @@ install_team_skills() {
 #   list writes none. Omitted, every role in the repository is written.
 install_native_agents() {
   label="$1"
+  # Antigravity has no native agent definition format yet; role skills carry the workflow.
+  if [ "$label" = "antigravity" ]; then
+    return 0
+  fi
   native_roles_set=0
   native_roles=""
   if [ "$#" -ge 2 ]; then

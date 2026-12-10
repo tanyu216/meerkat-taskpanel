@@ -172,7 +172,7 @@ describe("agent bundle: claude", () => {
     assert.equal(run.status, 0, run.stderr);
 
     // 1. skill
-    assert.ok(existsSync(join(home, ".claude", "skills", "meerkat", "SKILL.md")), "skill missing");
+    assert.ok(existsSync(join(home, ".claude", "skills", "meerkat-cli", "SKILL.md")), "skill missing");
 
     // 2. settings.json — merged identity + SessionStart
     const settings = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
@@ -394,7 +394,7 @@ describe("agent bundle: codex", () => {
     assert.equal(run.status, 0, run.stderr);
 
     // 1. skill
-    assert.ok(existsSync(join(home, ".codex", "skills", "meerkat", "SKILL.md")), "skill missing");
+    assert.ok(existsSync(join(home, ".codex", "skills", "meerkat-cli", "SKILL.md")), "skill missing");
 
     // 2. shim
     const shim = join(home, ".codex", "bin", "taskctl");
@@ -426,7 +426,7 @@ describe("agent bundle: codex", () => {
 
     assert.equal(existsSync(join(home, ".codex", "scheduling")), false);
     assert.equal(existsSync(join(home, ".codex", "meerkat-taskpanel-claim.sh")), false);
-    assert.ok(existsSync(join(home, ".codex", "skills", "meerkat", "SKILL.md")));
+    assert.ok(existsSync(join(home, ".codex", "skills", "meerkat-cli", "SKILL.md")));
     assert.ok(existsSync(join(home, ".codex", "AGENTS.md")));
     assert.ok(existsSync(join(home, ".codex", "bin", "taskctl")));
   });
@@ -469,15 +469,15 @@ describe("agent bundle: idempotency", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The board skill's rename: `meerkat-taskpanel/` -> `meerkat/`
+// The board skill's rename: `meerkat-taskpanel/` -> `meerkat/` -> `meerkat-cli/`
 // ---------------------------------------------------------------------------
 
 describe("agent bundle: legacy board-skill directory", () => {
-  /** A pre-rename install: `skills/meerkat-taskpanel/` carrying operator data. */
-  function seedLegacySkill(home) {
-    const legacy = join(home, ".claude", "skills", "meerkat-taskpanel");
+  /** A pre-rename install: `skills/<name>/` carrying operator data. */
+  function seedLegacySkill(home, name = "meerkat") {
+    const legacy = join(home, ".claude", "skills", name);
     mkdirSync(join(legacy, "roles"), { recursive: true });
-    writeFileSync(join(legacy, "SKILL.md"), "---\nname: meerkat-taskpanel\n---\n");
+    writeFileSync(join(legacy, "SKILL.md"), `---\nname: ${name}\n---\n`);
     writeFileSync(join(legacy, "roles", "manifest.json"), '{"roles":[]}');
     writeFileSync(
       join(legacy, "projects.json"),
@@ -486,14 +486,14 @@ describe("agent bundle: legacy board-skill directory", () => {
     return legacy;
   }
 
-  it("moves roles into the new skill and the map to the config root, then removes the legacy directory", () => {
+  it("moves an installed meerkat/ skill into meerkat-cli/ with its operator data", () => {
     const home = makeTempDir();
     const legacy = seedLegacySkill(home);
 
     const result = runInstall(["--target", "claude"], agentEnv(home));
     assert.equal(result.status, 0, result.stderr);
 
-    const dest = join(home, ".claude", "skills", "meerkat");
+    const dest = join(home, ".claude", "skills", "meerkat-cli");
     assert.ok(existsSync(join(dest, "SKILL.md")), "board skill missing at its new name");
     assert.equal(readFileSync(join(dest, "roles", "manifest.json"), "utf8"), '{"roles":[]}');
     assert.equal(
@@ -546,9 +546,9 @@ describe("agent bundle: legacy board-skill directory", () => {
   it("keeps an existing skill untouched, and still migrates both maps", () => {
     const home = makeTempDir();
     const legacy = seedLegacySkill(home);
-    const dest = join(home, ".claude", "skills", "meerkat");
+    const dest = join(home, ".claude", "skills", "meerkat-cli");
     mkdirSync(dest, { recursive: true });
-    writeFileSync(join(dest, "SKILL.md"), "---\nname: meerkat\n---\n");
+    writeFileSync(join(dest, "SKILL.md"), "---\nname: meerkat-cli\n---\n");
     writeFileSync(
       join(dest, "projects.json"),
       JSON.stringify({ projects: [{ project: "kept", local_path: "/tmp/kept" }] }),
@@ -590,7 +590,7 @@ describe("agent bundle: legacy board-skill directory", () => {
     const result = runInstall(["--target", "claude", "--link"], agentEnv(home));
     assert.equal(result.status, 0, result.stderr);
 
-    const dest = join(home, ".claude", "skills", "meerkat");
+    const dest = join(home, ".claude", "skills", "meerkat-cli");
     assert.ok(lstatSync(dest).isSymbolicLink(), "board skill should be a link");
     assert.ok(existsSync(legacy), "the legacy directory itself stays for the operator to remove");
     assert.equal(existsSync(join(legacy, "projects.json")), false, "its map is operator data and moved");
@@ -606,19 +606,19 @@ describe("agent bundle: legacy board-skill directory", () => {
     // this installer never edits another tree. It prints the hint instead.
     const home = makeTempDir();
     const checkout = join(makeTempDir(), "other-checkout");
-    mkdirSync(join(checkout, "skills", "meerkat"), { recursive: true });
+    mkdirSync(join(checkout, "skills", "meerkat-cli"), { recursive: true });
     writeFileSync(
-      join(checkout, "skills", "meerkat", "projects.json"),
+      join(checkout, "skills", "meerkat-cli", "projects.json"),
       JSON.stringify({ projects: [{ project: "Elsewhere", local_path: "/tmp/elsewhere" }] }),
     );
     mkdirSync(join(home, ".claude", "skills"), { recursive: true });
-    symlinkSync(join(checkout, "skills", "meerkat"), join(home, ".claude", "skills", "meerkat"));
+    symlinkSync(join(checkout, "skills", "meerkat-cli"), join(home, ".claude", "skills", "meerkat-cli"));
 
     const result = runInstall(["--target", "claude"], agentEnv(home));
     assert.equal(result.status, 0, result.stderr);
 
     assert.ok(
-      existsSync(join(checkout, "skills", "meerkat", "projects.json")),
+      existsSync(join(checkout, "skills", "meerkat-cli", "projects.json")),
       "another checkout's map must be untouched",
     );
     assert.equal(existsSync(join(kindConfigDirFor(home), "projects.json")), false);
@@ -653,7 +653,7 @@ describe("agent bundle: legacy board-skill directory", () => {
     const result = runInstall(["--target", "codex"], agentEnv(home));
     assert.equal(result.status, 0, result.stderr);
 
-    const dest = join(home, ".codex", "skills", "meerkat");
+    const dest = join(home, ".codex", "skills", "meerkat-cli");
     assert.ok(existsSync(join(dest, "SKILL.md")), "codex board skill missing at its new name");
     assert.equal(existsSync(join(dest, "projects.json")), false);
     assert.equal(
@@ -674,7 +674,7 @@ describe("agent bundle: legacy board-skill directory", () => {
     assert.match(result.stdout, /would migrate .*projects\.json/);
     assert.ok(existsSync(join(legacy, "projects.json")));
     assert.equal(existsSync(join(kindConfigDirFor(home), "projects.json")), false);
-    assert.equal(existsSync(join(home, ".claude", "skills", "meerkat")), false);
+    assert.equal(existsSync(join(home, ".claude", "skills", "meerkat-cli")), false);
   });
 });
 
@@ -820,7 +820,7 @@ describe("agent bundle: --force preserves operator data", () => {
 
     const config = join(kindConfigDirFor(home), ".env.claude");
     const before = readFileSync(config, "utf8");
-    // An operator-owned key (written through `/setup-meerkat` or by hand) that the
+    // An operator-owned key (written through `/meerkat-setup` or by hand) that the
     // installer's template does not carry must survive a forced rewrite.
     writeFileSync(config, `${before}MEERKAT_TASKPANEL_SLA_LEADER=alice\n`, "utf8");
 
@@ -869,7 +869,7 @@ describe("agent bundle: --force preserves operator data", () => {
     );
     // A pre-upgrade copy beside the skill is merged in on the forced run.
     writeFileSync(
-      join(home, ".claude", "skills", "meerkat", "projects.json"),
+      join(home, ".claude", "skills", "meerkat-cli", "projects.json"),
       '{"projects":[{"project":"Mine","local_path":"/tmp/old"},{"project":"Other","local_path":"/tmp/other"}]}\n',
       "utf8",
     );
@@ -889,7 +889,7 @@ describe("agent bundle: --force preserves operator data", () => {
       "an entry only the old copy had is added",
     );
     assert.equal(
-      existsSync(join(home, ".claude", "skills", "meerkat", "projects.json")),
+      existsSync(join(home, ".claude", "skills", "meerkat-cli", "projects.json")),
       false,
       "--force must leave no map beside the skill",
     );

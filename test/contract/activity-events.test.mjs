@@ -145,7 +145,7 @@ const MUTATORS = {
 /** Reads, so an unclassified pair is a finding rather than a silent pass. */
 const READERS = {
   activities: ["list"],
-  comments: ["list", "listDecisions"],
+  comments: ["countAppliedRejections", "list", "listDecisions"],
   dictionary: ["getById", "list", "search"],
   intake: ["get", "findByProjectIdem", "list"],
   labels: ["getByNorm", "list", "listUnusedActive", "referenceCount", "usedColors"],
@@ -156,7 +156,7 @@ const READERS = {
     "listOpenBlockers", "listParentEdges", "openEdgeCounts",
   ],
   reports: ["latestForRound", "listByTask", "listGateReports"],
-  sessions: ["list", "listByTask", "listRunning", "listRunningByTasks"],
+  sessions: ["list", "listByTask", "listRunning", "listRunningByTasks", "summarize"],
   tasks: [
     "findByIdemActive", "findByIdentifierAnyProject", "get", "list", "listReviewsOf",
     "listSlaSnapshot", "listWorkflowSnapshot", "requireAnyRef", "resolve",

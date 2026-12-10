@@ -39,12 +39,18 @@ describe("shared/ids", () => {
     assert.throws(() => uuidv5("x", "not-a-uuid"), TypeError);
   });
 
-  it("sessionId is deterministic on (task, owner, seg) and separates all three", () => {
+  it("sessionId is deterministic on (task, owner, seg[, ownerKind]) and separates all four", () => {
     const id = sessionId("task-1", "linus", "seg2");
     assert.equal(id, sessionId("task-1", "linus", "seg2"));
     assert.notEqual(id, sessionId("task-2", "linus", "seg2"));
     assert.notEqual(id, sessionId("task-1", "elon", "seg2"));
     assert.notEqual(id, sessionId("task-1", "linus", "seg3"));
+
+    const claudeId = sessionId("task-1", "linus", "seg2", "claude");
+    const codexId = sessionId("task-1", "linus", "seg2", "codex");
+    assert.equal(claudeId, sessionId("task-1", "linus", "seg2", "claude"));
+    assert.notEqual(claudeId, codexId, "distinct platforms produce distinct session ids");
+    assert.notEqual(claudeId, id, "4-part derivation stays distinct from 3-part derivation");
   });
 
   it("formats and validates identifiers", () => {

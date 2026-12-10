@@ -40,6 +40,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { LOOP_ACTOR_KINDS } from "../../../src/foundation/actor-kinds.mjs";
 import { AGENT_DIRS, resolveKindConfigPath } from "../../../src/foundation/agent-paths.mjs";
 import { loadRoles } from "../../../src/foundation/roles.mjs";
 import { effectiveScanAgents } from "../../../src/orchestrator/options.mjs";
@@ -77,7 +78,7 @@ export const SCHEDULERS = Object.freeze(["auto", "launchd", "systemd", "cron"]);
  */
 const GUARDED_ACTIONS = new Set(["enable", "disable", "restart-if-changed"]);
 /** The actor kinds that run the supervisor. */
-export const LOOP_KINDS = Object.freeze(["claude", "codex", "pi"]);
+export const LOOP_KINDS = LOOP_ACTOR_KINDS;
 /** Every systemd user unit the loop installs — copied before `daemon-reload`. */
 export const SYSTEMD_UNITS = Object.freeze([
   "meerkat-taskpanel-ping.service",
@@ -589,8 +590,10 @@ export function cronContentLines(paths) {
   const cronPath = env.TP_UNIT_PATH_CRON || unitPath(dirname(node), { scheduler: "cron" });
 
   // The unit runs `taskctl run …`; a bare shim needs no interpreter, a `.mjs`
-  // entry is named through the pinned node above.
-  const line = (schedule, once) =>
+  // entry is named through the pinned node above. The continue turn runs
+  // patrol + workflow, so it carries the alert notifier the units point at
+  // (`TP_NOTIFY`, exported beside the rest); ping emits no alerts.
+  const line = (schedule, once, notify) =>
     [
       schedule,
       ...(paths.cliNeedsNode ? [node, paths.cli] : [paths.cli]),
@@ -602,11 +605,16 @@ export function cronContentLines(paths) {
       `--agent ${paths.agent}`,
       `--log ${paths.log}`,
       `--state-dir ${paths.stateDir}`,
+      ...(notify ? [`--notify ${notify}`] : []),
       ">/dev/null 2>&1",
     ].join(" ");
   const pingCron = env.TP_PING_CRON || "* * * * *";
   const continueCron = env.TP_CONTINUE_CRON || "*/10 * * * *";
-  return [`PATH=${cronPath}`, line(pingCron, "--ping-once"), line(continueCron, "--continue-once")];
+  return [
+    `PATH=${cronPath}`,
+    line(pingCron, "--ping-once"),
+    line(continueCron, "--continue-once", env.TP_NOTIFY),
+  ];
 }
 
 /** The full cron block (markers + content lines). */
@@ -1433,7 +1441,7 @@ export function runSupervisorAction(options) {
     log(
       scan.source === "discovered"
         ? `supervisor:   scan set: ${scan.agents.join(",")} (discovered worker and reviewer roles)`
-        : "supervisor:   scan set: none — no role skill is installed (run setup-meerkat)",
+        : "supervisor:   scan set: none — no role skill is installed (run meerkat-setup)",
     );
     const names = scheduler === "auto" ? ["launchd", "systemd", "cron"] : [requested];
     let subscribeUnitLoaded = null;

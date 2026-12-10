@@ -25,7 +25,7 @@ driver. Positioning and rationale: [`README.md`](../README.md) § Why / What it 
   `taskctl`.
 - **Outside:** no hosted service, no external database, no message broker, no network at
   runtime. IM integration is planned, not built ([`docs/im-integration.md`](im-integration.md)).
-- **Consumers:** AI agents (through the `meerkat` skill), the loop, a human operator, and the
+- **Consumers:** AI agents (through the `meerkat-cli` skill), the loop, a human operator, and the
   browser board. The same state reaches all of them; none of them owns a private copy.
 
 **Quality attributes, in the order the design optimizes them:**
@@ -78,7 +78,11 @@ One owner per module, one reason to change:
   to the CLI it spawns. Its own state lives at `<config root>/loop/` (the queue,
   `sessions.state.json`, `workspaces.json`, locks and transcripts); the board-visible copy of a
   card's conversation (`agent_sessions`) is written through `taskctl session set|close`, one
-  stable row per card per lane, because the board — not the loop — owns that record. Its one
+  stable row per card per lane, because the board — not the loop — owns that record. One of
+  those rows may be `running` per card: the partial unique index
+  `ux_sessions_one_inflight` (0014) is the database's duplicate-dispatch guard (ADR 0048), and
+  migration 0016 adds monotonic `dispatch_gen` / `dispatched_at` fencing plus guarded CAS state
+  transitions (`tr_sessions_transition`, `tr_sessions_dispatch_gen`, ADR 0053). Its one
   outbound HTTP call is the ping's read-only `GET /health` liveness probe, with the runtime
   pointer as the fallback URL (`src/orchestrator/runtime.mjs#probeBoardHealth`); no board
   mutation goes through it ([`scheduling.md`](scheduling.md#the-boards-own-health)).
@@ -163,9 +167,12 @@ subsets of the inventory:
 
 Resolution order per key: flag → process environment → per-kind file → shared `.env` → built-in
 default. The loader validates at startup, refuses an unknown key in our namespaces and fails
-loudly rather than falling back silently. Reload policy: the SLA table and the access policy are
-re-read per pass/request; every other key needs a restart. Operator topology:
-[`docs/ops/install.md`](ops/install.md).
+loudly rather than falling back silently. Reload policy: a running `taskd` watches the shared
+`.env` (and the token file it serves) and applies a change within one second — the live state
+lands where a restart would put it; the process-location keys (`TASKD_HOST`, `TASKD_PORT`,
+`TASKD_DATA_DIR`, `TASKD_DB`) are the recorded exceptions and need a restart, and a declined
+reload keeps the last applied values. The SLA table is additionally re-read per pass/request.
+Operator topology: [`docs/ops/install.md`](ops/install.md).
 
 ## Logging and observability
 
@@ -217,7 +224,7 @@ meerkat-taskpanel/
 │   └── .vendor/npm-cache/  # the committed offline cache the image's webbuild stage installs from
 ├── skills/             # authored skills — never generated: meerkat (board), meerkat-director,
 │                       #   meerkat-chat (the human's live console), jobs/linus/turing/reviewer/
-│                       #   worker (role skills), setup-meerkat, coding-init (project initialization)
+│                       #   worker (role skills), meerkat-setup, coding-init (project initialization)
 ├── scripts/            # build / install / release / verify / security checkers
 ├── docker/             # Dockerfile, compose files, verify-in-container.sh, profiles/
 ├── monitoring/         # the metrics sidecar (Prometheus / OTLP)

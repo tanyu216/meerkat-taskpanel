@@ -1012,6 +1012,9 @@ describe("server/routes — comments, relations, sessions, dictionary, export", 
       role_skill: "linus",
       role_skill_source: "host-inject",
       skills: [],
+      // TP-0589 · BM-15 — the receipt is derived at the wire boundary: a role
+      // skill with no observed evidence reads `not_delivered`.
+      delivery_receipt: [{ name: "linus", hash: null, delivery: "not_delivered" }],
       tokens: { input: null, output: null, cache_read: null, cache_write: null },
       cost_usd: null,
       duration: {
@@ -1026,15 +1029,26 @@ describe("server/routes — comments, relations, sessions, dictionary, export", 
 
     const closed = dataOf(
       await call("POST", `/api/v1/tasks/${REF}/sessions/${registered.session.id}/close`, {
+        // TP-0611 — the settle analytics ride the close's `meta`; they join the
+        // recorded keys instead of replacing them.
+        meta: { role: "Linus", duration_ms: "30000", outcome: "completed" },
         telemetry: { active_ms: 90_000, last_turn_ms: 30_000, turns: 2 },
       }),
     );
     assert.equal(closed.session.status, "closed");
     assert.equal(closed.session.telemetry.duration.active_ms, 90_000, "close carries the final snapshot");
     assert.equal(closed.session.telemetry.usage_session, "native-abc", "an omitted field keeps its value");
+    assert.deepEqual(closed.session.meta, {
+      harness: "claude",
+      thread_id: "t1",
+      role: "Linus",
+      duration_ms: "30000",
+      outcome: "completed",
+    }, "the close's meta merges over the registration keys");
 
     // The natural-key close, and the board-wide read. A second session makes
-    // the owner filter non-vacuous.
+    // the owner filter non-vacuous. A row written before the analytics keys
+    // existed (no meta at all) closes untouched by a meta-less close.
     const second = dataOf(
       await call("POST", `/api/v1/tasks/${REF}/sessions`, {
         seg: "seg3",
@@ -1050,6 +1064,7 @@ describe("server/routes — comments, relations, sessions, dictionary, export", 
     assert.equal(closedByKey.session.id, second.session.id);
     assert.equal(closedByKey.session.status, "closed");
     assert.equal(closedByKey.session.telemetry, null, "a close with no snapshot leaves the row's null");
+    assert.deepEqual(closedByKey.session.meta, {}, "a legacy row's meta is left alone");
 
     const boardWide = dataOf(await call("GET", "/api/v1/sessions?owner=linus"));
     assert.deepEqual(boardWide.sessions.map((s) => s.id).sort(), [registered.session.id, second.session.id].sort());
@@ -2644,5 +2659,149 @@ describe("server/routes — the two card shapes (TP-0475)", () => {
       await call("GET", `/api/v1/tasks/${card.identifier}/relations`),
     );
     assert.deepEqual(item.relations, edges);
+  });
+});
+
+describe("server/routes — sessions summary (TP-0612)", () => {
+  let summaryDir;
+  let summaryTaskd;
+  let now = "2026-12-08T12:00:00.000Z";
+
+  async function sc(method, path, body) {
+    const response = await fetch(`${summaryTaskd.url}${path}`, {
+      method,
+      headers: { "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text === "" ? null : JSON.parse(text) };
+  }
+
+  before(async () => {
+    summaryDir = mkdtempSync(join(tmpdir(), "meerkat-taskpanel-sessions-summary-"));
+    summaryTaskd = await createTaskd({
+      dataDir: summaryDir,
+      host: "127.0.0.1",
+      port: 0,
+      env: {},
+      clock: () => new Date(now),
+    });
+    dataOf(await sc("POST", "/api/v1/projects", { id: "obs", name: "Observability" }));
+  });
+
+  after(async () => {
+    if (summaryTaskd) await summaryTaskd.close();
+    if (summaryDir) rmSync(summaryDir, { recursive: true, force: true });
+  });
+
+  it("aggregates 7d turns, outcomes, duration p50/p90, cost_usd (null when missing), last_active_at and running_tasks", async () => {
+    // 1) Row 1ms outside 7d window -> excluded.
+    now = "2026-12-01T11:59:59.999Z";
+    const tOld = dataOf(await sc("POST", "/api/v1/tasks", { project_id: "obs", title: "Old run" })).task;
+    const sOld = dataOf(await sc("POST", `/api/v1/tasks/${tOld.identifier}/sessions`, {
+      seg: "worker", owner: "Jobs", owner_kind: "claude", session_id: "s-old",
+    })).session;
+    dataOf(await sc("POST", `/api/v1/tasks/${tOld.identifier}/sessions/${sOld.id}/close`, {
+      meta: { role: "Jobs", duration_ms: "50000", cost_usd: "9.99", outcome: "completed" },
+    }));
+
+    // 2) Four settled turns for Jobs@claude inside 7d (including exact boundary 7d ago).
+    const samples = [
+      { ts: "2026-12-01T12:00:00.000Z", dur: "1000", cost: "0.15", outcome: "completed" },
+      { ts: "2026-12-03T12:00:00.000Z", dur: "2000", cost: "0.25", outcome: "completed" },
+      { ts: "2026-12-05T12:00:00.000Z", dur: "3000", cost: "0.35", outcome: "failed" },
+      { ts: "2026-12-07T12:00:00.000Z", dur: "4000", cost: "0.45", outcome: "interrupted" },
+    ];
+    for (let i = 0; i < samples.length; i += 1) {
+      now = samples[i].ts;
+      const card = dataOf(await sc("POST", "/api/v1/tasks", { project_id: "obs", title: `Jobs ${i}` })).task;
+      const sess = dataOf(await sc("POST", `/api/v1/tasks/${card.identifier}/sessions`, {
+        seg: "worker", owner: "Jobs", owner_kind: "claude", session_id: `s-jobs-${i}`,
+      })).session;
+      dataOf(await sc("POST", `/api/v1/tasks/${card.identifier}/sessions/${sess.id}/close`, {
+        status: samples[i].outcome === "failed" ? "failed" : "closed",
+        meta: {
+          role: "Jobs",
+          duration_ms: samples[i].dur,
+          cost_usd: samples[i].cost,
+          outcome: samples[i].outcome,
+        },
+      }));
+    }
+
+    // 3) Running card for Jobs@claude.
+    now = "2026-12-08T11:00:00.000Z";
+    const tRun = dataOf(await sc("POST", "/api/v1/tasks", { project_id: "obs", title: "Jobs active" })).task;
+    dataOf(await sc("POST", `/api/v1/tasks/${tRun.identifier}/sessions`, {
+      seg: "worker", owner: "Jobs", owner_kind: "claude", session_id: "s-jobs-run",
+    }));
+
+    // 4) Non-claude role (codex) with no cost_usd -> cost_usd must be null, never 0.
+    now = "2026-12-06T08:00:00.000Z";
+    const tCodex = dataOf(await sc("POST", "/api/v1/tasks", { project_id: "obs", title: "Turing codex" })).task;
+    const sCodex = dataOf(await sc("POST", `/api/v1/tasks/${tCodex.identifier}/sessions`, {
+      seg: "worker", owner: "Turing", owner_kind: "codex", session_id: "s-codex",
+    })).session;
+    dataOf(await sc("POST", `/api/v1/tasks/${tCodex.identifier}/sessions/${sCodex.id}/close`, {
+      meta: { role: "Turing", duration_ms: "2500", outcome: "completed" },
+    }));
+
+    // Query with explicit ?window=7d and omitted window — both return the exact same shape.
+    now = "2026-12-08T12:00:00.000Z";
+    const explicit = await sc("GET", "/api/v1/tasks/sessions/summary?window=7d");
+    assert.equal(explicit.status, 200);
+    const data = dataOf(explicit);
+    assert.equal(data.window, "7d");
+    assert.equal(data.since, "2026-12-01T12:00:00.000Z");
+    assert.equal(data.until, "2026-12-08T12:00:00.000Z");
+    assert.equal(data.entries.length, 2);
+
+    const [jobs, turing] = data.entries;
+    assert.deepEqual(jobs, {
+      role: "Jobs",
+      owner_kind: "claude",
+      turns: 4,
+      outcomes: { completed: 2, failed: 1, interrupted: 1 },
+      // N=4 sorted [1000, 2000, 3000, 4000] -> ceil(0.5*4)=2 (2000), ceil(0.9*4)=4 (4000)
+      duration_ms: { p50: 2000, p90: 4000 },
+      cost_usd: 1.2,
+      last_active_at: "2026-12-08T11:00:00.000Z",
+      running_tasks: [
+        {
+          task_id: tRun.id,
+          identifier: tRun.identifier,
+          title: "Jobs active",
+          session_id: "s-jobs-run",
+          seg: "worker",
+          ts: "2026-12-08T11:00:00.000Z",
+        },
+      ],
+    });
+    assert.deepEqual(turing, {
+      role: "Turing",
+      owner_kind: "codex",
+      turns: 1,
+      outcomes: { completed: 1, failed: 0, interrupted: 0 },
+      duration_ms: { p50: 2500, p90: 2500 },
+      cost_usd: null,
+      last_active_at: "2026-12-06T08:00:00.000Z",
+      running_tasks: [],
+    });
+
+    const defaulted = dataOf(await sc("GET", "/api/v1/tasks/sessions/summary"));
+    assert.deepEqual(defaulted, data);
+
+    // Ensure the per-card route /api/v1/tasks/:ref/sessions still resolves normally.
+    const perCard = dataOf(await sc("GET", `/api/v1/tasks/${tRun.identifier}/sessions`));
+    assert.equal(perCard.sessions.length, 1);
+    assert.equal(perCard.sessions[0].session_id, "s-jobs-run");
+  });
+
+  it("refuses non-7d window values with 400 VALIDATION_FAILED", async () => {
+    const refused = await sc("GET", "/api/v1/tasks/sessions/summary?window=30d");
+    assert.equal(refused.status, 400);
+    assert.equal(refused.body.ok, false);
+    assert.equal(refused.body.error.code, "VALIDATION_FAILED");
+    assert.equal(refused.body.error.details.field, "window");
   });
 });

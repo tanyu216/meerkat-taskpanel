@@ -112,7 +112,7 @@ describe("business-strings — the candidate values are derived", () => {
 
   it("takes the configuration inventory and the CLI name", () => {
     const values = candidateValues();
-    for (const value of ["TASKD_PORT", "TASKD_DB", "taskctl", "meerkat"]) {
+    for (const value of ["TASKD_PORT", "TASKD_DB", "taskctl", "meerkat-cli"]) {
       assert.ok(values.has(value), `${value} must come from constants.mjs`);
       assert.ok(values.get(value).has("src/foundation/constants.mjs"));
     }
@@ -198,6 +198,19 @@ describe("business-strings — the candidate values are derived", () => {
     assert.equal(rows.has(`human\0src/foundation/constants.mjs`), false, "the owner's own declaration is exempt");
   });
 
+  it("binds the label-GC switch word to its declaring constant (TP-0605)", () => {
+    // `LABEL_GC_OFF` is the one spelling of the `TASKD_LABEL_GC=off` switch word. The word
+    // is also the acceptance mode's `off` — a different meaning — so the switch carries its
+    // own constant beside `LABEL_GC_ENV` and is registered as a co-owner, exactly like
+    // `HUMAN_KIND` above. Before the registration the gate counted constants.mjs's own
+    // declaration as a copy and the call sites spelled the word again.
+    const values = candidateValues();
+    assert.ok(values.get("off")?.has("src/foundation/constants.mjs"), "LABEL_GC_OFF owns the GC switch's `off`");
+    const { rows } = scan(ROOT);
+    assert.equal(rows.has(`off\0src/foundation/constants.mjs`), false, "the owner's own declaration is exempt");
+    assert.equal(rows.has(`off\0src/server/index.mjs`), false, "the GC call sites reference the constant, not the word");
+  });
+
   it("derives the core enumerations from the foundation literals (TS-12)", () => {
     // The definition stays in core (membership, order, unknown-value policy); the literal
     // is the foundation object, so a re-export must be the *same* frozen array.
@@ -229,6 +242,25 @@ describe("business-strings — the candidate values are derived", () => {
     assert.deepEqual([...LANDING_TIERS], ["assignee", "worker", "human"]);
     assert.deepEqual([...ROLE_LANES], ["worker", "reviewer"]);
     assert.equal(ROLE_LANE.WORKER, LANDING_TIER.WORKER, "same spelling");
+  });
+
+  it("owns TURN_OUTCOME in board-vocabulary without widening candidates or counting board-session (TP-0611)", () => {
+    const values = candidateValues();
+    assert.deepEqual([...boardVocabulary.TURN_OUTCOMES], ["completed", "failed", "interrupted"]);
+    assert.ok(values.get("failed")?.has("src/foundation/board-vocabulary.mjs"), "board-vocabulary owns failed");
+    assert.equal(values.has("completed"), false, "completed stays foundation-only");
+    assert.equal(values.has("interrupted"), false, "interrupted stays foundation-only");
+    const { rows } = scan(ROOT);
+    assert.equal(
+      rows.has(`failed\0src/orchestrator/board-session.mjs`),
+      false,
+      "board-session imports TURN_OUTCOME instead of re-spelling failed",
+    );
+    assert.equal(
+      rows.has(`failed\0src/foundation/board-vocabulary.mjs`),
+      false,
+      "the declaring foundation module is never self-counted",
+    );
   });
 });
 

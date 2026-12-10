@@ -153,6 +153,14 @@ written, and **no removal control exists here or in the bar**. Pressing the name
 force** is a **no-op**: a dropdown does not close itself when the value it already states is
 picked again, so R13 seg2's clear-the-name toggle is withdrawn with the `✕` and the one removal
 path is the control's own `Assignee: All` row (B04).
+*(The Active-agents design round — TP-0613, 2026-12-04 — retired the write half too: a press
+on a name is now `setView("agents")` plus the name as the **role parameter**, the same move as
+the fifth nav row landed on that name. The control keeps its whole surface — four static rows,
+the named-value domain, the search rows, whose press is now the one writer of a named assignee
+value — and the capsule still renders from the control's value exactly as above. The name
+button's state attribute is `aria-current` (true when it names the role the Agents view is
+showing), not `aria-pressed`. `design/fidelity-r13.md` §11 is the retirement record; B28 below
+is the view it lands on. The shipped app runs the R13 修订 semantics until P4 lands.)*
 The R11 face is otherwise unchanged — no shell, no border, no padding at rest — and the name
 button takes its `:focus-visible` ring and answers `Enter`/`Space` by being a real button. In
 the ≤1023px rail the whole `.td-agent-text` span is hidden, the items go with it, and that is
@@ -820,31 +828,32 @@ the existing head and Details panel, never a new panel or a new node family).
    the default word makes an ordinary card read as if its kind were unknown.
    This reverses TP-0234's hidden-task rule; the prototype baseline keeps it
    hidden and is not rewritten.
-2. **Relations is seven groups.** `[data-detail-relations]` now holds
-   `[data-rel-group="review-of"]` (a review card's audited card, TP-0339),
-   `[data-rel-group="reviewed-by"]` (the reverse direction — the review cards
-   auditing this card, `relations.reviewedBy` — `Reviewed by` / 「审核卡」,
-   TP-0390: the same `reviewRoundsFor` projection the Acceptance tab lists, so
-   one order, round ascending, and no second read; read-only, the loop owns a
-   review card's lifecycle),
-   `[data-rel-group="parent"]`, `"children"`, `"depends"`, `"blocks"` (后置 /
-   Blocks, the cards this card holds up, TP-0388) and `"related"`. Parent
-   and Related read the card's edges; **Children is the whole recursive
-   descendant list** served by `GET /api/v1/tasks/:ref/relations` →
-   `descendants` (card rows `{id, identifier, title, status, kind}`,
-   breadth-first), rendered `[data-detail-children]` →
-   `[data-detail-child]` / `-value` / `-title` / `-status` →
-   `[data-detail-child-status-label]`, **whenever `descendants` is non-empty** —
-   the group is data-driven, never kind-gated, so an evolution's current
-   increment renders here exactly like an epic's children. Each child is one
-   `td-dv-item` in a `td-dv-list`, the Acceptance tab's review-card list: the
-   `+` rule draws the hairline between two cards, and the row is the shared
-   `td-dv-card-row` (identifier, then title, then the stage at the inline end
-   with `ms-auto`). The stage wears the head's own chip (`badge badge-sm
-   td-chip td-chip-status`), dot **and** word, so the list is readable
-   without opening every child; `[data-detail-child-status]` carries the raw
-   status and the label is the catalogue's `status.*` word. Parent is
-   `[data-detail-parent-row]` / `-value` / `-title`.
+2. **Relations is seven groups across four semantic categories.** `[data-detail-relations]`
+   orders its groups by category (`[data-rel-category]`, separated by a hairline
+   between adjacent rendered categories):
+   - **Hierarchy (`hierarchy`)**: `[data-rel-group="review-of"]` (a review card's
+     audited card, TP-0339), `[data-rel-group="parent"]` (the card's parent,
+     rendered in the shared `td-dv-card-row` shape with `[data-detail-parent-row]` /
+     `-value` / `-title` / `-status` → `-status-label`), and
+     `[data-rel-group="children"]` (the card's recursive descendant tree served by
+     `GET /api/v1/tasks/:ref/relations` → `descendants`, rendered whenever non-empty).
+   - **Dependencies (`dependencies`)**: `[data-rel-group="depends"]` (prerequisites,
+     always rendered because it owns the add box) and `[data-rel-group="blocks"]`
+     (后置 / Blocks, the cards this card holds up, TP-0388).
+   - **Review (`review`)**: `[data-rel-group="reviewed-by"]` (`relations.reviewedBy`
+     — `Reviewed by` / 「审核卡」, TP-0390, read from `reviewRoundsFor` and sorted
+     newest round first in Relations while Acceptance keeps round ascending;
+     read-only, the loop owns a review card's lifecycle).
+   - **Related (`related`)**: `[data-rel-group="related"]` (loose links sorted by
+     natural identifier).
+   Multi-item groups (`children`, `depends` when non-empty, `blocks`, `reviewed-by`,
+   `related`) show a quiet tabular count (`[data-rel-group-count]`) beside
+   `.td-rel-group-title`. Within `children` (and each evolution round), `depends`
+   and `blocks`, rows sort by action priority (`blocked` → `awaiting` →
+   `in_review` → `in_progress` → `todo` → `backlog` → `done` → `canceled`,
+   unknown last) with natural identifier tie-breaking. Each card row is one
+   `td-dv-item` in a `td-dv-list`, wearing the shared `td-dv-card-row` (identifier,
+   title, and stage chip pinned to the inline end with `ms-auto`).
 3. **Depends is add-only.** The multi-chip control became a row list
    `[data-detail-depends-list]` → `[data-detail-depends-row]` / `-value` /
    `-title` / `-status` → `[data-detail-depends-status-label]` plus one add
@@ -1658,12 +1667,38 @@ its own filter bar" alternative already names. Both halves of the one queue — 
 and waiting acceptances — apply that same assignee narrowing, and the header's tally reads the
 same two derivations the rows do, so the count cannot disagree with what is on screen (TP-0021).
 
+**TP-0661 re-pin (2026-12-07) — global inbox desk.** `/waiting` is promoted from a per-project
+projection to a **board-wide inbox desk** (`design/specs/cross-project-waiting.md` §4, A direction
++ C's duty board and inline reply seat; B03 nav count unchanged at 4). Changes to B27 and B03:
+
+- **Board-wide, un-narrowed.** The desk reads `GET /api/v1/tasks?active=1` without `project_id`;
+  neither the board's filters nor the sidebar's assignee narrow it — the desk's subject is the
+  human across all active projects. The top bar's project switcher reads `All projects` / `全部项目`
+  while `/waiting` is active, and choosing a project jumps to that project's kanban board.
+- **Grouped rows + category tabs + project badge.** Every `[data-waiting-item]` carries a
+  `[data-waiting-project]` badge (`prefix` + name) and `data-waiting-age="fresh|warn|stale"`
+  (single named rule: `>12h` amber via `--color-warning`, `>72h` red via `--color-error`). Rows
+  group under `[data-waiting-group="question|blocked|acceptance"]` (等你回复 / 等你放行 / 等你验收),
+  oldest first inside each group, with `[data-waiting-tabs]` (`all | question | blocked | acceptance`)
+  as a pure appearance filter.
+- **Inline reply seat.** Each `question` row carries `[data-waiting-reply]` (`[data-waiting-reply-input]`
+  + `[data-waiting-reply-send]`), posting through the existing `addComment` answer chain; pressing
+  a row or `[data-waiting-open]` still opens B09 on `row.tab` (`activity` / `acceptance`).
+- **Board pulse rail + zero-state duty board.** `[data-waiting-rail]` lists each project's
+  `running / in_review` counts (in_review named 「在审」 to distinguish from 「等你验收」) and
+  waiting count plus board totals (`[data-waiting-rail-foot]`). At 0 waiting items, `[data-waiting-empty]`
+  keeps B12's `-lg` hero box and `[data-waiting-duty]` shows every project's `running / in_review / todo`
+  counts and next claimable card; the nav pill hides and sidebar project rows fall back from
+  `[data-project-waiting]` (brand colour when >0) to `[data-project-count]` (`task_count`).
+
 | | |
 |---|---|
 | Root | `[data-waiting-view]` — fourth child of `main.td-main`, beside `[data-board-view]`, `[data-list]` and `[data-activity-view]`; ships **`hidden`**, because the no-script default view is the board |
-| B27.2 header | `[data-waiting-head]` → `[data-waiting-title]` (`waiting.title`, byte-identical to `nav.waiting`) + the description (`waiting.subtitle`, R15 ④ — a `data-i18n` seat only, no `data-waiting-*` of its own) + `[data-waiting-count]` (`waiting.count`, `%s` template) |
-| B27.1 the queue | `[data-waiting-list]` → `[data-waiting-item]` → `[data-waiting-actor]` / `[data-waiting-reason]` (+ `[data-waiting-action]`) / `[data-waiting-task]` + `[data-waiting-task-title]` / `[data-waiting-preview]` / `[data-waiting-since]` / `[data-waiting-open]` |
-| B27.3 empty state | `[data-waiting-empty]`; ships `hidden`. R17 gives it B12's reading — the brand mark first, `td-empty-lg`, top-aligned — and the second line the state was missing (`waiting.empty.hint`). No button: nothing in this view filters. Its R17 420px cap is withdrawn (2026-10-15): it is `width: 100%`, full-width like B12's |
+| B27.2 header | `[data-waiting-head]` → `[data-waiting-title]` (`waiting.title`, byte-identical to `nav.waiting`) + the description (`waiting.subtitle`, R15 ④ — a `data-i18n` seat only, no `data-waiting-*` of its own) + `[data-waiting-scope]` + `[data-waiting-count]` (`waiting.count`, `%s` template) |
+| B27.4 tabs | `[data-waiting-tabs]` → 4 `[data-waiting-tab]` (`all | question | blocked | acceptance`) |
+| B27.1 the queue | `[data-waiting-list]` → `[data-waiting-group]` → `[data-waiting-item]` (`data-waiting-age`) → `[data-waiting-project]` / `[data-waiting-actor]` / `[data-waiting-reason]` (+ `[data-waiting-action]`) / `[data-waiting-task]` + `[data-waiting-task-title]` / `[data-waiting-preview]` / `[data-waiting-since]` / `[data-waiting-open]` (+ `[data-waiting-reply]` on `question` rows) |
+| B27.3 empty + duty board | `[data-waiting-empty]` (B12 `-lg` box, full width) + `[data-waiting-duty]` → `[data-waiting-duty-project]` (`[data-waiting-duty-nums]` + `[data-waiting-duty-next]`); both ship `hidden` |
+| B27.5 board pulse rail | `[data-waiting-rail]` → `[data-waiting-rail-project]` (`[data-waiting-rail-stats]` + `[data-waiting-rail-count]`) + `[data-waiting-rail-foot]` |
 
 **R15 ④ — the header states what the view is, not only its name.** Terry's 2026-10-13 third
 request (`T-20261013-165112`) was that `Waiting on me` learn the two-line head B26 already
@@ -1809,6 +1844,36 @@ separate properties, and the lifecycle shows up again in the activity feed
 are what the autocomplete offers, with the same kinds and platforms. The reporter roster is
 not declared — it is read off the cards' `data-reporter` at first pass, which today yields
 `Terry` alone. Neither roster is editable from the interface; both grow by being used.
+
+---
+
+## B28 · Agents view (the Active-agents design round, TP-0613)
+
+The sidebar's **fifth destination** (`[data-nav-item="agents"]`, the nav's count going 4 → 5,
+the same kind of frozen-baseline extension M1's `waiting` was) and the view it opens: the role
+observability page the parent epic (TP-0610) asked for — the Multica agent-page value (online
+status, recent runs, outcome rate, cost) on this board's own roster. **`prototype-only` until
+P4 (TP-0614) ships it**; `design/fidelity-agents-view.md` is the contract, `DESIGN.md` §38 the
+prose, and the sidebar half of the round (the press's retirement) is `design/fidelity-r13.md`
+§11.
+
+| Region | Hooks |
+|---|---|
+| Root | `[data-agents-view]` — `hidden` at rest; carries `data-agents-role` when a role is in force (**the one truth**: present = scoped, absent = the overview face) |
+| Head | `[data-agents-head]` → `[data-agents-title]` (`agents.title`) + the description (a `data-i18n` seat only, no hook of its own — B26/B27's rule) |
+| Roster | `[data-agents-roster]` → `[data-agents-row]` × roles — `data-agents-name` + `data-agents-platform`; the identity half is one real button `[data-agents-select]` (presence `[data-presence]` + the name + the platform badge + at most one `[data-agents-now]`, the read-only running-card pill), the metrics half is display-only |
+| Metrics | `[data-agents-metric]` × **5** per row — `turns | outcome | duration | cost | lastActive` (the domain, not the demo's shape); a cell with no data behind it renders an em dash and names the reason on `title` (P2's contract: missing data never becomes 0); cost is the claude platform's alone |
+| Runs | `[data-agents-runs]` → head (`[data-agents-runs-title]` with the scope chip `[data-agents-runs-role]`) · the unselected hint `[data-agents-runs-unselected]` · the empty state `[data-agents-runs-empty]` · the table `[data-agents-runs-body]` (column-head row + `[data-agents-run-group]` × roles → `[data-agents-run]` rows) |
+| Run row | `data-run-outcome` (`running | completed | failed`, the dot coloured through `--status-color`) · `[data-agents-run-id]` (platform badge + session id, the drawer segment's materials) · `[data-agents-run-duration]` · `[data-agents-run-cost]` · `[data-agents-run-started]` — read-only |
+
+The selection model is one writer and one reader: `selectAgentsRole()` writes the root's
+attribute, `renderAgentsView()` restates every row's `aria-current`, the scope chip and the one
+visible run face in a single pass. Two entries, one model: the nav row arrives with no role;
+a press on a sidebar roster name arrives with the name as the role parameter
+(`design/fidelity-r13.md` §11 — the press writes no filter value). The view's own rows select
+too, a repeat select is idempotent, and the demo's `linus` holds no runs in the window, so the
+empty state is reachable by press alone. `main.td-main`'s fifth child; with the script off the
+page is whole and merely `hidden`.
 
 ---
 

@@ -35,7 +35,7 @@
  * `resolveAssignee` lookup, so this stays testable without a database.
  */
 
-import { CLAIM_STALE_ANY_MS, HEARTBEAT_FRESH_MS } from "../../foundation/constants.mjs";
+import { CLAIM_STALE_ANY_MS, HEARTBEAT_FRESH_MS, HUMAN_KIND } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { norm } from "../../foundation/norm.mjs";
 import { isContainerKind, STATUS, TASK_KIND } from "./enums.mjs";
@@ -68,25 +68,57 @@ export const CLAIM_ACTIONS = Object.freeze({
   INVALID: "invalid",
 });
 
+/** Normalized non-empty kind string, or `null`. */
+function normalizedKind(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim().toLowerCase();
+  return trimmed === "" ? null : trimmed;
+}
+
 /**
- * Is `actorId` the card's assignee?
+ * Does a card's `assigneeKind` lock claims to a concrete agent platform?
  *
- * The assignee is the dictionary entry for `task.assigneeId`; the caller injects
- * the lookup (`resolveAssignee(task)`) so this stays pure. Comparison is by the
- * project's one identity rule (`norm`): NFKC, whitespace removed, case folded —
- * so `linus`, `Linus` and ` L I N U S ` are one person, and the dictionary id or
- * display name resolve the same entry.
+ * `null`/empty (unset), `"agent"` (generic multi-platform routing, ADR 0041 /
+ * ADR 0052) and `HUMAN_KIND` (`"human"`) are not platform locks; any other
+ * concrete platform slug (`claude`, `codex`, `pi`, `antigravity`, …) requires
+ * the claimant's `actorKind` to match unless explicitly overridden via
+ * `--allow-steal --reason`.
  *
- * An **unassigned** card (no `assigneeId`, or a dangling reference) returns
- * `true` for everyone: there is no route to violate, so the card is an open
- * pool. This is what lets the eight-way contention race claim an unassigned card.
- *
- * @param {object} task a Task DTO
- * @param {string} actorId
- * @param {((task: object) => object|null)|null} [resolveAssignee]
+ * @param {unknown} value
  * @returns {boolean}
  */
-export function isAssignee(task, actorId, resolveAssignee) {
+export function isConcretePlatformKind(value) {
+  const slug = normalizedKind(value);
+  return slug !== null && slug !== "agent" && slug !== HUMAN_KIND;
+}
+
+/** Does `actorKind` satisfy the card's `assigneeKind` platform gate? */
+function assigneeKindMatches(assigneeKind, actorKind) {
+  if (!isConcretePlatformKind(assigneeKind)) return true;
+  const actual = normalizedKind(actorKind);
+  return actual !== null && actual === normalizedKind(assigneeKind);
+}
+
+/**
+ * Is `(actor, actorKind)` the same executing holder as `(task.claimedBy, task.claimedKind)`?
+ *
+ * Under three-layer decoupling (ADR 0052), two platforms carrying the same role
+ * share one `actors.id`. Inside the fresh (`<= freshMs`) and holder-only
+ * (`<= CLAIM_STALE_ANY_MS`) windows, a different platform is a concurrent
+ * execution attempt and must conflict with `EXECUTION_ACTIVE`. When either side
+ * omits its kind (legacy unit tests or pre-kind fixtures), actor identity alone
+ * remains the check.
+ */
+function isSameClaimHolder(task, actor, actorKind) {
+  if (task.claimedBy !== actor) return false;
+  const heldKind = normalizedKind(task.claimedKind);
+  const callerKind = normalizedKind(actorKind);
+  if (heldKind !== null && callerKind !== null && heldKind !== callerKind) return false;
+  return true;
+}
+
+/** Does `actorId` match the card's assignee identity (ignoring platform lock)? */
+function matchesAssigneeIdentity(task, actorId, resolveAssignee) {
   const assigneeId = task.assigneeId;
   if (assigneeId === null || assigneeId === undefined || assigneeId === "") return true;
   const entry = typeof resolveAssignee === "function" ? resolveAssignee(task) : null;
@@ -98,6 +130,38 @@ export function isAssignee(task, actorId, resolveAssignee) {
     identityKey(entry.displayName) === actorKey ||
     identityKey(entry.normalizedName) === actorKey
   );
+}
+
+/**
+ * Is `actorId` (on `actorKind`) the card's assignee?
+ *
+ * The assignee is the dictionary entry for `task.assigneeId`; the caller injects
+ * the lookup (`resolveAssignee(task)`) so this stays pure. Comparison is by the
+ * project's one identity rule (`norm`): NFKC, whitespace removed, case folded —
+ * so `linus`, `Linus` and ` L I N U S ` are one person, and the dictionary id or
+ * display name resolve the same entry.
+ *
+ * When `task.assigneeKind` names a concrete agent platform (non-`null`, not
+ * `"agent"`, not `"human"`), `actorKind` must also match it (ADR 0052). When
+ * `task.assigneeKind` is `"agent"` (generic routing), any concrete agent
+ * platform carrying the matching role qualifies.
+ *
+ * An **unassigned** card (no `assigneeId`, or a dangling reference) returns
+ * `true` for everyone: there is no route to violate, so the card is an open
+ * pool. This is what lets the eight-way contention race claim an unassigned card.
+ *
+ * @param {object} task a Task DTO
+ * @param {string} actorId
+ * @param {((task: object) => object|null)|null} [resolveAssignee]
+ * @param {string|null|undefined} [actorKind]
+ * @returns {boolean}
+ */
+export function isAssignee(task, actorId, resolveAssignee, actorKind) {
+  if (!matchesAssigneeIdentity(task, actorId, resolveAssignee)) return false;
+  if (task.assigneeId === null || task.assigneeId === undefined || task.assigneeId === "") return true;
+  const entry = typeof resolveAssignee === "function" ? resolveAssignee(task) : null;
+  if (entry === null || entry === undefined) return true; // dangling ⇒ open pool
+  return assigneeKindMatches(task.assigneeKind, actorKind);
 }
 
 /** `norm`, wrapped so an empty/blank value is a miss rather than a throw. */
@@ -163,12 +227,13 @@ function heartbeatAgeMs(task, now) {
 
 /**
  * @param {object} task a Task DTO
- * @param {{actor: string, now: string, freshMs?: number, allowSteal?: boolean, resolveAssignee?: ((task: object) => object|null)|null, describeHolder?: ((id: string) => string|null|undefined)}} options
+ * @param {{actor: string, actorKind?: string|null, now: string, freshMs?: number, allowSteal?: boolean, resolveAssignee?: ((task: object) => object|null)|null, describeHolder?: ((id: string) => string|null|undefined)}} options
  * @returns {{action: string, code: string|null, reason?: string, reclaim?: boolean, steal?: boolean, stolenFrom?: string, override?: boolean, assignedTo?: string}}
  */
 export function decideClaim(task, options) {
   const {
     actor,
+    actorKind,
     now,
     freshMs = HEARTBEAT_FRESH_MS,
     allowSteal = false,
@@ -200,24 +265,30 @@ export function decideClaim(task, options) {
       };
     }
     // The comparisons stay on the raw value (an id since 0020); only the message
-    // names the holder, so `.reason` reads a person rather than a uuid.
+    // names the holder, so `.reason` reads a person rather than a uuid. Under
+    // ADR 0052 two platforms running the same role share one actor id, so the
+    // holder check compares `(claimedBy, claimedKind)` together.
     const holderName = holderLabel(holder, describeHolder);
+    const sameHolder = isSameClaimHolder(task, actor, actorKind);
+    const heldKind = normalizedKind(task.claimedKind);
+    const holderDisplay =
+      holder === actor && !sameHolder && heldKind !== null ? `${holderName} (${heldKind})` : holderName;
     const age = heartbeatAgeMs(task, now);
     if (age !== null && age <= freshMs) {
-      if (holder === actor) {
+      if (sameHolder) {
         return { action: CLAIM_ACTIONS.REUSE, code: null, reason: "the same actor already holds a fresh claim" };
       }
       return {
         action: CLAIM_ACTIONS.CONFLICT,
         code: ERROR_CODE.EXECUTION_ACTIVE,
-        reason: `${holderName} holds a fresh claim (heartbeat ${task.heartbeatAt})`,
+        reason: `${holderDisplay} holds a fresh claim (heartbeat ${task.heartbeatAt})`,
       };
     }
     if (age !== null && age <= CLAIM_STALE_ANY_MS) {
       // Past fresh but not yet rotted: the lock has loosened for its holder
       // only. Re-claiming resets the lock (`reclaim`), and is not an audited
-      // steal because the same person keeps it.
-      if (holder === actor) {
+      // steal because the same person on the same platform keeps it.
+      if (sameHolder) {
         return {
           action: CLAIM_ACTIONS.TAKE,
           code: null,
@@ -228,19 +299,24 @@ export function decideClaim(task, options) {
       return {
         action: CLAIM_ACTIONS.CONFLICT,
         code: ERROR_CODE.EXECUTION_ACTIVE,
-        reason: `${holderName} still holds this task; only they may re-claim it within 6 hours`,
+        reason: `${holderDisplay} still holds this task; only they may re-claim it within 6 hours`,
       };
     }
     // Older than six hours — or no heartbeat at all: the claim is not a claim,
     // but the **assignment** still is. The card's own assignee recovers it; any
     // other actor is overriding the route and needs the same audited
-    // `--allow-steal --reason` a first claim does (ADR 0015).
-    const ownCard = isAssignee(task, actor, resolveAssignee);
+    // `--allow-steal --reason` a first claim does (ADR 0015 / ADR 0052).
+    const ownCard = isAssignee(task, actor, resolveAssignee, actorKind);
     if (!ownCard && allowSteal !== true) {
+      const platformMismatch =
+        matchesAssigneeIdentity(task, actor, resolveAssignee) &&
+        isConcretePlatformKind(task.assigneeKind);
       return {
         action: CLAIM_ACTIONS.INVALID,
         code: ERROR_CODE.not_assignee,
-        reason: "assigned to someone else; a stale takeover needs --allow-steal --reason",
+        reason: platformMismatch
+          ? `pinned to assignee platform ${task.assigneeKind}; a cross-platform stale takeover needs --allow-steal --reason`
+          : "assigned to someone else; a stale takeover needs --allow-steal --reason",
       };
     }
     const assigneeEntry = typeof resolveAssignee === "function" ? resolveAssignee(task) : null;
@@ -261,7 +337,7 @@ export function decideClaim(task, options) {
   }
 
   if (isClaimable(task.status)) {
-    if (isAssignee(task, actor, resolveAssignee)) {
+    if (isAssignee(task, actor, resolveAssignee, actorKind)) {
       return { action: CLAIM_ACTIONS.TAKE, code: null };
     }
     if (allowSteal === true) {
@@ -274,10 +350,15 @@ export function decideClaim(task, options) {
         stolenFrom: entry?.displayName ?? task.assigneeId,
       };
     }
+    const platformMismatch =
+      matchesAssigneeIdentity(task, actor, resolveAssignee) &&
+      isConcretePlatformKind(task.assigneeKind);
     return {
       action: CLAIM_ACTIONS.INVALID,
       code: ERROR_CODE.not_assignee,
-      reason: "this task is assigned to somebody else; only the assignee may claim it",
+      reason: platformMismatch
+        ? `this task is pinned to assignee platform ${task.assigneeKind}; only ${task.assigneeKind} may claim it`
+        : "this task is assigned to somebody else; only the assignee may claim it",
     };
   }
 
@@ -309,7 +390,14 @@ export function assertClaimable(task, options) {
       claimedBy: task.claimedBy ?? null,
       heartbeatAt: task.heartbeatAt ?? null,
       actor: options.actor,
-      ...(verdict.code === ERROR_CODE.not_assignee ? { assignee: task.assigneeId ?? null } : {}),
+      ...(verdict.code === ERROR_CODE.not_assignee
+        ? {
+            assignee: task.assigneeId ?? null,
+            ...(isConcretePlatformKind(task.assigneeKind)
+              ? { assigneeKind: task.assigneeKind, actorKind: options.actorKind ?? null }
+              : {}),
+          }
+        : {}),
     },
     // A repair command names the actual card, the way the report gate's does.
     ...(verdict.code === ERROR_CODE.not_assignee
@@ -325,7 +413,7 @@ export function assertClaimable(task, options) {
  * @param {{before: object, after: object|null, actor: string, now: string, ifVersion?: number, freshMs?: number, allowSteal?: boolean, resolveAssignee?: ((task: object) => object|null)|null, describeHolder?: ((id: string) => string|null|undefined)}} input
  */
 export function explainLostClaim(input) {
-  const { before, after, actor, now, ifVersion, freshMs, allowSteal, resolveAssignee, describeHolder } = input;
+  const { before, after, actor, actorKind, now, ifVersion, freshMs, allowSteal, resolveAssignee, describeHolder } = input;
 
   if (after === null || after === undefined) {
     return new DomainError(ERROR_CODE.NOT_FOUND, {
@@ -339,7 +427,7 @@ export function explainLostClaim(input) {
       details: { taskId: after.id, currentVersion: after.version, expectedVersion: ifVersion },
     });
   }
-  const verdict = decideClaim(after, { actor, now, freshMs, allowSteal, resolveAssignee, describeHolder });
+  const verdict = decideClaim(after, { actor, actorKind, now, freshMs, allowSteal, resolveAssignee, describeHolder });
   if (verdict.code !== null) {
     return new DomainError(verdict.code, {
       message: `${after.identifier ?? after.id}: lost the claim race (${verdict.reason})`,

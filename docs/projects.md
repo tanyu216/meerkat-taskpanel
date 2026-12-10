@@ -93,7 +93,7 @@ The normal path is unaffected because the function is idempotent.
 create path applies them to the resolved token — `project create --prefix <p>`,
 `project ensure`, and `POST /api/v1/projects`. `--prefix` is sugar over `meta.prefix`, the one
 reserved key, so the CLI adds no second rule: passing both with different values is a usage
-error (`CLI_USAGE`, exit 2), and with `--prefix` alone the id is optional — the server mints an
+error (`CLI_USAGE`, exit 5), and with `--prefix` alone the id is optional — the server mints an
 opaque id the prefix does not depend on. The normalizer stays wider than the rule on purpose:
 it is what the **read** path uses, so legacy or imported rows carrying a longer or hyphenated
 token (`MEERKAT-TASKPANEL`, `DEMO-X`) still read and number cards exactly as before. Creation
@@ -122,7 +122,7 @@ still on cards.
 | declared prefix is not a string, normalizes to nothing, or falls outside 1–4 `[A-Z0-9]` | `VALIDATION_FAILED` (400), `details.field: "meta.prefix"` | no |
 | id equals an existing project's id | `ID_CONFLICT` (409) — the primary key, not a prefix refusal | no |
 | id with no declared prefix does not match `^[A-Z0-9]{1,4}$` (`--id ###`, a long id) | `VALIDATION_FAILED` (400), `details.field: "id"` | no |
-| `--prefix` and `--meta prefix=…` disagree | `CLI_USAGE` (exit 2) — a contradictory request, not a board refusal | no |
+| `--prefix` and `--meta prefix=…` disagree | `CLI_USAGE` (exit 5) — a contradictory request, not a board refusal | no |
 
 A prefix refusal carries `details.prefix` and `details.conflictProjectId`; the message names
 the owning project too. When history already contains several projects sharing a prefix, the
@@ -305,9 +305,9 @@ config root — `MEERKAT_TASKPANEL_CONFIG_DIR` (resolved against the current dir
 else the program root. It is never sent to
 `taskd`, never stored in the database, and two machines may legitimately hold different maps.
 
-The design points are stated below; the installed `meerkat` board skill publishes the schema,
+The design points are stated below; the installed `meerkat-cli` board skill publishes the schema,
 the failure codes and the operating rules as its **deployed contract**
-([projects-json.md](../skills/meerkat/references/projects-json.md)).
+([projects-json.md](../skills/meerkat-cli/references/projects-json.md)).
 
 - **Two keys may name the directory**, in one order: `dir = local_path ?? run_dir`. `??`, not
   `||`: a key that is *given* but blank is a failure to report, never a reason to fall through
@@ -387,7 +387,7 @@ Recorded because they are behaviour, not intent:
 
 Task lifecycle, claims, heartbeats, delivery and review cards are designed in
 [lifecycle.md](lifecycle.md). Who may close a card is [acceptance.md](acceptance.md). Dispatch
-and the loop are [scheduling.md](scheduling.md). The installed `meerkat` board skill publishes
+and the loop are [scheduling.md](scheduling.md). The installed `meerkat-cli` board skill publishes
 the directory map's operating procedure as its **deployed contract**
-([projects-json.md](../skills/meerkat/references/projects-json.md)). This page describes the
+([projects-json.md](../skills/meerkat-cli/references/projects-json.md)). This page describes the
 project as the board stores it and the surfaces that read it.

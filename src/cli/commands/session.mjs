@@ -84,7 +84,7 @@ function telemetryBody(flags) {
       parsed = JSON.parse(flags.skills);
     } catch {
       throw usageError("session: --skills must be a JSON array", {
-        fix: "pass the evidence array as JSON, e.g. --skills '[{\"name\":\"meerkat\",\"sources\":[\"skill-tool\"]}]'",
+        fix: "pass the evidence array as JSON, e.g. --skills '[{\"name\":\"meerkat-cli\",\"sources\":[\"skill-tool\"]}]'",
       });
     }
     if (!Array.isArray(parsed)) {
@@ -184,8 +184,8 @@ export const COMMANDS = [
 
   {
     name: "close",
-    summary: "Close an agent session, by row id or by its (task, seg, owner) key.",
-    usage: "session close <id|identifier> [<session-id>] [--seg <seg>] [--owner <name>] [--failed] [telemetry flags]",
+    summary: "Close an agent session, by row id or by its (task, seg, owner_kind, owner) key.",
+    usage: "session close <id|identifier> [<session-id>] [--seg <seg>] [--owner <name>] [--owner-kind <kind>] [--failed] [--meta k=v]… [telemetry flags]",
     positionals: [
       { name: "ref", summary: "Task id or identifier." },
       { name: "sessionId", summary: "Session row id; omit when using --seg.", required: false },
@@ -193,7 +193,14 @@ export const COMMANDS = [
     flags: [
       { flag: "seg", key: "seg", as: "string", value: "<seg>", summary: "Close the session named by this segment instead of a row id." },
       { flag: "owner", key: "owner", as: "string", value: "<name>", summary: "Owner for --seg (default: the acting actor)." },
+      { flag: "owner-kind", key: "ownerKind", as: "string", value: "<kind>", summary: "Owner platform kind for --seg (disambiguates cross-platform sessions)." },
       { flag: "failed", key: "failed", as: "boolean", summary: "Close as failed rather than closed." },
+      {
+        flag: "meta",
+        key: "meta",
+        as: "kv",
+        summary: "Repeatable opaque metadata merged in at close (the settle analytics ride here); an omitted key keeps its recorded value.",
+      },
       ...TELEMETRY_FLAGS,
     ],
     async run(ctx) {
@@ -209,12 +216,28 @@ export const COMMANDS = [
           fix: "the row id already names one session",
         });
       }
+      if (ctx.flags.ownerKind !== undefined && !hasSeg) {
+        throw usageError("session close: --owner-kind is only meaningful with --seg", {
+          fix: "the row id already names one session",
+        });
+      }
       const status = ctx.flags.failed === true ? SESSION_STATUS.FAILED : SESSION_STATUS.CLOSED;
       const telemetry = telemetryBody(ctx.flags);
       const base = `/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}/sessions`;
       const { session } = hasId
-        ? await ctx.client.post(`${base}/${encodeURIComponent(ctx.args.sessionId)}/close`, { status, telemetry })
-        : await ctx.client.post(`${base}/close`, { seg: ctx.flags.seg, owner: ctx.flags.owner, status, telemetry });
+        ? await ctx.client.post(`${base}/${encodeURIComponent(ctx.args.sessionId)}/close`, {
+            status,
+            meta: ctx.flags.meta,
+            telemetry,
+          })
+        : await ctx.client.post(`${base}/close`, {
+            seg: ctx.flags.seg,
+            owner: ctx.flags.owner,
+            owner_kind: ctx.flags.ownerKind,
+            status,
+            meta: ctx.flags.meta,
+            telemetry,
+          });
       return { data: { session }, human: `session ${session.id} → ${session.status}` };
     },
   },

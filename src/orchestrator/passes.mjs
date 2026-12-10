@@ -30,8 +30,14 @@ import {
   SYSTEM_KIND,
   UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
+import { CLI_EXIT } from "../foundation/constants.mjs";
 import { BLOCKED_REASON, COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
-import { QUESTION_LANE_ROLE, QUEUE_KIND, QUEUE_STATUS } from "../foundation/loop-state.mjs";
+import {
+  DISPATCH_REJECT_REASON,
+  QUESTION_LANE_ROLE,
+  QUEUE_KIND,
+  QUEUE_STATUS,
+} from "../foundation/loop-state.mjs";
 import {
   localProjectIdentities,
   readProjectMapForEdit,
@@ -57,6 +63,7 @@ import {
 } from "./board.mjs";
 import { briefCards, openCardWatch, registerCardWatch, stopCardWatch } from "./card-watch.mjs";
 import { holdCard as holdOnBoard, releaseCard as releaseOnBoard } from "./holds.mjs";
+import { sweepRuntimeDirs } from "./runtime-gc.mjs";
 import {
   createDeferralRecorder,
   deferralGate,
@@ -112,14 +119,15 @@ import {
   runQuestionTick,
 } from "./runners.mjs";
 import { syncRoleCatalog } from "./role-sync.mjs";
+import { settleIntakeExhausted, settleIntakeUnroutable } from "./board-port.mjs";
 import {
+  acquireContinueLock,
   createLogger,
   isProcessAlive,
   loadRegistry,
+  releaseContinueLock,
   runCli,
   saveRegistry,
-  settleIntakeExhausted,
-  settleIntakeUnroutable,
 } from "./runtime.mjs";
 import { poolStatus } from "./session.mjs";
 
@@ -148,8 +156,7 @@ async function runEntry(name, argv, env, run, validate = null) {
     opts = parseArgs(argv, env);
   } catch (err) {
     process.stderr.write(`${name}: ${err.message}\n`);
-    return 2;
-  }
+    return CLI_EXIT.VALIDATION;  }
   if (opts.help) {
     process.stdout.write(USAGE);
     return 0;
@@ -158,8 +165,7 @@ async function runEntry(name, argv, env, run, validate = null) {
     const problem = validate(opts);
     if (problem !== null) {
       process.stderr.write(`${name}: ${problem}\n`);
-      return 2;
-    }
+      return CLI_EXIT.VALIDATION;    }
   }
   return run(opts, env);
 }
@@ -370,8 +376,8 @@ function deferralRecorderFor(opts, stateDir, log) {
       const posted = runCli(
         opts,
         BOARD_ACTOR_ID,
-        ["comment", "add", ref, "--kind", COMMENT_KIND.NOTE, "--body", body],
-        { actorKind: SYSTEM_KIND },
+        ["comment", "add", ref, "--kind", COMMENT_KIND.NOTE, "--file", "-"],
+        { actorKind: SYSTEM_KIND, input: body },
       );
       return posted.ok ? { ok: true } : { ok: false, error: posted.error };
     },
@@ -397,7 +403,7 @@ function deferralRecorderFor(opts, stateDir, log) {
 export async function recordPatrolAdmissionFailure(input, failure) {
   const {
     identifier,
-    code = "ADMISSION_FAILED",
+    code = DISPATCH_REJECT_REASON.ADMISSION_FAILED,
     reason,
     round,
     version = null,
@@ -450,14 +456,14 @@ export async function settlePatrolDispatchFailure(input, failure) {
   } = failure;
   const { log, deferrals, hold, release, stopWatch = async () => {}, discard = () => {} } = input;
   const entry = deferrals.record(identifier, {
-    code: "DISPATCH_FAILED",
+    code: DISPATCH_REJECT_REASON.DISPATCH_FAILED,
     reason,
     round,
     version: null,
   });
   if (shouldHoldDeferral(entry)) {
     const held = await hold(identifier, {
-      code: "DISPATCH_FAILED",
+      code: DISPATCH_REJECT_REASON.DISPATCH_FAILED,
       reason,
       blockedReason: BLOCKED_REASON.RESOURCE,
     });
@@ -469,7 +475,7 @@ export async function settlePatrolDispatchFailure(input, failure) {
       // The claim is still held: fall through to the hard stop rather than
       // leaving an in_progress card with no owner.
       const held = await hold(identifier, {
-        code: "CLAIM_RELEASE_FAILED",
+        code: DISPATCH_REJECT_REASON.CLAIM_RELEASE_FAILED,
         reason,
         blockedReason: BLOCKED_REASON.RESOURCE,
       });
@@ -510,14 +516,21 @@ export function createProjectAdmission(input) {
         return {
           ok: false,
           why: "the card names no project",
-          code: "ADMISSION_NO_PROJECT",
+          code: DISPATCH_REJECT_REASON.ADMISSION_NO_PROJECT,
           accounted: true,
         };
       }
       const target = resolveWakeTarget({ project, projectsJson: opts.projectsJson });
       if (target.ok !== true) {
         const first = String(target.message ?? "").split("\n")[0];
-        return { ok: false, why: `${target.code}: ${first}`, code: target.code, accounted: true };
+        // The fold names the ledger code here, at the branch that refuses; the
+        // underlying `PROJECT_DIR_*` cause survives in the prose.
+        return {
+          ok: false,
+          why: `${target.code}: ${first}`,
+          code: DISPATCH_REJECT_REASON.ADMISSION_PROJECT_DIR,
+          accounted: true,
+        };
       }
       const projectDir = target.dir;
       const key = capacityKey(project, projectDir);
@@ -526,7 +539,7 @@ export function createProjectAdmission(input) {
         return {
           ok: false,
           why: `project ${project} is at its concurrency cap`,
-          code: "ADMISSION_CONCURRENCY_CAP",
+          code: DISPATCH_REJECT_REASON.ADMISSION_CONCURRENCY_CAP,
           accounted: false,
         };
       }
@@ -550,10 +563,12 @@ export function createProjectAdmission(input) {
         log,
       });
       if (prepared.ok !== true) {
+        // Same fold: one ledger code for "the lane's workspace is unusable",
+        // the `WORKSPACE_*` cause kept in the prose.
         return {
           ok: false,
           why: prepared.why,
-          code: prepared.code ?? "ADMISSION_FAILED",
+          code: DISPATCH_REJECT_REASON.ADMISSION_WORKSPACE,
           accounted: true,
         };
       }
@@ -585,7 +600,7 @@ export function createProjectAdmission(input) {
           return {
             ok: false,
             why: `card brief watch failed: ${watched?.error ?? "unknown error"}`,
-            code: "ADMISSION_BRIEF_WATCH_FAILED",
+            code: DISPATCH_REJECT_REASON.ADMISSION_BRIEF_WATCH_FAILED,
             accounted: true,
           };
         }
@@ -596,7 +611,7 @@ export function createProjectAdmission(input) {
           return {
             ok: false,
             why: `card is already terminal (${watched.reason ?? "terminal"})`,
-            code: "ADMISSION_CARD_TERMINAL",
+            code: DISPATCH_REJECT_REASON.ADMISSION_CARD_TERMINAL,
             accounted: false,
           };
         }
@@ -677,7 +692,13 @@ export function createQueueDispatch(input) {
     const context =
       typeof admission.contextFor === "function" ? admission.contextFor(action.identifier) : null;
     const dir = context?.targetDir ?? admission.dirFor(action.identifier);
-    if (dir === null || dir === undefined) return { ok: false, error: "no admitted project directory" };
+    if (dir === null || dir === undefined) {
+      return {
+        ok: false,
+        code: DISPATCH_REJECT_REASON.ADMISSION_FAILED,
+        error: "no admitted project directory",
+      };
+    }
     // Roles and the decision policy resolve from the project checkout, not the
     // worktree: `.meerkat/roles/` lives at the project root.
     const projectDir = context?.projectDir ?? dir;
@@ -687,6 +708,10 @@ export function createQueueDispatch(input) {
     if (!executorReady) {
       return {
         ok: false,
+        code:
+          handoffRow.assignmentMismatch !== null && handoffRow.assignmentMismatch !== undefined
+            ? DISPATCH_REJECT_REASON.ASSIGNMENT_MISMATCH
+            : DISPATCH_REJECT_REASON.REVIEWER_ROLE_MISSING,
         error:
           handoffRow.assignmentMismatch ??
           `review card assignee ${action.agent} is not an installed reviewer-lane role; not dispatching ${action.identifier}`,
@@ -708,6 +733,7 @@ export function createQueueDispatch(input) {
       const who = handoffRow.agent_role ?? action.agent;
       return {
         ok: false,
+        code: DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM,
         error: `no available platform carries role ${who}; not dispatching ${action.identifier}`,
       };
     }
@@ -789,8 +815,8 @@ export function reassignCard(opts, log, identifier, agent, options = {}) {
   const commented = runCli(
     opts,
     BOARD_ACTOR_ID,
-    ["comment", "add", identifier, "--kind", COMMENT_KIND.CHANGE, "--body", String(options.reason ?? "")],
-    { actorKind: SYSTEM_KIND },
+    ["comment", "add", identifier, "--kind", COMMENT_KIND.CHANGE, "--file", "-"],
+    { actorKind: SYSTEM_KIND, input: String(options.reason ?? "") },
   );
   if (!commented.ok) {
     // The route is already the board's; the claim can still be correct. The
@@ -830,7 +856,13 @@ export function claimPatrolCard(opts, log, identifier, plan, options = {}) {
   }
   const args = ["issue", "claim", identifier];
   if (claimVersion !== undefined) args.push("--if-version", String(claimVersion));
-  const claimed = runCli(opts, plan.agent, args, { actorKind: opts.actorKind });
+  const claimKind =
+    typeof options.actorKind === "string" && options.actorKind !== ""
+      ? options.actorKind
+      : typeof plan?.actorKind === "string" && plan.actorKind !== ""
+        ? plan.actorKind
+        : opts.actorKind;
+  const claimed = runCli(opts, plan.agent, args, { actorKind: claimKind });
   return claimed.ok ? { ok: true } : { ok: false, phase: "claim", error: claimed.error };
 }
 
@@ -1085,28 +1117,35 @@ export async function runPollOnce(opts, env = process.env) {
   // broken spawn once per candidate.
   let hubPromise = null;
   const owner = `${opts.actorKind}:${agents[0] ?? "-"}`;
-  const watchCards = async (cards) => {
-    try {
-      hubPromise ??= openCardWatch(opts, { env, log });
-      const hub = await hubPromise;
-      return await registerCardWatch(opts, cards, { hub, owner });
-    } catch (err) {
-      return { ok: false, error: err?.message ?? String(err) };
-    }
-  };
-  const stopWatch = async (target) => {
-    try {
-      if (hubPromise === null) return { ok: true, stopped: false };
-      const hub = await hubPromise;
-      return await stopCardWatch(opts, target, { hub });
-    } catch (err) {
-      log(`watch-stop failed: ${err?.message ?? String(err)}`);
-      return { ok: false, error: err?.message ?? String(err) };
-    }
-  };
+  const watchCards =
+    typeof opts.watchCards === "function"
+      ? opts.watchCards
+      : async (cards) => {
+          try {
+            hubPromise ??= openCardWatch(opts, { env, log });
+            const hub = await hubPromise;
+            return await registerCardWatch(opts, cards, { hub, owner });
+          } catch (err) {
+            return { ok: false, error: err?.message ?? String(err) };
+          }
+        };
+  const stopWatch =
+    typeof opts.stopWatch === "function"
+      ? opts.stopWatch
+      : async (target) => {
+          try {
+            if (hubPromise === null) return { ok: true, stopped: false };
+            const hub = await hubPromise;
+            return await stopCardWatch(opts, target, { hub });
+          } catch (err) {
+            log(`watch-stop failed: ${err?.message ?? String(err)}`);
+            return { ok: false, error: err?.message ?? String(err) };
+          }
+        };
 
+  const pollOpts = { ...opts, roles: roleSet, kindAvailable };
   const admission = createProjectAdmission({
-    opts,
+    opts: pollOpts,
     projectConcurrency,
     stateDir,
     workspaceMode: opts.workspace ?? "worktree",
@@ -1116,7 +1155,7 @@ export async function runPollOnce(opts, env = process.env) {
     stopWatch,
     log,
   });
-  const dispatch = createQueueDispatch({ opts, config, stateDir, admission, log });
+  const dispatch = createQueueDispatch({ opts: pollOpts, config, stateDir, admission, log });
 
   // An unassigned card is claimed as the Worker role, explicitly. Taking the
   // scan order's first name would hand the public pool to whichever agent
@@ -1196,12 +1235,17 @@ export async function runPollOnce(opts, env = process.env) {
       if (opts.dryRun) return { ok: true };
       // `issue claim` is the one claim path: it handles a ready `todo` card and
       // the stale re-claim/takeover that the transition table cannot express.
-      // The claim is the agent kind's act, not a person's. A planned Worker
+      // The claim uses the dispatch-resolved target `actorKind` so `claimed_kind`
+      // matches the executing worker session (ADR 0052). A planned Worker
       // fallback hands the version its reassignment returned, so the claim
       // cannot land on a row a human edited in between.
       const args = ["issue", "claim", identifier];
       if (options.ifVersion !== undefined) args.push("--if-version", String(options.ifVersion));
-      const claimed = runCli(opts, agent, args, { actorKind: opts.actorKind });
+      const claimKind =
+        typeof options.actorKind === "string" && options.actorKind !== ""
+          ? options.actorKind
+          : opts.actorKind;
+      const claimed = runCli(opts, agent, args, { actorKind: claimKind });
       return claimed.ok ? { ok: true } : { ok: false, error: claimed.error };
     },
     // The explicit, audited Worker fallback (ADR 0015).
@@ -1212,15 +1256,22 @@ export async function runPollOnce(opts, env = process.env) {
     // stale recovery. This uses the same role resolution dispatch uses.
     authorize: (action, card) => {
       const target = resolveRoleTarget(
-        { ...opts, roles: roleSet, kindAvailable },
+        pollOpts,
         config,
         action,
         card,
       );
-      if (target.assignmentMismatch) return { ok: false, why: target.assignmentMismatch };
-      if (target.actorKind !== null) return { ok: true };
+      if (target.assignmentMismatch) {
+        return {
+          ok: false,
+          code: DISPATCH_REJECT_REASON.ASSIGNMENT_MISMATCH,
+          why: target.assignmentMismatch,
+        };
+      }
+      if (target.actorKind !== null) return { ok: true, actorKind: target.actorKind };
       return {
         ok: false,
+        code: DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM,
         why: `role ${target.role?.agent ?? action.agent ?? "?"} is installed on no available kind`,
       };
     },
@@ -1232,13 +1283,17 @@ export async function runPollOnce(opts, env = process.env) {
     clearDeferral: (identifier) => deferrals.clear(identifier),
     // A claim that cannot be dispatched goes back to the queue instead of
     // sitting `in_progress` until the board's stale recovery finds it.
-    moveBack: (identifier, agent) => {
+    moveBack: (identifier, agent, options = {}) => {
       if (opts.dryRun) return { ok: true, dryRun: true };
+      const moveKind =
+        typeof options?.actorKind === "string" && options.actorKind !== ""
+          ? options.actorKind
+          : opts.actorKind;
       const moved = runCli(
         opts,
         agent,
         ["issue", "move", identifier, STATUS_TODO, "--reason", "dispatch failed; the card returned to the queue"],
-        { actorKind: opts.actorKind },
+        { actorKind: moveKind },
       );
       return moved.ok ? { ok: true } : { ok: false, error: moved.error };
     },
@@ -1246,7 +1301,10 @@ export async function runPollOnce(opts, env = process.env) {
     // human-owned decision, never auto-cancelled and never retried forever.
     holdCard: (identifier, { code, reason, blockedReason }) => {
       const bucket =
-        blockedReason ?? (code === "DISPATCH_FAILED" ? BLOCKED_REASON.RESOURCE : BLOCKED_REASON.EXTERNAL);
+        blockedReason ??
+          (code === DISPATCH_REJECT_REASON.DISPATCH_FAILED
+            ? BLOCKED_REASON.RESOURCE
+            : BLOCKED_REASON.EXTERNAL);
       return holdOnBoard(opts, log, identifier, { code, reason, blockedReason: bucket });
     },
     limit: budget,
@@ -1399,11 +1457,12 @@ export async function runPatrolOnce(opts, env = process.env) {
     // The reality side: registrations git still carries and lane trees no
     // record names any more. It runs after the record sweep so a record the
     // sweep already resolved is not judged twice.
+    const sweepProjects = laneSweepProjects(opts, stateDir, entryFor);
     const laneCloseout = sweepLaneArtifacts({
       stateDir,
       tasks: cleanupTasks,
       absentRefs,
-      projects: laneSweepProjects(opts, stateDir, entryFor),
+      projects: sweepProjects,
       isBusy: (path) => busyPaths.has(path),
       entryFor,
       log,
@@ -1466,7 +1525,8 @@ export async function runPatrolOnce(opts, env = process.env) {
       // not evidence of recovery, so the marker is kept until a complete read.
       complete: read.truncated !== true,
       log,
-      invoke: (args) => runCli(opts, BOARD_ACTOR_ID, args, { actorKind: SYSTEM_KIND }),
+      invoke: (args, options = {}) =>
+        runCli(opts, BOARD_ACTOR_ID, args, { actorKind: SYSTEM_KIND, ...options }),
     });
     if (announced.commented > 0 || announced.cleared > 0) {
       log(
@@ -1477,6 +1537,25 @@ export async function runPatrolOnce(opts, env = process.env) {
     const prunedStalls = pruneStallLedger(readStallLedger(stateDir).value, { nowMs: Date.now() });
     for (const drop of prunedStalls.dropped) log(`stall: dropping ${drop.identifier} (${drop.why})`);
     if (prunedStalls.dropped.length > 0) writeStallLedger(stateDir, prunedStalls.ledger);
+
+    // TP-0585 — the runtime directories' lifecycle: each project's
+    // `.meerkat/<id>/` and the loop state dir's debris. Liveness is the
+    // advisory lock's verdict first, then the board's, then the orphan TTL —
+    // never an age guess about a dir something may be using. One count line
+    // per round, even when it is all zeroes: a silent sweeper is indistinguishable
+    // from a dead one.
+    if (opts.runtimeGc !== false) {
+      const gc = sweepRuntimeDirs({
+        stateDir,
+        projects: sweepProjects,
+        tasks: cleanupTasks,
+        absentRefs,
+      });
+      log(
+        `runtime_gc: dirs=${gc.scanned} kept_locked=${gc.kept_locked} kept_active=${gc.kept_active} ` +
+          `reclaimed=${gc.reclaimed} orphaned=${gc.orphaned} artifacts=${gc.artifacts} unreadable=${gc.unreadable}`,
+      );
+    }
   }
 
   // A stale patrol turn must not act on a card that is parked on an unanswered
@@ -1569,19 +1648,29 @@ export async function runPatrolOnce(opts, env = process.env) {
       });
       // The patrol is the second admission site. A card-scoped failure counts
       // the same streak the poll counts, and parks at the same bound.
+      const patrolWatchCards =
+        typeof opts.watchCards === "function"
+          ? opts.watchCards
+          : (cardsToWatch, options) => registerCardWatch(opts, cardsToWatch, options);
+      const patrolStopWatch =
+        typeof opts.stopWatch === "function"
+          ? opts.stopWatch
+          : (watchTarget) => stopCardWatch(opts, watchTarget);
       const settlement = {
         stateDir,
         log,
         deferrals,
         hold: (identifier, payload) => holdOnBoard(opts, log, identifier, payload),
         release: (identifier, payload) => releaseOnBoard(opts, log, identifier, payload),
-        stopWatch: (target) => stopCardWatch(opts, target),
+        stopWatch: patrolStopWatch,
         discard: (workspace) => discardWorkspace({ stateDir, workspace }),
       };
       if (prepared.ok !== true) {
         await recordPatrolAdmissionFailure(settlement, {
           identifier: alert.identifier,
-          code: prepared.code ?? "ADMISSION_FAILED",
+          // The same fold the poll's admission names: one ledger code for the
+          // unusable lane, the `WORKSPACE_*` cause kept in the prose.
+          code: DISPATCH_REJECT_REASON.ADMISSION_WORKSPACE,
           reason: prepared.why,
           round: Number(task?.delivery_round ?? 1),
           version: Number.isInteger(task?.version) ? task.version : null,
@@ -1601,7 +1690,7 @@ export async function runPatrolOnce(opts, env = process.env) {
       // addressed by a card the hub actually registered.
       let owned = null;
       if (opts.dryRun !== true) {
-        const watched = await registerCardWatch(opts, cards, {
+        const watched = await patrolWatchCards(cards, {
           owner: `${opts.actorKind}:${action.agent}`,
         });
         if (watched.ok !== true) {
@@ -1609,7 +1698,7 @@ export async function runPatrolOnce(opts, env = process.env) {
             `card brief watch failed: ${watched.error ?? "unknown error"}`;
           await recordPatrolAdmissionFailure(settlement, {
             identifier: alert.identifier,
-            code: "ADMISSION_BRIEF_WATCH_FAILED",
+            code: DISPATCH_REJECT_REASON.ADMISSION_BRIEF_WATCH_FAILED,
             reason,
             round: Number(task?.delivery_round ?? 1),
             version: Number.isInteger(task?.version) ? task.version : null,
@@ -1640,10 +1729,22 @@ export async function runPatrolOnce(opts, env = process.env) {
         }
       }
 
+      // Resolve the executing platform before claiming so `tasks.claimed_kind`
+      // matches the worker session platform that will run the card (ADR 0052).
+      const patrolOpts = { ...opts, roles: patrolRoleSet, kindAvailable: patrolKindAvailable };
+      const patrolCard =
+        claimPlan.reassign === undefined
+          ? (task ?? { identifier: alert.identifier })
+          : { ...task, reassign: claimPlan.reassign };
+      const roleTarget = resolveRoleTarget(patrolOpts, config, action, patrolCard);
+
       // A Worker fallback is a **formal reassignment first**, exactly as the
       // poll does it (ADR 0015); a plain claim runs as the planned assignee.
       const claimed = claimPatrolCard(opts, log, alert.identifier, claimPlan, {
         ifVersion: Number.isInteger(task?.version) ? task.version : undefined,
+        ...(typeof roleTarget.actorKind === "string" && roleTarget.actorKind !== ""
+          ? { actorKind: roleTarget.actorKind }
+          : {}),
       });
       if (!claimed.ok) {
         if (prepared.created) discardWorkspace({ stateDir, workspace: prepared.workspace });
@@ -1652,7 +1753,7 @@ export async function runPatrolOnce(opts, env = process.env) {
             `${alert.identifier} (${claimed.error ?? "conflict"}) — not dispatching`,
           claimed.phase === "reassign" ? { level: "warn" } : undefined,
         );
-        if (owned !== null) await stopCardWatch(opts, owned);
+        if (owned !== null) await patrolStopWatch(owned);
         return { ok: false };
       }
       // The claim is taken, but the card is not dispatched yet: the streak is
@@ -1661,21 +1762,21 @@ export async function runPatrolOnce(opts, env = process.env) {
       // below re-record), so the card would retry forever instead of parking.
       const round = task?.delivery_round ?? 1;
       const { role, agentRole, handoff, worker_key, actorKind, executorReady } = buildHandoffRow({
-        opts,
+        opts: patrolOpts,
         config,
         action,
         // The stale read still names the old assignee; the planned Worker
         // fallback is the deliberate re-route the reassignment just landed, so
         // the defence-in-depth check must see it.
-        card:
-          claimPlan.reassign === undefined
-            ? (task ?? { identifier: alert.identifier })
-            : { ...task, reassign: claimPlan.reassign },
+        card: patrolCard,
         projectDir,
         round,
       });
       if (!executorReady) {
-        log(`patrol: ${alert.identifier} needs a reviewer-lane assignee; ${action.agent} is not one — not dispatching`);
+        log(
+          `patrol: [${DISPATCH_REJECT_REASON.REVIEWER_ROLE_MISSING}] ${alert.identifier} needs a ` +
+            `reviewer-lane assignee; ${action.agent} is not one — not dispatching`,
+        );
         return settlePatrolDispatchFailure(settlement, {
           identifier: alert.identifier,
           reason: `${action.agent} is not a reviewer-lane assignee`,
@@ -1686,7 +1787,10 @@ export async function runPatrolOnce(opts, env = process.env) {
         });
       }
       if (actorKind === null) {
-        log(`patrol: no available platform carries ${action.agent}'s role — not dispatching ${alert.identifier}`);
+        log(
+          `patrol: [${DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM}] no available platform carries ` +
+            `${action.agent}'s role — not dispatching ${alert.identifier}`,
+        );
         return settlePatrolDispatchFailure(settlement, {
           identifier: alert.identifier,
           reason: `no available platform carries ${action.agent}'s role`,
@@ -1800,6 +1904,98 @@ export async function runWorkflowOnce(opts, env = process.env) {
   }
   const result = await runWorkflowPass(opts, config, log);
   return result?.failed > 0 ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------
+// The tick — the supervisor runs the deterministic passes in-process
+// ---------------------------------------------------------------------------
+
+/**
+ * Run one tick: take the single-flight lock, then run
+ * `patrol → workflow → poll` in this process. Poll is last so a review card
+ * dispatched in this tick can be claimed immediately. No agent is spawned here;
+ * the resident pool opens worker/reviewer/director sessions from the queue.
+ */
+export async function runContinue(opts, deps = {}) {
+  const log = deps.log ?? createLogger(opts);
+  const continueEnabled = deps.continueEnabled ?? true;
+  const isAlive = deps.isAlive ?? isProcessAlive;
+  const now = deps.now ?? Date.now;
+  const onSkip = deps.onSkip ?? null;
+  const onAcquired = deps.onAcquired ?? null;
+  const env = deps.env ?? process.env;
+  const runPatrol = deps.runPatrol ?? runPatrolOnce;
+  const runWorkflow = deps.runWorkflow ?? runWorkflowOnce;
+  const runPoll = deps.runPoll ?? runPollOnce;
+
+  if (!continueEnabled) {
+    log("tick: disabled (--continue=no)");
+    return 0;
+  }
+
+  if (deps.requirePool === true) {
+    const pool = (deps.poolStatus ?? poolStatus)({ opts, isAlive, now });
+    if (!pool.live) {
+      log(
+        `tick: event dispatch skipped — no resident session pool (${pool.reason ?? UNKNOWN_VALUE}); ` +
+          "worker dispatch paused",
+      );
+      return 0;
+    }
+  }
+
+  if (opts.dryRun) {
+    log(
+      `tick: would run patrol → workflow${deps.requirePool === true ? "" : " → poll"} ` +
+        `on ${opts.actorKind}`,
+    );
+    return 0;
+  }
+
+  const maxAgeMs = Math.max(2 * opts.continueInterval * 1000, 2 * 60 * 60 * 1000);
+  let lock;
+  try {
+    lock = acquireContinueLock(opts.continueState, { isAlive, now, maxAgeMs });
+  } catch (err) {
+    log(`tick: could not take the lock (${err.message}) — skipping`);
+    return 1;
+  }
+  if (!lock.acquired) {
+    const holder = lock.holder;
+    const who = holder === null ? "another tick is starting" : `previous tick pid ${holder.pid} still running`;
+    log(`tick: skipped — ${who}`);
+    onSkip?.(holder);
+    return 0;
+  }
+  onAcquired?.(lock.holder);
+
+  try {
+    await runPatrol(opts, env);
+    await runWorkflow(opts, env);
+    await runPoll(opts, env);
+    return 0;
+  } catch (err) {
+    log(`tick: pass failed: ${err.message}`, { level: "error" });
+    return 1;
+  } finally {
+    releaseContinueLock(opts.continueState);
+  }
+}
+
+/**
+ * One tick with the real per-kind config and logger.
+ */
+export async function runContinueOnce(opts, env = process.env, hooks = {}) {
+  const log = createLogger(opts);
+  const { continueEnabled } = resolveLoopConfig(opts, env);
+  return runContinue(opts, {
+    log,
+    env,
+    continueEnabled,
+    requirePool: hooks.requirePool === true,
+    onSkip: hooks.onSkip,
+    onAcquired: hooks.onAcquired,
+  });
 }
 
 const PASSES = Object.freeze({

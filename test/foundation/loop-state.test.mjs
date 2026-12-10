@@ -9,8 +9,15 @@ import test, { describe, it } from "node:test";
 
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
 import {
+  BLOCKED_REASONS,
+} from "../../src/core/domain/enums.mjs";
+import {
   CPU_SAMPLE_WINDOW_MS,
   DEFAULT_CPU_PAUSE_PCT,
+  DEFAULT_TURN_IDLE_MS,
+  DEFAULT_TURN_TOOL_MS,
+  DISPATCH_REJECT_REASON,
+  DISPATCH_REJECT_REASONS,
   LIVE_STATUSES,
   LONG_TURN_VISIBLE_MS,
   OPENER_TIMEOUT_MS,
@@ -20,10 +27,13 @@ import {
   POOL_START_BUDGET_MS,
   POOL_VERDICTS,
   QUEUE_FILES,
+  QUEUE_STATUSES,
   SESSION_DEFAULTS,
   SESSION_LOCK_FILE,
   STALE_CLAIM_FALLBACK_MS,
   STATE_FILES,
+  WATCHDOG_SUSPEND_THRESHOLD_MS,
+  WATCHDOG_TICK_MS,
   poolVerdict,
   startKillDeadlineMs,
   statePathsForDir,
@@ -93,6 +103,11 @@ describe("loop-state — the loop's state vocabulary", () => {
     // there is deliberately no hysteresis band.
     assert.equal(CPU_SAMPLE_WINDOW_MS, 5_000);
     assert.equal(DEFAULT_CPU_PAUSE_PCT, 90);
+    // BM-10 semantic turn watchdog: default no wall clock; 2 h idle, 4 h tool-in-flight.
+    assert.equal(DEFAULT_TURN_IDLE_MS, 2 * 60 * 60 * 1000);
+    assert.equal(DEFAULT_TURN_TOOL_MS, 4 * 60 * 60 * 1000);
+    assert.equal(WATCHDOG_TICK_MS, 5_000);
+    assert.equal(WATCHDOG_SUSPEND_THRESHOLD_MS, 30_000);
     assert.deepEqual(SESSION_DEFAULTS, {
       maxConcurrency: 8,
       projectConcurrency: 8,
@@ -101,6 +116,8 @@ describe("loop-state — the loop's state vocabulary", () => {
       sessionMaxAgeMs: 24 * 60 * 60 * 1000,
       pollMs: 1000,
       cpuPausePct: 90,
+      turnIdleMs: DEFAULT_TURN_IDLE_MS,
+      turnToolMs: DEFAULT_TURN_TOOL_MS,
     });
   });
 });
@@ -320,16 +337,82 @@ describe("loop-state — the ping's one kill decision", () => {
     assert.match(afterKill.reason, /already killed/);
 
     // A restarted pool has a new start token: the old marker never applies.
+    // Use a PID above Linux's pid_max so /proc/<pid>/stat never collides with a live test worker.
     const restarted = wedgeKillAction({
-      poolPid: 5252,
+      poolPid: 999_995_252,
       poolPidStart: "token-2",
-      isAlive: (pid) => pid === 5252,
+      isAlive: (pid) => pid === 999_995_252,
       now: () => NOW,
       phase: "starting",
       startStartedAt,
       marker: later.marker,
     });
     assert.equal(restarted.action, "sigterm");
-    assert.equal(restarted.marker.poolPid, 5252);
+    assert.equal(restarted.marker.poolPid, 999_995_252);
+  });
+});
+
+describe("loop-state — dispatch reject reasons (TP-0601)", () => {
+  it("is a frozen vocabulary whose values are unique SCREAMING_SNAKE words", () => {
+    assert.equal(Object.isFrozen(DISPATCH_REJECT_REASON), true);
+    const values = Object.values(DISPATCH_REJECT_REASON);
+    assert.equal(values.length, 22, "admission, dispatch, session recovery and gating, one face");
+    assert.equal(new Set(values).size, values.length, "one spelling per reason");
+    for (const value of values) {
+      assert.match(value, /^[A-Z][A-Z0-9_]*$/, `${value} is a SCREAMING_SNAKE word`);
+    }
+    assert.deepEqual(DISPATCH_REJECT_REASONS, values, "the array derives from the object");
+  });
+
+  it("keeps the historical admission and dispatch spellings the ledger already carries", () => {
+    // In-flight ledgers on user machines hold these strings; `deferralHoldBound`
+    // keys the tighter dispatch bound on `DISPATCH_FAILED`. A rename would flip
+    // held-streak bounds on state the previous build wrote.
+    for (const member of [
+      "ADMISSION_NO_PROJECT",
+      "ADMISSION_CONCURRENCY_CAP",
+      "ADMISSION_BRIEF_WATCH_FAILED",
+      "ADMISSION_CARD_TERMINAL",
+      "ADMISSION_FAILED",
+      "DISPATCH_FAILED",
+      "REASSIGN_FAILED",
+      "CLAIM_RELEASE_FAILED",
+      "WORKER_SESSION_UNRESTORABLE",
+      "REVIEW_SESSION_UNRESTORABLE",
+      "STALE_CLAIM_EXHAUSTED",
+    ]) {
+      assert.ok(
+        Object.values(DISPATCH_REJECT_REASON).includes(member),
+        `${member} keeps its spelling`,
+      );
+    }
+  });
+
+  it("carries the two admission folds and the nine gating codes", () => {
+    for (const member of [
+      "ADMISSION_PROJECT_DIR",
+      "ADMISSION_WORKSPACE",
+      "CLAIM_IDENTITY_MISSING",
+      "REVIEW_UNASSIGNED",
+      "ASSIGNEE_HUMAN",
+      "ASSIGNEE_WRONG_LANE",
+      "HOLDER_ONLY_WINDOW",
+      "REVIEWER_ROLE_MISSING",
+      "ROLE_NOT_INSTALLED",
+      "ROLE_NO_PLATFORM",
+      "ASSIGNMENT_MISMATCH",
+    ]) {
+      assert.ok(
+        Object.values(DISPATCH_REJECT_REASON).includes(member),
+        `${member} is a member`,
+      );
+    }
+  });
+
+  it("is disjoint from the board's vocabularies — a reject reason is not a blocked reason", () => {
+    for (const value of Object.values(DISPATCH_REJECT_REASON)) {
+      assert.equal(BLOCKED_REASONS.includes(value), false, `${value} is not a blocked_reason`);
+      assert.equal(QUEUE_STATUSES.includes(value), false, `${value} is not a queue status`);
+    }
   });
 });

@@ -3,7 +3,7 @@
  *
  * These are the single source of truth for names used across the CLI, the skill,
  * the plugin manifests and the HTTP surface. `SKILL_NAME` is kept in sync with
- * `skills/meerkat/SKILL.md` by hand. `VERSION` is a **checked carrier**,
+ * `skills/meerkat-cli/SKILL.md` by hand. `VERSION` is a **checked carrier**,
  * not an independent number: `scripts/verify/version.mjs` and `npm run release:bump`
  * read it as the fourth member of the board's version group, so write it on one line,
  * double-quoted, at column 0 — `export const VERSION = "x.y.z";` — the form both tools
@@ -17,8 +17,8 @@
 import { ACTIVITY_EVENT } from "./board-vocabulary.mjs";
 
 export const CLI_NAME = "taskctl";
-export const SKILL_NAME = "meerkat";
-export const VERSION = "0.4.1";
+export const SKILL_NAME = "meerkat-cli";
+export const VERSION = "0.4.2";
 
 /**
  * The board's **contract schema generation** — which generation of the API/wire
@@ -203,10 +203,21 @@ export const ALLOW_LIST_ENABLED_ENV = "TASKD_ALLOW_LIST_ENABLED";
 
 /** Set to `off` to stop `taskd` from running the label GC at all. */
 export const LABEL_GC_ENV = "TASKD_LABEL_GC";
+/**
+ * The switch word `LABEL_GC_ENV` compares against (TS-11). It spells the same word as the
+ * acceptance mode's `off` and is a different meaning — the GC switch carries its own
+ * constant, and readers reference this one, never the word.
+ */
+export const LABEL_GC_OFF = "off";
 /** Env override for the label TTL, in days. */
 export const LABEL_TTL_DAYS_ENV = "TASKD_LABEL_TTL_DAYS";
 
-/** The agent identity a shim exports for its own writes (`--agent`'s fallback). */
+/**
+ * The agent identity a shim exports for its own writes (`--agent`'s fallback).
+ * A lane session's env pins it to the dispatching row's agent at spawn
+ * (`openWorkerSession`, TP-0567), so an omitted `--agent` resolves to the row,
+ * never to a shim default.
+ */
 export const AGENT_ENV = "TASKCTL_AGENT";
 /** The human identity `--as-human` writes under. */
 export const HUMAN_ENV = "TASKCTL_HUMAN";
@@ -216,10 +227,34 @@ export const REPO_ENV = "MEERKAT_TASKPANEL_REPO";
 /** Identity injected by the agent shim on every call. */
 export const ACTOR_KIND_ENV = "TASKCTL_ACTOR_KIND";
 export const SESSION_ID_ENV = "TASKCTL_SESSION_ID";
+/**
+ * The lane identity the loop pins on a restricted lane's session at spawn
+ * (`foundation/role-tools.mjs`); the CLI front door reads it to hold the lane
+ * to its board surface. Like `TASKCTL_AGENT` (TP-0567), it is an environment
+ * fact of the session, never a prompt convention — and not a `.env` key.
+ */
+export const LANE_ENV = "TASKCTL_LANE";
 /** The machine-local config root override (`foundation/agent-paths.mjs`). */
 export const CONFIG_DIR_ENV = "MEERKAT_TASKPANEL_CONFIG_DIR";
 /** The loop's state directory override (`foundation/state-dir.mjs`). */
 export const STATE_DIR_ENV = "MEERKAT_TASKPANEL_STATE_DIR";
+/**
+ * Set to `off` to stop the loop's runtime directory GC (TP-0585) entirely —
+ * the sweeper that retires `.meerkat/<id>/` task dirs and `loop/` debris under
+ * the advisory-lock liveness rule. A GC that removes directories must have a
+ * kill switch; everything else about it is a recorded constant.
+ */
+export const RUNTIME_GC_ENV = "MEERKAT_TASKPANEL_RUNTIME_GC";
+/**
+ * Semantic turn watchdog idle budget, in milliseconds (BM-10 / TP-0583).
+ * Bounds awake silence while no tool call is in flight; 0 disables it.
+ */
+export const TURN_IDLE_MS_ENV = "MEERKAT_TASKPANEL_TURN_IDLE_MS";
+/**
+ * Semantic turn watchdog tool-in-flight budget, in milliseconds (BM-10 / TP-0583).
+ * Independent larger budget while at least one tool call is in flight; 0 disables it.
+ */
+export const TURN_TOOL_MS_ENV = "MEERKAT_TASKPANEL_TURN_TOOL_MS";
 
 /**
  * Keys `.env` may carry. Anything else in our namespaces is a typo; keys
@@ -293,6 +328,7 @@ export const LOOP_CONFIG_KEYS = Object.freeze([
   "MEERKAT_TASKPANEL_REVIEW_AGING_MINUTES",
   "MEERKAT_TASKPANEL_REWORK_MAX_ROUNDS",
   "MEERKAT_TASKPANEL_ROLES_DIR",
+  RUNTIME_GC_ENV,
   "MEERKAT_TASKPANEL_SESSION_MAX_AGE",
   "MEERKAT_TASKPANEL_SESSION_POLL_MS",
   "MEERKAT_TASKPANEL_SESSION_POOL_MAX",
@@ -300,6 +336,8 @@ export const LOOP_CONFIG_KEYS = Object.freeze([
   "MEERKAT_TASKPANEL_SLA_PEER",
   STATE_DIR_ENV,
   "MEERKAT_TASKPANEL_SUBAGENT_BACKGROUND",
+  TURN_IDLE_MS_ENV,
+  TURN_TOOL_MS_ENV,
   "MEERKAT_TASKPANEL_WORKFLOW",
   "MEERKAT_TASKPANEL_WORKFLOW_MAX_ACTIONS",
   "MEERKAT_TASKPANEL_WORKSPACE",
@@ -322,6 +360,12 @@ export const SHIM_CONFIG_KEYS = Object.freeze([
 ]);
 
 /**
+ * The restricted-lane identity the loop pins on a session at spawn (TP-0594).
+ * Never written by an installer template or by hand — the pool injects it.
+ */
+export const LANE_CONFIG_KEYS = Object.freeze([LANE_ENV]);
+
+/**
  * The configuration surface, grouped by the file (or channel) each key lands in.
  *
  * This is the machine-readable side of `.env.example`; `test/contract/config-keys.test.mjs`
@@ -333,6 +377,7 @@ export const CONFIG_KEY_GROUPS = Object.freeze({
   loop: LOOP_CONFIG_KEYS,
   locator: LOCATOR_CONFIG_KEYS,
   shim: SHIM_CONFIG_KEYS,
+  lane: LANE_CONFIG_KEYS,
 });
 
 /** Every key this project reads, deduplicated — the inventory's closed set. */
@@ -353,6 +398,7 @@ export const SPAWN_ENV_OMIT = Object.freeze([
   NO_AUTOSTART_ENV,
   AGENT_ENV,
   ...SHIM_CONFIG_KEYS,
+  ...LANE_CONFIG_KEYS,
   HUMAN_ENV,
 ]);
 
@@ -422,12 +468,19 @@ export const DB_BUSY_MAX_ATTEMPTS = 3;
 export const DB_BUSY_BACKOFF_MS = 25;
 
 // ---------------------------------------------------------------------------
-// CLI exits (§F-C2: 0 ok | 1 runtime | 2 usage | 3 export --md --check differs
-// | 78 permanent startup fault)
+// CLI exits (§F-C2: 0 ok | 1 general | 2 network | 3 auth | 4 not-found
+// | 5 validation | 6 notable outcome | 78 permanent startup fault)
 // ---------------------------------------------------------------------------
 
 /**
- * Process exit codes. `3` is `export md --check` finding stale cards.
+ * Process exit codes — the ladder an agent or script branches on.
+ *
+ * The failure classes (1–5) are derived from the error: the CLI's own
+ * vocabulary by code (`CLI_IO` → network, `CLI_USAGE` → validation), every
+ * other `DomainError` by its HTTP status (`transport/errors.mjs#exitCodeFor`).
+ * `OUTCOME` (6) is not a failure: it is a completed command whose result is
+ * worth a distinct code (`export md --check` found stale cards; `issue wait`
+ * timed out, escalated or the card moved — read `outcome` from `--json`).
  *
  * `CONFIG` is the sysexits `EX_CONFIG` code (78): "this can never succeed as
  * configured" — a missing skill, an unsupported Node. A service manager must
@@ -436,8 +489,11 @@ export const DB_BUSY_BACKOFF_MS = 25;
 export const CLI_EXIT = Object.freeze({
   OK: 0,
   ERROR: 1,
-  USAGE: 2,
-  DIFFERENCES: 3,
+  NETWORK: 2,
+  AUTH: 3,
+  NOT_FOUND: 4,
+  VALIDATION: 5,
+  OUTCOME: 6,
   CONFIG: 78,
 });
 
@@ -539,6 +595,19 @@ export const LABEL_TTL_DAYS_DEFAULT = 30;
 export const LABEL_GC_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** Maximum length of a label (display) name. */
 export const LABEL_MAX_LEN = 64;
+
+// ---------------------------------------------------------------------------
+// Configuration hot reload (TP-0561)
+// ---------------------------------------------------------------------------
+
+/**
+ * How often `taskd` stats the install-root `.env` (and the token file it
+ * serves) for a change (1 s). A deliberate constant, not a config key: the
+ * bound within which a hand edit applies is stated in `.env.example` and
+ * docs/ops/install.md, and the poll itself costs one stat per tick. Tests
+ * shrink it through `createTaskd`'s `configWatchIntervalMs`.
+ */
+export const CONFIG_WATCH_INTERVAL_MS = 1_000;
 
 // ---------------------------------------------------------------------------
 // Sessions — the board's own dead-row reaper (ADR 0035)
@@ -1010,12 +1079,15 @@ export const BOARD_ACTOR_ID = "Board";
 /**
  * The Director lane's board identity — an **actor id, never a kind**.
  *
- * The lane runs on the kind that carries `meerkat-director`, but every board
+ * The lane runs on the kind that carries `director`, but every board
  * command it issues signs as `Director` — the same capitalized-role convention
- * as Jobs, Linus, Turing, Reviewer and Worker. Identity is not authority: the
+ * as Developer, Tester, Reviewer and Worker. Identity is not authority: the
  * question settle is the release, never the author.
  */
 export const DIRECTOR_ACTOR_ID = "Director";
+
+/** The directory and skill name of the Director decision hub skill. */
+export const DIRECTOR_SKILL_NAME = "director";
 
 /**
  * The SLA mechanism label.

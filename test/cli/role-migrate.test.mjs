@@ -130,7 +130,7 @@ describe("cli/role migrate", () => {
     writeRole(home, ".codex", "turing");
 
     const result = run(dir, home, ["role", "migrate", "turing", "--to", "pi"]);
-    assert.equal(result.status, 2);
+    assert.equal(result.status, 5);
     assert.match(result.stderr, /--from/);
     assert.equal(existsSync(join(home, ".agents", "skills", "turing")), false);
   });
@@ -183,11 +183,11 @@ describe("cli/role migrate", () => {
     writeRole(home, ".claude", "turing");
 
     const ghost = run(dir, home, ["role", "migrate", "ghost", "--to", "codex"]);
-    assert.equal(ghost.status, 2);
+    assert.equal(ghost.status, 5);
     assert.match(ghost.stderr, /no kind carries/);
 
     const kind = run(dir, home, ["role", "migrate", "turing", "--to", "openclaw"]);
-    assert.equal(kind.status, 2);
+    assert.equal(kind.status, 5);
     assert.match(kind.stderr, /unknown target kind/);
   });
 
@@ -238,7 +238,7 @@ describe("cli/role migrate", () => {
         updated_at: null,
         record: {
           updated_at: null,
-          updated_by: "setup-meerkat",
+          updated_by: "meerkat-setup",
           orphans: [{ id: "old", agent: "Old", recorded_on: ["pi"] }],
         },
         roles: [],

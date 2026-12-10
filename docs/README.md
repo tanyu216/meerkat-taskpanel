@@ -59,9 +59,9 @@ this repository's own.
 | [issue-tracker.md](agents/issue-tracker.md) | How this repository's work is tracked as cards: the `taskctl` workflow, the commands the engineering skills expect, and the conventions that differ from a hosted tracker. |
 | [domain.md](agents/domain.md) | How the engineering skills consume this repository's domain documentation (`GLOSSARY.md`, ADRs, `design/`). |
 | [triage-labels.md](agents/triage-labels.md) | The five canonical triage roles and the label strings this repository uses for them. |
-| [create-card.md](agents/create-card.md) | This project's own card-creation choices — scope, acceptance-mode selection and the epic boundary; a thin override of the `meerkat` skill's manual, never board data. |
+| [create-card.md](agents/create-card.md) | This project's own card-creation choices — scope, acceptance-mode selection and the epic boundary; a thin override of the `meerkat-cli` skill's manual, never board data. |
 | [string-literals.md](agents/string-literals.md) | This project's rule that a business string has one source: the modules that declare the candidates, the four language-necessary exemption categories, the named browser mirror, the over-abstraction test, and the baseline gate (`scripts/verify/business-strings.mjs`). |
-| [review-scenarios/meerkat.md](agents/review-scenarios/meerkat.md) | This project's reviewer scenario — the concrete contract, data, design, security and evidence checks a review runs here, discovered under `docs/agents/review-scenarios/`. |
+| [review-scenarios/meerkat-cli.md](agents/review-scenarios/meerkat-cli.md) | This project's reviewer scenario — the concrete contract, data, design, security and evidence checks a review runs here, discovered under `docs/agents/review-scenarios/`. |
 | [review-scenarios/evolution.md](agents/review-scenarios/evolution.md) | This project's reviewer scenario for an evolution's synthesis review — the frozen criteria, the round digest, the two-section rollup and the unobservable-command refusal, discovered under the same directory. |
 
 ## Repository maintenance
@@ -72,11 +72,12 @@ never installed and a target project does not receive them.
 | Document | Contents |
 |---|---|
 | [development.md](maintenance/development.md) | The operational facts you cannot read off the code: the two build layers (`dist` vs `web/dist`, the offline `web/` build) and the server invariants (one writer per data directory, the bounded stop, lock contention as a 503). Commands and layout live in `CLAUDE.md`. |
+| [install.md](maintenance/install.md) | The installer's red lines (BM-18): what an install preserves even under `--force`, what restarts on a changed tree, what it removes, the preflight and post-write reconciliation contracts, the bundled self-test, and the Multica audit record — each line anchored to the test that pins it. |
 | [docker.md](maintenance/docker.md) | Why verification and the four-agent-kind installs run in a container; the image build, the offline `web/` build stage, profiles and troubleshooting. |
 | [contract.md](maintenance/contract.md) | The contract snapshots — the HTTP API (routes, error codes, wire fields) and the CLI surface (`taskctl` commands, flags, envelope keys): what each freezes, the `--update` workflow, and the pre-push / pre-tag / CI gates. |
 | [migration.md](maintenance/migration.md) | The append-only SQL schema gate, and the note recording the MCP integration's removal. |
 | [seams.md](maintenance/seams.md) | The loop's decision / execute / observe seams: which modules judge, which write, which only read, and the rule for a mixed module. |
-| [skill-budget.md](maintenance/skill-budget.md) | The `skills/meerkat/` markdown cap: the current bound, the raise history, and the over-cap rule (trim, or a recorded waiver — never a silent raise). |
+| [skill-budget.md](maintenance/skill-budget.md) | The `skills/meerkat-cli/` markdown cap: the current bound, the raise history, and the over-cap rule (trim, or a recorded waiver — never a silent raise). |
 | [codeql-triage.md](maintenance/codeql-triage.md) | CodeQL alert triage: the alert ledger and its check-run annotations, the three dismissal reasons and when each applies, the check-run failure threshold and where it lives, the `security_events` requirement, and the re-run verification. |
 
 ## Design
@@ -108,8 +109,8 @@ Installing, releasing and watching a deployment.
 | [crash-contract.md](ops/crash-contract.md) | The two-layer crash contract: the fault classes recovered in place and their records, the process boundary (one `process_crash`, bounded cleanup, exit 1), the exits that are not crashes, and the real crash-to-ready window for launchd, systemd and compose — with the per-layer commands that re-run the proof. |
 
 The agent-facing skill definitions live beside the skills themselves:
-[`../skills/meerkat/SKILL.md`](../skills/meerkat/SKILL.md) and
-[`../skills/meerkat/references/cli.md`](../skills/meerkat/references/cli.md).
+[`../skills/meerkat-cli/SKILL.md`](../skills/meerkat-cli/SKILL.md) and
+[`../skills/meerkat-cli/references/cli.md`](../skills/meerkat-cli/references/cli.md).
 
 Start with the [README](../README.md) for what the project is and its current status. `design/`
 is a live oracle for tests and a record of past rounds, not documentation: its citations of

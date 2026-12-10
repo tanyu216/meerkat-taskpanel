@@ -47,7 +47,10 @@ import {
 } from "../../src/foundation/scheduling.mjs";
 import { emptySlaLedger, planSlaPatrol } from "../../src/foundation/sla-patrol.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
-import { startKillDeadlineMs } from "../../src/foundation/loop-state.mjs";
+import {
+  DISPATCH_REJECT_REASONS,
+  startKillDeadlineMs,
+} from "../../src/foundation/loop-state.mjs";
 import { main as supervisorMain, runDaemon } from "../../src/orchestrator/supervisor.mjs";
 import { agentPaths, defaultRepo, parseArgs, selectMode } from "../../src/orchestrator/options.mjs";
 import { loadSlaLedger, readPeerLastOk, readPeerMarker, saveLastOk, saveSlaLedger } from "../../src/orchestrator/runtime.mjs";
@@ -312,6 +315,166 @@ describe("planClaimIdentity (pure)", () => {
       { ...ctx, defaultAgent: "Jobs", scanAgent: "Jobs" },
     );
     assert.deepEqual(plan, { kind: "claim", agent: "Jobs" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Pure: the rejection code is named at the deciding branch (TP-0601)
+// ---------------------------------------------------------------------------
+
+describe("planClaimIdentity — the rejection code rides the defer (TP-0601)", () => {
+  // Same fixtures as the decision tests above; these pin the *naming*: every
+  // defer carries a `DISPATCH_REJECT_REASON` member beside its prose, decided
+  // at the branch — nothing downstream may reverse-parse `why` to recover one.
+  const role = (id, agent, lanes, installedOn = ["claude"]) => ({ id, agent, lanes, installedOn });
+  const LINUS = role("linus", "Linus", ["worker"]);
+  const WORKER = role("worker", "Worker", ["worker"]);
+  const REVIEWER = role("reviewer", "Reviewer", ["reviewer"]);
+  const roleSet = { roles: [LINUS, WORKER, REVIEWER] };
+  const ctx = {
+    roleSet,
+    primaryKind: "claude",
+    kindOrder: ["claude", "codex", "pi"],
+    kindAvailable: () => true,
+    defaultAgent: "Worker",
+  };
+  const card = (overrides = {}) => ({
+    identifier: "T-1",
+    reason: "stale_any",
+    assignee: "Linus",
+    assignee_id: "a-linus",
+    assignee_kind: "agent",
+    ...overrides,
+  });
+  const codeOf = (plan) => plan.code;
+
+  it("names CLAIM_IDENTITY_MISSING when nobody can claim", () => {
+    assert.equal(
+      codeOf(planClaimIdentity({ identifier: "T-1", reason: "ready" }, { ...ctx, scanAgent: null, defaultAgent: null })),
+      "CLAIM_IDENTITY_MISSING",
+    );
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: null, assignee_id: null, assignee_kind: null, reason: "unassigned" }), {
+        ...ctx,
+        defaultAgent: null,
+        scanAgent: null,
+      })),
+      "CLAIM_IDENTITY_MISSING",
+    );
+  });
+
+  it("names REVIEW_UNASSIGNED for an unassigned review card", () => {
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: null, assignee_id: null, assignee_kind: null, review_of: "T-9" }), ctx)),
+      "REVIEW_UNASSIGNED",
+    );
+  });
+
+  it("names ASSIGNEE_HUMAN for a person-owned card", () => {
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Terry", assignee_kind: "human" }), ctx)),
+      "ASSIGNEE_HUMAN",
+    );
+  });
+
+  it("names ASSIGNEE_WRONG_LANE for a role-lane misroute", () => {
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Reviewer", assignee_id: "a-rev" }), ctx)),
+      "ASSIGNEE_WRONG_LANE",
+    );
+  });
+
+  it("names HOLDER_ONLY_WINDOW for both stale_same variants", () => {
+    assert.equal(
+      codeOf(planClaimIdentity(card({ reason: "stale_same" }), { ...ctx, scanAgent: "Jobs" })),
+      "HOLDER_ONLY_WINDOW",
+    );
+    assert.equal(
+      codeOf(planClaimIdentity(
+        card({ assignee: null, assignee_id: null, assignee_kind: null, reason: "stale_same" }),
+        { ...ctx, scanAgent: "Jobs" },
+      )),
+      "HOLDER_ONLY_WINDOW",
+    );
+  });
+
+  it("names REVIEWER_ROLE_MISSING and ROLE_NO_PLATFORM on the review lane", () => {
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Ghost", assignee_id: "a-ghost", review_of: "T-9" }), ctx)),
+      "REVIEWER_ROLE_MISSING",
+    );
+    assert.equal(
+      codeOf(planClaimIdentity(
+        card({ assignee: "Reviewer", assignee_id: "a-rev", review_of: "T-9" }),
+        { ...ctx, kindAvailable: () => false },
+      )),
+      "ROLE_NO_PLATFORM",
+    );
+  });
+
+  it("names ROLE_NOT_INSTALLED and ROLE_NO_PLATFORM for a work card that cannot run", () => {
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Ghost", assignee_id: "a-ghost", reason: "ready" }), ctx)),
+      "ROLE_NOT_INSTALLED",
+    );
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Linus", reason: "ready" }), {
+        ...ctx,
+        kindAvailable: () => false,
+      })),
+      "ROLE_NO_PLATFORM",
+    );
+  });
+
+  it("names the Worker fallback's refusals, not a new family", () => {
+    // No Worker role installed at all.
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Ghost", assignee_id: "a-ghost" }), {
+        ...ctx,
+        roleSet: { roles: [LINUS, REVIEWER] },
+      })),
+      "ROLE_NOT_INSTALLED",
+    );
+    // A Worker role that no available kind carries.
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Ghost", assignee_id: "a-ghost" }), {
+        ...ctx,
+        kindAvailable: () => false,
+      })),
+      "ROLE_NO_PLATFORM",
+    );
+    // The fallback would collapse onto the assignee — the same "cannot run" answer.
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Worker", assignee_id: "a-worker" }), {
+        ...ctx,
+        kindAvailable: () => false,
+      })),
+      "ROLE_NO_PLATFORM",
+    );
+  });
+
+  it("keeps every code a DISPATCH_REJECT_REASON member", () => {
+    const samples = [
+      planClaimIdentity({ identifier: "T-1", reason: "ready" }, { ...ctx, scanAgent: null, defaultAgent: null }),
+      planClaimIdentity(card({ assignee: "Terry", assignee_kind: "human" }), ctx),
+      planClaimIdentity(card({ assignee: "Ghost", assignee_id: "a-ghost", reason: "ready" }), ctx),
+    ];
+    for (const plan of samples) {
+      if (plan.kind !== "defer") continue;
+      assert.ok(
+        DISPATCH_REJECT_REASONS.includes(plan.code),
+        `${plan.code} is a member, not prose`,
+      );
+    }
+  });
+
+  it("planPatrolClaim maps an unreadable alert age to CLAIM_IDENTITY_MISSING", () => {
+    const plan = planPatrolClaim(
+      { identifier: "TP-1", assignee: { display_name: "Linus", kind: "agent" }, review_of: null },
+      { ...ctx, ageMs: Number.NaN },
+    );
+    assert.equal(plan.kind, "defer");
+    assert.equal(plan.code, "CLAIM_IDENTITY_MISSING");
   });
 });
 
@@ -802,6 +965,15 @@ describe("wakeCommand (pure)", () => {
 
     const resumed = wakeCommand({ actorKind: "pi", prompt: "do T-1", resumeSid: "sid-9" });
     assert.deepEqual(resumed.args, ["--print", "--session", "sid-9", "do T-1"]);
+  });
+
+  it("builds a headless antigravity wake (`agy -p`), resuming with `--resume` when an id is known", () => {
+    const fresh = wakeCommand({ actorKind: "antigravity", prompt: "do T-1" });
+    assert.equal(fresh.command, "agy");
+    assert.deepEqual(fresh.args, ["-p", "do T-1"]);
+
+    const resumed = wakeCommand({ actorKind: "antigravity", prompt: "do T-1", resumeSid: "sid-9" });
+    assert.deepEqual(resumed.args, ["-p", "do T-1", "--resume", "sid-9"]);
   });
 
 });
@@ -1474,6 +1646,44 @@ describe("runPollTick (injected deps)", () => {
     assert.deepEqual(claims, [["T-1", "Linus"]], "the assignee claims its own card");
     assert.equal(result.spawned, 1);
     assert.equal(registry.running["T-1"].agent, "Linus", "and the session runs as the assignee");
+  });
+
+  it("forwards authorize's target actorKind to claim and moveBack (ADR 0052)", async () => {
+    const claimCalls = [];
+    const moveBackCalls = [];
+    await runPollTick({
+      agents: ["Linus"],
+      registry: EMPTY_REGISTRY(),
+      config: BASE_CONFIG,
+      roleSet: {
+        roles: [{ id: "linus", agent: "Linus", lanes: ["worker"], installedOn: ["codex"] }],
+      },
+      readCandidates: async () => [
+        {
+          identifier: "T-2",
+          reason: "ready",
+          project: "P1",
+          assignee: "Linus",
+          assignee_id: "a-linus",
+          assignee_kind: "agent",
+          version: 1,
+        },
+      ],
+      authorize: () => ({ ok: true, actorKind: "codex" }),
+      claim: async (identifier, agent, options) => {
+        claimCalls.push({ identifier, agent, options });
+        return { ok: true };
+      },
+      dispatch: async () => ({ ok: false, error: "queue full" }),
+      moveBack: async (identifier, agent, options) => {
+        moveBackCalls.push({ identifier, agent, options });
+        return { ok: true };
+      },
+      now: () => "2026-10-10T00:00:00.000Z",
+      log: () => {},
+    });
+    assert.deepEqual(claimCalls, [{ identifier: "T-2", agent: "Linus", options: { ifVersion: undefined, actorKind: "codex" } }]);
+    assert.deepEqual(moveBackCalls, [{ identifier: "T-2", agent: "Linus", options: { actorKind: "codex" } }]);
   });
 
   it("defers a stale_same claim whose route moved, instead of claiming the assignee", async () => {
@@ -2230,6 +2440,43 @@ describe("runWorkflowTick (injected deps)", () => {
     assert.ok(logs.some((line) => /review_awaiting_human_acceptance/.test(line)));
   });
 
+  it("logs review_report_not_by_reviewer without notifying, and still notifies on review_retries_exhausted", async () => {
+    const notify = spy();
+    const logs = [];
+    const result = await runWorkflowTick(
+      baseDeps({
+        plan: {
+          alerts: [
+            {
+              type: "review_report_not_by_reviewer",
+              review: "T-2",
+              original: "T-1",
+              expected: "Reviewer",
+              author: "Worker",
+              dedup_key: "not_reviewer|T-2|Worker",
+            },
+            {
+              type: "review_retries_exhausted",
+              review: "T-2",
+              original: "T-1",
+              reason: "report_author_mismatch",
+              retries: 2,
+              dedup_key: "review_retries_exhausted|T-2|report_author_mismatch",
+            },
+          ],
+          changes: [],
+          summary: { alerts: 2 },
+          actions: [],
+        },
+        notify,
+        log: (line) => logs.push(line),
+      }),
+    );
+    assert.deepEqual(notify.calls.map(([alert]) => alert.type), ["review_retries_exhausted"]);
+    assert.equal(result.alerts.length, 2);
+    assert.ok(logs.some((line) => /review_report_not_by_reviewer/.test(line)));
+  });
+
   it("logs reconcile changes", async () => {
     const logs = [];
     await runWorkflowTick(
@@ -2646,6 +2893,26 @@ describe("parseArgs — the workspace mode", () => {
   });
 });
 
+describe("parseArgs — the runtime GC switch (TP-0585)", () => {
+  const ENV = { HOME: "/home/alice" };
+
+  it("is on by default, `off` disables the sweeper, anything else is refused", () => {
+    assert.equal(parseArgs(["--actor-kind", "claude", "--once"], ENV).runtimeGc, true);
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], { ...ENV, MEERKAT_TASKPANEL_RUNTIME_GC: "off" }).runtimeGc,
+      false,
+    );
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], { ...ENV, MEERKAT_TASKPANEL_RUNTIME_GC: "on" }).runtimeGc,
+      true,
+    );
+    assert.throws(
+      () => parseArgs(["--actor-kind", "claude", "--once"], { ...ENV, MEERKAT_TASKPANEL_RUNTIME_GC: "maybe" }),
+      /on or off/,
+    );
+  });
+});
+
 describe("parseArgs — the landing strategy", () => {
   const ENV = { HOME: "/home/alice" };
 
@@ -2745,6 +3012,66 @@ describe("parseArgs — the host CPU pause threshold", () => {
       }).cpuPausePct,
       1,
     );
+  });
+});
+
+describe("parseArgs — BM-10 semantic turn watchdog budgets", () => {
+  const ENV = { HOME: "/home/alice" };
+
+  it("defaults to 2 h idle and 4 h tool-in-flight, with no wall-clock bound", () => {
+    const opts = parseArgs(["--actor-kind", "claude", "--session"], ENV);
+    assert.equal(opts.turnIdleMs, 2 * 60 * 60 * 1000);
+    assert.equal(opts.turnToolMs, 4 * 60 * 60 * 1000);
+    assert.equal("sessionTurnTimeoutMs" in opts, false);
+  });
+
+  it("reads env > per-kind config > default, allows 0 to disable, and ignores invalid values", () => {
+    const fromEnv = parseArgs(["--actor-kind", "claude", "--session"], {
+      ...ENV,
+      MEERKAT_TASKPANEL_TURN_IDLE_MS: "60000",
+      MEERKAT_TASKPANEL_TURN_TOOL_MS: "180000",
+    });
+    assert.equal(fromEnv.turnIdleMs, 60_000);
+    assert.equal(fromEnv.turnToolMs, 180_000);
+
+    const disabled = parseArgs(["--actor-kind", "claude", "--session"], {
+      ...ENV,
+      MEERKAT_TASKPANEL_TURN_IDLE_MS: "0",
+      MEERKAT_TASKPANEL_TURN_TOOL_MS: "0",
+    });
+    assert.equal(disabled.turnIdleMs, 0);
+    assert.equal(disabled.turnToolMs, 0);
+
+    const dir = mkdtempSync(join(tmpdir(), "tp-watchdog-config-"));
+    try {
+      const config = join(dir, "config.env");
+      writeFileSync(
+        config,
+        "MEERKAT_TASKPANEL_TURN_IDLE_MS=120000\nMEERKAT_TASKPANEL_TURN_TOOL_MS=300000\n",
+      );
+      const fromFile = parseArgs(["--actor-kind", "claude", "--session", "--config", config], ENV);
+      assert.equal(fromFile.turnIdleMs, 120_000);
+      assert.equal(fromFile.turnToolMs, 300_000);
+
+      const envWins = parseArgs(["--actor-kind", "claude", "--session", "--config", config], {
+        ...ENV,
+        MEERKAT_TASKPANEL_TURN_IDLE_MS: "90000",
+      });
+      assert.equal(envWins.turnIdleMs, 90_000);
+      assert.equal(envWins.turnToolMs, 300_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    for (const bad of ["-1", "NaN", "12.5", "100ms", "abc", ""]) {
+      const fallback = parseArgs(["--actor-kind", "claude", "--session"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_TURN_IDLE_MS: bad,
+        MEERKAT_TASKPANEL_TURN_TOOL_MS: bad,
+      });
+      assert.equal(fallback.turnIdleMs, 2 * 60 * 60 * 1000, `'${bad}' falls back for idle`);
+      assert.equal(fallback.turnToolMs, 4 * 60 * 60 * 1000, `'${bad}' falls back for tool`);
+    }
   });
 });
 
@@ -3625,7 +3952,7 @@ describe("parseArgs — the writer identity and roles root", () => {
   });
 
   it("falls back to one default writer identity when nothing names one", () => {
-    // setup-meerkat is optional: without TASKCTL_AGENT the loop still needs one
+    // meerkat-setup is optional: without TASKCTL_AGENT the loop still needs one
     // identity to write as. The empty config path is the point of the temp home —
     // a developer's installed agent config must not leak in. The config root is
     // *not* `--home`: unset, it falls back to the program root, so pin it.
@@ -3660,7 +3987,7 @@ describe("parseArgs — the writer identity and roles root", () => {
 
   it("exposes the director skill path for every actor kind", () => {
     const paths = agentPaths("/home/alice", "pi");
-    assert.equal(paths.directorSkill, "/home/alice/.agents/skills/meerkat-director");
+    assert.equal(paths.directorSkill, "/home/alice/.agents/skills/director");
     assert.equal(Object.hasOwn(paths, "loopRoles"), false, "roles no longer live in the skill tree");
   });
 });

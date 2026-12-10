@@ -228,7 +228,9 @@ describe("every entry point is symlink-safe (the guard cannot silently no-op)", 
         canonical.stdout,
         `${rel} printed nothing (or something else) through a symlinked ancestor`,
       );
-      assert.equal(linked.stderr, canonical.stderr);
+      const normalizeStderr = (text) =>
+        text.replace(/\(node:\d+\) ExperimentalWarning:/g, "(node:PID) ExperimentalWarning:");
+      assert.equal(normalizeStderr(linked.stderr), normalizeStderr(canonical.stderr));
     });
   }
 });
@@ -275,10 +277,10 @@ describe("no entry point reverts to a symlink-fragile guard", () => {
     "scripts/verify/web-dist.mjs",
     "scripts/security/scan-gate.mjs",
     "monitoring/exporter.mjs",
-    "skills/setup-meerkat/scripts/detect.mjs",
-    "skills/setup-meerkat/scripts/configure-env.mjs",
-    "skills/setup-meerkat/scripts/audit-config.mjs",
-    "skills/setup-meerkat/scripts/scaffold-role.mjs",
+    "skills/meerkat-setup/scripts/detect.mjs",
+    "skills/meerkat-setup/scripts/configure-env.mjs",
+    "skills/meerkat-setup/scripts/audit-config.mjs",
+    "skills/meerkat-setup/scripts/scaffold-role.mjs",
     "scripts/install/lib/native-agents.mjs",
     "scripts/install/lib/role-record.mjs",
     "skills/coding-init/scripts/agent-entry.mjs",

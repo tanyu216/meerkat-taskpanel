@@ -2,7 +2,7 @@
 # Install the Meerkat TaskPanel bundle for Codex.
 #
 # Deploys the complete Codex bundle, not just the board skill:
-#   1. board skill        → ~/.codex/skills/meerkat
+#   1. board skill        → ~/.codex/skills/meerkat-cli
 #   2. team skills        → director/chat/setup when codex is the primary kind, plus the
 #                           role skills install.sh assigned to this kind (copies)
 #   3. claim-first snippet → merged into ~/.codex/AGENTS.md (identity + rules)

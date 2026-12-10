@@ -9,9 +9,10 @@ One document owns each fact. A second copy is a drift source, not a convenience.
 - **`GLOSSARY.md`** — the codebase terms, plus a `## Product language` pointer to
   `design/glossary.md` (or a line saying product terms are not recorded). It does not copy
   product terms.
-- **`CONTRIBUTING.md`** — where parallel work is isolated, the protected line, the ref a change
-  starts from and the ref acceptance lands into, the confirmation gate, the commit rule, the
-  cleanup order and the local gate commands. It points at the standard for the rules.
+- **`CONTRIBUTING.md`** — the steps a person executes: getting a clone working, the local gate
+  commands and how to propose a change. It points at the branch & worktree rule page for where
+  parallel work is isolated, the refs, the confirmation gate, the commit rule and the cleanup
+  order, and at the standard for the rules.
 - **`CHANGELOG.md`** — one empty `## [Unreleased]` between releases and one
   `## [X.Y.Z] - YYYY-MM-DD` section per released version, written at the release merge. A feature
   branch leaves it unchanged unless the recorded release policy says otherwise.
@@ -30,6 +31,16 @@ One document owns each fact. A second copy is a drift source, not a convenience.
   architecture document owns the tree.
 - **Secrets, dependencies and licences** are decisions; keep them out of the document set until a
   recorded decision names them.
+
+## Non-development projects
+
+The project type is step 1's record; this step consumes it and never decides it again. A project
+whose cards do not change the tree — operations, research, coordination, writing — writes a
+`CONTRIBUTING.md` that states **cards run without branches**. Its where-work-is-isolated,
+protected-line, `base_ref`/`merge_ref`, confirmation-gate and cleanup content, and its
+release-line and `CHANGELOG.md` rules, are each `n/a — <reason>`; the commit rule and the local
+gate commands stay. `CHANGELOG.md` follows the recorded release policy, or records
+`n/a — <reason>`.
 
 ## Done when
 

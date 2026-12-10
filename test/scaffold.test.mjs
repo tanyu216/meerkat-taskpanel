@@ -171,18 +171,20 @@ describe("skill definitions", () => {
     // sixth role is validated and installed without editing this list.
     const names = results.map((result) => result.name);
     for (const required of [
-      "meerkat",
+      "meerkat-cli",
       "meerkat-chat",
-      "meerkat-director",
-      "setup-meerkat",
+      "director",
+      "meerkat-setup",
       "coding-init",
-      "jobs",
-      "linus",
-      "turing",
+      "developer",
+      "tester",
       "reviewer",
       "worker",
     ]) {
       assert.ok(names.includes(required), `${required} must be present`);
+    }
+    for (const retired of ["meerkat-director", "jobs", "linus", "turing"]) {
+      assert.equal(names.includes(retired), false, `${retired} must be retired`);
     }
     for (const result of results) {
       assert.ok(
@@ -279,9 +281,9 @@ describe("install.sh", () => {
 
     assert.equal(run.status, 0, run.stderr);
     for (const agentDir of [".claude", ".codex", ".agents"]) {
-      // Match the whole destination line, not a substring: `skills/meerkat` is a prefix
+      // Match the whole destination line, not a substring: `skills/meerkat-cli` is a prefix
       // of `skills/meerkat-director`, so a bare `includes` would pass on the director alone.
-      const dest = join(fakeHome, agentDir, "skills", "meerkat");
+      const dest = join(fakeHome, agentDir, "skills", "meerkat-cli");
       assert.ok(
         run.stdout.split("\n").some((line) => line.endsWith(dest)),
         `dry run must print the ${agentDir} destination path`,
@@ -315,7 +317,7 @@ describe("install.sh", () => {
 
   it("installs into a temp home and re-installs idempotently", async () => {
     const fakeHome = await makeTempDir();
-    const dest = join(fakeHome, ".claude", "skills", "meerkat");
+    const dest = join(fakeHome, ".claude", "skills", "meerkat-cli");
     const env = {
       ...process.env,
       MEERKAT_TASKPANEL_TARGET_HOME: fakeHome,
@@ -521,12 +523,13 @@ describe("taskctl CLI", () => {
   });
 
   // M2 replaced the M0 stub: a command that does not exist is now a *usage*
-  // error (exit 2) against the real registry, not a "not implemented" notice.
-  // The full command surface is exercised in `test/cli/**`; this case only pins
-  // that the entry point still refuses nonsense the same way.
-  it("an unknown command exits 2 with a usage error on stderr", () => {
+  // error (exit 5, CLI_EXIT.VALIDATION) against the real registry, not a
+  // "not implemented" notice. The full command surface is exercised in
+  // `test/cli/**`; this case only pins that the entry point still refuses
+  // nonsense the same way.
+  it("an unknown command exits 5 with a usage error on stderr", () => {
     const run = spawnSync(process.execPath, [cli, "claim", "T-1"], { encoding: "utf8" });
-    assert.equal(run.status, 2, run.stderr);
+    assert.equal(run.status, 5, run.stderr);
     assert.match(run.stderr, /CLI_USAGE/);
     assert.match(run.stderr, /unknown command "claim"/);
   });
@@ -534,7 +537,7 @@ describe("taskctl CLI", () => {
   it("the skill wrapper forwards to the same CLI", () => {
     const run = spawnSync(
       process.execPath,
-      [join(ROOT, "skills", "meerkat", "scripts", "run.mjs"), "--version"],
+      [join(ROOT, "skills", "meerkat-cli", "scripts", "run.mjs"), "--version"],
       { encoding: "utf8", cwd: tmpdir() },
     );
     assert.equal(run.status, 0, run.stderr);

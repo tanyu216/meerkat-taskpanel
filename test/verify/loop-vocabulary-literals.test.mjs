@@ -34,6 +34,8 @@ import { describe, it } from "node:test";
 import { literalsIn } from "../../scripts/verify/business-strings.mjs";
 import {
   CONTROL_MODE,
+  DELIVERY_OUTCOME,
+  DISPATCH_REJECT_REASON,
   LEDGER_STATUS,
   POOL_VERDICT,
   QUEUE_KIND,
@@ -59,10 +61,12 @@ const SOURCE_EXTENSIONS = Object.freeze([".mjs", ".js", ".vue"]);
 const VOCABULARIES = Object.freeze({
   QUEUE_STATUS,
   LEDGER_STATUS,
+  DELIVERY_OUTCOME,
   QUEUE_KIND,
   CONTROL_MODE,
   POOL_VERDICT,
   SUPERVISOR_VERDICT,
+  DISPATCH_REJECT_REASON,
 });
 
 /**
@@ -94,7 +98,17 @@ const LOCAL_LITERALS = Object.freeze([
   {
     file: "src/foundation/board-vocabulary.mjs",
     value: "failed",
-    meaning: "SESSION_STATUS.FAILED / INTAKE_STATUS.FAILED — board vocabularies; not QUEUE/LEDGER failed",
+    meaning: "SESSION_STATUS.FAILED / INTAKE_STATUS.FAILED / TURN_OUTCOME.FAILED — board vocabularies; not QUEUE/LEDGER failed",
+  },
+  {
+    file: "src/foundation/board-vocabulary.mjs",
+    value: "completed",
+    meaning: "TURN_OUTCOME.COMPLETED — settle analytics' turn outcome (TP-0611); not LEDGER_STATUS.COMPLETED",
+  },
+  {
+    file: "src/foundation/board-vocabulary.mjs",
+    value: "interrupted",
+    meaning: "TURN_OUTCOME.INTERRUPTED — settle analytics' turn outcome (TP-0611); not QUEUE/LEDGER interrupted",
   },
   {
     file: "src/foundation/board-vocabulary.mjs",
@@ -214,9 +228,24 @@ const LOCAL_LITERALS = Object.freeze([
     meaning: "a Codex turn protocol status, not QUEUE/LEDGER failed",
   },
   {
+    file: "src/orchestrator/actor-kinds/antigravity.mjs",
+    value: "completed",
+    meaning: "an ACP `tool_call` / `tool_call_update` wire status, not LEDGER_STATUS.COMPLETED",
+  },
+  {
+    file: "src/orchestrator/actor-kinds/antigravity.mjs",
+    value: "failed",
+    meaning: "an ACP `tool_call_update` wire status, not QUEUE/LEDGER failed",
+  },
+  {
     file: "src/orchestrator/queue.mjs",
     value: "busy",
     meaning: "the cards-queue file lock's busy reason, not SUPERVISOR_VERDICT.BUSY",
+  },
+  {
+    file: "src/orchestrator/loop-store.mjs",
+    value: "busy",
+    meaning: 'the loop-store file lock\'s fallback reason (`lock.reason ?? "busy"`), not SUPERVISOR_VERDICT.BUSY',
   },
   // ---- alert / dropped-reason vocabularies -------------------------------------------------
   {
@@ -268,6 +297,11 @@ const LOCAL_LITERALS = Object.freeze([
     file: "src/foundation/sla-patrol.mjs",
     value: "absent",
     meaning: "the peer-liveness evidence state, not SUPERVISOR_VERDICT.ABSENT",
+  },
+  {
+    file: "src/server/config-watch.mjs",
+    value: "absent",
+    meaning: "the config file's presence state, not SUPERVISOR_VERDICT.ABSENT",
   },
   {
     file: "src/orchestrator/status.mjs",
@@ -347,14 +381,19 @@ const LOCAL_LITERALS = Object.freeze([
     meaning: "the waiting-reason kind (`question|blocked|acceptance`), not QUEUE_KIND.QUESTION",
   },
   {
+    file: "web/src/lib/waiting-queue.js",
+    value: "stale",
+    meaning: "the waiting-queue wait-age band (`fresh|warn|stale`, >72h), not LEDGER_STATUS.STALE",
+  },
+  {
     file: "web/src/lib/acceptance.js",
     value: "pending",
     meaning: "an acceptance report row's status (`pending|met|…`), not QUEUE_STATUS.PENDING",
   },
   {
-    file: "web/src/components/shell/Sidebar.vue",
-    value: "running",
-    meaning: "the presence value derived from the board's busy set, not a loop verdict",
+    file: "web/src/lib/agents-view.js",
+    value: "completed",
+    meaning: "B28 `data-run-outcome` (`running|completed|failed`), not LEDGER_STATUS.COMPLETED",
   },
 ]);
 

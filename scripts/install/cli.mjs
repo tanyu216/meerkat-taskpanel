@@ -32,7 +32,7 @@ With no options on a terminal, an interactive wizard asks every setting.
 Piped input, --dry-run and --yes never prompt and keep the defaults below.
 
 Options:
-  --target <list>     agent kinds to install (claude,codex,pi),
+  --target <list>     agent kinds to install (claude,codex,pi,antigravity),
                       "server", "all" (default: every agent + the server), or a
                       personal-assistant skill host (openclaw,workbuddy,doubao-gui)
   --no-server         install only the agent-kind skills

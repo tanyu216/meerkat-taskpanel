@@ -19,8 +19,9 @@
  *
  * A write to a closed pipe is the one failure that is not a crash: `| head`
  * closes the reader on purpose, and the next `process.stdout.write` would
- * otherwise end a working entry. `EPIPE` is swallowed; **any other** stream
- * error is re-thrown, exactly as it would be without a listener.
+ * otherwise end a working entry. `EPIPE` (and `ENOTCONN` on macOS/libuv
+ * socketpair pipes) is swallowed; **any other** stream error is re-thrown,
+ * exactly as it would be without a listener.
  *
  * A long-lived entry says so through {@link registerLongLivedEntry}, because the
  * CLI installs this one boundary for every command it dispatches and its own
@@ -66,8 +67,24 @@ export function registerFatalHook(hook) {
   return () => fatalHooks.delete(hook);
 }
 
-/** The pipe-closed code: the reader asked for no more, so there is no failure. */
-const EPIPE = "EPIPE";
+/**
+ * Pipe-closed write error codes: the reader asked for no more, so there is no
+ * failure. POSIX raises `EPIPE`; on macOS/libuv a child stdio pipe backed by a
+ * Unix domain socketpair can also surface `ENOTCONN` when the reader closes
+ * while a write is in flight.
+ */
+const CLOSED_PIPE_CODES = new Set(["EPIPE", "ENOTCONN"]);
+
+/**
+ * Whether a stream write error means the downstream reader closed the pipe
+ * early (`EPIPE`, or `ENOTCONN` on macOS/libuv socketpair pipes).
+ *
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+export function isClosedPipeError(error) {
+  return typeof error?.code === "string" && CLOSED_PIPE_CODES.has(error.code);
+}
 
 /** Live registrations marking this process as a long-lived entry. */
 let longLivedEntries = 0;
@@ -110,7 +127,7 @@ export function isLongLivedEntry() {
  *   exit?: (code: number) => void,       // default `process.exit`
  *   timeoutMs?: number,                  // default {@link CRASH_FATAL_TIMEOUT_MS}
  *   target?: NodeJS.EventEmitter,        // the process object; injectable for tests
- *   streams?: NodeJS.EventEmitter[],     // streams whose EPIPE is swallowed
+ *   streams?: NodeJS.EventEmitter[],     // streams whose closed-pipe errors are swallowed
  * }} [options]
  * @returns {{uninstall: () => void}}
  */
@@ -185,7 +202,7 @@ export function installCrashGuard(options = {}) {
    * listener — and then the crash boundary above owns it.
    */
   const onStreamError = (error) => {
-    if (error?.code === EPIPE) return;
+    if (isClosedPipeError(error)) return;
     throw error;
   };
 

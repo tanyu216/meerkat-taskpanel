@@ -5,7 +5,7 @@
  * The board holds no directory (O3): a board project is an id, a name and an
  * identifier prefix, and nothing else. "Which directory does work for this
  * project happen in?" is decided **locally, per install**, by `projects.json`,
- * and `skills/meerkat/references/projects-json.md` documents it. This module is
+ * and `skills/meerkat-cli/references/projects-json.md` documents it. This module is
  * that document in code — the read rules, and the write rules `taskctl project
  * map` uses — so the CLI, the poll pass and the tests all read one map the same
  * way, and a project with no mapped directory is a loud, coded answer instead of

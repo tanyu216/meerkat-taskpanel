@@ -21,7 +21,7 @@
 # <home>/.meerkat-taskpanel. `--no-server` leaves the server out.
 #
 # Three targets are **personal-assistant skill hosts** — openclaw, workbuddy and doubao-gui.
-# A skill host is not a loop agent kind: it gets only the two skills `meerkat` and
+# A skill host is not a loop agent kind: it gets only the two skills `meerkat-cli` and
 # `meerkat-chat`, copied into its native skills directory, and nothing else (no team
 # skills, no shim, no config, no scheduling unit). `all` never includes them. The Doubao
 # GUI writes into the active profile's local-mode `.user_skills/`; `--profile <name>`
@@ -57,6 +57,14 @@
 # The check lives in scripts/install/_common.sh so a direct per-agent-kind run is guarded
 # too; `--skip-node-check` bypasses it.
 #
+# Preflight discipline (BM-18): every check that can fail runs before any state is
+# written — destination paths (occupied, unwritable) and the port the taskd guard's
+# board would bind (held by a non-board) are refused up front with their remedies.
+# After the writes, the install reconciles: the copied server tree is verified
+# against the source and every skill's SKILL.md is read back through its destination.
+# `scripts/install/test.sh` proves the whole installer in a sandbox; the upgrade red
+# lines (what is preserved, what restarts) are docs/maintenance/install.md.
+#
 # The installer is deterministic and offline: it writes the skill into each agent's
 # skill directory. For the two bundle agent kinds (claude, codex) it also deploys the rest of
 # the bundle — the agent's own settings, slash commands (Claude) and the claim trigger
@@ -65,19 +73,19 @@
 #
 # The skills are distributed, and they do not go to the same agent kinds:
 #
-#   meerkat            the board                    → every selected agent kind
-#   meerkat-director   the decision hub             → the primary kind only
+#   meerkat-cli        the board                    → every selected agent kind
+#   director           the decision hub             → the primary kind only
 #   meerkat-chat       the human console            → the primary kind only
 #   skills/*/role.json the role skills              → the primary kind only
 #                                                     (an upgrade refreshes a role
 #                                                      on the kind(s) that already
 #                                                      carry it, within --target)
-#   setup-meerkat      install/repair + migration   → the primary kind only
+#   meerkat-setup      install/repair + migration   → the primary kind only
 #   coding-init        project initialization        → the primary kind only
 #
 # The primary kind is the explicit --supervisor=enable actor kind when one was named,
 # else the first claude|codex|pi in normalized --target order (`--target all` → claude).
-# Move a role later with /setup-meerkat; the runtime finds meerkat-director wherever its
+# Move a role later with /meerkat-setup; the runtime finds director wherever its
 # skill is installed.
 
 set -eu
@@ -136,7 +144,7 @@ Options:
                     `server` materializes the runtime at <home>/.meerkat-taskpanel
                     and provides bin/taskd + bin/taskctl.
                     The last three are personal-assistant skill hosts: each gets
-                    only the `meerkat` and `meerkat-chat` skills, copied into its
+                    only the `meerkat-cli` and `meerkat-chat` skills, copied into its
                     native directory — no team skills, no shim, no supervisor and
                     no daemon unit. `all` never includes them. `doubao-gui` writes
                     into the active Doubao profile's local-mode .user_skills/.
@@ -233,15 +241,15 @@ The check runs before anything is installed; a missing or older `node` is an
 error. Pass --skip-node-check to bypass it.
 
 Destinations:
-  claude     <home>/.claude/skills/meerkat
-  codex      <home>/.codex/skills/meerkat
-  pi         <home>/.agents/skills/meerkat
+  claude     <home>/.claude/skills/meerkat-cli
+  codex      <home>/.codex/skills/meerkat-cli
+  pi         <home>/.agents/skills/meerkat-cli
 
-  Personal-assistant skill hosts (exactly meerkat + meerkat-chat, always copied):
-  openclaw   <home>/.openclaw/skills/{meerkat,meerkat-chat}
-  workbuddy  <home>/.workbuddy/skills/{meerkat,meerkat-chat}
+  Personal-assistant skill hosts (exactly meerkat-cli + meerkat-chat, always copied):
+  openclaw   <home>/.openclaw/skills/{meerkat-cli,meerkat-chat}
+  workbuddy  <home>/.workbuddy/skills/{meerkat-cli,meerkat-chat}
   doubao-gui <home>/Library/Application Support/Doubao/<profile>/.doubao/
-             agent_mode/workspace/.user_skills/{meerkat,meerkat-chat}
+             agent_mode/workspace/.user_skills/{meerkat-cli,meerkat-chat}
              (profile = Local State's profile.last_used; --profile overrides)
 
 A skill host's own agent runs `taskctl` from PATH, or with MEERKAT_TASKPANEL_ROOT /
@@ -257,13 +265,14 @@ director, the human console, the setup command, the system-initialization comman
 role skill (`skills/*/role.json`) — go to the **primary kind only**: the first claude|codex|pi
 in --target order (`--target all` → claude).
 
-  primary    <home>/<agent-dir>/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init,<roles>}
+  primary    <home>/<agent-dir>/skills/{director,meerkat-chat,meerkat-setup,coding-init,<roles>}
   others     — the board skill only. An upgrade refreshes a role on every kind that
               already carries it and is in --target; a role whose only home is outside
               --target is reported and left alone.
 
-`/setup-meerkat` migrates a role between agent kinds and reports an old `meerkat-loop`
-roles tree as deprecated; a forced reinstall carries an existing one across untouched.
+`/meerkat-setup` migrates a role between agent kinds and reports retired leftovers — an old
+`meerkat-loop` roles tree, or a `setup-meerkat` directory from before that skill's rename —
+as deprecated; a forced reinstall carries an existing one across untouched.
 `install.sh` never deletes a copy it did not put in this run's target set.
 
 The team skills are always **copied**, never symlinked: --link names the board skill only,
@@ -688,7 +697,7 @@ for raw in $TARGET; do
       add_target pi
       add_target server
       ;;
-    claude | codex | pi | server)
+    claude | codex | pi | antigravity | server)
       add_target "$entry"
       ;;
     *)
@@ -697,7 +706,7 @@ for raw in $TARGET; do
       if skill_host_valid "$entry"; then
         add_target "$entry"
       else
-        die "invalid --target: $entry (expected claude|codex|pi|server|openclaw|workbuddy|doubao-gui|all)"
+        die "invalid --target: $entry (expected claude|codex|pi|antigravity|server|openclaw|workbuddy|doubao-gui|all)"
       fi
       ;;
   esac
@@ -747,7 +756,7 @@ SERVER_REPORT=""
 for target in $TARGETS; do
   case "$target" in
     server) SERVER_SELECTED=1 ;;
-    claude | codex | pi) HAS_KIND_TARGET=1 ;;
+    claude | codex | pi | antigravity) HAS_KIND_TARGET=1 ;;
     *) HAS_SKILL_HOST=1 ;;
   esac
 done
@@ -866,7 +875,7 @@ supervisor_kinds_csv="$(printf '%s' "$SUPERVISOR_ACTOR_KINDS" | tr -s ' ' ',' | 
 supervisor_loop_kind_count=0
 for target in $TARGETS; do
   case "$target" in
-    claude | codex | pi) supervisor_loop_kind_count=$((supervisor_loop_kind_count + 1)) ;;
+    claude | codex | pi | antigravity) supervisor_loop_kind_count=$((supervisor_loop_kind_count + 1)) ;;
   esac
 done
 
@@ -886,7 +895,7 @@ KIND_ORDER=""
 order_sep=""
 for target in $TARGETS; do
   case "$target" in
-    claude | codex | pi) ;;
+    claude | codex | pi | antigravity) ;;
     *) continue ;;
   esac
   if [ -n "$PRIMARY_KIND" ] && [ "$target" = "$PRIMARY_KIND" ]; then
@@ -967,11 +976,12 @@ EOF
       IFS=',' read -r -a recorded_kinds <<< "$recorded"
     fi
     carriers=""
-    for kind in claude codex pi; do
+    for kind in claude codex pi antigravity; do
       case "$kind" in
         claude) role_dir=".claude" ;;
         codex) role_dir=".codex" ;;
         pi) role_dir=".agents" ;;
+        antigravity) role_dir=".gemini/config" ;;
       esac
       [ -d "$TARGET_HOME/$role_dir/skills/$role" ] && carriers="$carriers $kind"
     done
@@ -1014,7 +1024,7 @@ EOF
             case " $carriers " in
               *" $kind "*) ;;
               *)
-                echo "install.sh: note: role $role is recorded on $kind but not on disk — disk wins (re-add it with /setup-meerkat)" >&2
+                echo "install.sh: note: role $role is recorded on $kind but not on disk — disk wins (re-add it with /meerkat-setup)" >&2
                 ;;
             esac
           done
@@ -1031,7 +1041,7 @@ EOF
         case " $TARGETS " in
           *" $kind "*) assigned="$assigned $kind" ;;
           *)
-            echo "install.sh: note: role $role lives on $kind, which is not in --target — left unrefreshed (add $kind to --target, or move it with /setup-meerkat)" >&2
+            echo "install.sh: note: role $role lives on $kind, which is not in --target — left unrefreshed (add $kind to --target, or move it with /meerkat-setup)" >&2
             ;;
         esac
       done
@@ -1043,13 +1053,14 @@ EOF
 
   # director/chat/setup are not detected or migrated; name an older copy on a secondary
   # kind so "only the primary is refreshed" is never a silent surprise. Nothing is deleted.
-  for kind in claude codex pi; do
+  for kind in claude codex pi antigravity; do
     [ "$kind" = "$PRIMARY_KIND" ] && continue
     case " $TARGETS " in *" $kind "*) ;; *) continue ;; esac
     case "$kind" in
       claude) legacy_dir=".claude" ;;
       codex) legacy_dir=".codex" ;;
       pi) legacy_dir=".agents" ;;
+      antigravity) legacy_dir=".gemini/config" ;;
     esac
     legacy=""
     for team_skill in "$(director_skill_name)" "$(chat_skill_name)" "$(setup_skill_name)" "$(coding_init_skill_name)"; do
@@ -1078,6 +1089,111 @@ if [ -n "$SUPERVISOR" ] && [ -n "$supervisor_kinds_csv" ]; then
   fi
 elif [ -n "$SUPERVISOR" ] && [ "$SKILL_HOST_ONLY" != "1" ]; then
   echo "install.sh: supervisor: $SUPERVISOR — no loop actor kind to act on"
+fi
+
+# ---------------------------------------------------------------------------
+# Preflight (BM-18): every check that can fail fails here, before any state is
+# written — a destination that cannot take the install and a port the taskd
+# guard's board would bind but cannot are refused now, each with its remedy,
+# instead of failing midway through a half-written install (paths) or as an
+# EADDRINUSE restart loop reported only after the load (port). The Node floor
+# already ran above (require_node); no other external tool is required by
+# design — the failure paths run on shell builtins alone.
+# ---------------------------------------------------------------------------
+preflight_dir_ok() {
+  # <path> <what> [remedy] — refuse a regular file, dangling symlink, or anything
+  # that is not a directory sitting at the destination or along its ancestor chain
+  # where mkdir -p must walk.
+  preflight_check="$1"
+  preflight_remedy="${3:-choose another --prefix}"
+  while [ ! -d "$preflight_check" ]; do
+    if [ -e "$preflight_check" ] || [ -L "$preflight_check" ]; then
+      echo "install.sh: preflight: $2 exists and is not a directory: $preflight_check — remove or rename it, or $preflight_remedy" >&2
+      return 1
+    fi
+    case "$preflight_check" in
+      /*) preflight_parent="${preflight_check%/*}"; [ -z "$preflight_parent" ] && preflight_parent="/" ;;
+      */*) preflight_parent="${preflight_check%/*}" ;;
+      *) break ;;
+    esac
+    [ "$preflight_parent" = "$preflight_check" ] && break
+    preflight_check="$preflight_parent"
+  done
+  return 0
+}
+
+preflight_writable() {
+  # <path> <what> [remedy] — the deepest existing ancestor must be writable, or
+  # the install's mkdir -p fails midway. A path that does not exist yet walks up
+  # to the first directory that does.
+  preflight_check="$1"
+  preflight_remedy="${3:-choose another --prefix}"
+  while [ ! -d "$preflight_check" ]; do
+    case "$preflight_check" in
+      /*) preflight_parent="${preflight_check%/*}"; [ -z "$preflight_parent" ] && preflight_parent="/" ;;
+      */*) preflight_parent="${preflight_check%/*}" ;;
+      *) preflight_parent="." ;;
+    esac
+    [ "$preflight_parent" = "$preflight_check" ] && break
+    preflight_check="$preflight_parent"
+  done
+  if [ ! -w "$preflight_check" ]; then
+    echo "install.sh: preflight: $2 is not writable (checked $preflight_check) — fix the permissions, or $preflight_remedy" >&2
+    return 1
+  fi
+  return 0
+}
+
+if [ -z "$DRY_RUN" ]; then
+  preflight_status=0
+  for preflight_target in $TARGETS; do
+    # The directory the skills actually land in — the agent dir may be a fine
+    # directory while `skills/` inside it is a file, which is exactly the
+    # occupation that would otherwise fail midway (mkdir -p on the destination).
+    case "$preflight_target" in
+      claude) preflight_dir="$TARGET_HOME/.claude/skills"; preflight_what="the claude skills directory" ;;
+      codex) preflight_dir="$TARGET_HOME/.codex/skills"; preflight_what="the codex skills directory" ;;
+      pi) preflight_dir="$TARGET_HOME/.agents/skills"; preflight_what="the pi skills directory" ;;
+      antigravity) preflight_dir="$TARGET_HOME/.gemini/config/skills"; preflight_what="the antigravity skills directory" ;;
+      openclaw) preflight_dir="$TARGET_HOME/.openclaw/skills"; preflight_what="the openclaw skills directory" ;;
+      workbuddy) preflight_dir="$TARGET_HOME/.workbuddy/skills"; preflight_what="the workbuddy skills directory" ;;
+      server) preflight_dir="$SERVER_ROOT"; preflight_what="the server runtime tree" ;;
+      # doubao-gui resolves its destination from the active Doubao profile; that
+      # surface installer owns the refusal and its message.
+      *) continue ;;
+    esac
+    preflight_dir_ok "$preflight_dir" "$preflight_what" || preflight_status=1
+    preflight_writable "$preflight_dir" "$preflight_what" || preflight_status=1
+  done
+  if [ "$HAS_KIND_TARGET" = "1" ]; then
+    preflight_config_root="$(config_root)"
+    if preflight_dir_ok "$preflight_config_root" "the per-kind config root ($preflight_config_root)" "set MEERKAT_TASKPANEL_CONFIG_DIR to a writable directory"; then
+      preflight_writable "$preflight_config_root" "the per-kind config root ($preflight_config_root)" "set MEERKAT_TASKPANEL_CONFIG_DIR to a writable directory" || preflight_status=1
+    else
+      preflight_status=1
+    fi
+  fi
+
+  # The port, only when the taskd guard step will actually load the unit — the
+  # same skip conditions install_taskd_guard honours below. A board-shaped
+  # listener is *not* an occupation: the guard step's own "a board is already
+  # serving" report owns it, so an upgrade with the board running still works.
+  if [ "$preflight_status" = "0" ] && [ "${NO_AUTOMATION:-}" != "1" ] \
+      && [ "${MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE:-}" != "1" ] \
+      && [ "$SKILL_HOST_ONLY" != "1" ] \
+      && command -v node >/dev/null 2>&1; then
+    if ! node "$ROOT/scripts/install/lib/port-preflight.mjs" \
+        --board-env "${MEERKAT_TASKPANEL_ENV_FILE:-$ROOT/.env}" \
+        --prefix "$TARGET_HOME"; then
+      echo "install.sh: preflight failed — nothing was installed" >&2
+      exit 2
+    fi
+  fi
+
+  if [ "$preflight_status" != "0" ]; then
+    echo "install.sh: preflight failed — nothing was installed" >&2
+    exit 2
+  fi
 fi
 
 if [ -n "$DRY_RUN" ]; then
@@ -1160,7 +1276,7 @@ FAIL $target — installer not found"
   kind_is_primary=0
   kind_role_skills=""
   case "$target" in
-    claude | codex | pi)
+    claude | codex | pi | antigravity)
       [ "$target" = "$PRIMARY_KIND" ] && kind_is_primary=1
       kind_role_skills="$(roles_for_kind "$target")"
       ;;
@@ -1275,8 +1391,7 @@ if [ "$HAS_KIND_TARGET" = "1" ]; then
   for kind_dir in .claude .openclaw .codex .agents; do
     kind="${kind_dir#.}"
     [ "$kind" = "agents" ] && kind="pi"
-    skill="$TARGET_HOME/$kind_dir/skills/meerkat"
-    legacy="$TARGET_HOME/$kind_dir/skills/meerkat-taskpanel"
+    skill="$TARGET_HOME/$kind_dir/skills/meerkat-cli"
 
     if [ -L "$skill" ]; then
       link_target="$(cd "$skill" 2>/dev/null && pwd -P || true)"
@@ -1294,7 +1409,11 @@ if [ "$HAS_KIND_TARGET" = "1" ]; then
 
     # A legacy directory that is itself a link is left alone; a real one is operator
     # data in the agent home and its map is migrated even for a linked board skill.
-    [ -L "$legacy" ] || migrate_project_map "$kind" "$legacy/projects.json" || true
+    # Every retired name, newest first — the same inventory `install_skill` migrates.
+    for legacy_name in $(legacy_board_skill_names "$(board_skill_name)"); do
+      legacy="$TARGET_HOME/$kind_dir/skills/$legacy_name"
+      [ -L "$legacy" ] || migrate_project_map "$kind" "$legacy/projects.json" || true
+    done
   done
 fi
 
@@ -1303,7 +1422,7 @@ fi
 # the loader refuses it in the shared file, so leaving it would break every command.
 shared_env="${MEERKAT_TASKPANEL_ENV_FILE:-$ROOT/.env}"
 strip_env_key "$shared_env" MEERKAT_TASKPANEL_PROJECTS_JSON
-for kind in claude openclaw codex pi; do
+for kind in claude openclaw codex pi antigravity; do
   strip_env_key "$map_root/.env.$kind" MEERKAT_TASKPANEL_PROJECTS_JSON
 done
 

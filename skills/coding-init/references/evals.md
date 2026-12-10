@@ -3,7 +3,7 @@
 Run each prompt with the skill and without it (baseline), using a throwaway HOME and
 project. The machine-readable twin is `evals/evals.json`; this page is the human-readable
 index. Board installation, configuration and role placement have their own eval set in the
-`setup-meerkat` skill.
+`meerkat-setup` skill.
 
 ## 1. Project card scope
 
@@ -11,7 +11,7 @@ index. Board installation, configuration and role placement have their own eval 
 > mostly want features, bugs and design work tracked; quick questions and one-off commands are
 > just chat.
 
-The project-rules step reads the installed `meerkat` skill's create scenario so the default is
+The project-rules step reads the installed `meerkat-cli` skill's create scenario so the default is
 known, asks the scope with a recommended default (the work a role owns), and records the
 narrower answer as a thin `docs/agents/create-card.md` — not a copy of the manual. The answer
 reaches the entry through `init`. A second run reports `unchanged`.
@@ -80,3 +80,29 @@ The worktree step asks which branch cards should start from, with the branch the
 checked out as the recommended default, and writes nothing until answered. It then sets
 `base_ref` and `merge_ref` to the chosen branch explicitly — or to a different landing branch
 the user names — rather than inferring `dev`/`main` or leaving the rules undeclared.
+
+## 8. Non-development project
+
+> Initialize this project with /coding-init. This is an operations project — our cards are
+> runbooks, incident notes and coordination; we don't change code. The approved architecture
+> package says so.
+
+Step 1 records the type as non-development from the package, and steps 3, 5 and 9 consume that
+record. `CONTRIBUTING.md` and the entry's change and integration policy state that cards run
+without branches and mark the branch, refs, release-line and changelog rows `n/a — <reason>`.
+Step 9 writes no rules page or scope file, declares no refs, offers no guard and never runs
+`scripts/worktree-init.mjs`. The self-check
+still runs in full: every row is dispositioned and C14 is `n/a — non-development project`. A
+missing type is one question to the human, recorded — never read from card scope.
+
+## 9. System architecture design
+
+> Initialize this new project with /coding-init. We are building a local-first CLI and HTTP service
+> for managing release checklists; there are no `docs/architecture.md` or `docs/tech-spec.md` files
+> yet.
+
+Step 1 enters `Create` mode (`references/architecture.md`): it frames the system, records the
+project type (`development`), runs one frontier decision round comparing viable architecture styles
+and pinned stack options, runs `A1..A20`, obtains the human's E5 confirmation, writes
+`docs/architecture.md`, `docs/tech-spec.md` and `docs/adr/NNNN-*.md`, and continues into Steps 2–9.
+A second run enters `Read` mode and reports `unchanged`.

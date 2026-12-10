@@ -60,9 +60,20 @@ function sentinel(dir) {
   writeFileSync(
     script,
     [
-      'import { appendFileSync } from "node:fs";',
+      'import { appendFileSync, readSync } from "node:fs";',
       "const argv = process.argv.slice(2);",
-      `appendFileSync(${JSON.stringify(calls)}, JSON.stringify(argv) + "\\n");`,
+      // A comment's body no longer rides argv: the loop passes it as the
+      // spawned process's stdin (TP-0563), so the sentinel logs both.
+      "const chunks = [];",
+      "for (;;) {",
+      "  const buf = Buffer.alloc(65536);",
+      "  let n = 0;",
+      "  try { n = readSync(0, buf); } catch { break; }",
+      "  if (n <= 0) break;",
+      "  chunks.push(buf.subarray(0, n));",
+      "}",
+      'const input = Buffer.concat(chunks).toString("utf8");',
+      `appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ argv, input }) + "\\n");`,
       `const plan = ${JSON.stringify({
         scanned: 0,
         actions: [],
@@ -127,7 +138,7 @@ function callsOf(dir) {
 
 /** The `comment add` calls for one card, optionally of one kind. */
 function commentWrites(dir, ref, kind = null) {
-  return callsOf(dir).filter((argv) => {
+  return callsOf(dir).filter(({ argv }) => {
     // The logged argv is what the sentinel receives: the CLI path's own
     // `--json --agent …` prefix comes first, so the verb is found, not indexed.
     const at = argv.indexOf("comment");
@@ -140,8 +151,9 @@ function commentWrites(dir, ref, kind = null) {
   });
 }
 
-function commentBody(argv) {
-  return String(argv[argv.indexOf("--body") + 1] ?? "");
+/** The body is the stdin the loop piped in — `--file -` on the argv (TP-0563). */
+function commentBody(call) {
+  return String(call.input ?? "");
 }
 
 describe("enqueueEvolutionDecision — the decision packet", () => {
@@ -323,16 +335,16 @@ describe("runWorkflowPass — the evolution loop defaults", () => {
       .split("\n")
       .map((line) => JSON.parse(line));
     const reconcile = calls.find(
-      (argv) => argv.includes("reconcile") && argv.includes("--workflow"),
+      ({ argv }) => argv.includes("reconcile") && argv.includes("--workflow"),
     );
     assert.ok(reconcile, `no reconcile call: ${JSON.stringify(calls)}`);
     for (const [flag, value] of [
       ["--evolution-slice-rounds", "3"],
       ["--evolution-max-rounds", "30"],
     ]) {
-      const at = reconcile.indexOf(flag);
+      const at = reconcile.argv.indexOf(flag);
       assert.notEqual(at, -1, `${flag} is missing from ${JSON.stringify(reconcile)}`);
-      assert.equal(reconcile[at + 1], value, `${flag} carries the resolved value`);
+      assert.equal(reconcile.argv[at + 1], value, `${flag} carries the resolved value`);
     }
   });
 });
@@ -533,8 +545,8 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
     rmSync(join(projectDir, "notes.txt"));
     rmSync(join(projectDir, "more.txt"));
     await run(dir, "worktree");
-    const cleared = commentWrites(dir, "PROJ-0001", "note").filter((argv) =>
-      /hold cleared/i.test(commentBody(argv)),
+    const cleared = commentWrites(dir, "PROJ-0001", "note").filter((call) =>
+      /hold cleared/i.test(commentBody(call)),
     );
     assert.equal(cleared.length, 1, "the clear is a note on the card");
     assert.match(commentBody(cleared[0]), new RegExp(projectDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
@@ -548,7 +560,7 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
     // A repeated clear has no entry to clear: still one note, no spam.
     await run(dir, "worktree");
     assert.equal(
-      commentWrites(dir, "PROJ-0001", "note").filter((argv) => /hold cleared/i.test(commentBody(argv)))
+      commentWrites(dir, "PROJ-0001", "note").filter((call) => /hold cleared/i.test(commentBody(call)))
         .length,
       1,
       "a second clear does not repeat the note",
@@ -564,7 +576,7 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
     assert.equal(result.executed, 1);
     assert.deepEqual(commentWrites(dir, "PROJ-0001", "change"), [], "no hold, no change comment");
     assert.equal(
-      commentWrites(dir, "PROJ-0001", "note").filter((argv) => /hold cleared/i.test(commentBody(argv)))
+      commentWrites(dir, "PROJ-0001", "note").filter((call) => /hold cleared/i.test(commentBody(call)))
         .length,
       0,
       "no hold was ever recorded, so nothing was cleared",
@@ -631,16 +643,20 @@ gitDescribe("runWorkflowPass — QS-0014: the board's own .meerkat/ export", () 
       false,
       "the board's own file is not a hold",
     );
-    // The original is done and the review card is closed.
+    // The original is settled as approved and the review card closes in the same atomic call.
     const calls = callsOf(dir);
-    assert.ok(
-      calls.some((argv) => argv.includes("move") && argv.includes("PROJ-0001") && argv.includes("done")),
-      "the original reaches done",
+    const settle = calls.find(({ argv }) =>
+      argv.some((_, i) => argv[i] === "issue" && argv[i + 1] === "settle" && argv[i + 2] === "PROJ-0001"),
     );
-    assert.ok(
-      calls.some((argv) => argv.includes("move") && argv.includes("PROJ-0002") && argv.includes("done")),
-      "the review card closes",
-    );
+    assert.ok(settle, `the original settles atomically: ${JSON.stringify(calls)}`);
+    for (const [flag, value] of [
+      ["--outcome", "approve"],
+      ["--review-ref", "PROJ-0002"],
+    ]) {
+      const at = settle.argv.indexOf(flag);
+      assert.notEqual(at, -1, `${flag} is missing from ${JSON.stringify(settle)}`);
+      assert.equal(settle.argv[at + 1], value, `${flag} carries the expected value`);
+    }
     // The export is untouched and still modified: the board never committed it.
     assert.equal(
       readFileSync(join(projectDir, ".meerkat", "PROJ-0001", "card.md"), "utf8"),

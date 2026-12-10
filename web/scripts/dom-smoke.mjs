@@ -89,6 +89,8 @@ function fixture(projectId, status, overrides = {}) {
     labels: overrides.labels ?? ["bug"],
     // M1 — the `awaiting` entry category (`null` on every other card).
     awaiting_reason: overrides.awaiting_reason ?? null,
+    // TP-0661 — `blocked_reason` (`decision` joins the waiting queue).
+    blocked_reason: overrides.blocked_reason ?? null,
     // 0038/0002 — the acceptance decision. The fixture is a wire reading, so the
     // field is present: the waiting queue derives "a human still owes this" from
     // `acceptance_mode === "human"`. An absent field would read as `auto`; the
@@ -434,6 +436,10 @@ export function fixtureApi() {
         priority: ["low", "medium", "high", "urgent"][index % 4],
         labels: [["design", "infra", "copy"][index % 3]],
         assignee: [AGENT.claude, AGENT.human, AGENT.codex][index % 3],
+        // TP-0661 — one cross-project blocked-decision card in p3 so the global
+        // inbox desk carries all three reason kinds across two projects while p2
+        // stays at zero tasks for the empty-project legs.
+        ...(index === 235 ? { blocked_reason: "decision" } : {}),
       });
     }),
   ];
@@ -481,6 +487,9 @@ export function fixtureApi() {
     "TD-13": [
       { id: "cm-1", task_id: "TD-13", kind: "note", author_kind: "agent", author_id: "linus", body: "我先把迁移写完了。", refs: [], created_at: "2026-10-12T00:01:00Z" },
       { id: "cm-2", task_id: "TD-13", kind: "decision", author_kind: "human", author_id: "Terry", body: "范围确认：这一版不做第 8 列。后面还有一句不该出现在摘要里。", refs: [], created_at: "2026-10-12T00:02:00Z" },
+    ],
+    "SR-236": [
+      { id: "cm-sr-1", task_id: "SR-236", kind: "question", author_kind: "claude", author_id: "linus", body: "Should Site Refresh keep the legacy footer links? Default is option A.", refs: [], created_at: "2026-10-11T10:00:00Z" },
     ],
   };
   // M2 — the audit trail the drawer's activity stream renders (B09): one row per
@@ -654,7 +663,7 @@ export function fixtureApi() {
           role_skill: "linus",
           role_skill_source: "host-inject",
           skills: [
-            { name: "meerkat", sources: ["skill-tool", "file-read"], invocations: 2, reads: 1, partial_reads: 0, last_at: minutes(62), via: ["main"], catalog: true },
+            { name: "meerkat-cli", sources: ["skill-tool", "file-read"], invocations: 2, reads: 1, partial_reads: 0, last_at: minutes(62), via: ["main"], catalog: true },
             { name: "pdf", sources: ["file-read"], invocations: 0, reads: 1, partial_reads: 1, last_at: minutes(63), via: ["main"], catalog: true },
             { name: "superpowers", sources: ["file-read"], invocations: 0, reads: 1, partial_reads: 0, last_at: minutes(65), via: ["subagent"], catalog: true },
             { name: "claude-api", sources: ["skill-tool"], invocations: 1, reads: 0, partial_reads: 0, last_at: minutes(66), via: ["main"], catalog: true },
@@ -827,6 +836,76 @@ export function fixtureApi() {
       },
     ],
   };
+
+  // TP-0614 (B28 Agents view) — P2 7d summary fixture + board-wide runs.
+  // `linus` has deliberately zero runs in the window so the empty state is
+  // reachable by in-page click, mirroring `design/fidelity-agents-view.md` §6.
+  const sessionsSummary = [
+    {
+      role: "jobs",
+      owner_kind: "claude",
+      turns: 42,
+      outcomes: { completed: 39, failed: 3, interrupted: 0 },
+      duration_ms: { p50: 240_000, p90: 1_080_000 },
+      cost_usd: 2.87,
+      last_active_at: minutes(12),
+      running_tasks: [
+        { task_id: "td_TD_5", identifier: "TD-5", title: "Task in in_review", session_id: "sess_claude_01HRETA31M8V", seg: "worker", ts: minutes(12) },
+      ],
+    },
+    {
+      role: "elon",
+      owner_kind: "openclaw",
+      turns: 15,
+      outcomes: { completed: 14, failed: 1, interrupted: 0 },
+      duration_ms: { p50: 300_000, p90: 1_440_000 },
+      cost_usd: null,
+      last_active_at: minutes(18),
+      running_tasks: [],
+    },
+    {
+      role: "assistant",
+      owner_kind: "pi",
+      turns: 11,
+      outcomes: { completed: 9, failed: 2, interrupted: 0 },
+      duration_ms: { p50: 360_000, p90: 1_260_000 },
+      cost_usd: null,
+      last_active_at: minutes(27),
+      running_tasks: [],
+    },
+  ];
+  const boardSessions = [
+    {
+      id: "bs-jobs-1", task_id: "td_TD_5", seg: "worker", owner: "jobs", owner_kind: "claude",
+      session_id: "sess_claude_01HRETA31M8V", phase: "worker", pid: 4101, status: "running", goal: "jobs active", ts: minutes(12),
+      meta: {}, telemetry: { cost_usd: 0.41, duration: { active_ms: 720_000, started_at: minutes(12) } },
+    },
+    {
+      id: "bs-jobs-2", task_id: "td_TD_2", seg: "worker", owner: "jobs", owner_kind: "claude",
+      session_id: "sess_claude_01HRD9X2K4TW", phase: "worker", pid: null, status: "closed", goal: "jobs completed", ts: minutes(180),
+      meta: { role: "jobs", outcome: "completed", duration_ms: 1_080_000, cost_usd: 0.86 }, telemetry: null,
+    },
+    {
+      id: "bs-jobs-3", task_id: "td_TD_1", seg: "worker", owner: "jobs", owner_kind: "claude",
+      session_id: "sess_claude_01HRC2UP7Q9Z", phase: "worker", pid: null, status: "failed", goal: "jobs failed", ts: minutes(24 * 60),
+      meta: { role: "jobs", outcome: "failed", duration_ms: 540_000, cost_usd: 0.32 }, telemetry: null,
+    },
+    {
+      id: "bs-elon-1", task_id: "td_TD_8", seg: "worker", owner: "elon", owner_kind: "openclaw",
+      session_id: "sess_openclaw_01HRERK9D3XW", phase: "worker", pid: 4102, status: "running", goal: "elon active", ts: minutes(18),
+      meta: {}, telemetry: { duration: { active_ms: 1_080_000, started_at: minutes(18) } },
+    },
+    {
+      id: "bs-elon-2", task_id: "td_TD_9", seg: "worker", owner: "elon", owner_kind: "openclaw",
+      session_id: "sess_openclaw_01HRB8M4T2QF", phase: "worker", pid: null, status: "closed", goal: "elon done", ts: minutes(360),
+      meta: { role: "elon", outcome: "completed", duration_ms: 1_440_000 }, telemetry: null,
+    },
+    {
+      id: "bs-asst-1", task_id: "td_TD_10", seg: "worker", owner: "assistant", owner_kind: "pi",
+      session_id: "sess_pi_01HREP4J7XW2", phase: "worker", pid: null, status: "closed", goal: "assistant done", ts: minutes(27),
+      meta: { role: "assistant", outcome: "completed", duration_ms: 1_260_000 }, telemetry: null,
+    },
+  ];
   return {
     projects,
     orderDebug,
@@ -839,6 +918,8 @@ export function fixtureApi() {
     attachments,
     attachmentBytes,
     sessions,
+    sessionsSummary,
+    boardSessions,
     reports,
     // M6 · the write log, in arrival order. The Acceptance tab's send-back is
     // two writes — the note, then the move that starts a new round — and their
@@ -1133,9 +1214,17 @@ export function startServer() {
           ? kind === null || kind === undefined || kind === "" || kind === "human"
           : kind !== null && kind !== undefined && kind !== "" && kind !== "human";
       };
+      const activeOnly = url.searchParams.get("active") === "1";
+      const terminal = new Set(["done", "canceled"]);
+      const isWaitingFixture = (task) =>
+        task.status === "awaiting" ||
+        (task.status === "blocked" && task.blocked_reason === "decision") ||
+        (task.acceptance_mode === "human" && task.acceptance_ready === true);
       const scoped = data.tasks.filter(
         (task) =>
           (!projectId || task.project_id === projectId) &&
+          (!activeOnly || !terminal.has(task.status)) &&
+          !(data.emptyInbox && activeOnly && !projectId && isWaitingFixture(task)) &&
           (statuses.length === 0 || statuses.includes(task.status)) &&
           (priority === null || task.priority === priority) &&
           (label === null || (task.labels ?? []).includes(label)) &&
@@ -1144,7 +1233,6 @@ export function startServer() {
           matchesQ(task) &&
           matchesAssigneeKind(task),
       );
-      const terminal = new Set(["done", "canceled"]);
       const activeTotal = scoped.filter((task) => !terminal.has(task.status)).length;
       // TP-0092 — board=1 mirrors the real route: active cards first (the
       // fixture order is the weight order), then done/canceled by finish time.
@@ -1393,6 +1481,25 @@ export function startServer() {
       const ref = decodeURIComponent(attachmentsFor[1]);
       const task = data.tasks.find((entry) => entry.identifier === ref || entry.id === ref);
       return ok({ task_id: task?.id ?? ref, attachments: data.attachments[task?.id] ?? [] });
+    }
+    // TP-0612 / TP-0614 — 7d role observability summary & board-wide sessions.
+    // Matched ahead of `/api/v1/tasks/:ref` so `sessions` is never read as a ref.
+    if (req.method === "GET" && path === "/api/v1/tasks/sessions/summary") {
+      const nowMs = Date.now();
+      return ok({
+        window: url.searchParams.get("window") || "7d",
+        since: new Date(nowMs - 7 * 86_400_000).toISOString(),
+        until: new Date(nowMs).toISOString(),
+        entries: data.sessionsSummary,
+      });
+    }
+    if (req.method === "GET" && path === "/api/v1/sessions") {
+      const owner = url.searchParams.get("owner");
+      const status = url.searchParams.get("status");
+      const list = data.boardSessions.filter(
+        (row) => (!owner || row.owner === owner) && (!status || row.status === status),
+      );
+      return ok({ sessions: list });
     }
     // v4 — the drawer's session trail and report family. Both are scoped to the
     // card asked for; a card with none answers `[]`, which is the empty state.
@@ -3370,10 +3477,10 @@ export async function run() {
     await page.click('[data-detail-tab="relations"]');
     await page.waitForTimeout(120);
     const R14_RELATION_ROWS = [
-      "Reviewed by · TD-REV Review the onboarding copy",
       "Parent · PROJ-0007 Collect the install survey",
       "Depends on · TD-5 Fix the renderer",
       "Blocks · TD-3 Wire the board",
+      "Reviewed by · TD-REV Review the onboarding copy",
       "Related · TD-4",
     ];
     const r14Relations = await page.evaluate(() =>
@@ -3894,11 +4001,11 @@ export async function run() {
     r14Check(
       JSON.stringify(r14Epic.rows) ===
         JSON.stringify([
-          ["TD-15", "Child: kind badge", "todo", "To Do"],
           ["TD-16", "Child: relations rows", "in_progress", "In Progress"],
+          ["TD-15", "Child: kind badge", "todo", "To Do"],
           ["TD-17", "Grandchild: descendant walk", "backlog", "Backlog"],
         ]),
-      `the epic's Children group reads ${JSON.stringify(r14Epic.rows)}, expected its children breadth-first (with their stage in the head's chip), including the grandchild`,
+      `the epic's Children group reads ${JSON.stringify(r14Epic.rows)}, expected its children sorted by action priority (in_progress -> todo -> backlog), including the grandchild`,
     );
     r14Check(
       JSON.stringify(r14Epic.dividers) === JSON.stringify(["0px", "1px", "1px"]),
@@ -7110,56 +7217,71 @@ export async function run() {
     r11Check(r11All.statusValue === "all", `after All the value is ${r11All.statusValue}`);
     r11Check(r11All.pressedOptions.length === 1 && r11All.pressedOptions[0] === "all", `after All aria-pressed=${r11All.pressedOptions.join(",")}`);
 
-    // Roster press — one fact changes (R13 修订 §10.3 C1): the assignee condition
-    // narrows to the name, and **nothing else moves**.
+    // Roster press — Active-agents design round (TP-0613 / TP-0614 ·
+    // `design/fidelity-r13.md` §11): pressing a roster name navigates to the
+    // Agents view with that role parameter and writes **no** filter value.
+    // The assignee control keeps its entire surface (search panel is the writer
+    // of a named value, and the width-neutral capsule still follows that value).
     const rosterNames = restR11.itemNames;
     const [firstName, secondName] = rosterNames;
     r11Check(rosterNames.length >= 2, `the fixture must offer two roster names, got ${rosterNames.length}`);
-    await page.click(`[data-agent-assignee="${firstName}"]`);
-    await page.waitForTimeout(400);
+    // I-1: no roster name button carries `aria-pressed` any more.
+    r11Check(
+      await page.evaluate(() => document.querySelectorAll("[data-agent-assignee][aria-pressed]").length === 0),
+      "fidelity-r13 §11 I-1: [data-agent-assignee] must carry zero aria-pressed attributes",
+    );
+    await page.evaluate((name) => document.querySelector(`[data-agent-assignee="${name}"]`)?.click(), firstName);
+    await page.waitForTimeout(300);
     const r11Route = await readR11();
-    // C1.1 — the name is written into the control, exactly as its own row would.
-    r11Check(r11Route.assigneeValue === firstName, `the press wrote assignee ${r11Route.assigneeValue}, expected ${firstName}`);
-    // C1.2 — **both** halves of the view indicator are unmoved (nav aria-current
-    // and the topbar tab's aria-pressed).
-    r11Check(r11Route.viewCurrent === restR11.viewCurrent, `the press switched the view ${restR11.viewCurrent} → ${r11Route.viewCurrent}`);
-    r11Check(r11Route.viewPressed === restR11.viewPressed, `the press switched the view tab ${restR11.viewPressed} → ${r11Route.viewPressed}`);
-    r11Check(r11Route.listPressed === restR11.listPressed, `[data-view="list"] aria-pressed=${r11Route.listPressed}`);
-    // C1.3 — the status set is not written at all.
-    r11Check(r11Route.statusValue === restR11.statusValue, `the press wrote status ${restR11.statusValue} → ${r11Route.statusValue}`);
-    // C1.4 — and the `x` never appears.
-    r11Check(r11Route.clearCount === 0, `a name in force raised ${r11Route.clearCount} [data-assignee-clear]`);
-    // TP-0074 — the trigger and the named menu row both state the same
-    // sentence: `Assignee: <name>` (the named row used to be the bare name).
-    r11Check(
-      r11Route.assigneeText === `Assignee: ${firstName}`,
-      `TP-0074: the trigger states ${JSON.stringify(r11Route.assigneeText)}, expected ${JSON.stringify(`Assignee: ${firstName}`)}`,
-    );
-    r11Check(
-      r11Route.assigneeOptionTexts[firstName] === `Assignee: ${firstName}`,
-      `TP-0074: the named row states ${JSON.stringify(r11Route.assigneeOptionTexts[firstName])}`,
-    );
-    // The capsule and the named option follow the value (§10.3 C2.capsule/C2.domain).
-    r11Check(r11Route.activeItems.length === 1 && r11Route.activeItems[0] === firstName, `active roster items ${r11Route.activeItems.join(",")}`);
-    r11Check(r11Route.pressedNames.length === 1 && r11Route.pressedNames[0] === firstName, `pressed names ${r11Route.pressedNames.join(",")}`);
-    r11Check(r11Route.namedOptionValues.length === 1 && r11Route.namedOptionValues[0] === firstName, `named options ${r11Route.namedOptionValues.join(",")}`);
+    const r11AgentsState = await page.evaluate(() => ({
+      pathname: location.pathname,
+      search: location.search,
+      agentsRole: document.querySelector("[data-agents-view]")?.getAttribute("data-agents-role") ?? null,
+      agentsHidden: document.querySelector("[data-agents-view]")?.hasAttribute("hidden") ?? true,
+      currentRoster: [...document.querySelectorAll('[data-agent-assignee][aria-current="true"]')]
+        .map((el) => el.getAttribute("data-assignee")),
+      pressedAttrs: document.querySelectorAll("[data-agent-assignee][aria-pressed]").length,
+    }));
+    r11Check(r11Route.viewCurrent === "agents", `roster press must navigate to agents, got ${r11Route.viewCurrent}`);
+    r11Check(r11AgentsState.pathname === "/agents" && r11AgentsState.search === `?role=${encodeURIComponent(firstName)}`, `roster press URL ${r11AgentsState.pathname}${r11AgentsState.search}`);
+    r11Check(r11AgentsState.agentsHidden === false && r11AgentsState.agentsRole === firstName, `agents view role ${r11AgentsState.agentsRole} (hidden=${r11AgentsState.agentsHidden})`);
+    r11Check(JSON.stringify(r11AgentsState.currentRoster) === JSON.stringify([firstName]), `sidebar aria-current ${r11AgentsState.currentRoster.join(",")}`);
+    r11Check(r11AgentsState.pressedAttrs === 0, `roster press left ${r11AgentsState.pressedAttrs} aria-pressed attributes`);
+    // Retired write: assignee and status values stay completely untouched (`all`).
+    r11Check(r11Route.assigneeValue === "all", `roster press must not write assignee filter, got ${r11Route.assigneeValue}`);
+    r11Check(r11Route.statusValue === restR11.statusValue, `roster press must not write status filter, got ${r11Route.statusValue}`);
+    r11Check(r11Route.activeItems.length === 0, `roster press must not activate assignee capsule, got ${r11Route.activeItems.join(",")}`);
+    r11Check(r11Route.clearCount === 0, `roster press raised ${r11Route.clearCount} [data-assignee-clear]`);
     r11Check(r11Route.b22Options === restR11.b22Options, `B22's seat count moved ${restR11.b22Options} → ${r11Route.b22Options}`);
-    // The narrowing is real: the board re-filters to the assignee alone — **no**
-    // status conjunct (that was the retired four-step route), so the rendered
-    // card set is exactly the assignee-only match.
+
+    // Return to board and drive the named-assignee value through the assignee
+    // filter control's own search menu (fidelity-r13 §11.2 / §11.3 I-3),
+    // verifying the capsule's width-neutral geometry and `All`-row reset remain intact.
+    await page.click('[data-nav-item="board"]');
+    await page.waitForTimeout(150);
+    await page.click("[data-filter-assignee] > summary");
+    await page.waitForTimeout(90);
+    await page.fill("[data-filter-assignee-search]", firstName);
+    await page.waitForTimeout(120);
+    await page.click(`[data-assignee-filter-option="${firstName}"]`);
+    await page.waitForTimeout(250);
+    const r11Named = await readR11();
+    r11Check(r11Named.assigneeValue === firstName, `filter search wrote assignee ${r11Named.assigneeValue}, expected ${firstName}`);
+    r11Check(r11Named.assigneeText === `Assignee: ${firstName}`, `TP-0074: the trigger states ${JSON.stringify(r11Named.assigneeText)}`);
+    r11Check(r11Named.activeItems.length === 1 && r11Named.activeItems[0] === firstName, `active roster capsule ${r11Named.activeItems.join(",")}`);
+    r11Check(r11Named.pressedNames.length === 0, `fidelity-r13 §11.3 I-3: capsule active must leave 0 aria-pressed names, got ${r11Named.pressedNames.join(",")}`);
+    r11Check(r11Named.namedOptionValues.length === 1 && r11Named.namedOptionValues[0] === firstName, `named options ${r11Named.namedOptionValues.join(",")}`);
     r11Check(
-      r11Route.visibleCardNames.length > 0 && r11Route.visibleCardNames.every((n) => n === firstName),
-      `the board still shows names ${[...new Set(r11Route.visibleCardNames)].join(",")} — expected only ${firstName}`,
+      r11Named.visibleCardNames.length > 0 && r11Named.visibleCardNames.every((n) => n === firstName),
+      `the board still shows names ${[...new Set(r11Named.visibleCardNames)].join(",")} — expected only ${firstName}`,
     );
     r11Check(
-      r11Route.visibleCardIds.length === r11Route.expectedAssigneeRows,
-      `the board shows ${r11Route.visibleCardIds.length} cards (${r11Route.visibleCardIds.join(" | ")}), ${r11Route.expectedAssigneeRows} expected (${r11Route.expectedAssigneeIds.join(" | ")})`,
+      r11Named.visibleCardIds.length === r11Named.expectedAssigneeRows,
+      `the board shows ${r11Named.visibleCardIds.length} cards, ${r11Named.expectedAssigneeRows} expected`,
     );
 
     // R13 §5.2 — the capsule's geometry and its width neutrality, measured with
-    // **this** name in force. `firstName` is a row's first name, which is the
-    // position U-6 is about: the bed's 6px left bleed is the part a clipping host
-    // would shear off.
+    // `firstName` selected through the filter bar's search menu.
     const r11Capsule = await measureRoster();
     r11Check(r11Capsule.activeCount === 1, `${r11Capsule.activeCount} capsules are active`);
     r11Check(r11Capsule.capsule?.radius === "999px", `capsule radius ${r11Capsule.capsule?.radius}`);
@@ -7168,99 +7290,45 @@ export async function run() {
     r11Check(r11Capsule.capsule?.borderTopWidth === "0px", `the capsule is a bed, not a shell (border ${r11Capsule.capsule?.borderTopWidth})`);
     r11Check(r11Capsule.capsule?.background === "rgba(15, 122, 115, 0.1)", `capsule ground ${r11Capsule.capsule?.background}, expected the accent-soft token`);
     r11Check(r11Capsule.nameColor === "rgb(15, 122, 115)", `the selected name's colour ${r11Capsule.nameColor}, expected the accent token`);
-    // B6 — width neutrality: no roster row's single-line host is elided.
     r11Check(r11Capsule.rows.every((r) => r.clip === 0), `roster clip ${r11Capsule.rows.map((r) => r.clip).join(",")} — the capsule must cost no width`);
-    // B3 — the row heights do not move.
     r11Check(
       JSON.stringify(r11Capsule.rowHeights) === JSON.stringify(restRoster.rowHeights),
       `roster row heights moved ${restRoster.rowHeights.join(",")} → ${r11Capsule.rowHeights.join(",")}`,
     );
-    // U-6 — the correction: the host clips nothing, and the bed really does
-    // bleed its 6px past the host's content edge with its cap intact.
     r11Check(r11Capsule.hostOverflow === "visible", `the roster text host overflow is ${r11Capsule.hostOverflow}, expected visible (R13 §8 U-6)`);
     r11Check(
       r11Capsule.activeIsFirst === true && r11Capsule.activeBleed !== null && r11Capsule.activeBleed >= 5 && r11Capsule.activePainted,
       `the first-in-row capsule bleeds ${r11Capsule.activeBleed}px (first=${r11Capsule.activeIsFirst}, painted=${r11Capsule.activePainted})`,
     );
     r11Check(restRoster.rows.every((r) => r.clip === 0), `at rest the roster clips ${restRoster.rows.map((r) => r.clip).join(",")}`);
-    // B03 · R-1 — the rail is the box the names must fit in. A host that grows
-    // instead of wrapping passes `rows[].clip === 0` and still hands the overflow
-    // to `.td-sidebar`'s own `overflow-x: auto`, which is a 248px column hiding
-    // real content behind a scrollbar most readers never take. Both observations
-    // are needed; neither alone says the names are on screen.
-    r11Check(restRoster.rail?.clip === 0, `at rest the sidebar rail scrolls ${restRoster.rail?.clip}px (scrollWidth ${restRoster.rail?.scrollWidth} > clientWidth ${restRoster.rail?.clientWidth}) — the roster is escaping the rail instead of fitting it`);
+    r11Check(restRoster.rail?.clip === 0, `at rest the sidebar rail scrolls ${restRoster.rail?.clip}px (scrollWidth ${restRoster.rail?.scrollWidth} > clientWidth ${restRoster.rail?.clientWidth})`);
     r11Check(r11Capsule.rail?.clip === 0, `with a capsule the sidebar rail scrolls ${r11Capsule.rail?.clip}px (scrollWidth ${r11Capsule.rail?.scrollWidth} > clientWidth ${r11Capsule.rail?.clientWidth})`);
 
-    // R13 §10.3 C4 — switching names moves the capsule, never doubles it, and
-    // still writes nothing but the assignee.
-    if (secondName) {
-      await page.click(`[data-agent-assignee="${secondName}"]`);
-      await page.waitForTimeout(300);
-      const r11Switch = await readR11();
-      r11Check(r11Switch.activeItems.length === 1 && r11Switch.activeItems[0] === secondName, `switched active ${r11Switch.activeItems.join(",")}`);
-      r11Check(r11Switch.namedOptionValues.length === 1 && r11Switch.namedOptionValues[0] === secondName, `switched named option ${r11Switch.namedOptionValues.join(",")}`);
-      r11Check(r11Switch.assigneeValue === secondName, `switched value ${r11Switch.assigneeValue}`);
-      r11Check(r11Switch.statusValue === restR11.statusValue, `switching names moved the status set to ${r11Switch.statusValue}`);
-      r11Check(r11Switch.viewCurrent === restR11.viewCurrent, `switching names moved the view to ${r11Switch.viewCurrent}`);
-      r11Check(r11Switch.clearCount === 0, `switching names raised ${r11Switch.clearCount} [data-assignee-clear]`);
-
-      // R13 §10.3 C3 — the **control's own `Assignee: All` row** is the removal
-      // path now (the `x` is gone): it resets the capsule and `aria-pressed`,
-      // and moves no other condition. R15 ② — the row is a menu `button`, so the
-      // panel is opened first, exactly as a user would.
-      const beforeReset = await readR11();
-      if (!beforeReset.assigneeOpen) {
-        await page.click("[data-filter-assignee] > summary");
-        await page.waitForTimeout(90);
-      }
-      await page.click('[data-assignee-filter-option="all"]');
-      await page.waitForTimeout(150);
-      const afterReset = await readR11();
-      r11Check(afterReset.assigneeValue === "all", `after the control's \`all\` row the assignee is ${afterReset.assigneeValue}`);
-      r11Check(afterReset.namedOptionValues.length === 0, `after the \`all\` row ${afterReset.namedOptionValues.length} named options remain`);
-      r11Check(afterReset.activeItems.length === 0, `after the \`all\` row ${afterReset.activeItems.length} roster items stay active`);
-      r11Check(afterReset.pressedNames.length === 0, `after the \`all\` row ${afterReset.pressedNames.length} names stay pressed`);
-      r11Check(afterReset.clearCount === 0, `the \`all\` row raised ${afterReset.clearCount} [data-assignee-clear]`);
-      r11Check(afterReset.statusValue === beforeReset.statusValue, `the \`all\` row moved the status set ${beforeReset.statusValue} → ${afterReset.statusValue}`);
-      r11Check(afterReset.viewCurrent === beforeReset.viewCurrent, `the \`all\` row switched the view to ${afterReset.viewCurrent}`);
-      r11Check(afterReset.toastChildren === beforeReset.toastChildren, "the `all` row must not raise a toast");
-      r11Check(
-        afterReset.visibleCardIds.length >= beforeReset.visibleCardIds.length,
-        "clearing the assignee must widen (or hold) the card set, never narrow it",
-      );
+    // Control's own `Assignee: All` row resets the capsule cleanly.
+    const beforeReset = await readR11();
+    if (!beforeReset.assigneeOpen) {
+      await page.click("[data-filter-assignee] > summary");
+      await page.waitForTimeout(90);
     }
-
-    // R13 §10.3 C2 — pressing the name already in force is **idempotent**: the
-    // control stays on that name, the capsule stays, and no toggle-off happens.
-    await page.click(`[data-agent-assignee="${firstName}"]`);
-    await page.waitForTimeout(300);
-    const r11Reopen = await readR11();
-    r11Check(r11Reopen.assigneeValue === firstName, `the press wrote ${r11Reopen.assigneeValue}`);
-    const statusBeforeRepeat = r11Reopen.statusValue;
-    const viewBeforeRepeat = r11Reopen.viewCurrent;
-    await page.click(`[data-agent-assignee="${firstName}"]`);
-    await page.waitForTimeout(200);
-    const r11Repeat = await readR11();
-    r11Check(r11Repeat.assigneeValue === firstName, `the repeat press left the assignee on ${r11Repeat.assigneeValue} — pressing the name in force is idempotent`);
-    r11Check(r11Repeat.activeItems.length === 1 && r11Repeat.activeItems[0] === firstName, `the repeat press left ${r11Repeat.activeItems.length} active items`);
-    r11Check(r11Repeat.pressedNames.length === 1 && r11Repeat.pressedNames[0] === firstName, `the repeat press left pressed names ${r11Repeat.pressedNames.join(",")}`);
-    r11Check(r11Repeat.statusValue === statusBeforeRepeat, `the repeat press moved the status set ${statusBeforeRepeat} → ${r11Repeat.statusValue}`);
-    r11Check(r11Repeat.viewCurrent === viewBeforeRepeat, `the repeat press switched the view to ${r11Repeat.viewCurrent}`);
-    r11Check(r11Repeat.clearCount === 0, `the repeat press raised ${r11Repeat.clearCount} [data-assignee-clear]`);
+    await page.click('[data-assignee-filter-option="all"]');
+    await page.waitForTimeout(150);
+    const afterReset = await readR11();
+    r11Check(afterReset.assigneeValue === "all", `after the control's \`all\` row the assignee is ${afterReset.assigneeValue}`);
+    r11Check(afterReset.namedOptionValues.length === 0, `after the \`all\` row ${afterReset.namedOptionValues.length} named options remain`);
+    r11Check(afterReset.activeItems.length === 0, `after the \`all\` row ${afterReset.activeItems.length} roster items stay active`);
+    r11Check(afterReset.clearCount === 0, `the \`all\` row raised ${afterReset.clearCount} [data-assignee-clear]`);
+    r11Check(afterReset.statusValue === beforeReset.statusValue, `the \`all\` row moved the status set ${beforeReset.statusValue} → ${afterReset.statusValue}`);
+    r11Check(afterReset.viewCurrent === beforeReset.viewCurrent, `the \`all\` row switched the view to ${afterReset.viewCurrent}`);
+    r11Check(afterReset.toastChildren === beforeReset.toastChildren, "the `all` row must not raise a toast");
+    r11Check(
+      afterReset.visibleCardIds.length >= beforeReset.visibleCardIds.length,
+      "clearing the assignee must widen (or hold) the card set, never narrow it",
+    );
     await closeFloating();
 
     // R13 §10.3 C4 — no click path anywhere raises the `x`: sweep the two roster
-    // names, the bar, the board, the four nav items, both view tabs, the filter
-    // toggle and the body, reading the count after each. The control's own path
-    // is the `all`-row press above, so this sweep does not need to re-open a menu.
-    //
-    // The clicks are dispatched with `HTMLElement.click()` inside the page rather
-    // than through Playwright's actionability machinery: this is a "does the hook
-    // appear" sweep, not a UI-driving one, and a real click on a hidden or
-    // animating target is both stronger (it still fires the handler) and free
-    // (no 30s stability wait per selector, which is what turned this block into
-    // the whole suite's critical path when everything else was competing for the
-    // browser). The state the clicks disturb is restored below.
+    // names, the bar, the board, the five nav items, both view tabs, the filter
+    // toggle and the body, reading the count after each.
     const CLEAR_SWEEP = [
       `[data-agent-assignee="${firstName}"]`,
       `[data-agent-assignee="${secondName}"]`,
@@ -7270,6 +7338,7 @@ export async function run() {
       '[data-nav-item="list"]',
       '[data-nav-item="activity"]',
       '[data-nav-item="waiting"]',
+      '[data-nav-item="agents"]',
       '[data-view-toggle] [data-view="board"]',
       '[data-view-toggle] [data-view="list"]',
       "[data-filter-toggle]",
@@ -7506,11 +7575,38 @@ export async function run() {
         countText: countPill?.textContent?.trim() ?? null,
         countHidden: countPill ? countPill.hasAttribute("hidden") : null,
         rows: rows.length,
-        // B27.1 — the fields a row owes, read off the one row this fixture has:
-        // actor (+ kind), reason (+ kind), action, identifier (with the whole
-        // value on `title`), title, preview, the stamp, the opener.
+        // B27.1 — the fields a row owes, plus TP-0661 cross-project metadata.
         itemTask: item?.getAttribute("data-task") ?? null,
         itemIds: rows.map((row) => row.getAttribute("data-task")),
+        groupKinds: [...document.querySelectorAll("[data-waiting-group]")].map((el) => el.getAttribute("data-waiting-group")),
+        itemProject: item?.querySelector("[data-waiting-project]")?.textContent?.trim() ?? null,
+        itemProjectId: item?.querySelector("[data-waiting-project]")?.getAttribute("data-waiting-project-id") ?? null,
+        crossRow: (() => {
+          const row = rows.find((candidate) => candidate.getAttribute("data-task") === "SR-236");
+          if (!row) return null;
+          return {
+            projectId: row.querySelector("[data-waiting-project]")?.getAttribute("data-waiting-project-id") ?? null,
+            projectText: row.querySelector("[data-waiting-project]")?.textContent?.trim() ?? null,
+            reasonKind: row.querySelector("[data-waiting-reason]")?.getAttribute("data-waiting-reason-kind") ?? null,
+            action: row.querySelector("[data-waiting-action]")?.textContent?.trim() ?? null,
+            preview: row.querySelector("[data-waiting-preview]")?.textContent?.trim() ?? null,
+            age: row.getAttribute("data-waiting-age"),
+          };
+        })(),
+        replyCount: document.querySelectorAll("[data-waiting-reply]").length,
+        questionCount: document.querySelectorAll('[data-waiting-reason-kind="question"]').length,
+        railProjects: [...document.querySelectorAll("[data-waiting-rail-project]")].map((el) => ({
+          id: el.getAttribute("data-waiting-rail-project"),
+          stats: el.querySelector("[data-waiting-rail-stats]")?.textContent?.trim() ?? null,
+          count: el.querySelector("[data-waiting-rail-count]")?.getAttribute("data-waiting-rail-count") ?? null,
+        })),
+        railFoot: document.querySelector("[data-waiting-rail-foot]")?.textContent?.trim() ?? null,
+        sidebarBadges: [...document.querySelectorAll("[data-project-list] [data-project]")].map((btn) => ({
+          name: btn.getAttribute("data-project"),
+          countHidden: btn.querySelector("[data-project-count]")?.hasAttribute("hidden") ?? null,
+          waitingHidden: btn.querySelector("[data-project-waiting]")?.hasAttribute("hidden") ?? null,
+          waitingValue: btn.querySelector("[data-project-waiting]")?.getAttribute("data-project-waiting") ?? null,
+        })),
         acceptance: (() => {
           const row = rows.find((candidate) => candidate.getAttribute("data-task") === "TD-7");
           if (!row) return null;
@@ -7590,10 +7686,86 @@ export async function run() {
         emptyShown: document.querySelector("[data-waiting-empty]")?.hasAttribute("hidden") === false,
         // §29.2 — the board's filter bar stands down here too.
         filtersPainted: (document.querySelector("[data-filters]")?.getClientRects().length ?? 0) > 0,
+        // TP-0661 — topbar switcher displays "All projects" while on `/waiting`.
+        topbarCurrent: document.querySelector("[data-project-current]")?.textContent?.trim() ?? null,
+        summaryStats: document.querySelectorAll("[data-waiting-summary] .td-waiting-stat").length,
+        watchVisible: document.querySelector("[data-waiting-watch]")?.hasAttribute("hidden") === false,
+        watchRows: document.querySelectorAll("[data-waiting-watch] .td-waiting-watch-row").length,
+        railBars: document.querySelectorAll("[data-waiting-rail] .td-waiting-rail-bar").length,
+        railLegendItems: document.querySelectorAll("[data-waiting-rail] .td-waiting-legend-item").length,
+        td13GateText: document.querySelector('[data-waiting-item][data-task="TD-13"] .td-waiting-gate-chip')?.textContent?.trim() ?? null,
       };
     });
     // The contract's own B27 rules, read while the queue is on screen.
     const waitingResults = await evaluateRuleSet(waitingRules);
+
+    // TP-0661 — category tabs filter groups purely visually, and the inline
+    // reply composer on `question` rows posts through the existing comment API.
+    await page.click('[data-waiting-tab="blocked"]');
+    await page.waitForTimeout(80);
+    const waitingTabBlocked = await page.evaluate(() => ({
+      groups: [...document.querySelectorAll("[data-waiting-group]")].map((el) => el.getAttribute("data-waiting-group")),
+      items: [...document.querySelectorAll("[data-waiting-item]")].map((el) => el.getAttribute("data-task")),
+    }));
+    await page.click('[data-waiting-tab="all"]');
+    await page.waitForTimeout(80);
+    const waitingTabAll = await page.evaluate(() => ({
+      groups: [...document.querySelectorAll("[data-waiting-group]")].map((el) => el.getAttribute("data-waiting-group")),
+      items: [...document.querySelectorAll("[data-waiting-item]")].map((el) => el.getAttribute("data-task")),
+    }));
+
+    const writesBeforeReply = data.writes.length;
+    await page.fill('[data-waiting-item][data-task="TD-13"] [data-waiting-reply-input]', "Proceed with option A.");
+    await page.click('[data-waiting-item][data-task="TD-13"] [data-waiting-reply-send]');
+    await page.waitForFunction(
+      () => document.querySelector('[data-waiting-item][data-task="TD-13"] [data-waiting-reply-input]')?.value === "",
+      null,
+      { timeout: 10_000 },
+    );
+    const inlineReplyWrite = data.writes.slice(writesBeforeReply).find((w) => w.verb === "comment" && w.ref === "TD-13") ?? null;
+    // Let the inline reply's success toast retire before B26 snapshots the
+    // toast region (2500ms lifetime + 200ms exit, same window as B26's own wait).
+    await page.waitForTimeout(2900);
+
+    // TP-0661 — zero-item duty board pass in an isolated page so the main
+    // fixture state stays untouched.
+    data.emptyInbox = true;
+    let zeroDuty = null;
+    try {
+      const zeroPage = await context.newPage();
+      try {
+        await zeroPage.goto(`http://127.0.0.1:${port}/waiting`, { waitUntil: "domcontentloaded" });
+        await zeroPage.waitForFunction(
+          () => {
+            const view = document.querySelector("[data-waiting-view]");
+            return view && view.getAttribute("data-view-loading") === "false";
+          },
+          null,
+          { timeout: 10_000 },
+        );
+        await zeroPage.waitForTimeout(150);
+        zeroDuty = await zeroPage.evaluate(() => ({
+          emptyHidden: document.querySelector("[data-waiting-empty]")?.hasAttribute("hidden") ?? null,
+          dutyHidden: document.querySelector("[data-waiting-duty]")?.hasAttribute("hidden") ?? null,
+          listHidden: document.querySelector("[data-waiting-list]")?.hasAttribute("hidden") ?? null,
+          navPillHidden: document.querySelector('[data-nav-count="waiting"]')?.hasAttribute("hidden") ?? null,
+          cells: [...document.querySelectorAll("[data-waiting-duty-project]")].map((el) => ({
+            id: el.getAttribute("data-waiting-duty-project"),
+            nums: el.querySelector("[data-waiting-duty-nums]")?.textContent?.trim() ?? null,
+            next: el.querySelector("[data-waiting-duty-next]")?.textContent?.trim() ?? null,
+          })),
+          sidebarBadges: [...document.querySelectorAll("[data-project-list] [data-project]")].map((btn) => ({
+            name: btn.getAttribute("data-project"),
+            countHidden: btn.querySelector("[data-project-count]")?.hasAttribute("hidden") ?? null,
+            waitingHidden: btn.querySelector("[data-project-waiting]")?.hasAttribute("hidden") ?? null,
+          })),
+        }));
+      } finally {
+        await zeroPage.close();
+      }
+    } finally {
+      data.emptyInbox = false;
+    }
 
     // ---- TP-0018 · a waiting row opens the drawer on the tab its reason names
     //
@@ -7682,23 +7854,80 @@ export async function run() {
     check(m1.badgeColumn === "in_progress", `badge column ${m1.badgeColumn} !== in_progress`);
     check(m1.columns === 7, `[data-column] count ${m1.columns} !== 7`);
     check(m1.cardsWithAwaitingStatus === 0, "no card root may carry data-status=awaiting");
-    check(m1.navItems.length === 4 && m1.navItems.includes("waiting"), `nav items ${m1.navItems.join(",")}`);
-    check(m1.countText === "3", `count pill ${m1.countText} !== 3 (one question + two acceptances)`);
+    check(m1.navItems.length === 5 && m1.navItems.includes("waiting") && m1.navItems.includes("agents"), `nav items ${m1.navItems.join(",")}`);
+    check(m1.countText === "4", `count pill ${m1.countText} !== 4 (one question + one cross-project blocked decision + two acceptances)`);
     check(m1.countHidden === false, "a non-zero count must not be hidden");
     check(m1.freshnessHooks === 0, "no freshness hook may exist inside a card");
     check(awaitingMenu.disabled === true, "an awaiting card's kebab must be disabled");
     check(awaitingMenuLabels.length === 0, `awaiting card offers ${awaitingMenuLabels.join("|")}, expected no moves`);
 
-    // B27 — the queue. Three rows (one awaiting question, two accepted-waiting
-    // deliveries), the awaiting row's fields, the stamp it carries stated
-    // twice (attribute + `datetime`), and the head's own name and tally.
-    check(m1.rows === 3, `[data-waiting-item] count ${m1.rows} !== 3`);
-    // Oldest first: TD-7/TD-8 are delivered cards from the fixture's older
-    // stamp, TD-13 is the awaiting question. The order is the queue's rule, not
-    // the fixture's listing order.
+    // B27 (TP-0661) — the board-wide grouped inbox desk. Four rows across two
+    // projects (TD-13 question in p1, SR-236 blocked decision in p3, TD-7 &
+    // TD-8 acceptance in p1), grouped by question/blocked/acceptance.
+    check(m1.rows === 4, `[data-waiting-item] count ${m1.rows} !== 4`);
     check(
-      JSON.stringify(m1.itemIds) === JSON.stringify(["TD-7", "TD-8", "TD-13"]),
-      `waiting row order ${JSON.stringify(m1.itemIds)}`,
+      JSON.stringify(m1.groupKinds) === JSON.stringify(["question", "blocked", "acceptance"]),
+      `waiting groups ${JSON.stringify(m1.groupKinds)}`,
+    );
+    check(
+      JSON.stringify(m1.itemIds) === JSON.stringify(["TD-13", "SR-236", "TD-7", "TD-8"]),
+      `waiting grouped row order ${JSON.stringify(m1.itemIds)}`,
+    );
+    check(m1.itemProjectId === "p1" && /TD/.test(m1.itemProject ?? "") && /MeerkatTaskPanel/.test(m1.itemProject ?? ""), `TD-13 project badge ${JSON.stringify(m1.itemProject)} (${m1.itemProjectId})`);
+    check(
+      m1.crossRow !== null &&
+        m1.crossRow.projectId === "p3" &&
+        /SR/.test(m1.crossRow.projectText ?? "") &&
+        /Site Refresh/.test(m1.crossRow.projectText ?? "") &&
+        m1.crossRow.reasonKind === "blocked" &&
+        m1.crossRow.action === "Unblock" &&
+        m1.crossRow.preview === "Should Site Refresh keep the legacy footer links?",
+      `cross-project blocked row ${JSON.stringify(m1.crossRow)}`,
+    );
+    check(m1.replyCount === m1.questionCount && m1.replyCount === 1, `inline reply seats ${m1.replyCount} !== question rows ${m1.questionCount}`);
+    check(m1.railProjects.length === 3 && Boolean(m1.railFoot), `board pulse rail ${JSON.stringify(m1.railProjects)} / ${JSON.stringify(m1.railFoot)}`);
+    const sbP1 = m1.sidebarBadges.find((b) => b.name === "MeerkatTaskPanel");
+    const sbP2 = m1.sidebarBadges.find((b) => b.name === "Orchestrator");
+    const sbP3 = m1.sidebarBadges.find((b) => b.name === "Site Refresh");
+    check(
+      sbP1?.countHidden === true && sbP1?.waitingHidden === false && sbP1?.waitingValue === "3" &&
+        sbP2?.countHidden === false && sbP2?.waitingHidden === true &&
+        sbP3?.countHidden === true && sbP3?.waitingHidden === false && sbP3?.waitingValue === "1",
+      `sidebar waiting badges ${JSON.stringify(m1.sidebarBadges)}`,
+    );
+    check(
+      JSON.stringify(waitingTabBlocked.groups) === JSON.stringify(["blocked"]) &&
+        JSON.stringify(waitingTabBlocked.items) === JSON.stringify(["SR-236"]),
+      `blocked tab filter ${JSON.stringify(waitingTabBlocked)}`,
+    );
+    check(
+      JSON.stringify(waitingTabAll.groups) === JSON.stringify(["question", "blocked", "acceptance"]) &&
+        waitingTabAll.items.length === 4,
+      `all tab restore ${JSON.stringify(waitingTabAll)}`,
+    );
+    check(
+      inlineReplyWrite !== null && inlineReplyWrite.body === "Proceed with option A.",
+      `inline reply write ${JSON.stringify(inlineReplyWrite)}`,
+    );
+    check(
+      waitingView.topbarCurrent === "All projects",
+      `topbar project switcher on /waiting reads ${JSON.stringify(waitingView.topbarCurrent)}, expected "All projects"`,
+    );
+    check(waitingView.summaryStats === 4, `waiting summary stat cards ${waitingView.summaryStats} !== 4`);
+    check(waitingView.watchVisible === true && waitingView.watchRows > 0, `waiting pipeline watch visible=${waitingView.watchVisible} rows=${waitingView.watchRows}`);
+    check(waitingView.railBars > 0 && waitingView.railLegendItems === 3, `waiting rail stage bars=${waitingView.railBars} legend=${waitingView.railLegendItems}`);
+    check(/E1/.test(waitingView.td13GateText ?? ""), `TD-13 gate chip ${JSON.stringify(waitingView.td13GateText)}`);
+    check(
+      zeroDuty !== null &&
+        zeroDuty.emptyHidden === false &&
+        zeroDuty.dutyHidden === false &&
+        zeroDuty.listHidden === true &&
+        zeroDuty.navPillHidden === true &&
+        zeroDuty.cells.length === 3 &&
+        zeroDuty.cells.find((c) => c.id === "p1")?.next?.startsWith("→ ") &&
+        zeroDuty.cells.find((c) => c.id === "p2")?.next === "—" &&
+        zeroDuty.sidebarBadges.every((b) => b.countHidden === false && b.waitingHidden === true),
+      `zero-item duty board ${JSON.stringify(zeroDuty)}`,
     );
     check(m1.acceptance !== null, "the delivered human-mode card must be in the queue");
     // TP-0019 — an acceptance row states the act (Accept) and the ask (round +
@@ -7724,14 +7953,17 @@ export async function run() {
     check(m1.openLabel === "Answer TD-13", `opener aria-label ${m1.openLabel}`);
     check(m1.openText === "Answer", `opener visible label ${m1.openText}`);
     check(m1.headTitle === "Waiting on me", `head title ${m1.headTitle}`);
-    // R15 ④ — the header states what the view is as well as what it is called.
-    check(m1.headSub === "Everything waiting on your answer, oldest first.", `R15 ④: head description ${JSON.stringify(m1.headSub)}`);
+    // R15 ④ / TP-0661 — the header states what the view is as well as what it is called.
+    check(
+      m1.headSub === "Only what needs your reply, sign-off or acceptance — across all projects, oldest first.",
+      `R15 ④ / TP-0661: head description ${JSON.stringify(m1.headSub)}`,
+    );
     check(m1.headSubTag === "P", `R15 ④: the description is <${m1.headSubTag}>, expected <p>`);
     check(
       m1.headSubHooks.includes("data-i18n") && !m1.headSubHooks.some((name) => name.startsWith("data-waiting-")),
       `R15 ④: the description's hooks are ${JSON.stringify(m1.headSubHooks)} — a \`data-i18n\` seat and no \`data-waiting-*\` of its own`,
     );
-    check(m1.headCount === "3 waiting on you", `head count ${m1.headCount}`);
+    check(m1.headCount === "4 waiting on you", `head count ${m1.headCount}`);
     check(m1.headCountHidden === false, "a non-empty queue must show its tally");
     // TP-0018 — the row names the drawer tab its reason opens, and the intent is
     // one-shot: the board's later open of the same delivered card is Details.
@@ -8666,8 +8898,8 @@ export async function run() {
       `R15 ② zh: the board's converted triggers read ${b26Zh.boardTriggers.join(" / ")}`,
     );
     b26Check(
-      b26Zh.waitingSub === "所有等你答复或验收的事项，最久的排在最前。",
-      `R15 ④ zh: the queue's description reads ${JSON.stringify(b26Zh.waitingSub)}`,
+      b26Zh.waitingSub === "只有需要你回复、放行或验收的事会出现在这里 —— 跨全部项目，最久的排最前。",
+      `R15 ④ / TP-0661 zh: the queue's description reads ${JSON.stringify(b26Zh.waitingSub)}`,
     );
     b26Check(
       b26Zh.waitingTitle === "等你处理" && b26Zh.waitingNav === "等你处理",
@@ -8819,78 +9051,95 @@ export async function run() {
 
     // ③ — the nav writes the address, a filter narrows it in place, and back /
     // forward walk the views (and only the views: a filter is a `replaceState`,
-    // so it is never an entry).
-    await page.goto("about:blank");
-    await page.goto(`${R16_ORIGIN}/board`, { waitUntil: "domcontentloaded" });
-    await page.waitForSelector("[data-nav]", { timeout: 20_000 });
-    await page.waitForTimeout(400);
-    const r16Before = await readAddress();
-    await page.click('[data-nav-item="activity"]');
-    await page.waitForTimeout(250);
-    const r16AtFeed = await readAddress();
-    r16Check(r16AtFeed.pathname === "/activity" && r16AtFeed.navCurrent === "activity", `the nav press wrote ${r16AtFeed.pathname}`);
-    r16Check(r16AtFeed.entries === r16Before.entries + 1, `a view change must add one history entry (${r16Before.entries} → ${r16AtFeed.entries})`);
-    // A filter is writer B: the query changes, the path and the entry count do
-    // not. Event is one of the address's two slots (Assignee deliberately is
-    // not — it is the board's shared value, TP-0090).
-    await page.evaluate(async () => {
-      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-      const host = document.querySelector('[data-activity-filter="event"]');
-      host.querySelector("summary")?.click();
-      await sleep(40);
-      host.querySelector('[data-activity-filter-option][data-activity-value="status"]')?.click();
-      await sleep(80);
-    });
-    const r16Filtered = await readAddress();
-    r16Check(r16Filtered.search === "?event=status" && r16Filtered.pathname === "/activity", `a filter wrote ${r16Filtered.pathname}${r16Filtered.search}`);
-    r16Check(r16Filtered.entries === r16AtFeed.entries, `a filter must not add a history entry (${r16AtFeed.entries} → ${r16Filtered.entries})`);
-    await page.click('[data-nav-item="waiting"]');
-    await page.waitForTimeout(250);
-    const r16AtQueue = await readAddress();
-    r16Check(r16AtQueue.pathname === "/waiting" && r16AtQueue.waiting && r16AtQueue.navCurrent === "waiting", `the queue landed on ${r16AtQueue.pathname}`);
-    r16Check(r16AtQueue.toggles.join(",") === "board=false,list=false", `on /waiting the toggle reads ${r16AtQueue.toggles.join(",")}`);
+    // so it is never an entry). Uses a fresh tab so earlier sections cannot
+    // exhaust Chromium's 50-entry `history.length` cap before this leg runs.
+    const r16Page = await page.context().newPage();
+    r16Page.on("console", (msg) => { if (msg.type() === "error") consoleErrors.push(msg.text()); });
+    r16Page.on("pageerror", (err) => pageErrors.push(String(err)));
+    const readR16Address = () => r16Page.evaluate(() => ({
+      pathname: location.pathname,
+      search: location.search,
+      hash: location.hash,
+      entries: history.length,
+      navCurrent: document.querySelector("[data-nav] [data-nav-item][aria-current='page']")?.getAttribute("data-nav-item") ?? null,
+      board: !document.querySelector("[data-board-view]")?.hasAttribute("hidden"),
+      activity: !document.querySelector("[data-activity-view]")?.hasAttribute("hidden"),
+      waiting: !document.querySelector("[data-waiting-view]")?.hasAttribute("hidden"),
+      toggles: [...document.querySelectorAll("[data-view-toggle] [data-view]")].map(
+        (el) => `${el.getAttribute("data-view")}=${el.getAttribute("aria-pressed")}`,
+      ),
+      filterValues: [
+        document.querySelector("[data-filter-assignee]")?.getAttribute("data-filter-assignee-value") ?? "all",
+        document.querySelector('[data-activity-filter="event"]')?.getAttribute("data-activity-filter-value") ?? "all",
+      ],
+    }));
+    let r16AtFeed = null;
+    let r16AtQueue = null;
+    let r16BackOne = null;
+    let r16BackTwo = null;
+    let r16Forward = null;
+    let r16AfterAnchor = null;
+    try {
+      await r16Page.setViewportSize({ width: 1512, height: 950 });
+      await r16Page.goto(`${R16_ORIGIN}/board`, { waitUntil: "domcontentloaded" });
+      await r16Page.waitForSelector("[data-nav]", { timeout: 20_000 });
+      await r16Page.waitForTimeout(400);
+      const r16Before = await readR16Address();
+      await r16Page.click('[data-nav-item="activity"]');
+      await r16Page.waitForTimeout(250);
+      r16AtFeed = await readR16Address();
+      r16Check(r16AtFeed.pathname === "/activity" && r16AtFeed.navCurrent === "activity", `the nav press wrote ${r16AtFeed.pathname}`);
+      r16Check(r16AtFeed.entries === r16Before.entries + 1, `a view change must add one history entry (${r16Before.entries} → ${r16AtFeed.entries})`);
+      await r16Page.evaluate(async () => {
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const host = document.querySelector('[data-activity-filter="event"]');
+        host.querySelector("summary")?.click();
+        await sleep(40);
+        host.querySelector('[data-activity-filter-option][data-activity-value="status"]')?.click();
+        await sleep(80);
+      });
+      const r16Filtered = await readR16Address();
+      r16Check(r16Filtered.search === "?event=status" && r16Filtered.pathname === "/activity", `a filter wrote ${r16Filtered.pathname}${r16Filtered.search}`);
+      r16Check(r16Filtered.entries === r16AtFeed.entries, `a filter must not add a history entry (${r16AtFeed.entries} → ${r16Filtered.entries})`);
+      await r16Page.click('[data-nav-item="waiting"]');
+      await r16Page.waitForTimeout(250);
+      r16AtQueue = await readR16Address();
+      r16Check(r16AtQueue.pathname === "/waiting" && r16AtQueue.waiting && r16AtQueue.navCurrent === "waiting", `the queue landed on ${r16AtQueue.pathname}`);
+      r16Check(r16AtQueue.toggles.join(",") === "board=false,list=false", `on /waiting the toggle reads ${r16AtQueue.toggles.join(",")}`);
 
-    await page.evaluate(() => globalThis.history.back());
-    await page.waitForTimeout(250);
-    const r16BackOne = await readAddress();
-    r16Check(
-      r16BackOne.pathname === "/activity" && r16BackOne.search === "?event=status" && r16BackOne.activity,
-      `back #1 landed on ${r16BackOne.pathname}${r16BackOne.search}`,
-    );
-    r16Check(r16BackOne.filterValues[1] === "status", `back #1 lost the filter the address names (${r16BackOne.filterValues.join(",")})`);
-    await page.evaluate(() => globalThis.history.back());
-    await page.waitForTimeout(250);
-    const r16BackTwo = await readAddress();
-    r16Check(r16BackTwo.pathname === "/board" && r16BackTwo.board && r16BackTwo.navCurrent === "board", `back #2 landed on ${r16BackTwo.pathname}`);
-    r16Check(r16BackTwo.toggles.join(",") === "board=true,list=false", `on /board the toggle reads ${r16BackTwo.toggles.join(",")}`);
-    await page.evaluate(() => globalThis.history.forward());
-    await page.waitForTimeout(250);
-    const r16Forward = await readAddress();
-    r16Check(r16Forward.pathname === "/activity" && r16Forward.activity, `forward landed on ${r16Forward.pathname}`);
+      await r16Page.evaluate(() => globalThis.history.back());
+      await r16Page.waitForTimeout(250);
+      r16BackOne = await readR16Address();
+      r16Check(
+        r16BackOne.pathname === "/activity" && r16BackOne.search === "?event=status" && r16BackOne.activity,
+        `back #1 landed on ${r16BackOne.pathname}${r16BackOne.search}`,
+      );
+      r16Check(r16BackOne.filterValues[1] === "status", `back #1 lost the filter the address names (${r16BackOne.filterValues.join(",")})`);
+      await r16Page.evaluate(() => globalThis.history.back());
+      await r16Page.waitForTimeout(250);
+      r16BackTwo = await readR16Address();
+      r16Check(r16BackTwo.pathname === "/board" && r16BackTwo.board && r16BackTwo.navCurrent === "board", `back #2 landed on ${r16BackTwo.pathname}`);
+      r16Check(r16BackTwo.toggles.join(",") === "board=true,list=false", `on /board the toggle reads ${r16BackTwo.toggles.join(",")}`);
+      await r16Page.evaluate(() => globalThis.history.forward());
+      await r16Page.waitForTimeout(250);
+      r16Forward = await readR16Address();
+      r16Check(r16Forward.pathname === "/activity" && r16Forward.activity, `forward landed on ${r16Forward.pathname}`);
 
-    // C8 / F2 — a row's task anchor opens the drawer in place and writes no
-    // address at all: the view stays the feed's, the filters stay in the query,
-    // and the fragment stays free for the drawer's own `#/task/<id>` deep link
-    // (§4.4). It no longer routes back to the board, so it adds no history entry
-    // and moves no `aria-current`.
-    const r16Anchor = await page.evaluate(() => {
-      document.querySelector("[data-activity-task]")?.click();
-      return true;
-    });
-    await page.waitForTimeout(300);
-    const r16AfterAnchor = await readAddress();
-    r16Check(
-      r16Anchor && r16AfterAnchor.pathname === "/activity" && r16AfterAnchor.search === r16Forward.search && r16AfterAnchor.hash === "",
-      `the task anchor left the address at ${r16AfterAnchor.pathname}${r16AfterAnchor.search}${r16AfterAnchor.hash} (the feed was on ${r16Forward.pathname}${r16Forward.search})`,
-    );
-    r16Check(r16AfterAnchor.activity && !r16AfterAnchor.board, `the task anchor must leave the activity view on screen (activity=${r16AfterAnchor.activity}, board=${r16AfterAnchor.board})`);
-    r16Check(r16AfterAnchor.navCurrent === "activity", `the task anchor moved \`aria-current\` to ${r16AfterAnchor.navCurrent}`);
-    // No `history.length` assertion here on purpose: this leg of the harness runs
-    // at the tab's session-history cap (measured: 48 entries, so a `pushState` no
-    // longer moves the number), which would make "must not add an entry" pass
-    // whether or not the anchor wrote one. The address assertion above is the one
-    // that discriminates — with the old `navigate("board")` in place it reports
-    // "left the address at /board" and goes red.
+      const r16Anchor = await r16Page.evaluate(() => {
+        document.querySelector("[data-activity-task]")?.click();
+        return true;
+      });
+      await r16Page.waitForTimeout(300);
+      r16AfterAnchor = await readR16Address();
+      r16Check(
+        r16Anchor && r16AfterAnchor.pathname === "/activity" && r16AfterAnchor.search === r16Forward.search && r16AfterAnchor.hash === "",
+        `the task anchor left the address at ${r16AfterAnchor.pathname}${r16AfterAnchor.search}${r16AfterAnchor.hash} (the feed was on ${r16Forward.pathname}${r16Forward.search})`,
+      );
+      r16Check(r16AfterAnchor.activity && !r16AfterAnchor.board, `the task anchor must leave the activity view on screen (activity=${r16AfterAnchor.activity}, board=${r16AfterAnchor.board})`);
+      r16Check(r16AfterAnchor.navCurrent === "activity", `the task anchor moved \`aria-current\` to ${r16AfterAnchor.navCurrent}`);
+    } finally {
+      await r16Page.close();
+    }
 
     // ---- the loading skeletons ------------------------------------------------
     //
@@ -9075,8 +9324,10 @@ export async function run() {
       const s4Done = await readSkeletons();
       skeletonCheck(!s4Done.activity.skeleton && s4Done.activity.rows > 0, `S4 activity: settles with ${s4Done.activity.rows} rows (skeleton ${s4Done.activity.skeleton})`);
 
-      // S5 — waiting: a pure view entry issues no read (no skeleton), a project
-      // switch does (skeleton), and the empty state waits for the read.
+      // S5 (TP-0661) — waiting is board-wide: a pure view entry issues no read
+      // (no skeleton), picking a project in the topbar switcher jumps to that
+      // project's board, and returning to waiting keeps the board-wide rows
+      // with no re-read or skeleton.
       await page.click('[data-nav-item="waiting"]');
       await waitForViewSettled("[data-waiting-view]");
       await page.waitForTimeout(150);
@@ -9084,25 +9335,34 @@ export async function run() {
       skeletonCheck(s5Rest.waiting.loading === "false", `S5 waiting: a view entry is in a read (${s5Rest.waiting.loading})`);
       skeletonCheck(!s5Rest.waiting.skeleton && s5Rest.waiting.listPainted, "S5 waiting: the settled queue is not the list");
 
-      tasksDelayMs = 900;
       await pickProject("Orchestrator");
       await page.waitForTimeout(200);
-      const s5 = await readSkeletons();
-      skeletonCheck(s5.waiting.loading === "true", `S5 waiting: data-view-loading is ${s5.waiting.loading}`);
-      skeletonCheck(s5.waiting.busy === "true", `S5 waiting: aria-busy is ${s5.waiting.busy}`);
-      skeletonCheck(s5.waiting.skeleton, "S5 waiting: the skeleton is not painted");
-      skeletonCheck(!s5.waiting.listPainted && !s5.waiting.emptyPainted, `S5 waiting: queue ${s5.waiting.listPainted} / empty ${s5.waiting.emptyPainted} painted during the read`);
-      tasksDelayMs = 0;
+      const s5SwitchedToBoard = await page.evaluate(() => ({
+        boardVisible: document.querySelector("[data-board-view]")?.hasAttribute("hidden") === false,
+        waitingHidden: document.querySelector("[data-waiting-view]")?.hasAttribute("hidden") === true,
+      }));
+      skeletonCheck(
+        s5SwitchedToBoard.boardVisible && s5SwitchedToBoard.waitingHidden,
+        `S5 waiting: picking a project from /waiting must jump to that project's board (${JSON.stringify(s5SwitchedToBoard)})`,
+      );
+
+      await page.click('[data-nav-item="waiting"]');
       await waitForViewSettled("[data-waiting-view]");
       await page.waitForTimeout(150);
-      const s5Done = await readSkeletons();
-      skeletonCheck(!s5Done.waiting.skeleton && s5Done.waiting.emptyPainted, `S5 waiting: the empty project settles to queue ${s5Done.waiting.listPainted} / empty ${s5Done.waiting.emptyPainted}`);
+      const s5 = await readSkeletons();
+      const s5Done = s5;
+      skeletonCheck(
+        s5.waiting.loading === "false" && !s5.waiting.skeleton && s5.waiting.rows >= 1 && !s5.waiting.emptyPainted,
+        `S5 waiting: board-wide desk survives project switch without re-reading (${JSON.stringify(s5.waiting)})`,
+      );
 
       await pickProject("MeerkatTaskPanel");
+      await waitForViewSettled("[data-board-view]");
+      await page.click('[data-nav-item="waiting"]');
       await waitForViewSettled("[data-waiting-view]");
-      await page.waitForTimeout(200);
+      await page.waitForTimeout(150);
       const s5Back = await readSkeletons();
-      skeletonCheck(s5Back.waiting.rows >= 1 && !s5Back.waiting.emptyPainted, `S5 waiting: back on the populated project, ${s5Back.waiting.rows} row(s)`);
+      skeletonCheck(s5Back.waiting.rows >= 1 && !s5Back.waiting.emptyPainted, `S5 waiting: back on MeerkatTaskPanel, desk holds ${s5Back.waiting.rows} row(s)`);
 
       // S6 — the drawer: the panel opens with its skeleton before the card read
       // lands (it used to stay invisible until every read returned).
@@ -9392,8 +9652,15 @@ export async function run() {
       ui.barOverflow = await page.evaluate(() => getComputedStyle(document.querySelector("[data-filters]")).overflowX);
       uiCheck(ui.barOverflow === "auto", `[data-filters] overflow-x is ${ui.barOverflow}, the contract expects auto`);
 
-      // ⑤ A roster press narrows Activity and Waiting, not only board/list.
-      await page.locator('[data-agent-assignee="linus"]').click();
+      // ⑤ Setting a named assignee via the filter bar narrows Activity, NOT
+      // Waiting (TP-0661: the global inbox desk is un-narrowed; TP-0614: the
+      // filter bar's search menu is the named-assignee writer, sidebar press
+      // routes to Agents instead).
+      await page.click("[data-filter-assignee] > summary");
+      await page.waitForTimeout(80);
+      await page.fill("[data-filter-assignee-search]", "linus");
+      await page.waitForTimeout(80);
+      await page.click('[data-assignee-filter-option="linus"]');
       await page.waitForTimeout(80);
       await page.click('[data-nav-item="activity"]');
       await page.waitForFunction(() => document.querySelectorAll("[data-activity-row]").length > 0, null, { timeout: 10_000 });
@@ -9402,7 +9669,7 @@ export async function run() {
       await page.click('[data-nav-item="waiting"]');
       await page.waitForFunction(() => document.querySelectorAll("[data-waiting-item]").length > 0, null, { timeout: 10_000 });
       ui.waitingActors = await page.locator("[data-waiting-item] [data-waiting-actor]").evaluateAll((els) => [...new Set(els.map((el) => el.textContent.trim()))]);
-      uiCheck(ui.waitingActors.length > 0 && ui.waitingActors.every((actor) => actor === "linus"), `Waiting's narrowed rows name ${JSON.stringify(ui.waitingActors)}, expected every row to be linus`);
+      uiCheck(ui.waitingActors.includes("linus") && ui.waitingActors.includes("elon"), `Waiting's un-narrowed desk names ${JSON.stringify(ui.waitingActors)}, expected both linus and elon`);
 
       // ⑥ The platform palette is mapped per theme. A probe row is enough: the
       //    sidebar's own rows cannot carry nine platforms without reworking the
@@ -10019,6 +10286,224 @@ export async function run() {
       acceptanceActFailures.push(`the acceptance-acts probe could not run: ${err.message}`);
     }
 
+    /* ---- TP-0614 · B28 Agents view DOM contract leg -----------------------
+       Exercises the full Agents view contract via in-page `click()` (and deep
+       link): nav overview, sidebar roster press with role param (without
+       writing any filter), 5-metric strip + claude-only cost, shared-grid runs
+       table, clickable zero-run empty state (`linus`), idempotent repeat
+       select, nav re-press clear, zh i18n, and zero console/page errors. */
+    const b28Failures = [];
+    const b28Check = (ok, message) => { if (!ok) b28Failures.push(message); };
+    try {
+      await page.setViewportSize({ width: 1512, height: 950 });
+      await page.evaluate(() => document.querySelector('[data-nav-item="board"]')?.click());
+      await page.waitForTimeout(150);
+
+      const readB28 = () => page.evaluate(() => {
+        const root = document.querySelector("[data-agents-view]");
+        const attr = (el, name) => (el ? el.getAttribute(name) : null);
+        const hidden = (sel) => {
+          const el = document.querySelector(sel);
+          return !el || el.hasAttribute("hidden") || getComputedStyle(el).display === "none";
+        };
+        const rows = [...document.querySelectorAll("[data-agents-row]")];
+        const rowData = Object.fromEntries(rows.map((row) => {
+          const name = attr(row, "data-agents-name");
+          const metrics = Object.fromEntries(
+            [...row.querySelectorAll("[data-agents-metric]")].map((m) => [
+              attr(m, "data-agents-metric"),
+              {
+                text: m.textContent?.trim() ?? "",
+                missing: m.querySelector(".td-st-missing") !== null,
+                missingTitle: m.querySelector(".td-st-missing")?.getAttribute("title") ?? null,
+              },
+            ]),
+          );
+          return [name, {
+            platform: attr(row, "data-agents-platform"),
+            selectCount: row.querySelectorAll("[data-agents-select]").length,
+            metricCount: row.querySelectorAll("[data-agents-metric]").length,
+            current: attr(row.querySelector("[data-agents-select]"), "aria-current"),
+            now: row.querySelector("[data-agents-now]")?.textContent?.trim() ?? null,
+            metrics,
+          }];
+        }));
+        const headCols = document.querySelector("[data-agents-runs-columns]");
+        const firstRun = document.querySelector("[data-agents-run]");
+        const trackCount = (el) => {
+          if (!el) return 0;
+          const cols = getComputedStyle(el).gridTemplateColumns.trim();
+          return cols && cols !== "none" ? cols.split(/\s+/).length : 0;
+        };
+        return {
+          pathname: location.pathname,
+          search: location.search,
+          navCurrent: attr(document.querySelector('[data-nav-item][aria-current="page"]'), "data-nav-item"),
+          navCount: document.querySelectorAll("[data-nav-item]").length,
+          viewHidden: hidden("[data-agents-view]"),
+          filtersHidden: hidden("[data-filters]"),
+          viewTogglePressed: document.querySelectorAll('[data-view-toggle] [data-view][aria-pressed="true"]').length,
+          role: attr(root, "data-agents-role"),
+          title: document.querySelector("[data-agents-title]")?.textContent?.trim() ?? "",
+          rowCount: rows.length,
+          rowData,
+          selectedButtons: [...document.querySelectorAll('[data-agents-select][aria-current="true"]')]
+            .map((el) => attr(el.closest("[data-agents-row]"), "data-agents-name")),
+          sidebarCurrent: [...document.querySelectorAll('[data-agent-assignee][aria-current="true"]')]
+            .map((el) => attr(el, "data-assignee")),
+          sidebarPressed: document.querySelectorAll("[data-agent-assignee][aria-pressed]").length,
+          assigneeValue: attr(document.querySelector("[data-filter-assignee]"), "data-filter-assignee-value"),
+          statusValue: attr(document.querySelector("[data-filter-status]"), "data-filter-status-value"),
+          activeCapsules: document.querySelectorAll('[data-assignee-item][data-assignee-active="true"]').length,
+          chipHidden: hidden("[data-agents-runs-role]"),
+          chipText: document.querySelector("[data-agents-runs-role]")?.textContent?.trim() ?? "",
+          unselectedHidden: hidden("[data-agents-runs-unselected]"),
+          emptyHidden: hidden("[data-agents-runs-empty]"),
+          emptyText: document.querySelector("[data-agents-runs-empty] .td-empty-title")?.textContent?.trim() ?? "",
+          tableHidden: hidden("[data-agents-runs-body]"),
+          runCount: document.querySelectorAll("[data-agents-run]").length,
+          runOwners: [...document.querySelectorAll("[data-agents-run-owner]")].map((el) => el.textContent?.trim() ?? ""),
+          runOutcomes: [...document.querySelectorAll("[data-agents-run]")].map((el) => attr(el, "data-run-outcome")),
+          runCosts: [...document.querySelectorAll("[data-agents-run-cost]")].map((el) => ({
+            text: el.textContent?.trim() ?? "",
+            missing: el.querySelector(".td-st-missing") !== null,
+          })),
+          headTracks: trackCount(headCols),
+          runTracks: trackCount(firstRun),
+          pulseCards: [...document.querySelectorAll("[data-agents-pulse] [data-agents-pulse-card]")].map((el) => attr(el, "data-agents-pulse-card")),
+          overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+
+      // C1: Nav press → overview face (`/agents`, no role, all-agents runs table shown by default, filters hidden)
+      await page.evaluate(() => document.querySelector('[data-nav-item="agents"]')?.click());
+      await page.waitForTimeout(250);
+      const b28Overview = await readB28();
+      b28Check(
+        JSON.stringify(b28Overview.pulseCards) === JSON.stringify(["roles", "turns", "workload", "cost"]),
+        `B28 pulse cards ${JSON.stringify(b28Overview.pulseCards)}`,
+      );
+      b28Check(b28Overview.navCount === 5, `B28 C1: nav count ${b28Overview.navCount} !== 5`);
+      b28Check(b28Overview.navCurrent === "agents", `B28 C1: navCurrent ${b28Overview.navCurrent} !== agents`);
+      b28Check(b28Overview.pathname === "/agents" && b28Overview.search === "", `B28 C1: URL ${b28Overview.pathname}${b28Overview.search}`);
+      b28Check(b28Overview.viewHidden === false, "B28 C1: agents view must be visible");
+      b28Check(b28Overview.filtersHidden === true, "B28 C1: filters bar must hide on agents view");
+      b28Check(b28Overview.viewTogglePressed === 0, `B28 C1: topbar view toggle pressed count ${b28Overview.viewTogglePressed} !== 0`);
+      b28Check(b28Overview.role === null, `B28 C1: overview role must be absent, got ${b28Overview.role}`);
+      b28Check(b28Overview.selectedButtons.length === 0, `B28 C1: overview must have 0 aria-current rows`);
+      b28Check(
+        b28Overview.tableHidden === false && b28Overview.emptyHidden === true && b28Overview.unselectedHidden === true,
+        `B28 C1: overview must display all-agents runs table (tableHidden=${b28Overview.tableHidden}, emptyHidden=${b28Overview.emptyHidden})`,
+      );
+      b28Check(b28Overview.runCount === 6, `B28 C1: overview all-agents run count ${b28Overview.runCount} !== 6`);
+      b28Check(
+        ["jobs", "elon", "assistant"].every((name) => b28Overview.runOwners.includes(name)),
+        `B28 C1: overview run owners ${JSON.stringify(b28Overview.runOwners)}`,
+      );
+      b28Check(b28Overview.chipHidden === true, "B28 C1: scope chip must stay hidden on overview");
+      b28Check(b28Overview.rowCount >= 4, `B28 C1: roster row count ${b28Overview.rowCount}`);
+      b28Check(
+        Object.values(b28Overview.rowData).every((r) => r.selectCount === 1 && r.metricCount === 5),
+        "B28 A9/A10: every roster row must carry 1 select button and 5 metrics",
+      );
+      b28Check(b28Overview.overflowX <= 0, `B28 C1: horizontal overflow ${b28Overview.overflowX}px`);
+
+      // C2: From board, sidebar roster press on `jobs` → `/agents?role=jobs` without writing filters
+      await page.evaluate(() => document.querySelector('[data-nav-item="board"]')?.click());
+      await page.waitForTimeout(150);
+      await page.evaluate(() => document.querySelector('[data-agent-assignee="jobs"]')?.click());
+      await page.waitForTimeout(250);
+      const b28Jobs = await readB28();
+      b28Check(b28Jobs.pathname === "/agents" && b28Jobs.search === "?role=jobs", `B28 C2: URL ${b28Jobs.pathname}${b28Jobs.search}`);
+      b28Check(b28Jobs.viewHidden === false && b28Jobs.role === "jobs", `B28 C2: role ${b28Jobs.role}`);
+      b28Check(JSON.stringify(b28Jobs.selectedButtons) === JSON.stringify(["jobs"]), `B28 C2: selectedButtons ${b28Jobs.selectedButtons.join(",")}`);
+      b28Check(JSON.stringify(b28Jobs.sidebarCurrent) === JSON.stringify(["jobs"]), `B28 C2: sidebarCurrent ${b28Jobs.sidebarCurrent.join(",")}`);
+      b28Check(b28Jobs.sidebarPressed === 0, `B28 C2: sidebarPressed ${b28Jobs.sidebarPressed} !== 0`);
+      b28Check(b28Jobs.assigneeValue === "all" && b28Jobs.statusValue === "all", `B28 C2: filters mutated (${b28Jobs.assigneeValue}/${b28Jobs.statusValue})`);
+      b28Check(b28Jobs.activeCapsules === 0, `B28 C2: activeCapsules ${b28Jobs.activeCapsules} !== 0`);
+      b28Check(b28Jobs.chipHidden === false && b28Jobs.chipText === "jobs", `B28 C2: scope chip ${b28Jobs.chipText}`);
+      b28Check(b28Jobs.tableHidden === false && b28Jobs.emptyHidden === true && b28Jobs.unselectedHidden === true, "B28 C2: jobs runs table must be the sole visible face");
+      b28Check(b28Jobs.runCount === 3, `B28 C2: jobs run count ${b28Jobs.runCount} !== 3`);
+      b28Check(b28Jobs.rowData.jobs?.metrics.turns.text === "42", `B28 C2: jobs turns ${b28Jobs.rowData.jobs?.metrics.turns.text}`);
+      b28Check(b28Jobs.rowData.jobs?.metrics.cost.text === "$2.87", `B28 C2: jobs cost ${b28Jobs.rowData.jobs?.metrics.cost.text}`);
+      b28Check(b28Jobs.runCosts.every((c) => c.text.startsWith("$") && !c.missing), "B28 A17: claude runs must format cost with $");
+      b28Check(b28Jobs.headTracks === 5 && b28Jobs.runTracks === 5, `B28 R6: shared 5-column grid (${b28Jobs.headTracks}/${b28Jobs.runTracks})`);
+
+      // C3: In-view click on zero-run role `linus` → empty state + all 5 metrics em dash (never 0)
+      await page.evaluate(() => document.querySelector('[data-agents-row][data-agents-name="linus"] [data-agents-select]')?.click());
+      await page.waitForTimeout(250);
+      const b28Linus = await readB28();
+      b28Check(b28Linus.role === "linus" && b28Linus.search === "?role=linus", `B28 C3: linus role/url ${b28Linus.role} ${b28Linus.search}`);
+      b28Check(b28Linus.emptyHidden === false && b28Linus.tableHidden === true && b28Linus.unselectedHidden === true, "B28 C3: empty state must be sole visible face");
+      b28Check(b28Linus.emptyText === "No runs from linus in the last 7 days.", `B28 C3: empty copy ${JSON.stringify(b28Linus.emptyText)}`);
+      b28Check(
+        Object.values(b28Linus.rowData.linus?.metrics ?? {}).every((m) => m.missing && m.text === "—"),
+        "B28 R3: zero-run role must render em dash on all 5 metrics, never 0",
+      );
+
+      // C5: Repeat select on `linus` is idempotent
+      await page.evaluate(() => document.querySelector('[data-agents-row][data-agents-name="linus"] [data-agents-select]')?.click());
+      await page.waitForTimeout(150);
+      const b28Repeat = await readB28();
+      b28Check(b28Repeat.role === "linus" && b28Repeat.selectedButtons.length === 1, "B28 C5: repeat select must stay idempotent");
+
+      // R4: Non-claude role (`elon`) shows em dash cost on both strip and runs
+      await page.evaluate(() => document.querySelector('[data-agents-row][data-agents-name="elon"] [data-agents-select]')?.click());
+      await page.waitForTimeout(250);
+      const b28Elon = await readB28();
+      b28Check(b28Elon.rowData.elon?.metrics.cost.missing === true && b28Elon.rowData.elon?.metrics.cost.text === "—", "B28 R4: non-claude summary cost must render em dash");
+      b28Check(b28Elon.runCount === 2 && b28Elon.runCosts.every((c) => c.missing && c.text === "—"), "B28 R4: non-claude run cost must render em dash");
+
+      // In-header "Show all roles" reset button returns directly to all-agents runs
+      await page.evaluate(() => document.querySelector("[data-agents-runs-reset]")?.click());
+      await page.waitForTimeout(200);
+      const b28ResetBtn = await readB28();
+      b28Check(
+        b28ResetBtn.role === null && b28ResetBtn.search === "" && b28ResetBtn.tableHidden === false && b28ResetBtn.runCount === 6,
+        `B28 reset button failed: role=${b28ResetBtn.role} search=${b28ResetBtn.search} runs=${b28ResetBtn.runCount}`,
+      );
+      await page.evaluate(() => document.querySelector('[data-agents-row][data-agents-name="elon"] [data-agents-select]')?.click());
+      await page.waitForTimeout(150);
+
+      // C4: Nav re-press clears role back to overview (all-agents runs table)
+      await page.evaluate(() => document.querySelector('[data-nav-item="agents"]')?.click());
+      await page.waitForTimeout(200);
+      const b28Cleared = await readB28();
+      b28Check(b28Cleared.role === null && b28Cleared.search === "", `B28 C4: nav re-press must clear role (${b28Cleared.role}/${b28Cleared.search})`);
+      b28Check(
+        b28Cleared.tableHidden === false && b28Cleared.runCount === 6 && b28Cleared.selectedButtons.length === 0,
+        `B28 C4: overview all-agents runs restored on nav re-press (tableHidden=${b28Cleared.tableHidden}, runs=${b28Cleared.runCount})`,
+      );
+
+      // C6: zh language check
+      await page.evaluate(() => document.querySelector("[data-lang-switch]")?.click());
+      await page.waitForTimeout(90);
+      await page.evaluate(() => document.querySelector('[data-lang-option="zh"]')?.click());
+      await page.waitForTimeout(150);
+      await page.evaluate(() => document.querySelector('[data-agents-row][data-agents-name="linus"] [data-agents-select]')?.click());
+      await page.waitForTimeout(200);
+      const b28Zh = await readB28();
+      b28Check(b28Zh.title === "Agent", `B28 C6: zh title ${JSON.stringify(b28Zh.title)}`);
+      b28Check(b28Zh.emptyText === "linus 近 7 天没有运行。", `B28 C6: zh empty copy ${JSON.stringify(b28Zh.emptyText)}`);
+      await page.evaluate(() => document.querySelector("[data-lang-switch]")?.click());
+      await page.waitForTimeout(90);
+      await page.evaluate(() => document.querySelector('[data-lang-option="en"]')?.click());
+      await page.waitForTimeout(150);
+
+      // Deep link `/agents?role=jobs`
+      await page.goto(`${R16_ORIGIN}/agents?role=jobs`, { waitUntil: "networkidle" });
+      await page.waitForSelector('[data-agents-view][data-agents-role="jobs"]', { timeout: 10_000 });
+      await page.waitForTimeout(200);
+      const b28Deep = await readB28();
+      b28Check(b28Deep.viewHidden === false && b28Deep.role === "jobs" && b28Deep.runCount === 3, `B28 deep link failed: role=${b28Deep.role} runs=${b28Deep.runCount}`);
+
+      // Return to board cleanly
+      await page.evaluate(() => document.querySelector('[data-nav-item="board"]')?.click());
+      await page.waitForTimeout(150);
+    } catch (err) {
+      b28Failures.push(`B28 Agents view leg could not run: ${err.message}`);
+    }
+
     const results = [
       ...boardResults,
       ...listResults,
@@ -10123,6 +10608,7 @@ export async function run() {
       cardBadge: { failures: cardBadgeFailures, cards: cardBadges },
       drawerAssigneeBadge: { failures: drawerBadgeFailures, platform: platformSnapshot, generic: genericSnapshot, human: humanSnapshot },
       listPaging: { failures: listPagingFailures },
+      b28: { failures: b28Failures },
       geometry,
       notMeasured,
       counts: { rules: results.length, failed: failures.length, notMeasured: notMeasured.length, ...geometry },
@@ -10399,6 +10885,15 @@ if (isEntryPoint) run().then(
             "a server refusal lands on the standard alert and sentence, and neither act is offered on a card that is not waiting",
         );
       }
+      if (report.b28.failures.length > 0) {
+        console.log(`TP-0614 (B28 Agents view) — ${report.b28.failures.length} failed:`);
+        for (const failure of report.b28.failures) console.log(`  ✗ ${failure}`);
+      } else {
+        console.log(
+          "TP-0614 (B28 Agents view) — nav overview, sidebar press -> /agents?role= without filter writes, " +
+            "5-metric strip + claude-only cost, shared-grid runs table, clickable linus empty state, zh parity and deep link all pass",
+        );
+      }
     }
     const interactionOk =
       report.interactions.drawerOpened &&
@@ -10448,6 +10943,7 @@ if (isEntryPoint) run().then(
       report.cardBadge.failures.length === 0 &&
       report.drawerAssigneeBadge.failures.length === 0 &&
       report.listPaging.failures.length === 0 &&
+      report.b28.failures.length === 0 &&
       interactionOk;
     process.exit(ok ? 0 : 1);
   },

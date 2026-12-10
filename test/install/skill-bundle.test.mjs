@@ -24,7 +24,7 @@ const { makeTempDir, cleanup } = createInstallHarness({ prefix: "meerkat-taskpan
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SKILLS = join(ROOT, "skills");
 const GENERATOR = join(ROOT, "scripts", "install", "lib", "skill-bundle.mjs");
-const HOSTED = ["meerkat", "meerkat-chat"];
+const HOSTED = ["meerkat-cli", "meerkat-chat"];
 
 after(cleanup);
 

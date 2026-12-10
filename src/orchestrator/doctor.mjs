@@ -45,6 +45,7 @@ import {
   ROUTE_UNASSIGNED_MS,
   UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
+import { CLI_EXIT } from "../foundation/constants.mjs";
 import {
   cycleVerdict,
   groupQueueRowsByCard,
@@ -475,6 +476,7 @@ function queueLoopFindings(rows, boardByRef) {
       last_status: group.at(-1)?.status ?? null,
       max_attempts: Math.max(...group.map(attemptsOf)),
       last_error: failedRows.at(-1)?.lastError ?? null,
+      failure_reason: failedRows.at(-1)?.failure_reason ?? null,
     });
   }
   findings.sort(
@@ -1169,6 +1171,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
                   recoveries: row?.recoveries ?? null,
                   retry_at: row?.retry_at ?? null,
                   last_error: row?.lastError ?? null,
+                  failure_reason: row?.failure_reason ?? null,
                 },
         };
       });
@@ -2349,8 +2352,7 @@ export async function main(argv, env = process.env, deps = {}, io = {}) {
     );
   } catch (error) {
     writeErr(`doctor: ${error.message}\n`);
-    return 2;
-  }
+    return CLI_EXIT.VALIDATION;  }
   if (opts.help) {
     writeOut(`${USAGE}\n`);
     return 0;

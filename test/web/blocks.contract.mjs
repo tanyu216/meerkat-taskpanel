@@ -138,14 +138,14 @@ export const DOMAINS = Object.freeze({
     "grok",
     "hermes",
     "gemini",
+    "antigravity",
   ]),
   /**
-   * Sidebar navigation (B03). M1 appends `waiting` — the one deliberate
-   * extension of this frozen baseline, approved with B03's count together
-   * (design §10-C6): the 「等你回复」view needs a native, countable, non-column
-   * entry point, and the nav item is the only one there is.
+   * Sidebar navigation (B03). M1 appended `waiting` (design §10-C6), and
+   * TP-0613/TP-0614 append `agents` — the fifth destination, opening B28's
+   * role observability view (`design/fidelity-agents-view.md` §2.1).
    */
-  NAV: Object.freeze(["board", "list", "activity", "waiting"]),
+  NAV: Object.freeze(["board", "list", "activity", "waiting", "agents"]),
   /** Board / list view toggle (B02). */
   VIEW: Object.freeze(["board", "list"]),
   /** Language menu options (B03/B21). */
@@ -167,6 +167,10 @@ export const DOMAINS = Object.freeze({
    * closed list (the same reading `data-status` takes).
    */
   WAITING_REASON: Object.freeze(["question", "blocked", "acceptance"]),
+  /** B27 (TP-0661) — the inbox desk's category filter tabs (`all` + three reasons). */
+  WAITING_TAB: Object.freeze(["all", "question", "blocked", "acceptance"]),
+  /** B27 (TP-0661) — the single named wait-age ladder: fresh ≤12h, warn >12h, stale >72h. */
+  WAITING_AGE: Object.freeze(["fresh", "warn", "stale"]),
   /** `html[data-theme]` — what the stylesheet reads. Note the different vocabulary. */
   THEME_DOC: Object.freeze(["meerkat-taskpanel", "dark", "auto"]),
   /** Toast kinds (B14). */
@@ -604,11 +608,11 @@ const BLOCKS = [
       "[data-lang-option]",
       "[data-access-open]",
     ],
-    states: [],
+    states: ["[data-project-waiting]"],
     rules: [
       { kind: "count", selector: "[data-sidebar]", equals: 1 },
-      // M1: 4 — `board | list | activity | waiting` (approved with DOMAINS.NAV).
-      { kind: "count", selector: "[data-nav-item]", equals: 4 },
+      // M1: 4 (`waiting`), TP-0613/TP-0614: 5 (`agents` — approved with DOMAINS.NAV).
+      { kind: "count", selector: "[data-nav-item]", equals: 5 },
       { kind: "count", selector: "[data-lang-option]", equals: 2 },
       { kind: "domain", selector: "[data-nav-item]", attribute: "data-nav-item", subset: DOMAINS.NAV },
       { kind: "domain", selector: "[data-presence]", attribute: "data-presence", subset: DOMAINS.PRESENCE },
@@ -793,7 +797,7 @@ const BLOCKS = [
       // bundle's retired-hook scan reads a valueless `absent` selector as "this
       // attribute must be gone from the app entirely".
       { kind: "count", selector: "[data-side-icon]", within: "[data-nav]", equals: 0 },
-      { kind: "computed", probe: "[data-nav] [data-nav-item] svg.td-icon", count: 4 },
+      { kind: "computed", probe: "[data-nav] [data-nav-item] svg.td-icon", count: 5 },
       { kind: "computed", probe: "[data-nav] [data-nav-item] svg.td-icon", property: "fill", equals: "none" },
       { kind: "computed", probe: "[data-nav] [data-nav-item] svg.td-icon", property: "strokeWidth", equals: "1.5px" },
       { kind: "computed", probe: "[data-nav] [data-nav-item] svg.td-icon", property: "strokeLinecap", equals: "round" },
@@ -1757,10 +1761,14 @@ const BLOCKS = [
       // identifier (`-value`) and the title (`-title`); a child row also states
       // its stage in the head's own status chip (`-status` → `-status-label`),
       // so an epic's list is readable without opening every child.
+      "[data-rel-category]",
       "[data-rel-group]",
+      "[data-rel-group-count]",
       "[data-detail-parent-row]",
       "[data-detail-parent-value]",
       "[data-detail-parent-title]",
+      "[data-detail-parent-status]",
+      "[data-detail-parent-status-label]",
       "[data-detail-children]",
       "[data-detail-child]",
       "[data-detail-child-value]",
@@ -3316,9 +3324,14 @@ const BLOCKS = [
     required: [
       "[data-waiting-head]",
       "[data-waiting-title]",
+      "[data-waiting-scope]",
       "[data-waiting-count]",
+      "[data-waiting-tabs]",
+      "[data-waiting-tab]",
       "[data-waiting-list]",
+      "[data-waiting-group]",
       "[data-waiting-item]",
+      "[data-waiting-project]",
       "[data-waiting-actor]",
       "[data-waiting-reason]",
       "[data-waiting-reason-kind]",
@@ -3329,40 +3342,35 @@ const BLOCKS = [
       "[data-waiting-since]",
       "[data-waiting-open]",
       "[data-waiting-empty]",
+      "[data-waiting-duty]",
+      "[data-waiting-duty-project]",
+      "[data-waiting-duty-nums]",
+      "[data-waiting-duty-next]",
+      "[data-waiting-rail]",
+      "[data-waiting-rail-project]",
+      "[data-waiting-rail-stats]",
+      "[data-waiting-rail-count]",
+      "[data-waiting-rail-foot]",
     ],
-    states: [],
+    states: [
+      "[data-waiting-reply]",
+      "[data-waiting-reply-input]",
+      "[data-waiting-reply-send]",
+    ],
     rules: [
       { kind: "count", selector: "[data-waiting-view]", equals: 1 },
       { kind: "count", selector: "[data-waiting-head]", equals: 1 },
       { kind: "count", selector: "[data-waiting-title]", equals: 1 },
+      { kind: "count", selector: "[data-waiting-scope]", within: "[data-waiting-head]", equals: 1 },
       { kind: "count", selector: "[data-waiting-count]", equals: 1 },
+      { kind: "count", selector: "[data-waiting-tabs]", equals: 1 },
+      { kind: "count", selector: "[data-waiting-tab]", within: "[data-waiting-tabs]", equals: 4 },
+      { kind: "order", selector: "[data-waiting-tab]", attribute: "data-waiting-tab", equals: DOMAINS.WAITING_TAB },
       { kind: "count", selector: "[data-waiting-list]", equals: 1 },
       { kind: "count", selector: "[data-waiting-empty]", equals: 1 },
-      /* T-20261013-160505 — the empty state's face. This one is the plainest of
-       * the six: its markup already wore the design's own pair (`td-empty` +
-       * `td-empty-title`, with `.td-waiting-empty` capping and centring it, all
-       * three ported in R12x) while `app.css` had no `.td-empty` rule at all, so
-       * the shim classes resolved to nothing and the queue's empty state was the
-       * only one of the six with **no box** — no padding, no hairline, no centred
-       * line, at the default ink. The family is what it was written against, so
-       * these rules assert the box, not the markup. */
-      /* R17 (T-20261013-184102-2) — the queue's empty state is no longer the
-       * plainest of the family: it takes the `-lg` box B12 and B26's pair now
-       * carry, opens on the same 28px brand mark, and states the second line
-       * (`waiting.empty.hint`) its one-line version was missing. Its box grows
-       * with the variant — gap 8 → 12px, padding 16 → 40px/24px, title 12 → 14px
-       * — because `-lg` restates its children's type.
-       *
-       * 2026-10-15 — R17's horizontal cap is withdrawn. `.td-waiting-empty` was
-       * `width: 100%` / `max-width: 420px` / `margin: 0 auto`; it is now
-       * `flex: none` + `width: 100%` alone, so the dashed box spans the view the
-       * way B12's `no-results` box spans the board. `maxWidth` is asserted
-       * rather than left implicit because it is the one declaration the other
-       * rules here cannot see: every remaining rule (`gap`, `paddingTop`,
-       * `borderRadius`, the two font sizes) is just as true of a 420px box as of
-       * a full-width one. The computed value of `max-width` is the specified one
-       * — it is not resolved against layout — so `none` is a real reading even
-       * though the element ships `hidden` in the fixture. */
+      { kind: "count", selector: "[data-waiting-duty]", equals: 1 },
+      { kind: "count", selector: "[data-waiting-rail]", equals: 1 },
+      { kind: "count", selector: "[data-waiting-rail-foot]", within: "[data-waiting-rail]", equals: 1 },
       { kind: "classes", probe: "[data-waiting-empty]", includes: ["td-empty", "td-empty-lg", "td-waiting-empty"] },
       { kind: "classes", probe: "[data-waiting-empty] [data-i18n=\"waiting.empty\"]", includes: ["td-empty-title"] },
       { kind: "classes", probe: "[data-waiting-empty] [data-i18n=\"waiting.empty.hint\"]", includes: ["td-empty-hint"] },
@@ -3381,27 +3389,91 @@ const BLOCKS = [
       /* §30.2 — one name per destination: the heading over the queue and the
        * sidebar's nav item carry the *same* string, so they cannot drift. */
       { kind: "count", selector: "[data-waiting-count]", within: "[data-waiting-head]", equals: 1 },
+      { kind: "domain", selector: "[data-waiting-group]", attribute: "data-waiting-group", subset: DOMAINS.WAITING_REASON, when: "waiting view" },
       { kind: "domain", selector: "[data-waiting-reason]", attribute: "data-waiting-reason-kind", subset: DOMAINS.WAITING_REASON },
+      { kind: "domain", selector: "[data-waiting-item]", attribute: "data-waiting-age", subset: DOMAINS.WAITING_AGE, when: "waiting view" },
       { kind: "domain", selector: "[data-waiting-actor]", attribute: "data-assignee-kind", subset: DOMAINS.ASSIGNEE_KIND, when: "waiting view" },
-      /* The queue has no filter, no paging and no folding (§30.1's consistency
-       * item 1), so every row carries the identical hook set — the actor, the
-       * act chip and its wire field, the identifier + title, the preview, the
-       * stamp and the opener. This is the one place `identical-hookset` fits a
-       * view whose rows carry no per-row state flags (B26's rows do, which is why
-       * its rule is stated differently). */
+      /* TP-0661 — every row still carries the identical base hook set on its
+       * `li[data-waiting-item]` (`data-waiting-item`, `data-task`, `data-since`,
+       * `data-waiting-age`) plus exactly one `[data-waiting-project]` badge;
+       * the inline reply composer `[data-waiting-reply]` sits only on `question`
+       * rows (at most one per item, equal to the question-row count — measured
+       * live in `web/scripts/dom-smoke.mjs`). */
       { kind: "identical-hookset", selector: "[data-waiting-item]", when: "waiting view" },
       { kind: "count", selector: "[data-waiting-item]", min: 1, when: "waiting view" },
+      { kind: "count", selector: "[data-waiting-project]", within: "[data-waiting-item]", equals: 1, when: "waiting view" },
+      { kind: "count", selector: "[data-waiting-reply]", within: "[data-waiting-item]", max: 1, when: "waiting view" },
+      { kind: "count", selector: "[data-waiting-reply]", min: 1, when: "waiting view" },
       { kind: "count", selector: "[data-waiting-reason]", within: "[data-waiting-view]", min: 1, when: "waiting view" },
       { kind: "count", selector: "[data-waiting-action]", min: 1, when: "waiting view" },
       { kind: "count", selector: "[data-waiting-preview]", min: 1, when: "waiting view" },
       { kind: "count", selector: "[data-waiting-open]", min: 1, when: "waiting view" },
       { kind: "count", selector: "[data-waiting-item]", within: "[data-waiting-item]", equals: 0, when: "waiting view" },
       { kind: "count", selector: "[data-waiting-task]", within: "[data-waiting-task]", equals: 0, when: "waiting view" },
-      { kind: "manual", note: "The queue runs **oldest first** (§30.2) — the top row has waited longest. The order is a relation between the rows' own `data-since`, so it is asserted in `test/web/waiting.queue.test.mjs` (the projection) and measured live in `web/scripts/dom-smoke.mjs` (the render)." },
+      { kind: "manual", note: "The desk is board-wide (TP-0661): every active project's owed cards appear grouped by `question | blocked | acceptance`, oldest first within each group, with `[data-waiting-tabs]` providing pure appearance filtering and zero sidebar/board-filter narrowing. Measured in `test/web/waiting.queue.test.mjs`, `test/web/board.store.test.mjs` and `web/scripts/dom-smoke.mjs`." },
+      { kind: "manual", note: "The inline reply composer `[data-waiting-reply]` renders on every `question` row and on no `blocked` or `acceptance` row (`count([data-waiting-reply]) === count([data-waiting-reason-kind=\"question\"])`), posting through `addComment` and refreshing the inbox. Measured live in `web/scripts/dom-smoke.mjs`." },
+      { kind: "manual", note: "Wait age follows the single named threshold rule (`fresh` ≤12h, `warn` >12h amber, `stale` >72h red) via `[data-waiting-age]` → `--waiting-age-color` from existing semantic tokens. Measured in `test/web/waiting.queue.test.mjs` and live in `web/scripts/dom-smoke.mjs`." },
+      { kind: "manual", note: "At zero waiting items, `[data-waiting-empty]` and `[data-waiting-duty]` present the duty board (each project's running / in-review / todo counts and next card), while the nav pill and sidebar waiting badges hide/fall back to `task_count`. Measured live in `web/scripts/dom-smoke.mjs`." },
       { kind: "manual", note: "`[data-waiting-since]` carries the instant on `datetime` and the row carries it again on `data-since`; the visible text is that instant on B26's three `time.*` keys — one time vocabulary across the two views. Measured live." },
       { kind: "manual", note: "`[data-waiting-task]` renders at most ten characters plus `…` with the whole value on `title` (R8 ③; the cap moved 8 → 10 in T-20261014-001418). Measured live." },
       { kind: "manual", note: "The act chip's dot is coloured through `[data-waiting-reason-kind]` → `var(--status-color)` (§30's one-attribute rule), so no component names a colour and the token registry is unchanged. Asserted as a source scan in `web/scripts/dom-smoke.mjs`'s C-group." },
       { kind: "manual", note: "`[data-waiting-action]` names the human's act (Answer / Unblock / Accept) and `[data-waiting-preview]` carries the ask — the triggering question's first sentence, or the delivery round and acceptance count. Every row carries exactly one of each; the texts are measured live in `web/scripts/dom-smoke.mjs`." },
+    ],
+  },
+
+  /* TP-0613 / TP-0614 — the Active-agents role observability view (B28).
+     Active in the shipped app: fifth nav destination (`DOMAINS.NAV` + `agents`),
+     per-role 5-metric strip from P2's 7d summary, and recent runs scoped by the
+     selected role (`design/fidelity-agents-view.md`). */
+  {
+    id: "B28",
+    title: "Agents view",
+    root: "[data-agents-view]",
+    scope: "shell",
+    status: "active",
+    required: [
+      "[data-agents-view]",
+      "[data-agents-head]",
+      "[data-agents-title]",
+      "[data-agents-roster]",
+      "[data-agents-row]",
+      "[data-agents-select]",
+      "[data-agents-metric]",
+      "[data-agents-runs]",
+      "[data-agents-runs-title]",
+      "[data-agents-runs-role]",
+      "[data-agents-runs-unselected]",
+      "[data-agents-runs-empty]",
+      "[data-agents-runs-body]",
+      "[data-agents-run-group]",
+      "[data-agents-run]",
+      "[data-agents-run-id]",
+      "[data-agents-run-cost]",
+      "[data-agents-run-started]",
+    ],
+    states: [
+      "[data-agents-now]",
+      "[data-agents-runs-role]",
+      "[data-agents-run-group]",
+    ],
+    rules: [
+      { kind: "count", selector: "[data-agents-view]", equals: 1 },
+      { kind: "count", selector: "[data-agents-select]", within: "[data-agents-row]", equals: 1 },
+      // The five decided metrics — 7-day turns, outcome, duration p50/p90,
+      // cost, last active — are the domain, not the demo's shape.
+      { kind: "count", selector: "[data-agents-metric]", within: "[data-agents-row]", equals: 5 },
+      {
+        kind: "manual",
+        note: "The selected role rides on the root's `data-agents-role` (present = scoped, absent = the overview face); every row's select button restates `aria-current` from it in one renderer pass, exactly B04's value-driven shape. Measured in `design/fidelity-agents-view.md` and live once P4 lands.",
+      },
+      {
+        kind: "manual",
+        note: "A metric cell with no data behind it renders an em dash and names the reason on `title` (P2's contract: missing data never becomes 0); cost is the claude platform's alone, so the other platforms state the em dash permanently. Measured live once P4 lands.",
+      },
+      {
+        kind: "manual",
+        note: "The run rows reuse the drawer session segment's materials (platform badge, session id, outcome, duration, cost, started) in row form with a shared head grid; the empty state is press-reachable (the demo's linus holds no runs in the window).",
+      },
     ],
   },
 ];
@@ -3632,14 +3704,14 @@ const CONSISTENCY_ITEMS = [
 export const STALE_PROSE_COUNTS = Object.freeze([
   Object.freeze({
     claim: "252 `data-i18n*` hooks",
-    measured: 890,
-    detail: "583 `data-i18n` + 195 `-arg` + 88 `-aria-label` + 17 `-title` + 7 `-placeholder`",
+    measured: 1027,
+    detail: "668 `data-i18n` + 221 `-arg` + 97 `-aria-label` + 32 `-title` + 9 `-placeholder` (re-pinned by TP-0661 global waiting desk)",
     verdict: "stale",
   }),
   Object.freeze({
     claim: "198 catalogue keys",
-    measured: 339,
-    detail: "en = 339 and zh = 339, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
+    measured: 372,
+    detail: "en = 372 and zh = 372, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
     verdict: "stale",
   }),
   Object.freeze({

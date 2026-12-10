@@ -83,6 +83,7 @@ import {
   ALL_CONFIG_KEYS,
   CLI_NAME,
   HUMAN_KIND,
+  LABEL_GC_OFF,
   SKILL_NAME,
   STATUS_AWAITING,
   STATUS_BACKLOG,
@@ -198,6 +199,11 @@ const FOUNDATION_VOCABULARIES = Object.freeze([
       // a different meaning; each has its own constant here.
       boardVocabulary.ROLE_LANE,
       boardVocabulary.ROLE_LANES,
+      // TP-0611 — the settle analytics' turn outcome vocabulary: `failed` shares a
+      // spelling with `SESSION_STATUS.FAILED` (claimed here); `completed` and
+      // `interrupted` are foundation-only and stay outside the business-strings sweep.
+      boardVocabulary.TURN_OUTCOME,
+      boardVocabulary.TURN_OUTCOMES,
     ]),
   }),
   Object.freeze({
@@ -210,6 +216,11 @@ const FOUNDATION_VOCABULARIES = Object.freeze([
       loopState.QUEUE_STATUSES,
       loopState.LEDGER_STATUS,
       loopState.LEDGER_STATUSES,
+      // TP-0637 — the 待交付 record's outcome vocabulary, declared beside the row
+      // vocabularies it orders (claim-only: a loop-internal word the domain does
+      // not declare, such as `completed`, stays outside the sweep).
+      loopState.DELIVERY_OUTCOME,
+      loopState.DELIVERY_OUTCOMES,
       loopState.CONTROL_MODE,
       loopState.CONTROL_MODES,
       loopState.POOL_VERDICT,
@@ -235,6 +246,10 @@ const FOUNDATION_VOCABULARIES = Object.freeze([
       STATUS_DONE,
       STATUS_CANCELED,
       STATUS_AWAITING,
+      // TP-0605 — the `TASKD_LABEL_GC=off` switch word. It spells the acceptance mode's
+      // `off` with a different meaning, so the switch carries its own constant beside
+      // `LABEL_GC_ENV` (LABEL_GC_OFF); the declaration is a source, not a copy.
+      LABEL_GC_OFF,
     ]),
   }),
 ]);

@@ -21,8 +21,10 @@ import { join } from "node:path";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { QUEUE_KIND } from "../foundation/loop-state.mjs";
+import { withFileLock } from "../foundation/file-lock.mjs";
 
-import { readJsonFile, writeJsonFile } from "./queue.mjs";
+import { readJsonFile, updateJsonFile, writeJsonFile } from "./loop-store.mjs";
+import { isPoisonedSession } from "./resume-lifecycle.mjs";
 
 export const WORKER_KEY_PREFIX = "worker:";
 export const WORKER_TRANSCRIPT_MAX_TURNS = 12;
@@ -104,6 +106,9 @@ export function planWorkerCarry(previous, input = {}) {
   if (previous.blocked === true) return { ok: false, reason: "the previous session is blocked" };
   if (previous.worktree_gone === true) {
     return { ok: false, reason: "the previous worktree is gone" };
+  }
+  if (isPoisonedSession(previous.poisonedSessions, previous.sessionId)) {
+    return { ok: false, reason: "the previous session is poisoned" };
   }
   const agent = String(input.agent ?? "").trim();
   if (agent === "") return { ok: false, reason: "no agent to carry" };
@@ -189,6 +194,12 @@ export function planWorkerOpen(stored, options = {}) {
   }
   if (typeof stored.sessionId !== "string" || stored.sessionId === "") {
     return { mode: "replay", generation, reason: "no native session id" };
+  }
+  if (
+    isPoisonedSession(stored.poisonedSessions, stored.sessionId) ||
+    isPoisonedSession(options.poisonedSessions, stored.sessionId)
+  ) {
+    return { mode: "replay", generation, reason: "session poisoned (retired)", poisoned: true };
   }
   if (stored.needsReplay === true) {
     return { mode: "replay", generation, reason: "native session unavailable" };
@@ -326,6 +337,18 @@ export function transcriptFile(stateDir, key) {
   return join(String(stateDir), WORKER_TRANSCRIPT_DIR, `${digest}.json`);
 }
 
+/**
+ * The transcript's own interprocess lock (TP-0580). The append is a
+ * read-modify-write like the cards queue's, and the tick and the pool are two
+ * processes that can write one card's transcript, so the seq allocation needs
+ * the same advisory lock the queue mutations take.
+ *
+ * @param {string} stateDir @param {string} key
+ */
+export function transcriptLockFile(stateDir, key) {
+  return `${transcriptFile(stateDir, key)}.lock`;
+}
+
 /** @param {string} stateDir @param {string} key */
 export function readWorkerTranscript(stateDir, key) {
   const file = transcriptFile(stateDir, key);
@@ -338,26 +361,54 @@ export function readWorkerTranscript(stateDir, key) {
   return { version: 1, turns, error: null, file };
 }
 
-/** Append one bounded turn; older turns are dropped to keep replay cheap. */
+/**
+ * Append one bounded turn; older turns are dropped to keep replay cheap.
+ *
+ * Each row carries a `seq` allocated inside the lock (TP-0580): `max(seq)+1`
+ * over the stored rows, so a retry's rows continue the previous attempt's
+ * numbering instead of restarting at 1 and interleaving with it, and the
+ * newest row — which every trim keeps — pins the high-water mark. The whole
+ * read-allocate-append-write cycle runs under the transcript's lock, the same
+ * discipline the cards queue uses; a lock that cannot be taken refuses the
+ * write (`busy`) rather than racing a lost update, the failure shape the
+ * best-effort callers already tolerate.
+ */
 export function appendWorkerTurn(stateDir, key, turn = {}) {
-  const read = readWorkerTranscript(stateDir, key);
-  const turns = [
-    ...read.turns,
-    {
-      at: String(turn.at ?? new Date().toISOString()),
-      kind: String(turn.kind ?? "note"),
-      text: clip(turn.text, WORKER_TRANSCRIPT_TURN_CHARS),
+  const lockPath = transcriptLockFile(stateDir, key);
+  return withFileLock(
+    lockPath,
+    () => {
+      const read = readWorkerTranscript(stateDir, key);
+      const seq =
+        read.turns.reduce((high, entry) => Math.max(high, Number(entry?.seq ?? 0)), 0) + 1;
+      const turns = [
+        ...read.turns,
+        {
+          at: String(turn.at ?? new Date().toISOString()),
+          kind: String(turn.kind ?? "note"),
+          text: clip(turn.text, WORKER_TRANSCRIPT_TURN_CHARS),
+          seq,
+        },
+      ];
+      while (turns.length > WORKER_TRANSCRIPT_MAX_TURNS) turns.shift();
+      while (
+        turns.reduce((sum, entry) => sum + String(entry.text ?? "").length, 0) >
+        WORKER_TRANSCRIPT_MAX_CHARS
+      ) {
+        turns.shift();
+      }
+      const written = writeJsonFile(transcriptFile(stateDir, key), { version: 1, turns });
+      return { ok: written.ok, turns, error: written.error };
     },
-  ];
-  while (turns.length > WORKER_TRANSCRIPT_MAX_TURNS) turns.shift();
-  while (
-    turns.reduce((sum, entry) => sum + String(entry.text ?? "").length, 0) >
-    WORKER_TRANSCRIPT_MAX_CHARS
-  ) {
-    turns.shift();
-  }
-  const written = writeJsonFile(transcriptFile(stateDir, key), { version: 1, turns });
-  return { ok: written.ok, turns, error: written.error };
+    {
+      busy: () => ({
+        ok: false,
+        busy: true,
+        turns: [],
+        error: "worker transcript is locked by another loop process",
+      }),
+    },
+  );
 }
 
 /**
@@ -431,13 +482,23 @@ export function dropOlderWorkerRecords(stateDir, projects, card, round) {
   return { removed };
 }
 
-/** Render a stored transcript as the bounded replay block. */
+/**
+ * Render a stored transcript as the bounded replay block.
+ *
+ * The merged read orders by `seq` alone (TP-0580) — the same discipline as the
+ * merged records of two attempts: the rows render in seq order whatever order
+ * they carry in the file. Rows without a seq (an older loop's file) keep their
+ * file order at the tie; a stable sort never reorders them.
+ */
 export function renderReplay(transcript) {
-  const turns = Array.isArray(transcript)
+  const stored = Array.isArray(transcript)
     ? transcript
     : Array.isArray(transcript?.turns)
       ? transcript.turns
       : [];
+  const turns = [...stored].sort(
+    (one, two) => Number(one?.seq ?? 0) - Number(two?.seq ?? 0),
+  );
   const text = turns
     .map((turn) => `[${String(turn.kind ?? "note")}] ${String(turn.text ?? "")}`)
     .join("\n");
@@ -476,26 +537,18 @@ export function readWorkerSessions(stateDir) {
  */
 export function retireWorkerGenerations(stateDir, card, keepRound) {
   const file = join(String(stateDir), "sessions.state.json");
-  const read = readJsonFile(file, { version: 1, control: null, projects: {} });
-  if (read.error !== null) return { removed: [], error: read.error };
-  const value = read.value && typeof read.value === "object" ? read.value : {};
-  const projects =
-    value.projects !== null && typeof value.projects === "object" ? { ...value.projects } : {};
-  const prefix = `${WORKER_KEY_PREFIX}${encodeURIComponent(String(card))}:r`;
-  const removed = [];
-  for (const key of Object.keys(projects)) {
-    if (!key.startsWith(prefix)) continue;
-    const parsed = parseWorkerKey(key);
-    if (parsed === null || parsed.round >= Number(keepRound)) continue;
-    delete projects[key];
-    removed.push(key);
-    try {
-      rmSync(transcriptFile(stateDir, key), { force: true });
-    } catch {
-      // The transcript is best-effort state; a failed unlink must not block.
-    }
-  }
-  if (removed.length === 0) return { removed, error: null };
-  const written = writeJsonFile(file, { ...value, projects });
-  return { removed, error: written.ok ? null : written.error };
+  const updated = updateJsonFile(
+    file,
+    { version: 1, control: null, projects: {} },
+    (raw, readError) => {
+      if (readError !== null) return { changed: false, result: [] };
+      const value = raw && typeof raw === "object" ? raw : {};
+      const projects =
+        value.projects !== null && typeof value.projects === "object" ? { ...value.projects } : {};
+      const { removed } = dropOlderWorkerRecords(stateDir, projects, card, keepRound);
+      if (removed.length === 0) return { changed: false, result: removed };
+      return { next: { ...value, projects }, changed: true, result: removed };
+    },
+  );
+  return { removed: updated.result ?? [], error: updated.error };
 }

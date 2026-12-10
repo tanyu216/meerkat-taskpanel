@@ -27,8 +27,8 @@ import { describe, it } from "node:test";
 import { readFrontmatterField } from "../../scripts/verify/lib/frontmatter.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const SKILL = readFileSync(join(ROOT, "skills/meerkat/SKILL.md"), "utf8");
-const CLI = readFileSync(join(ROOT, "skills/meerkat/references/cli/files.md"), "utf8");
+const SKILL = readFileSync(join(ROOT, "skills/meerkat-cli/SKILL.md"), "utf8");
+const CLI = readFileSync(join(ROOT, "skills/meerkat-cli/references/cli/files.md"), "utf8");
 
 /** The minimal description template, in the reading order the create page teaches. */
 const TEMPLATE = ["## 目标", "## 背景", "## 范围", "## 约束", "## 验收"];
@@ -58,11 +58,11 @@ function section(text, heading) {
 
 describe("board skill: creating a card", () => {
   const create = readFileSync(
-    join(ROOT, "skills/meerkat/references/scenarios/create.md"),
+    join(ROOT, "skills/meerkat-cli/references/scenarios/create.md"),
     "utf8",
   );
   const splitting = readFileSync(
-    join(ROOT, "skills/meerkat/references/lifecycle/epic-splitting.md"),
+    join(ROOT, "skills/meerkat-cli/references/lifecycle/epic-splitting.md"),
     "utf8",
   );
 
@@ -160,7 +160,7 @@ describe("board skill: creating a card", () => {
 
   it("names both container kinds as never claimable", () => {
     const transitions = readFileSync(
-      join(ROOT, "skills/meerkat/references/lifecycle/transitions.md"),
+      join(ROOT, "skills/meerkat-cli/references/lifecycle/transitions.md"),
       "utf8",
     );
     assert.match(transitions, /`epic` and `evolution` are never claimable/);
@@ -305,9 +305,12 @@ describe("board skill: creating a card", () => {
   it("attaches an existing document right after the create", () => {
     assert.match(create, /attachment add <ref> --file/, "the second call is spelled out");
     assert.match(create, /--name plan\.md/, "the plan is stored under its one fixed name");
-    assert.match(create, /create has no .{0,3}--file/, "why it is a second call");
+    // TP-0563: the create's own file flag is the description's text read, not an
+    // upload — the why is stated once, on the deep page (the `CLI` pin below).
+    assert.doesNotMatch(create, /create has no .{0,3}--file/, "the false why stays dead");
+    assert.doesNotMatch(create, /\$\(cat/, "the inline workaround stays dead (TP-0563)");
     assert.match(create, /not retyped|rather than (?:a )?retype/i, "a plan is not re-typed");
-    assert.match(create, /--description/, "the wrong channel is named so it can be refused");
+    assert.match(create, /--description-file/, "the description's file channel is the pointer");
   });
 
   it("treats pointing at a file as the instruction, not a request to upload", () => {
@@ -367,6 +370,6 @@ describe("board skill: creating a card", () => {
 describe("board skill: cli.md states the second call", () => {
   it("uploads a pre-existing file immediately after the create", () => {
     assert.match(CLI, /after `issue create`/);
-    assert.match(CLI, /has no `--file`/);
+    assert.match(CLI, /`--description-file` \(the card's text\), not an upload/);
   });
 });

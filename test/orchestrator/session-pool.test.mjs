@@ -26,7 +26,11 @@ import { describe, it } from "node:test";
 
 import { baseEnv } from "../helpers/base-env.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
+import { probeDirLock } from "../../src/foundation/dir-lock.mjs";
+import { skillFingerprint } from "../../src/foundation/roles.mjs";
+import { createAntigravityPool } from "../../src/orchestrator/actor-kinds/antigravity.mjs";
 import { createClaudePool } from "../../src/orchestrator/actor-kinds/claude.mjs";
+import { createCodexPool } from "../../src/orchestrator/actor-kinds/codex.mjs";
 import {
   QUEUE_FILES,
   claimCards,
@@ -34,15 +38,18 @@ import {
   readCards,
   requeueCards,
 } from "../../src/orchestrator/queue.mjs";
+import { RESUME_REJECTED } from "../../src/orchestrator/resume-lifecycle.mjs";
 import { readLedger, upsertSubagent, writeLedger } from "../../src/orchestrator/ledger.mjs";
+import { readDeliveryRecords, writeDeliveryRecord } from "../../src/orchestrator/deliveries.mjs";
 import { readInterruptRequestIndex, requestInterrupt } from "../../src/orchestrator/interrupts.mjs";
 import {
   appendWorkerTurn,
   readWorkerSessions,
+  readWorkerTranscript,
   transcriptFile,
   workerKey,
 } from "../../src/orchestrator/worker-session.mjs";
-import { POOL_REATTACH_MAX_MS } from "../../src/foundation/loop-state.mjs";
+import { OPENER_TIMEOUT_MS, POOL_REATTACH_MAX_MS } from "../../src/foundation/loop-state.mjs";
 import {
   POOL_HEARTBEAT_MS,
   POOL_STALE_MS,
@@ -89,25 +96,31 @@ function optsFor(f, overrides = {}) {
   };
 }
 
-function fakePool({ behavior, idPrefix = "sid" } = {}) {
+function fakePool({ behavior, idPrefix = "sid", probeResumeRejected = null } = {}) {
   const opened = [];
   let next = 1;
   return {
     opened,
-    openSession({ cwd, sessionId, role, skillPath, systemPrompt }) {
+    ...(typeof probeResumeRejected === "function" ? { probeResumeRejected } : {}),
+    openSession({ cwd, sessionId, role, skillPath, systemPrompt, agentEnv }) {
       const handle = {
         cwd,
         role,
         skillPath: skillPath ?? null,
         systemPrompt: systemPrompt ?? null,
+        // TP-0567 — the lane identity the pool asked to inject, kept verbatim:
+        // `{TASKCTL_AGENT:…}` when the row names an agent, absent otherwise.
+        agentEnv,
         sessionId: sessionId ?? `${idPrefix}-${next++}`,
         // The native id the pool asked to resume (null = fresh), kept apart
         // from the id the fake invents so a test can prove `fresh`.
         resumeId: sessionId ?? null,
         pid: process.pid,
         interruptCalls: 0,
+        closeCalls: 0,
         closed: false,
         prompts: [],
+        sendOptions: [],
         /**
          * A blocking test turn parks on `handle.release`; `interrupt()` is the
          * only thing that settles it, exactly the adapter contract the pool
@@ -116,15 +129,28 @@ function fakePool({ behavior, idPrefix = "sid" } = {}) {
         async interrupt() {
           this.interruptCalls += 1;
           this.release?.();
+          // The adapter contract: interrupt() returns only once the turn has
+          // settled (the real adapter polls for `current === null`), so the
+          // send's continuation chain — the telemetry write included — drains
+          // its microtasks before the pool's close reads them. One timer tick
+          // reproduces that ordering here.
+          await new Promise((resolve) => setTimeout(resolve, 0));
         },
-        async send(prompt) {
+        async send(prompt, options = {}) {
           this.prompts.push(prompt);
-          const result = (await behavior?.({ handle: this, prompt })) ?? {};
+          this.sendOptions.push(options);
+          const result = (await behavior?.({ handle: this, prompt, options })) ?? {};
           if (result.ok === false) {
             return {
               ok: false,
               error: result.error ?? "fake failure",
               ...(result.resumeFailed === true ? { resumeFailed: true } : {}),
+              ...(result.resumeMismatch === true ? { resumeMismatch: true } : {}),
+              ...(result.resumeRejected !== undefined ? { resumeRejected: result.resumeRejected } : {}),
+              ...(Object.hasOwn(result, "toolsObserved") ? { toolsObserved: result.toolsObserved } : {}),
+              ...(typeof result.cleanExit === "boolean" ? { cleanExit: result.cleanExit } : {}),
+              ...(result.timedOut === true ? { timedOut: true } : {}),
+              ...(typeof result.timeoutKind === "string" ? { timeoutKind: result.timeoutKind } : {}),
               sessionId: this.sessionId,
               cwd,
             };
@@ -138,6 +164,7 @@ function fakePool({ behavior, idPrefix = "sid" } = {}) {
           return { ok: true, result: "ok", sessionId: this.sessionId, cwd, ids };
         },
         async close() {
+          this.closeCalls += 1;
           this.closed = true;
         },
       };
@@ -191,20 +218,42 @@ function installRole(dir, { id, agent, lanes, kind = "claude", systemPrompt = nu
 }
 
 /** Stub the loop's `taskctl` child and return the argv it was called with. */
+/**
+ * The sentinel CLI. Every call appends one `{argv, input}` line to
+ * `calls.jsonl`; `calls()` reads the argv arrays (what nearly every assertion
+ * matches) and `calls.inputs()` reads the stdin bodies index-aligned with
+ * them — since TP-0563 a comment body no longer rides argv, it is piped
+ * behind `--file -` (the same shape the loop-entries sentinel records).
+ */
 function recordCli(f) {
   const calls = join(f.dir, "calls.jsonl");
   writeFileSync(
     join(f.dir, "cli.mjs"),
     [
-      'import { appendFileSync } from "node:fs";',
-      `appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+      'import { appendFileSync, readSync } from "node:fs";',
+      "const argv = process.argv.slice(2);",
+      // A body rides stdin (`--file -`): both runners hand the child a closed
+      // or /dev/null stdin when there is no input, so the loop ends at EOF.
+      "const chunks = [];",
+      "for (;;) {",
+      "  const buf = Buffer.alloc(65536);",
+      "  let n = 0;",
+      "  try { n = readSync(0, buf); } catch { break; }",
+      "  if (n <= 0) break;",
+      "  chunks.push(buf.subarray(0, n));",
+      "}",
+      'const input = Buffer.concat(chunks).toString("utf8");',
+      `appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ argv, input }) + "\\n");`,
       'process.stdout.write(JSON.stringify({ ok: true, data: {} }));',
     ].join("\n"),
   );
-  return () =>
+  const rows = () =>
     existsSync(calls)
       ? readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
       : [];
+  const read = () => rows().map((row) => row.argv);
+  read.inputs = () => rows().map((row) => row.input);
+  return read;
 }
 
 /** Force a queue row's attempt counter (a retry of a previous turn). */
@@ -341,6 +390,82 @@ describe("session pool", () => {
     const cards = readCards(f.dir).value.cards;
     assert.equal(cards.filter((entry) => entry.status === "done").length, 2);
     assert.equal(pool.ledger.subagents.filter((entry) => entry.status === "completed").length, 2);
+    await pool.stop();
+  });
+
+  // TP-0585 — the loop process holds the card dir's advisory lock for the
+  // whole turn await: the runtime GC never reclaims a dir whose holder is
+  // alive, and a dead pool releases the lock via the kernel.
+  it("holds the card dir's advisory lock across the turn and releases it after", async (t) => {
+    const f = fixture(t);
+    const seen = [];
+    const fake = fakePool({
+      behavior: ({ handle }) => {
+        seen.push(probeDirLock(join(handle.cwd, ".meerkat", "T-9")));
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    enqueueCard(join(f.dir), card(f, "T-9", f.app));
+    await pool.tick();
+    assert.deepEqual(seen, ["held"], "the turn runs under the dir lock");
+    assert.equal(
+      probeDirLock(join(f.app, ".meerkat", "T-9")),
+      "free",
+      "the lock is released once the row settles",
+    );
+  });
+
+  // TP-0567 — the lane identity is an environment fact, not a prompt convention:
+  // the row's agent rides the open options so every adapter can pin
+  // TASKCTL_AGENT on the session process at spawn.
+  it("hands the row's agent to the adapter as the session's agent env", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "reviewer", agent: "Reviewer", lanes: ["reviewer"] });
+    const fake = fakePool();
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(join(f.dir), {
+      ...card(f, "R-1", f.app, "reviewer"),
+      agent: "Reviewer",
+      round: 1,
+      review_of: "T-1",
+      review_round: 2,
+    });
+    await pool.tick();
+    const opened = fake.opened.filter((handle) => handle.role === "reviewer");
+    assert.equal(opened.length, 1);
+    assert.deepEqual(
+      opened[0].agentEnv,
+      { TASKCTL_AGENT: "Reviewer" },
+      "the reviewer lane's open options carry the row's agent",
+    );
+    await pool.stop();
+  });
+
+  it("carries no agent env when the row names no agent", async (t) => {
+    const f = fixture(t);
+    const fake = fakePool();
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    const row = card(f, "T-1", f.app);
+    delete row.agent;
+    enqueueCard(join(f.dir), row);
+    await pool.tick();
+    const opened = fake.opened.filter((handle) => handle.role === "worker");
+    assert.equal(opened.length, 1);
+    assert.equal(
+      opened[0].agentEnv === undefined,
+      true,
+      "a row without an agent injects nothing — the open options lack the key",
+    );
     await pool.stop();
   });
 
@@ -583,6 +708,41 @@ describe("session pool", () => {
     assert.ok(worker.systemPrompt.includes(`Task plan: ${planPath}`));
     assert.match(worker.systemPrompt, /Flags: --agent Linus --actor-kind=claude/);
     assert.match(worker.systemPrompt, /STATIC LINUS/);
+    await pool.stop();
+  });
+
+  it("injects the dispatched platform variant's system_prompt rather than the primary kind's (ADR 0052)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, {
+      id: "linus",
+      agent: "Linus",
+      lanes: ["worker"],
+      kind: "claude",
+      systemPrompt: "CLAUDE ONLY PROMPT",
+    });
+    installRole(f.dir, {
+      id: "linus",
+      agent: "Linus",
+      lanes: ["worker"],
+      kind: "codex",
+      systemPrompt: "CODEX ONLY PROMPT",
+    });
+    const fake = fakePool();
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), {
+      ...card(f, "T-2", f.app, "worker"),
+      agent: "Linus",
+      actor_kind: "codex",
+    });
+    await pool.tick();
+
+    const worker = fake.opened.find((handle) => handle.role === "worker" && handle.cwd === f.app);
+    assert.ok(worker, "the codex worker session opens");
+    assert.equal(worker.skillPath, join(f.dir, ".codex", "skills", "linus", "SKILL.md"));
+    assert.match(worker.systemPrompt, /CODEX ONLY PROMPT/);
+    assert.doesNotMatch(worker.systemPrompt, /CLAUDE ONLY PROMPT/);
     await pool.stop();
   });
 
@@ -910,9 +1070,9 @@ describe("session pool", () => {
 
   it("answers a question in the director lane even when the subagent budget is zero", async (t) => {
     const f = fixture(t);
-    const skillDir = join(f.dir, ".claude", "skills", "meerkat-director");
+    const skillDir = join(f.dir, ".claude", "skills", "director");
     mkdirSync(join(skillDir, "references"), { recursive: true });
-    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: meerkat-director\n---\n", "utf8");
+    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: director\n---\n", "utf8");
     writeFileSync(join(skillDir, "references", "core.md"), "# policy\n", "utf8");
     const fake = fakePool();
     const pool = createSessionPool({ opts: optsFor(f, { maxConcurrency: 0 }), kindPool: fake });
@@ -934,17 +1094,27 @@ describe("session pool", () => {
 
     const director = fake.opened.find((handle) => handle.role === "director" && handle.cwd === f.app);
     assert.ok(director, "a question wakes the director lane, not the reviewer lane");
+    assert.deepEqual(
+      director.agentEnv,
+      { TASKCTL_LANE: "director" },
+      "the decision lane's board surface rides the session env (TP-0594)",
+    );
     assert.equal(
       director.skillPath,
       join(skillDir, "SKILL.md"),
       "a fresh director session loads its skill at open, with no extra turn",
     );
     assert.equal(director.prompts.length, 1, "the decision row is the first turn");
-    assert.doesNotMatch(director.prompts[0], /^\/meerkat-director/, "no opener message");
-    assert.equal(
+    assert.doesNotMatch(director.prompts[0], /^\/director/, "no opener message");
+    assert.match(
       director.systemPrompt,
-      null,
-      "the director lane has no card, so it carries no card system prompt",
+      /You are Director for the P project\./,
+      "the director lane carries its runtime identity system prompt",
+    );
+    assert.doesNotMatch(
+      director.systemPrompt,
+      /Role workflow fallback \(Director decision hub\):/,
+      "when the director skill is loaded inline, the fallback charter is omitted",
     );
     assert.match(director.prompts[0], /You are the Director/);
     assert.match(director.prompts[0], /--agent Director --actor-kind claude/);
@@ -960,9 +1130,9 @@ describe("session pool", () => {
 
   it("loads the director skill inline when the kind has no message opener", async (t) => {
     const f = fixture(t);
-    const skillDir = join(f.dir, ".codex", "skills", "meerkat-director");
+    const skillDir = join(f.dir, ".codex", "skills", "director");
     mkdirSync(join(skillDir, "references"), { recursive: true });
-    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: meerkat-director\n---\n", "utf8");
+    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: director\n---\n", "utf8");
     writeFileSync(join(skillDir, "references", "core.md"), "# policy\n", "utf8");
     const fake = fakePool();
     const pool = createSessionPool({
@@ -989,7 +1159,7 @@ describe("session pool", () => {
     assert.ok(director, "the codex director lane opens");
     assert.equal(director.skillPath, join(skillDir, "SKILL.md"));
     assert.equal(director.prompts.length, 1, "the skill is loaded at open, not by an extra turn");
-    assert.doesNotMatch(director.prompts[0], /^\/meerkat-director/);
+    assert.doesNotMatch(director.prompts[0], /^\/director/);
     assert.match(director.prompts[0], /You are the Director/);
     assert.match(director.prompts[0], /--agent Director --actor-kind codex/);
     assert.doesNotMatch(director.prompts[0], /Director skill:/);
@@ -1008,12 +1178,12 @@ describe("session pool", () => {
     // director skill is installed under codex, so the director conversation must be
     // a codex session (inline skill, not Claude's /meerkat-director opener).
     const f = fixture(t);
-    const board = join(f.dir, ".claude", "skills", "meerkat");
+    const board = join(f.dir, ".claude", "skills", "meerkat-cli");
     mkdirSync(board, { recursive: true });
-    writeFileSync(join(board, "SKILL.md"), "---\nname: meerkat\n---\n", "utf8");
-    const skillDir = join(f.dir, ".codex", "skills", "meerkat-director");
+    writeFileSync(join(board, "SKILL.md"), "---\nname: meerkat-cli\n---\n", "utf8");
+    const skillDir = join(f.dir, ".codex", "skills", "director");
     mkdirSync(join(skillDir, "references"), { recursive: true });
-    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: meerkat-director\n---\n", "utf8");
+    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: director\n---\n", "utf8");
     writeFileSync(join(skillDir, "references", "core.md"), "# policy\n", "utf8");
 
     const fake = fakePool();
@@ -1040,7 +1210,7 @@ describe("session pool", () => {
     const director = fake.opened.find((handle) => handle.role === "director" && handle.cwd === f.app);
     assert.ok(director, "the director lane opens");
     assert.equal(director.skillPath, join(skillDir, "SKILL.md"), "the codex skill is loaded at open");
-    assert.doesNotMatch(director.prompts[0], /^\/meerkat-director/, "not the Claude opener");
+    assert.doesNotMatch(director.prompts[0], /^\/director/, "not the Claude opener");
     assert.match(director.prompts[0], /You are the Director/);
     assert.match(director.prompts[0], /--agent Director --actor-kind codex/);
     assert.doesNotMatch(director.prompts[0], /--actor-kind claude/);
@@ -1729,7 +1899,7 @@ describe("session pool", () => {
     const director = fake.opened.find((handle) => handle.role === "director" && handle.cwd === f.app);
     assert.ok(director, "a route row wakes the director");
     assert.equal(director.prompts.length, 1, "the routing row is the first turn");
-    assert.doesNotMatch(director.prompts[0], /^\/meerkat-director/, "no opener message");
+    assert.doesNotMatch(director.prompts[0], /^\/director/, "no opener message");
     assert.match(director.prompts[0], /unowned todo/);
     assert.match(director.prompts[0], /--agent Director --actor-kind claude/);
     assert.match(director.prompts[0], /issue assign T-7 --assignee <role>/);
@@ -2016,7 +2186,8 @@ describe("session pool", () => {
     const f = fixture(t);
     let fail = true;
     const fake = fakePool({
-      behavior: () => (fail ? { ok: false, error: "boom" } : {}),
+      // An infrastructure failure (BM-03): the whitelist sends it back around.
+      behavior: () => (fail ? { ok: false, error: "turn timed out after 1800000ms" } : {}),
     });
     const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
     t.after(() => pool.stop());
@@ -2030,10 +2201,19 @@ describe("session pool", () => {
     assert.equal(failed.status, "failed");
     assert.equal(requeued.status, "pending");
     assert.equal(requeued.attempts, 1);
-    assert.match(requeued.lastError, /boom/);
+    assert.match(requeued.lastError, /turn timed out/);
     fail = false;
     await pool.tick();
     assert.equal(readCards(f.dir).value.cards.find((entry) => entry.card === "T-1").status, "done");
+    // TP-0580 — the two attempts' run records are one merged trail, ordered by
+    // a seq that continues across the requeue instead of restarting at 1.
+    const transcript = readWorkerTranscript(f.dir, workerKey("T-1", 1));
+    assert.deepEqual(
+      transcript.turns.map((turn) => turn.seq),
+      [1, 2, 3],
+      "attempt 2's rows follow attempt 1's with continuing seqs",
+    );
+    assert.equal(transcript.turns[1].kind, "dispatch", "attempt 2 opens after attempt 1's rows");
     await pool.stop();
   });
 
@@ -2064,7 +2244,9 @@ describe("session pool", () => {
 
   it("requeues a failed worker turn when the board still calls the card todo", async (t) => {
     const f = fixture(t);
-    const fake = fakePool({ behavior: () => ({ ok: false, error: "boom" }) });
+    const fake = fakePool({
+      behavior: () => ({ ok: false, error: "turn timed out after 1800000ms" }),
+    });
     const pool = createSessionPool({
       opts: optsFor(f),
       kindPool: fake,
@@ -2078,13 +2260,15 @@ describe("session pool", () => {
     const [row] = readCards(f.dir).value.cards;
     assert.equal(row.status, "pending");
     assert.equal(row.attempts, 1);
-    assert.match(row.lastError, /boom/);
+    assert.match(row.lastError, /turn timed out/);
     await pool.stop();
   });
 
   it("requeues a failed worker turn when the board check cannot be read", async (t) => {
     const f = fixture(t);
-    const fake = fakePool({ behavior: () => ({ ok: false, error: "boom" }) });
+    const fake = fakePool({
+      behavior: () => ({ ok: false, error: "turn timed out after 1800000ms" }),
+    });
     const pool = createSessionPool({
       opts: optsFor(f),
       kindPool: fake,
@@ -2132,9 +2316,9 @@ describe("session pool", () => {
     assert.ok(
       calls().some(
         (argv) =>
-          argv.includes("move") &&
+          argv.includes("issue") &&
+          argv.includes("hold") &&
           argv.includes("T-1") &&
-          argv.includes("blocked") &&
           argv.includes("resource"),
       ),
       "the card is parked at once instead of waiting for the stale recovery",
@@ -2147,7 +2331,10 @@ describe("session pool", () => {
     const f = fixture(t);
     const calls = recordCli(f);
     const lines = [];
-    const fake = fakePool({ behavior: () => ({ ok: false, error: "boom" }) });
+    const fake = fakePool({
+      // A whitelisted infrastructure failure: only the attempt bound stops it.
+      behavior: () => ({ ok: false, error: "turn timed out after 1800000ms" }),
+    });
     const pool = createSessionPool({
       opts: optsFor(f),
       kindPool: fake,
@@ -2180,19 +2367,14 @@ describe("session pool", () => {
     const recorded = calls();
     assert.ok(
       recorded.some(
-        (argv) => argv.includes("comment") && argv.includes("add") && argv.includes("T-1") && argv.includes("question"),
-      ),
-      "the card gets a question explaining why it stopped",
-    );
-    assert.ok(
-      recorded.some(
         (argv) =>
-          argv.includes("move") &&
+          argv.includes("issue") &&
+          argv.includes("hold") &&
           argv.includes("T-1") &&
-          argv.includes("blocked") &&
-          argv.includes("resource"),
+          argv.includes("resource") &&
+          argv.includes("--file"),
       ),
-      "the card is parked blocked/resource at the bound",
+      "the card is atomically held blocked/resource with its comment at the bound",
     );
     assert.ok(
       lines
@@ -2201,7 +2383,9 @@ describe("session pool", () => {
       "the log names the terminal state",
     );
     assert.equal(
-      lines.slice(beforeBound).some((line) => /failed: boom — requeued/.test(line)),
+      lines
+        .slice(beforeBound)
+        .some((line) => /failed \(turn_timeout\): turn timed out after 1800000ms — requeued/.test(line)),
       false,
       "the third failure is not reported as a requeue",
     );
@@ -2211,7 +2395,9 @@ describe("session pool", () => {
   it("holds a review card blocked/resource when its handoff attempts are exhausted", async (t) => {
     const f = fixture(t);
     const calls = recordCli(f);
-    const fake = fakePool({ behavior: () => ({ ok: false, error: "boom" }) });
+    const fake = fakePool({
+      behavior: () => ({ ok: false, error: "turn timed out after 1800000ms" }),
+    });
     const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
     t.after(() => pool.stop());
     await pool.start();
@@ -2224,7 +2410,7 @@ describe("session pool", () => {
     assert.equal(row.attempts, 3);
     assert.ok(
       calls().some(
-        (argv) => argv.includes("move") && argv.includes("R-1") && argv.includes("blocked"),
+        (argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("R-1"),
       ),
       "a review that cannot finish is held, not left in_progress",
     );
@@ -2379,8 +2565,9 @@ describe("session pool", () => {
     await pool.stop();
   });
 
-  it("requeues a review turn that ended without a verdict", async (t) => {
+  it("parks a review turn that ended without a verdict", async (t) => {
     const f = fixture(t);
+    const calls = recordCli(f);
     const fake = fakePool();
     const pool = createSessionPool({
       opts: optsFor(f),
@@ -2394,14 +2581,23 @@ describe("session pool", () => {
     await pool.tick();
 
     const [row] = readCards(f.dir).value.cards;
-    assert.equal(row.status, "pending", "the handoff stays open for another turn");
-    assert.equal(row.attempts, 1);
-    assert.match(row.lastError, /without delivering a verdict/);
+    // BM-03 — a turn that ran and delivered nothing is an agent failure: not
+    // retried automatically, the card parks for a human on the first miss.
+    assert.equal(row.status, "failed", "the handoff is terminal, not requeued");
+    assert.equal(row.attempts, 0, "no retry budget is spent on a parked card");
+    assert.equal(row.failure_reason, "agent_no_delivery");
+    assert.ok(
+      calls().some(
+        (argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("R-1"),
+      ),
+      "the card is held blocked for a human",
+    );
     await pool.stop();
   });
 
-  it("requeues a worker turn that ended without delivering or asking", async (t) => {
+  it("parks a worker turn that ended without delivering or asking", async (t) => {
     const f = fixture(t);
+    const calls = recordCli(f);
     const fake = fakePool();
     const pool = createSessionPool({
       opts: optsFor(f),
@@ -2417,9 +2613,130 @@ describe("session pool", () => {
     await pool.tick();
 
     const [row] = readCards(f.dir).value.cards;
-    assert.equal(row.status, "pending", "the handoff stays open for another turn");
-    assert.equal(row.attempts, 1);
-    assert.match(row.lastError, /without delivering or asking/);
+    assert.equal(row.status, "failed", "the handoff is terminal, not requeued");
+    assert.equal(row.attempts, 0);
+    assert.equal(row.failure_reason, "agent_no_delivery");
+    const bodies = calls.inputs().filter((input) => input.includes("without delivering"));
+    assert.ok(bodies.length > 0, "the hold comment names the delivery miss");
+    await pool.stop();
+  });
+
+  it("parks the card when the turn fails with an agent error", async (t) => {
+    const f = fixture(t);
+    const calls = recordCli(f);
+    let turns = 0;
+    const fake = fakePool({
+      behavior: () => {
+        turns += 1;
+        return { ok: false, error: "error_max_turns" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      revalidateCard: () => ({ ok: true, status: "in_progress", error: null }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "failed", "an agent error is terminal on the first failure");
+    assert.equal(row.attempts, 0, "the attempt bound is never reached because there is no retry");
+    assert.equal(row.failure_reason, "agent_turn_error");
+    assert.ok(
+      calls().some(
+        (argv) =>
+          argv.includes("issue") &&
+          argv.includes("hold") &&
+          argv.includes("T-1") &&
+          argv.includes("--file") &&
+          argv.includes("-"),
+      ),
+      "the card gets an atomic hold explaining the stop",
+    );
+    assert.ok(
+      calls.inputs().some((input) => input.includes("agent_turn_error")),
+      "the hold body names the failure reason",
+    );
+
+    await pool.tick();
+    assert.equal(turns, 1, "no second turn is ever dispatched");
+    await pool.stop();
+  });
+
+  it("parks the card on a spawn failure instead of retrying the binary", async (t) => {
+    const f = fixture(t);
+    const fake = fakePool({
+      behavior: () => ({ ok: false, error: "spawn error: spawn claude ENOENT" }),
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      revalidateCard: () => ({ ok: true, status: "in_progress", error: null }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "failed", "a missing binary is a config problem, not retried");
+    assert.equal(row.failure_reason, "spawn_failed");
+    await pool.stop();
+  });
+
+  it("parks the card on an unknown failure instead of spending the bound", async (t) => {
+    const f = fixture(t);
+    const calls = recordCli(f);
+    const fake = fakePool({ behavior: () => ({ ok: false, error: "boom" }) });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      revalidateCard: () => ({ ok: true, status: "in_progress", error: null }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "failed", "an unclassifiable failure is denied by default");
+    assert.equal(row.failure_reason, "unknown");
+    assert.ok(
+      calls().some((argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("T-1")),
+      "the card parks for a human on the first unknown failure",
+    );
+    await pool.stop();
+  });
+
+  it("does not hold a card that moved while the failed turn unwound", async (t) => {
+    const f = fixture(t);
+    const calls = recordCli(f);
+    const fake = fakePool({ behavior: () => ({ ok: false, error: "error_max_turns" }) });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      // The human moved the card back to todo while the turn unwound: the
+      // poll will re-dispatch it, so the park must not clobber the move.
+      revalidateCard: () => ({ ok: true, status: "todo", error: null }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "failed", "the row still closes terminal");
+    assert.equal(row.failure_reason, "agent_turn_error");
+    assert.equal(
+      calls().some(
+        (argv) => (argv.includes("move") || argv.includes("hold")) && argv.includes("T-1"),
+      ),
+      false,
+      "the park never clobbers a card the board already moved",
+    );
     await pool.stop();
   });
 
@@ -2646,8 +2963,8 @@ describe("session pool", () => {
   it("refuses to start the session service when either skill is not installed", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    mkdirSync(join(home, ".claude", "skills", "meerkat-director"), { recursive: true });
-    writeFileSync(join(home, ".claude", "skills", "meerkat-director", "SKILL.md"), "---\nname: x\n---\n");
+    mkdirSync(join(home, ".claude", "skills", "director"), { recursive: true });
+    writeFileSync(join(home, ".claude", "skills", "director", "SKILL.md"), "---\nname: x\n---\n");
     const lines = [];
     const code = await runSession(
       { ...optsFor(f), home, actorKind: "claude" },
@@ -2658,10 +2975,10 @@ describe("session pool", () => {
     assert.match(lines.join("\n"), /meerkat/);
   });
 
-  it("returns 2 with a pool_start_failed record when start() throws", async (t) => {
+  it("returns 5 with a pool_start_failed record when start() throws", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -2689,7 +3006,7 @@ describe("session pool", () => {
       },
     );
 
-    assert.equal(code, 2, "a thrown start is the cannot-run code, not an escaped rejection");
+    assert.equal(code, 5, "a thrown start is the cannot-run code, not an escaped rejection");
     const record = lines.find((entry) => entry.meta?.event === "pool_start_failed");
     assert.ok(record, `no pool_start_failed record:\n${JSON.stringify(lines, null, 2)}`);
     assert.equal(record.meta.level, "error");
@@ -2700,7 +3017,7 @@ describe("session pool", () => {
   it("starts and stops cleanly once both skills are present", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -2718,12 +3035,12 @@ describe("session pool", () => {
   it("starts when the director skill lives on another kind", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    const board = join(home, ".claude", "skills", "meerkat");
+    const board = join(home, ".claude", "skills", "meerkat-cli");
     mkdirSync(board, { recursive: true });
-    writeFileSync(join(board, "SKILL.md"), "---\nname: meerkat\n---\n");
-    const director = join(home, ".codex", "skills", "meerkat-director");
+    writeFileSync(join(board, "SKILL.md"), "---\nname: meerkat-cli\n---\n");
+    const director = join(home, ".codex", "skills", "director");
     mkdirSync(join(director, "references"), { recursive: true });
-    writeFileSync(join(director, "SKILL.md"), "---\nname: meerkat-director\n---\n");
+    writeFileSync(join(director, "SKILL.md"), "---\nname: director\n---\n");
     writeFileSync(join(director, "references", "core.md"), "# policy\n");
 
     const controller = new AbortController();
@@ -2779,7 +3096,7 @@ describe("session pool", () => {
   async function startSessionChild(t, { control } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "tp-session-pool-child-"));
     const home = join(dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const skillDir = join(home, ".claude", "skills", name);
       mkdirSync(skillDir, { recursive: true });
       writeFileSync(join(skillDir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -2829,7 +3146,7 @@ describe("session pool", () => {
   async function startCliSessionChild(t) {
     const dir = mkdtempSync(join(tmpdir(), "tp-session-pool-cli-"));
     const home = join(dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const skillDir = join(home, ".claude", "skills", name);
       mkdirSync(skillDir, { recursive: true });
       writeFileSync(join(skillDir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -3060,7 +3377,7 @@ describe("worker session resume", () => {
       behavior: () => {
         calls += 1;
         if (calls === 1) return {};
-        if (calls === 2) return { ok: false, resumeFailed: true, error: "session not found" };
+        if (calls === 2) return { ok: false, resumeFailed: true, toolsObserved: 0, error: "session not found" };
         return {};
       },
     });
@@ -3102,7 +3419,7 @@ describe("worker session resume", () => {
       behavior: () => {
         calls += 1;
         if (calls === 1) return {};
-        return { ok: false, resumeFailed: calls === 2, error: "cannot resume" };
+        return { ok: false, resumeFailed: calls === 2, toolsObserved: 0, error: "cannot resume" };
       },
     });
     const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
@@ -3179,9 +3496,9 @@ describe("worker session resume", () => {
     assert.ok(
       calls().some(
         (argv) =>
-          argv.includes("move") &&
+          argv.includes("issue") &&
+          argv.includes("hold") &&
           argv.includes("R-1") &&
-          argv.includes("blocked") &&
           argv.includes("resource"),
       ),
       "the review card is parked blocked/resource",
@@ -3250,9 +3567,9 @@ describe("worker session resume", () => {
     assert.ok(
       calls().some(
         (argv) =>
-          argv.includes("move") &&
+          argv.includes("issue") &&
+          argv.includes("hold") &&
           argv.includes("T-1") &&
-          argv.includes("blocked") &&
           argv.includes("resource"),
       ),
       "the card is parked blocked/resource once the row is failed",
@@ -3344,6 +3661,64 @@ describe("worker session resume", () => {
     const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
     assert.equal(state.projects[workerKey("T-1", 1)], undefined, "the old record retired");
     assert.ok(state.projects[workerKey("T-1", 2)]);
+  });
+
+  it("retires earlier-round worker records in memory too when opening a fresh stored round", async (t) => {
+    const f = fixture(t);
+    const oldKey = workerKey("T-1", 1);
+    const curKey = workerKey("T-1", 2);
+    const transcriptDir = join(f.dir, "worker-transcripts");
+    mkdirSync(transcriptDir, { recursive: true });
+    const oldTranscript = join(transcriptDir, `${encodeURIComponent(oldKey)}.json`);
+    writeFileSync(oldTranscript, JSON.stringify({ version: 1, turns: [{ kind: "note", text: "old" }] }), "utf8");
+    writeFileSync(
+      join(f.dir, "sessions.state.json"),
+      JSON.stringify({
+        version: 3,
+        projects: {
+          [oldKey]: {
+            card: "T-1",
+            round: 1,
+            actorKind: "claude",
+            cwd: f.app,
+            worktree: f.app,
+            sessionId: "sess-old",
+            status: "idle",
+            generation: 1,
+          },
+          [curKey]: {
+            card: "T-1",
+            round: 2,
+            actorKind: "claude",
+            cwd: "/old/worktree",
+            worktree: "/old/worktree",
+            sessionId: "sess-r2-old-tree",
+            status: "idle",
+            generation: 1,
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    const fake = fakePool();
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(join(f.dir), {
+      id: "T-1-r2",
+      ...card(f, "T-1", f.app),
+      round: 2,
+      worker_key: curKey,
+    });
+    await pool.tick();
+    // A subsequent persistState must not resurrect the retired round-1 record from memory.
+    pool.persistState();
+
+    const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(state.projects[oldKey], undefined, "older round must not be resurrected by persistState");
+    assert.ok(state.projects[curKey], "current round record is persisted");
   });
 
   it("rekeys a live worker in place on a rework round", async (t) => {
@@ -3565,7 +3940,20 @@ describe("worker session resume", () => {
   it("registers and closes one stable board row per worker turn", async (t) => {
     const f = fixture(t);
     const calls = recordCli(f);
-    const fake = fakePool();
+    const fake = fakePool({
+      behavior: async ({ handle }) => {
+        // The runtime's cumulative reading lands before the turn resolves, so
+        // the settlement's close is the one write that carries it (TP-0611).
+        fake.onEvent?.({
+          type: "usage",
+          sessionId: handle.sessionId,
+          tokens: { input: 20_605, output: 118, cacheRead: 1_024, cacheWrite: 4_096 },
+          costUsd: 0.1059,
+          cumulative: true,
+          tokenSource: "runtime-report",
+        });
+      },
+    });
     const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
     t.after(() => pool.stop());
     await pool.start();
@@ -3600,6 +3988,20 @@ describe("worker session resume", () => {
       1,
       "one row per card per lane",
     );
+    // TP-0611 — the settle close folds the analytics into meta; the register
+    // stays free of them (close-only).
+    const close = recorded.find((argv) => argv.includes("session") && argv.includes("close"));
+    const metaOf = (key) => close.find((arg) => arg.startsWith(`${key}=`))?.split("=")[1];
+    assert.equal(metaOf("outcome"), "completed", "a delivered turn names itself");
+    assert.equal(metaOf("role"), "alice");
+    assert.equal(metaOf("tokens_in"), "20605");
+    assert.equal(metaOf("tokens_out"), "118");
+    assert.equal(metaOf("tokens_cached"), "5120", "cache-read + cache-write");
+    assert.equal(metaOf("cost_usd"), "0.1059");
+    assert.match(metaOf("duration_ms"), /^\d+$/);
+    for (const key of ["outcome", "role", "duration_ms", "tokens_in", "tokens_out", "tokens_cached", "cost_usd"]) {
+      assert.equal(set.some((arg) => arg.startsWith(`${key}=`)), false, `close-only: the register carries no ${key}`);
+    }
   });
 
   it("annotates the row once with the runtime id the turn learned", async (t) => {
@@ -4023,7 +4425,7 @@ describe("worker session resume — route verification", () => {
       ? readFileSync(calls, "utf8").trim().split("\n").map((line) => JSON.parse(line))
       : [];
     assert.ok(
-      recorded.some((argv) => argv.includes("issue") && argv.includes("move") && argv.includes("blocked") && argv.includes("decision")),
+      recorded.some((argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("decision")),
       `the card is parked for a human; calls: ${JSON.stringify(recorded)}`,
     );
     await pool.stop();
@@ -4085,7 +4487,7 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
   it("runSession publishes phase:starting before pool.start() can be refused", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -4258,7 +4660,7 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
     const f = fixture(t);
     const home = join(f.dir, "home");
     recordCli(f);
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -4335,7 +4737,7 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
     const f = fixture(t);
     const home = join(f.dir, "home");
     recordCli(f);
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -4658,7 +5060,7 @@ describe("pool shutdown — the in-flight tick is drained, never abandoned", () 
   it("stops within the drain bound when a turn never settles", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -4760,6 +5162,14 @@ describe("a clean exit is a transient crash", () => {
       ),
       `a timed-out turn closes its board row as failed; calls: ${JSON.stringify(recorded)}`,
     );
+    // TP-0611 — a failed turn names itself in the close's meta, so the
+    // aggregation counts the outcome without reading the row's status.
+    const failedClose = recorded.find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("--failed"),
+    );
+    const metaOf = (key) => failedClose.find((arg) => arg.startsWith(`${key}=`))?.split("=")[1];
+    assert.equal(metaOf("outcome"), "failed");
+    assert.equal(metaOf("role"), "alice");
   });
 
   it("parks the card after the third clean exit, with the note before the move", async (t) => {
@@ -4782,14 +5192,11 @@ describe("a clean exit is a transient crash", () => {
     assert.equal(row.recoveries, 3);
     assert.equal(row.attempts, 0, "three clean exits still spend no delivery attempt");
     const recorded = calls();
-    const commentAt = recorded.findIndex(
-      (argv) => argv.includes("comment") && argv.includes("add") && argv.includes("T-1"),
+    const holdCall = recorded.find(
+      (argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("T-1"),
     );
-    const moveAt = recorded.findIndex(
-      (argv) => argv.includes("move") && argv.includes("T-1") && argv.includes("blocked"),
-    );
-    assert.ok(commentAt >= 0, `the park carries its reason: ${JSON.stringify(recorded)}`);
-    assert.ok(moveAt > commentAt, "holdCard comments, then parks the card");
+    assert.ok(holdCall, `holdCard invokes atomic issue hold: ${JSON.stringify(recorded)}`);
+    assert.ok(holdCall.includes("--file") && holdCall.includes("-"), "the atomic hold carries its note via stdin");
     assert.equal(
       recorded.some((argv) => argv.includes("move") && argv.includes("todo")),
       false,
@@ -4859,7 +5266,7 @@ describe("a clean exit is a transient crash", () => {
 
     assert.ok(
       calls().some(
-        (argv) => argv.includes("move") && argv.includes("R-1") && argv.includes("blocked"),
+        (argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("R-1"),
       ),
       "the review card itself is parked",
     );
@@ -5245,6 +5652,17 @@ describe("a claim-cycle exit stops the turn (TP-0125)", () => {
     assert.equal(value("--token-source"), "runtime-report");
     assert.equal(value("--runtime-version"), "2.1.292");
 
+    // TP-0611 — the analytics ride the same close's meta, and the interrupt is
+    // the one branch that names `interrupted` (the row's status stays `closed`).
+    const metaOf = (key) => close.find((arg) => arg.startsWith(`${key}=`))?.split("=")[1];
+    assert.equal(metaOf("outcome"), "interrupted", "the exit's story is the close's outcome");
+    assert.equal(metaOf("role"), "alice", "the roster role that ran the turn");
+    assert.equal(metaOf("tokens_in"), "20605");
+    assert.equal(metaOf("tokens_out"), "118");
+    assert.equal(metaOf("tokens_cached"), "0", "cache-read + cache-write, both zero here");
+    assert.equal(metaOf("cost_usd"), "0.1059", "claude's own figure rides");
+    assert.match(metaOf("duration_ms"), /^\d+$/, "the turn's own wall clock lands before the close");
+
     const turn = logs.find((entry) => entry.meta?.event === "card_turn");
     assert.ok(turn, `one card_turn line per turn: ${JSON.stringify(logs)}`);
     assert.equal(turn.meta.outcome, "interrupted", "an exit is not a failed turn");
@@ -5493,7 +5911,7 @@ describe("a claim-cycle exit stops the turn (TP-0125)", () => {
   it("startup drains markers before reattach can resume them", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -6211,25 +6629,19 @@ describe("dead rows are recovered at once (TP-0277)", () => {
     assert.equal(rowOf(f, "T-1").status, "failed", "a crash loop stops replaying");
     assert.equal(fake.opened.length, 0, "a parked row is never dispatched");
     const recorded = calls();
-    assert.ok(
-      recorded.some(
-        (argv) =>
-          argv.includes("issue") &&
-          argv.includes("move") &&
-          argv.includes("T-1") &&
-          argv.includes("blocked") &&
-          argv.includes("--blocked-reason") &&
-          argv.includes("resource"),
-      ),
-      `the card is held after the cap: ${JSON.stringify(recorded)}`,
+    const holdAt = recorded.findIndex(
+      (argv) =>
+        argv.includes("issue") &&
+        argv.includes("hold") &&
+        argv.includes("T-1") &&
+        argv.includes("--blocked-reason") &&
+        argv.includes("resource") &&
+        argv.includes("--file"),
     );
+    assert.ok(holdAt !== -1, `the card is held after the cap: ${JSON.stringify(recorded)}`);
     assert.ok(
-      recorded.some(
-        (argv) =>
-          argv.includes("comment") &&
-          argv.some((arg) => /worker session recovery exhausted/.test(arg)),
-      ),
-      `the hold names the reason: ${JSON.stringify(recorded)}`,
+      /worker session recovery exhausted/.test(calls.inputs()[holdAt] ?? ""),
+      `the hold names the reason: ${JSON.stringify(recorded)} inputs: ${JSON.stringify(calls.inputs())}`,
     );
   });
 
@@ -6290,7 +6702,7 @@ describe("dead rows are recovered at once (TP-0277)", () => {
   /** `runSession` needs both board skills present before it will start. */
   function skillsHome(f) {
     const home = join(f.dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -6603,9 +7015,9 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
   it("aggregates structured skill evidence by name and never credits a failed or path-only call", async (t) => {
     const f = fixture(t);
     installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
-    const meerkatDir = join(f.dir, ".claude", "skills", "meerkat");
+    const meerkatDir = join(f.dir, ".claude", "skills", "meerkat-cli");
     mkdirSync(meerkatDir, { recursive: true });
-    writeFileSync(join(meerkatDir, "SKILL.md"), "---\nname: meerkat\n---\n\n# Meerkat\n", "utf8");
+    writeFileSync(join(meerkatDir, "SKILL.md"), "---\nname: meerkat-cli\n---\n\n# Meerkat\n", "utf8");
     const outsideDir = join(f.dir, "outside", "custom");
     mkdirSync(outsideDir, { recursive: true });
     writeFileSync(join(outsideDir, "SKILL.md"), "# Custom\n", "utf8");
@@ -6614,9 +7026,9 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
     fake = fakePool({
       behavior: async ({ handle }) => {
         const emit = (event) => fake.onEvent?.({ sessionId: handle.sessionId, ...event });
-        emit({ type: "skill", source: "skill-tool", name: "meerkat", via: "main" });
-        emit({ type: "skill", source: "skill-tool", name: "meerkat", via: "main" });
-        emit({ type: "skill", source: "slash", name: "meerkat", via: "main" });
+        emit({ type: "skill", source: "skill-tool", name: "meerkat-cli", via: "main" });
+        emit({ type: "skill", source: "skill-tool", name: "meerkat-cli", via: "main" });
+        emit({ type: "skill", source: "slash", name: "meerkat-cli", via: "main" });
         // A built-in command shares the marker but is not a skill.
         emit({ type: "skill", source: "slash", name: "help", via: "main" });
         emit({ type: "skill", source: "file-read", path: join(meerkatDir, "SKILL.md"), partial: true, via: "main" });
@@ -6648,22 +7060,34 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
     assert.deepEqual(role.sources, ["host-inject"], "the loop's own load is authoritative evidence");
     assert.equal(role.invocations, 0);
     assert.match(role.last_at, /^\d{4}-\d{2}-\d{2}T/, "the observation is stamped");
+    // TP-0589 · BM-15 — the delivery-time fingerprint: the role skill's comes
+    // from the dispatch's own computation, a catalog-resolved load hashes its
+    // dir, and everything unverifiable stays `null` (the receipt's
+    // `not_verified` fact).
+    assert.equal(
+      role.hash,
+      skillFingerprint(join(f.dir, ".claude", "skills", "linus")),
+      "the role skill's delivery hash is the dispatch fingerprint",
+    );
 
-    const meerkat = byName.get("meerkat");
+    const meerkat = byName.get("meerkat-cli");
     assert.deepEqual([...meerkat.sources].sort(), ["file-read", "skill-tool", "slash"], "one entry, every source");
     assert.equal(meerkat.invocations, 3, "two Skill calls and one slash");
     assert.equal(meerkat.reads, 1);
     assert.equal(meerkat.partial_reads, 1, "a partial read is still a read");
     assert.deepEqual(meerkat.via, ["main"]);
     assert.equal(meerkat.catalog, true);
+    assert.equal(meerkat.hash, skillFingerprint(meerkatDir), "a catalog hit hashes its dir at delivery");
 
     const outside = byName.get(join(outsideDir, "SKILL.md"));
     assert.ok(outside, "a path outside the catalog keeps its raw path");
     assert.equal(outside.catalog, false);
     assert.equal(outside.reads, 2);
+    assert.equal(outside.hash, null, "a path outside the catalog is not verified");
 
     const subagent = byName.get("superpowers");
     assert.deepEqual(subagent.via, ["subagent"]);
+    assert.equal(subagent.hash, null, "a name the catalog does not know carries no hash");
 
     const [record] = Object.values(pool.status().projects);
     assert.equal(record.telemetry.skills.length, skills.length, "the accumulator is the published snapshot");
@@ -6908,5 +7332,1838 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
       `the turn still finished: ${JSON.stringify(logs.filter((e) => e.meta?.event === "card_turn"))}`,
     );
     await pool.stop();
+  });
+
+  it("refreshes live active_ms and cumulative tokens mid-turn on a throttled cadence without double-counting at close (TP-0666)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"], kind: "antigravity" });
+    const calls = recordCli(f);
+    let releaseTurn;
+    const held = new Promise((resolve) => {
+      releaseTurn = resolve;
+    });
+    let firstWaveDone;
+    const atFirstWave = new Promise((resolve) => {
+      firstWaveDone = resolve;
+    });
+    let fake;
+    fake = fakePool({
+      behavior: async ({ handle }) => {
+        handle.sessionId = "agy-live-1";
+        fake.onEvent?.({
+          type: "init",
+          sessionId: "agy-live-1",
+          model: "gemini-4-neon-high",
+          runtimeVersion: "1.5.23",
+        });
+        // Burst of 6 rapid usage_update events inside the throttle window.
+        for (let i = 1; i <= 6; i += 1) {
+          fake.onEvent?.({
+            type: "usage",
+            sessionId: "agy-live-1",
+            models: ["gemini-4-neon-high"],
+            tokens: { input: i * 1000, output: i * 200, cacheRead: i * 500, cacheWrite: 0 },
+            costUsd: i * 0.01,
+            cumulative: true,
+            tokenSource: "runtime-report",
+            runtimeVersion: "1.5.23",
+          });
+        }
+        firstWaveDone();
+        await held;
+        // Final usage at turn settlement.
+        fake.onEvent?.({
+          type: "usage",
+          sessionId: "agy-live-1",
+          models: ["gemini-4-neon-high"],
+          tokens: { input: 7500, output: 1500, cacheRead: 3500, cacheWrite: 0 },
+          costUsd: 0.075,
+          cumulative: true,
+          tokenSource: "runtime-report",
+          runtimeVersion: "1.5.23",
+        });
+        return { ok: true };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f, { actorKind: "antigravity", telemetrySyncMs: 60 }),
+      kindPool: fake,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus", actor_kind: "antigravity" });
+    const ticking = pool.tick();
+    await atFirstWave;
+
+    // Wait for at least one throttled mid-turn sync to reach disk & board while the turn is still running.
+    const deadline = Date.now() + 2_000;
+    let midSet = null;
+    while (Date.now() < deadline) {
+      const sets = calls().filter(
+        (argv) => argv.includes("session") && argv.includes("set") && argv.includes("--tokens-input"),
+      );
+      if (sets.length > 0) {
+        midSet = sets[sets.length - 1];
+        break;
+      }
+      await waitMs(20);
+    }
+    assert.ok(midSet, `expected mid-turn board sync before close; calls: ${JSON.stringify(calls())}`);
+    assert.equal(
+      calls().some((argv) => argv.includes("session") && argv.includes("close")),
+      false,
+      "turn is still running when mid-turn sync lands",
+    );
+    const midValue = (flag) => midSet[midSet.indexOf(flag) + 1];
+    const midActiveMs = Number(midValue("--active-ms"));
+    assert.ok(midActiveMs > 0, `expected non-zero mid-turn active_ms on board, got ${midActiveMs}`);
+    assert.equal(midValue("--tokens-input"), "6000");
+    assert.equal(midValue("--tokens-output"), "1200");
+    assert.equal(midValue("--tokens-cache-read"), "3000");
+    assert.equal(midValue("--turns"), "0");
+
+    // Verify throttling: 6 rapid events did not produce 6 board writes.
+    const midTokenSets = calls().filter(
+      (argv) => argv.includes("session") && argv.includes("set") && argv.includes("--tokens-input"),
+    );
+    assert.ok(midTokenSets.length <= 3, `expected throttled board writes, got ${midTokenSets.length}`);
+
+    // Verify sessions.state.json on disk also shows live activeMs and latest tokens mid-turn.
+    const onDiskMid = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    const [midRecord] = Object.values(onDiskMid.projects);
+    assert.ok(midRecord.telemetry.activeMs > 0, `expected non-zero activeMs in sessions.state.json`);
+    assert.equal(midRecord.telemetry.tokensInput, 6000);
+    assert.equal(midRecord.telemetry.tokensOutput, 1200);
+    assert.equal(midRecord.telemetry.turns, 0);
+
+    // Let the turn finish and check exact, non-double-counted settlement.
+    await waitMs(40);
+    releaseTurn();
+    await ticking;
+
+    const allCalls = calls();
+    const closeIndex = allCalls.findIndex(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(closeIndex >= 0, `expected close call; calls: ${JSON.stringify(allCalls)}`);
+    assert.equal(
+      allCalls.slice(closeIndex + 1).some((argv) => argv.includes("session") && argv.includes("set")),
+      false,
+      "no late mid-turn session set may land after session close",
+    );
+    const close = allCalls[closeIndex];
+    const closeValue = (flag) => close[close.indexOf(flag) + 1];
+    const finalActiveMs = Number(closeValue("--active-ms"));
+    const finalLastTurnMs = Number(closeValue("--last-turn-ms"));
+    assert.ok(finalActiveMs >= midActiveMs, `final active_ms (${finalActiveMs}) must not regress below mid-turn (${midActiveMs})`);
+    assert.equal(finalActiveMs, finalLastTurnMs, "single-turn active_ms must equal last_turn_ms (no double-counting)");
+    assert.equal(closeValue("--turns"), "1");
+    assert.equal(closeValue("--tokens-input"), "7500");
+    assert.equal(closeValue("--tokens-output"), "1500");
+    assert.equal(closeValue("--tokens-cache-read"), "3500");
+
+    const onDiskFinal = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    const [finalRecord] = Object.values(onDiskFinal.projects);
+    assert.equal(finalRecord.telemetry.activeMs, finalActiveMs);
+    assert.equal(finalRecord.telemetry.turns, 1);
+    assert.equal(finalRecord.telemetry.tokensInput, 7500);
+    await pool.stop();
+  });
+
+  it("refreshes per-message Pi usage mid-turn and settles without double-counting on failure (TP-0666)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"], kind: "pi" });
+    const calls = recordCli(f);
+    let releaseTurn;
+    const held = new Promise((resolve) => {
+      releaseTurn = resolve;
+    });
+    let emitted;
+    const atEmitted = new Promise((resolve) => {
+      emitted = resolve;
+    });
+    let fake;
+    fake = fakePool({
+      behavior: async ({ handle }) => {
+        fake.onEvent?.({
+          type: "usage",
+          sessionId: handle.sessionId,
+          models: ["claude-sonnet"],
+          tokens: { input: 300, output: 100, cacheRead: 20, cacheWrite: 0 },
+          costUsd: 0.02,
+          cumulative: false,
+          tokenSource: "runtime-report",
+        });
+        fake.onEvent?.({
+          type: "usage",
+          sessionId: handle.sessionId,
+          models: ["claude-sonnet"],
+          tokens: { input: 200, output: 80, cacheRead: 30, cacheWrite: 0 },
+          costUsd: 0.01,
+          cumulative: false,
+          tokenSource: "runtime-report",
+        });
+        emitted();
+        await held;
+        return { ok: false, error: "turn failed mid-way" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f, { actorKind: "pi", telemetrySyncMs: 50 }),
+      kindPool: fake,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus", actor_kind: "pi" });
+    const ticking = pool.tick();
+    await atEmitted;
+
+    const deadline = Date.now() + 2_000;
+    let midSet = null;
+    while (Date.now() < deadline) {
+      const sets = calls().filter(
+        (argv) => argv.includes("session") && argv.includes("set") && argv.includes("--tokens-input"),
+      );
+      if (sets.length > 0) {
+        midSet = sets[sets.length - 1];
+        break;
+      }
+      await waitMs(20);
+    }
+    assert.ok(midSet, "mid-turn Pi tokens synced to board");
+    const midValue = (flag) => midSet[midSet.indexOf(flag) + 1];
+    assert.equal(midValue("--tokens-input"), "500");
+    assert.equal(midValue("--tokens-output"), "180");
+
+    releaseTurn();
+    await ticking;
+
+    const close = calls().find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, "failed turn closes board session");
+    const closeValue = (flag) => close[close.indexOf(flag) + 1];
+    assert.equal(closeValue("--tokens-input"), "500", "per-message tokens are not double-counted at close");
+    assert.equal(closeValue("--tokens-output"), "180");
+    assert.equal(closeValue("--active-ms"), closeValue("--last-turn-ms"));
+    assert.equal(closeValue("--turns"), "1");
+    await pool.stop();
+  });
+
+  it("refreshes live active_ms on an interrupted turn without out-of-order set after close (TP-0666)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"], kind: "claude" });
+    const calls = recordCli(f);
+    let releaseTurn;
+    const held = new Promise((resolve) => {
+      releaseTurn = resolve;
+    });
+    let startedTurn;
+    const atStart = new Promise((resolve) => {
+      startedTurn = resolve;
+    });
+    const fake = fakePool({
+      behavior: async ({ handle }) => {
+        handle.release = () => releaseTurn({ ok: false, interrupted: true, error: "interrupted" });
+        startedTurn();
+        return await held;
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f, { actorKind: "claude", telemetrySyncMs: 50 }),
+      kindPool: fake,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    const ticking = pool.tick();
+    await atStart;
+
+    // Wait for at least one mid-turn active_ms refresh even with zero usage events (Claude shape).
+    const deadline = Date.now() + 2_000;
+    let midSet = null;
+    while (Date.now() < deadline) {
+      const sets = calls().filter((argv) => {
+        if (!argv.includes("session") || !argv.includes("set")) return false;
+        const idx = argv.indexOf("--active-ms");
+        return idx >= 0 && Number(argv[idx + 1]) > 0;
+      });
+      if (sets.length > 0) {
+        midSet = sets[sets.length - 1];
+        break;
+      }
+      await waitMs(20);
+    }
+    assert.ok(midSet, `expected mid-turn active_ms refresh without usage events; calls: ${JSON.stringify(calls())}`);
+    const midActiveMs = Number(midSet[midSet.indexOf("--active-ms") + 1]);
+    assert.ok(midActiveMs > 0);
+
+    // Interrupt the turn via the cross-process interrupt channel.
+    requestInterrupt(f.dir, { card: "T-1", reason: "canceled" });
+    await pool.drainInterrupts();
+    releaseTurn({ ok: false, interrupted: true, error: "interrupted" });
+    await ticking;
+
+    const allCalls = calls();
+    const closeIndex = allCalls.findIndex(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(closeIndex >= 0, "interrupted turn closes its board session row");
+    assert.equal(
+      allCalls.slice(closeIndex + 1).some((argv) => argv.includes("session") && argv.includes("set")),
+      false,
+      "no mid-turn session set may land after interrupt close",
+    );
+    const close = allCalls[closeIndex];
+    const closeActiveMs = Number(close[close.indexOf("--active-ms") + 1]);
+    assert.ok(
+      closeActiveMs >= midActiveMs,
+      `interrupt close active_ms (${closeActiveMs}) must not regress below mid-turn (${midActiveMs})`,
+    );
+    await pool.stop();
+  });
+});
+
+describe("pending delivery redelivery — TP-0576 待交付/补交付", () => {
+  const waitUntil = async (predicate, timeoutMs = 5000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return true;
+      await waitMs(10);
+    }
+    return predicate();
+  };
+
+  /** A `processing` worker row exactly as a crash mid-window leaves it. */
+  function claimedWorkerRow(f, over = {}) {
+    enqueueCard(join(f.dir), {
+      ...card(f, "T-1", f.app),
+      round: 1,
+      worker_key: workerKey("T-1", 1),
+      ...over,
+    });
+    claimCards(join(f.dir), { claimedBy: f.app, pid: 999999, limit: 1 });
+  }
+
+  function seedDelivery(f, over = {}) {
+    const seeded = writeDeliveryRecord(join(f.dir), {
+      id: "T-1-worker",
+      card: "T-1",
+      role: "worker",
+      round: 1,
+      outcome: "completed",
+      report: "did the work",
+      sessionKey: workerKey("T-1", 1),
+      actorKind: "claude",
+      ...over,
+    });
+    assert.equal(seeded.ok, true, seeded.error);
+    return seeded;
+  }
+
+  function seedResumableSession(f) {
+    writeFileSync(
+      join(f.dir, "sessions.state.json"),
+      JSON.stringify({
+        version: 3,
+        projects: {
+          [workerKey("T-1", 1)]: {
+            kind: "worker-session",
+            card: "T-1",
+            round: 1,
+            worktree: f.app,
+            cwd: f.app,
+            sessionId: "sid-old",
+            status: "running",
+            startedAt: new Date().toISOString(),
+            lastUsedAt: new Date().toISOString(),
+          },
+        },
+      }),
+    );
+  }
+
+  it("settles a completed record left in the crash window before reattach resumes the turn", async (t) => {
+    const f = fixture(t);
+    recordCli(f);
+    seedResumableSession(f);
+    claimedWorkerRow(f);
+    seedDelivery(f);
+    // runSession owns the startup passes (drain → delivery drain → reattach):
+    // the in-process pool has no boot IIFE of its own.
+    const home = join(f.dir, "home");
+    for (const name of ["meerkat-cli", "director"]) {
+      const dir = join(home, ".claude", "skills", name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+    }
+    const fake = fakePool();
+    const logs = [];
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const running = runSession(
+      { ...optsFor(f, { home }), sessionPollMs: 10_000 },
+      {
+        log: (line, meta) => logs.push({ line, meta }),
+        kindPool: fake,
+        signal: controller.signal,
+        // The delivery and dead-row clocks stay off: the boot IIFE owns this leg.
+        deliveryScanMs: 3_600_000,
+        deadRowScanMs: 3_600_000,
+        poolHeartbeatMs: 10_000,
+      },
+    );
+    assert.equal(
+      await waitFor(() => logs.some((entry) => /pool started/.test(entry.line))),
+      true,
+      logs.map((entry) => entry.line).join("\n"),
+    );
+
+    assert.equal(
+      await waitUntil(() => readCards(f.dir).value.cards[0].status === "done"),
+      true,
+      "the boot drain walked the row terminal from the record",
+    );
+    assert.equal(
+      fake.opened.filter((handle) => handle.role === "worker").length,
+      0,
+      "no turn was resumed for an already-finished handoff",
+    );
+    assert.deepEqual(readDeliveryRecords(join(f.dir)).records, [], "the record is consumed");
+
+    const ledger = readLedger(join(f.dir)).value;
+    const rows = ledger.subagents.filter((entry) => entry.sessionKey === workerKey("T-1", 1));
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, "completed", "the crash-cost ledger row is rebuilt");
+
+    controller.abort();
+    await running;
+  });
+
+  it("redelivering the same completed record twice advances the state once", async (t) => {
+    const f = fixture(t);
+    recordCli(f);
+    claimedWorkerRow(f);
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    seedDelivery(f);
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.equal(readCards(f.dir).value.cards[0].status, "done");
+
+    // The same terminal state, redelivered: the record re-seeded exactly as a
+    // crash after the consequences but before the unlink would leave it.
+    seedDelivery(f);
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.equal(readCards(f.dir).value.cards[0].status, "done", "no second walk");
+    const rows = readLedger(join(f.dir)).value.subagents.filter(
+      (entry) => entry.sessionKey === workerKey("T-1", 1) && entry.status === "completed",
+    );
+    assert.equal(rows.length, 1, "no second ledger row");
+    assert.deepEqual(readDeliveryRecords(join(f.dir)).records, []);
+    await pool.stop();
+  });
+
+  it("redelivers the attempt-cap hold once — a moved card is never held again", async (t) => {
+    const f = fixture(t);
+    const calls = recordCli(f);
+    claimedWorkerRow(f);
+    // The board reads in_progress until our own hold moves it to blocked.
+    let boardReads = 0;
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      deliveryScanMs: 3_600_000,
+      revalidateCard: () => {
+        boardReads += 1;
+        return boardReads === 1
+          ? { ok: true, status: "in_progress", error: null }
+          : { ok: true, status: "blocked", error: null };
+      },
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    seedDelivery(f, {
+      outcome: "failed",
+      report: "spawn failed",
+      error: "spawn failed",
+      hold: { code: "HANDOFF_FAILED", blockedReason: "resource" },
+      attempts: 3,
+    });
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.equal(readCards(f.dir).value.cards[0].status, "failed", "the walk is completed too");
+    const holds = () => calls().filter((argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("T-1")).length;
+    assert.equal(holds(), 1, `the hold lands once with its comment: ${JSON.stringify(calls())}`);
+
+    seedDelivery(f, {
+      outcome: "failed",
+      report: "spawn failed",
+      error: "spawn failed",
+      hold: { code: "HANDOFF_FAILED", blockedReason: "resource" },
+      attempts: 3,
+    });
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.equal(holds(), 1, "no second hold call");
+    assert.deepEqual(readDeliveryRecords(join(f.dir)).records, [], "the moved card drops the record");
+    await pool.stop();
+  });
+
+  it("keeps a failed record while the board is unreadable, and applies it when the board returns", async (t) => {
+    const f = fixture(t);
+    const calls = recordCli(f);
+    claimedWorkerRow(f);
+    let boardUp = false;
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      deliveryScanMs: 3_600_000,
+      revalidateCard: () =>
+        boardUp
+          ? { ok: true, status: "in_progress", error: null }
+          : { ok: false, status: null, error: "board down" },
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    seedDelivery(f, {
+      outcome: "failed",
+      error: "spawn failed",
+      hold: { code: "HANDOFF_FAILED", blockedReason: "resource" },
+    });
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.equal(readCards(f.dir).value.cards[0].status, "failed", "the local walk still applies");
+    assert.equal(readDeliveryRecords(join(f.dir)).records.length, 1, "the hold waits for the board");
+    assert.equal(
+      calls().filter((argv) => argv.includes("issue") && argv.includes("hold")).length,
+      0,
+      "an unreadable board never holds a card",
+    );
+
+    boardUp = true;
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.ok(
+      calls().some((argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("T-1")),
+      `the hold lands once the board is back: ${JSON.stringify(calls())}`,
+    );
+    assert.deepEqual(readDeliveryRecords(join(f.dir)).records, []);
+    await pool.stop();
+  });
+
+  it("drops a record whose row moved to a newer round", async (t) => {
+    const f = fixture(t);
+    recordCli(f);
+    claimedWorkerRow(f, { round: 2, worker_key: workerKey("T-1", 2) });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    seedDelivery(f, { round: 1 });
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.equal(readCards(f.dir).value.cards[0].status, "processing", "the live round is untouched");
+    assert.deepEqual(readDeliveryRecords(join(f.dir)).records, [], "the stale record is dropped");
+    assert.equal(readLedger(join(f.dir)).value.subagents.length, 0);
+    await pool.stop();
+  });
+
+  it("drops a record whose queue row is gone", async (t) => {
+    const f = fixture(t);
+    recordCli(f);
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    seedDelivery(f, { id: "GONE-worker", card: "GONE" });
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.deepEqual(readDeliveryRecords(join(f.dir)).records, []);
+    await pool.stop();
+  });
+
+  it("never duplicates a ledger row the crash window already wrote", async (t) => {
+    const f = fixture(t);
+    recordCli(f);
+    claimedWorkerRow(f);
+    const key = workerKey("T-1", 1);
+    writeLedger(join(f.dir), {
+      version: 1,
+      subagents: [
+        {
+          version: 1,
+          sessionKey: key,
+          actorKind: "claude",
+          subagentId: "sid-x",
+          role: "worker",
+          lane: "worker",
+          card: "T-1",
+          type: "card-session",
+          status: "completed",
+          startedAt: new Date().toISOString(),
+          lastSeenAt: new Date().toISOString(),
+          lastResult: "worker session turn completed",
+        },
+      ],
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    seedDelivery(f);
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    const rows = readLedger(join(f.dir)).value.subagents;
+    assert.equal(rows.length, 1, "no second ledger row");
+    assert.equal(rows[0].subagentId, "sid-x", "the recorded session id survives");
+    await pool.stop();
+  });
+
+  it("a settled turn leaves its record for the drain to consume", async (t) => {
+    const f = fixture(t);
+    recordCli(f);
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app), round: 1, worker_key: workerKey("T-1", 1) });
+    await pool.tick();
+    assert.equal(readCards(f.dir).value.cards[0].status, "done");
+    const [entry] = readDeliveryRecords(join(f.dir)).records;
+    assert.ok(entry, "the settlement wrote its witness");
+    assert.equal(entry.outcome, "completed");
+    assert.equal(entry.card, "T-1");
+    assert.equal(entry.sessionKey, workerKey("T-1", 1));
+    await pool.stop();
+  });
+});
+
+describe("session pool — BM-08 dispatch generation fence", () => {
+  /** Advance a claimed gen-1 row into a foreign gen-2 claim (simulating another pool taking over). */
+  function supersedeToGen2(f, idOrCard) {
+    const live = readCards(f.dir).value.cards.find(
+      (entry) => entry.id === idOrCard || entry.card === idOrCard,
+    );
+    assert.ok(live, `expected queue row for ${idOrCard}`);
+    const req = requeueCards(f.dir, [live.id], {
+      error: "recovered",
+      expectedGeneration: live.dispatch_gen,
+      expectedDispatchedAt: live.dispatchedAt,
+    });
+    assert.equal(req.requeued, 1, `expected gen-1 requeue to succeed (${JSON.stringify(req)})`);
+    const claimed = claimCards(f.dir, {
+      claimedBy: f.app,
+      pid: 99999,
+      limit: 1,
+      now: "2026-12-08T00:05:00.000Z",
+    });
+    assert.equal(claimed.cards.length, 1, "expected foreign gen-2 claim to succeed");
+  }
+
+  it("refuses to start a turn when a newer claim generation superseded the row before send", async (t) => {
+    const f = fixture(t);
+    const cli = recordCli(f);
+    let sends = 0;
+    const kindPool = fakePool({
+      behavior: async () => {
+        sends += 1;
+        return { ok: true, result: "done" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      deliveryScanMs: 3_600_000,
+      revalidateCard: async ({ row }) => {
+        // Simulate another pass requeueing and reclaiming this row into gen 2
+        // during the async revalidate window before `sendCardTurn` starts.
+        supersedeToGen2(f, row.id);
+        return { ok: true, status: "in_progress" };
+      },
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    // Seed with attempts=1 so revalidateBatch runs on this dispatch.
+    enqueueCard(f.dir, {
+      ...card(f, "T-88", f.app),
+      round: 1,
+      attempts: 1,
+      worker_key: workerKey("T-88", 1),
+    });
+
+    await pool.tick();
+    assert.equal(sends, 0, "stale gen-1 dispatch must never start gen-2's turn");
+    assert.equal(
+      kindPool.opened.reduce((n, h) => n + h.prompts.length, 0),
+      0,
+      "no prompt is sent to the adapter handle",
+    );
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "processing", "gen-2 row remains in-flight");
+    assert.equal(row.dispatch_gen, 2);
+    assert.equal(row.claimedByPid, 99999);
+    assert.equal(
+      cli().filter((argv) => argv.includes("session") && argv.includes("close")).length,
+      0,
+      "stale gen-1 refusal must not close gen-2's board session",
+    );
+    await pool.stop();
+  });
+
+  it("fails closed without sending a turn when startCardDispatch hits queue lock contention", async (t) => {
+    const f = fixture(t);
+    const cli = recordCli(f);
+    const lockPath = join(f.dir, `${QUEUE_FILES.cards}.lock`);
+    let sends = 0;
+    const kindPool = fakePool({
+      behavior: async () => {
+        sends += 1;
+        return { ok: true, result: "done" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      deliveryScanMs: 3_600_000,
+      revalidateCard: async () => {
+        // Simulate another live loop process holding cards.queue.json.lock
+        // right as `startCardDispatch` runs (e.g. while advancing gen 1 -> gen 2).
+        writeFileSync(
+          lockPath,
+          JSON.stringify({
+            version: 1,
+            pid: process.ppid,
+            token: "foreign-lock-holder",
+            acquiredAt: new Date().toISOString(),
+          }),
+          "utf8",
+        );
+        return { ok: true, status: "in_progress" };
+      },
+    });
+    t.after(() => {
+      rmSync(lockPath, { force: true });
+      return pool.stop();
+    });
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-89", f.app),
+      round: 1,
+      attempts: 1,
+      worker_key: workerKey("T-89", 1),
+    });
+
+    await pool.tick();
+    assert.equal(sends, 0, "startCardDispatch lock contention must fail closed before handle.send");
+    assert.equal(
+      kindPool.opened.reduce((n, h) => n + h.prompts.length, 0),
+      0,
+      "no prompt is sent to the adapter handle when start fence cannot be verified",
+    );
+    const closedCalls = cli().filter((argv) => argv.includes("session") && argv.includes("close"));
+    const holdCalls = cli().filter((argv) => argv.includes("issue") && (argv.includes("hold") || argv.includes("blocked")));
+    assert.equal(closedCalls.length, 0, "failed start fence must not close another holder's board session");
+    assert.equal(holdCalls.length, 0, "failed start fence must not park/hold the card");
+    rmSync(lockPath, { force: true });
+    await pool.stop();
+  });
+
+  it("skips ledger completion and closeBoardSession when gen-1 finishes after gen-2 superseded the row", async (t) => {
+    const f = fixture(t);
+    const cli = recordCli(f);
+    const kindPool = fakePool({
+      behavior: async () => {
+        // While gen-1's turn is running, another pool takes over the row as gen 2.
+        supersedeToGen2(f, "T-90");
+        return { ok: true, result: "gen-1 finished late" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-90", f.app),
+      round: 1,
+      worker_key: workerKey("T-90", 1),
+    });
+
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "processing", "gen-2 row remains processing");
+    assert.equal(row.dispatch_gen, 2);
+    assert.equal(row.claimedByPid, 99999);
+    const closedCalls = cli().filter((argv) => argv.includes("session") && argv.includes("close"));
+    assert.equal(closedCalls.length, 0, "stale gen-1 completion must not close gen-2's board session");
+    const completedLedger = readLedger(f.dir).value.subagents.filter(
+      (item) => item.card === "T-90" && item.status === "completed",
+    );
+    assert.equal(completedLedger.length, 0, "stale gen-1 completion must not write completed to ledger");
+    await pool.stop();
+  });
+
+  it("skips holdCard and closeBoardSession when gen-1 hits a non-retryable failure after gen-2 takeover", async (t) => {
+    const f = fixture(t);
+    const cli = recordCli(f);
+    const kindPool = fakePool({
+      behavior: async () => {
+        supersedeToGen2(f, "T-91");
+        return { ok: false, error: "error_max_turns" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      deliveryScanMs: 3_600_000,
+      revalidateCard: async () => ({ ok: true, status: "in_progress" }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-91", f.app),
+      round: 1,
+      worker_key: workerKey("T-91", 1),
+    });
+
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "processing", "gen-2 row remains processing");
+    assert.equal(row.dispatch_gen, 2);
+    assert.equal(row.claimedByPid, 99999);
+    const holdCalls = cli().filter((argv) => argv.includes("issue") && (argv.includes("hold") || argv.includes("blocked")));
+    const closedCalls = cli().filter((argv) => argv.includes("session") && argv.includes("close"));
+    assert.equal(holdCalls.length, 0, "stale gen-1 failure must not hold/block gen-2's card");
+    assert.equal(closedCalls.length, 0, "stale gen-1 failure must not close gen-2's board session");
+    await pool.stop();
+  });
+
+  it("skips parkCard and closeBoardSession when gen-1 fails resume/replay after gen-2 takeover", async (t) => {
+    const f = fixture(t);
+    const cli = recordCli(f);
+    const kindPool = fakePool({
+      behavior: async () => {
+        supersedeToGen2(f, "T-92");
+        return { ok: false, resumeFailed: true, error: "thread not found" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-92", f.app),
+      round: 1,
+      worker_key: workerKey("T-92", 1),
+    });
+
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "processing", "gen-2 row remains processing");
+    assert.equal(row.dispatch_gen, 2);
+    assert.equal(row.claimedByPid, 99999);
+    const parkCalls = cli().filter((argv) => argv.includes("issue") && (argv.includes("hold") || argv.includes("blocked")));
+    const closedCalls = cli().filter((argv) => argv.includes("session") && argv.includes("close"));
+    assert.equal(parkCalls.length, 0, "stale gen-1 resume failure must not park gen-2's card");
+    assert.equal(closedCalls.length, 0, "stale gen-1 resume failure must not close gen-2's board session");
+    await pool.stop();
+  });
+
+  it("forwards configured BM-10 semantic watchdog budgets (idle/tool, no wall-clock timeoutMs) on card turns", async (t) => {
+    const f = fixture(t);
+    const kindPool = fakePool();
+    const pool = createSessionPool({
+      opts: {
+        ...optsFor(f),
+        turnIdleMs: 90_000,
+        turnToolMs: 240_000,
+      },
+      kindPool,
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-WD-1", f.app),
+      round: 1,
+      worker_key: workerKey("T-WD-1", 1),
+    });
+
+    await pool.tick();
+
+    assert.equal(kindPool.opened.length, 1);
+    const cardSendOpts = kindPool.opened[0].sendOptions.at(-1);
+    assert.deepEqual(cardSendOpts, { idleTimeoutMs: 90_000, toolTimeoutMs: 240_000 });
+    assert.equal("timeoutMs" in cardSendOpts, false, "card turns carry no default wall-clock bound");
+    await pool.stop();
+  });
+
+  it("closes and replaces a hung card handle after a BM-10 watchdog timeout so retry runs on a clean handle", async (t) => {
+    const f = fixture(t);
+    let attempt = 0;
+    const kindPool = fakePool({
+      behavior: () => {
+        attempt += 1;
+        if (attempt === 1) {
+          return {
+            ok: false,
+            timedOut: true,
+            timeoutKind: "idle",
+            error: "turn timed out after 7200000ms (idle watchdog)",
+          };
+        }
+        return {};
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-WD-EVICT", f.app),
+      round: 1,
+      worker_key: workerKey("T-WD-EVICT", 1),
+    });
+
+    await pool.tick();
+    assert.equal(kindPool.opened.length, 1);
+    const hungHandle = kindPool.opened[0];
+    assert.equal(hungHandle.closeCalls, 1, "watchdog timeout closes and evicts the hung handle");
+    assert.equal(hungHandle.closed, true, "hung handle is marked closed before retry");
+    const [requeued] = readCards(f.dir).value.cards;
+    assert.equal(requeued.status, "pending");
+    assert.equal(requeued.attempts, 1);
+
+    await pool.tick();
+    assert.equal(kindPool.opened.length, 2, "retry opens a fresh handle instead of reusing the hung one");
+    assert.notEqual(kindPool.opened[1], hungHandle);
+    assert.equal(hungHandle.prompts.length, 1, "timed-out handle receives no further prompts");
+    assert.equal(kindPool.opened[1].prompts.length, 1, "fresh handle runs the retry turn");
+    const [doneRow] = readCards(f.dir).value.cards;
+    assert.equal(doneRow.status, "done");
+    await pool.stop();
+  });
+
+  it("forwards configured BM-10 semantic watchdog budgets on director turns and keeps ensureOpener on OPENER_TIMEOUT_MS", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const kindPool = fakePool();
+    const pool = createSessionPool({
+      opts: {
+        ...optsFor(f),
+        turnIdleMs: 90_000,
+        turnToolMs: 240_000,
+      },
+      kindPool,
+      skillModeFor: () => "opener",
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    // 1. Card turn with opener-mode skill: ensureOpener keeps OPENER_TIMEOUT_MS (watchdogs disabled),
+    // while the card turn itself receives the configured semantic watchdog budgets with no wall clock.
+    enqueueCard(f.dir, {
+      ...card(f, "T-WD-OPENER", f.app),
+      agent: "Linus",
+      round: 1,
+      worker_key: workerKey("T-WD-OPENER", 1),
+    });
+    await pool.tick();
+
+    const workerHandle = kindPool.opened.find((h) => h.role === "worker");
+    assert.ok(workerHandle, "worker handle opened");
+    assert.equal(workerHandle.sendOptions.length, 2, "opener turn followed by card turn");
+    assert.deepEqual(
+      workerHandle.sendOptions[0],
+      { timeoutMs: OPENER_TIMEOUT_MS, idleTimeoutMs: 0, toolTimeoutMs: 0 },
+      "ensureOpener keeps OPENER_TIMEOUT_MS and disables semantic watchdogs",
+    );
+    assert.deepEqual(
+      workerHandle.sendOptions[1],
+      { idleTimeoutMs: 90_000, toolTimeoutMs: 240_000 },
+      "card turn carries configured idle/tool budgets with no wall-clock timeoutMs",
+    );
+    assert.equal("timeoutMs" in workerHandle.sendOptions[1], false);
+
+    // 2. Director question turn (question-lane.mjs): forwards configured idle/tool budgets with no wall clock.
+    enqueueCard(f.dir, {
+      id: "question:T-WD-DIR:q-wd-1",
+      queue_kind: "question",
+      role: "question",
+      card: "T-WD-DIR",
+      project: "P",
+      agent: "Linus",
+      target_dir: f.app,
+      question_id: "q-wd-1",
+      question: "decide budget",
+      asked_at: "2026-01-01T00:00:00Z",
+    });
+    await pool.routeQuestionsNow();
+
+    const directorHandle = kindPool.opened.find((h) => h.role === "director");
+    assert.ok(directorHandle, "director handle opened");
+    const directorSendOpts = directorHandle.sendOptions.at(-1);
+    assert.deepEqual(
+      directorSendOpts,
+      { idleTimeoutMs: 90_000, toolTimeoutMs: 240_000 },
+      "director turn carries configured idle/tool budgets with no wall-clock timeoutMs",
+    );
+    assert.equal("timeoutMs" in directorSendOpts, false);
+    await pool.stop();
+  });
+});
+
+describe("session pool — BM-09 resume/session full lifecycle", () => {
+  it("pins adapter-emitted session_id asynchronously mid-flight (fill-empty-slot only)", async (t) => {
+    const f = fixture(t);
+    let releaseTurn;
+    const held = new Promise((r) => {
+      releaseTurn = r;
+    });
+    let pinnedMidFlight;
+    const atPinned = new Promise((r) => {
+      pinnedMidFlight = r;
+    });
+    const fake = fakePool({
+      behavior: async ({ handle }) => {
+        // Simulate an adapter that starts with no sessionId and emits one mid-turn.
+        handle.sessionId = "sid-mid-1";
+        fake.onEvent?.({ type: "session_id", sessionId: "sid-mid-1", cwd: handle.cwd });
+        // Second emission must NOT overwrite the already-pinned empty slot on the queue row.
+        fake.onEvent?.({ type: "session_id", sessionId: "sid-mid-2", cwd: handle.cwd });
+        await new Promise((r) => setTimeout(r, 20));
+        pinnedMidFlight();
+        await held;
+        return { ok: true };
+      },
+    });
+    const origOpen = fake.openSession.bind(fake);
+    fake.openSession = (opts) => {
+      const h = origOpen(opts);
+      h.sessionId = null;
+      return h;
+    };
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-pin", f.app),
+      round: 1,
+      worker_key: workerKey("T-pin", 1),
+    });
+    const ticking = pool.tick();
+    await atPinned;
+
+    // While the turn is STILL running, the queue row's empty slot is already pinned to sid-mid-1.
+    const [midRow] = readCards(f.dir).value.cards;
+    assert.equal(midRow.status, "processing");
+    assert.equal(midRow.session_id, "sid-mid-1", "first emitted session id fills empty slot mid-flight");
+
+    releaseTurn();
+    await ticking;
+    const [doneRow] = readCards(f.dir).value.cards;
+    assert.equal(doneRow.status, "done");
+    assert.equal(doneRow.session_id, "sid-mid-1", "later session id emission never overwrites pinned slot");
+    await pool.stop();
+  });
+
+  it("retires poisoned session on ResumeRejected=rejected: allows fresh rerun when tools==0, denies when tools>0, and never resumes poisoned id twice", async (t) => {
+    // Positive leg: ResumeRejected=rejected + tools==0 -> retires old id + ONE in-place fresh rerun succeeds.
+    {
+      const f = fixture(t);
+      let calls = 0;
+      const fake = fakePool({
+        behavior: () => {
+          calls += 1;
+          if (calls === 1) return {};
+          if (calls === 2) {
+            return {
+              ok: false,
+              resumeRejected: RESUME_REJECTED.REJECTED,
+              toolsObserved: 0,
+              error: "session expired on backend",
+            };
+          }
+          return {};
+        },
+      });
+      const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+      t.after(() => pool.stop());
+      await pool.start();
+      const key = workerKey("T-pos", 1);
+      enqueueCard(f.dir, { ...card(f, "T-pos", f.app), round: 1, worker_key: key });
+      await pool.tick();
+      const firstSid = fake.opened[0].sessionId;
+
+      enqueueCard(f.dir, { id: "T-pos-resume", ...card(f, "T-pos", f.app), round: 1, worker_key: key });
+      await pool.tick();
+
+      const workers = fake.opened.filter((h) => h.role === "worker");
+      assert.equal(workers.length, 2, "tools==0 allows one in-place fresh rerun");
+      assert.equal(workers[1].resumeId, null, "in-place rerun opens a fresh native session");
+      const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      assert.ok(
+        state.projects[key].poisonedSessions.some((p) => p.sessionId === firstSid),
+        "rejected session id is recorded in poisonedSessions",
+      );
+      assert.notEqual(state.projects[key].sessionId, firstSid);
+      await pool.stop();
+    }
+
+    // Negative leg: ResumeRejected=rejected + tools>0 -> retires old id, DENIES in-place rerun, never resumes poisoned id again.
+    {
+      const f = fixture(t);
+      let calls = 0;
+      const fake = fakePool({
+        behavior: ({ handle }) => {
+          calls += 1;
+          if (calls === 1) return {};
+          if (calls === 2) {
+            fake.onEvent?.({ type: "tool_use", sessionId: handle.sessionId, cwd: handle.cwd });
+            return {
+              ok: false,
+              resumeRejected: RESUME_REJECTED.REJECTED,
+              toolsObserved: 1,
+              error: "session corrupted mid-turn",
+            };
+          }
+          return {};
+        },
+      });
+      const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+      t.after(() => pool.stop());
+      await pool.start();
+      const key = workerKey("T-neg", 1);
+      enqueueCard(f.dir, { ...card(f, "T-neg", f.app), round: 1, worker_key: key });
+      await pool.tick();
+      const firstSid = fake.opened[0].sessionId;
+
+      enqueueCard(f.dir, { id: "T-neg-resume", ...card(f, "T-neg", f.app), round: 1, worker_key: key });
+      await pool.tick();
+
+      assert.equal(
+        fake.opened.filter((h) => h.role === "worker").length,
+        1,
+        "tools>0 must NOT open a second in-place fresh session",
+      );
+      const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      const rec = state.projects[key];
+      assert.equal(rec.sessionId, null, "poisoned session id cleared from active pointer");
+      assert.ok(
+        rec.poisonedSessions.some((p) => p.sessionId === firstSid && p.reason === "resume_rejected"),
+        "poisoned session retired with positive evidence",
+      );
+
+      // Even if a human clears blocked and re-dispatches with the old sessionId restored on disk,
+      // the poisoned id is NEVER resumed a second time.
+      rec.blocked = false;
+      rec.sessionId = firstSid;
+      rec.needsReplay = false;
+      writeFileSync(join(f.dir, "sessions.state.json"), JSON.stringify(state, null, 2), "utf8");
+      await pool.stop();
+
+      const pool2 = createSessionPool({ opts: optsFor(f), kindPool: fake });
+      t.after(() => pool2.stop());
+      await pool2.start();
+      enqueueCard(f.dir, { id: "T-neg-after-unblock", ...card(f, "T-neg", f.app), round: 1, worker_key: key });
+      await pool2.tick();
+
+      const resumedWithPoisoned = fake.opened.filter((h) => h.resumeId === firstSid);
+      assert.equal(resumedWithPoisoned.length, 0, "poisoned session id must NEVER be resumed a second time");
+      await pool2.stop();
+    }
+  });
+
+  it("handles ResumeRejected=not_rejected and ResumeRejected=unknown without false fresh rerun or false poisoning", async (t) => {
+    // 1. Checked non-rejection (turn_in_flight): no in-place rerun, not poisoned, retry inherits session.
+    {
+      const f = fixture(t);
+      let calls = 0;
+      const fake = fakePool({
+        behavior: () => {
+          calls += 1;
+          if (calls === 1) return {};
+          if (calls === 2) {
+            return {
+              ok: false,
+              resumeRejected: RESUME_REJECTED.NOT_REJECTED,
+              toolsObserved: 0,
+              error: "a turn is already in flight",
+            };
+          }
+          return {};
+        },
+      });
+      const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+      t.after(() => pool.stop());
+      await pool.start();
+      const key = workerKey("T-notrej", 1);
+      enqueueCard(f.dir, { ...card(f, "T-notrej", f.app), round: 1, worker_key: key });
+      await pool.tick();
+      const firstSid = fake.opened[0].sessionId;
+
+      enqueueCard(f.dir, { id: "T-notrej-2", ...card(f, "T-notrej", f.app), round: 1, worker_key: key });
+      await pool.tick();
+      const rowAfterFail = readCards(f.dir).value.cards.find((r) => r.id === "T-notrej-2");
+      assert.equal(rowAfterFail.status, "pending", "retryable non-rejection requeues cleanly");
+      assert.equal(rowAfterFail.session_id, firstSid, "non-toxic retry inherits session_id");
+      assert.equal(rowAfterFail.session_inherited, true);
+      assert.equal(fake.opened.length, 1, "no in-place fresh rerun when not_rejected");
+
+      // Next tick completes on the inherited healthy session.
+      await pool.tick();
+      assert.equal(fake.opened.length, 1, "retry resumed the inherited clean session");
+      assert.equal(readCards(f.dir).value.cards.find((r) => r.id === "T-notrej-2").status, "done");
+      await pool.stop();
+    }
+
+    // 2. Indeterminate (unknown) on opaque error: fail-closed -> no in-place fresh rerun, no false poison.
+    {
+      const f = fixture(t);
+      let calls = 0;
+      const fake = fakePool({
+        behavior: () => {
+          calls += 1;
+          if (calls === 1) return {};
+          return {
+            ok: false,
+            resumeRejected: RESUME_REJECTED.UNKNOWN,
+            toolsObserved: 0,
+            error: "opaque backend error",
+          };
+        },
+      });
+      const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+      t.after(() => pool.stop());
+      await pool.start();
+      const key = workerKey("T-unk", 1);
+      enqueueCard(f.dir, { ...card(f, "T-unk", f.app), round: 1, worker_key: key });
+      await pool.tick();
+      const firstSid = fake.opened[0].sessionId;
+
+      enqueueCard(f.dir, { id: "T-unk-2", ...card(f, "T-unk", f.app), round: 1, worker_key: key });
+      await pool.tick();
+      assert.equal(fake.opened.length, 1, "unknown resume rejection must NOT fresh-rerun in-place");
+      const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      assert.deepEqual(
+        state.projects[key].poisonedSessions,
+        [],
+        "unknown without positive evidence must NOT poison the session",
+      );
+      assert.equal(state.projects[key].sessionId, firstSid);
+      await pool.stop();
+    }
+  });
+
+  it("drops poisoned session on toxic retry (turn_timeout) and inherits clean session on non-toxic retry (clean_exit)", async (t) => {
+    // Toxic retry: turn_timeout retires session -> retry opens fresh native session (resumeId === null).
+    {
+      const f = fixture(t);
+      let attempt = 0;
+      const fake = fakePool({
+        behavior: () => {
+          attempt += 1;
+          if (attempt === 1) return { ok: false, error: "turn timed out after 1800000ms" };
+          return {};
+        },
+      });
+      const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+      t.after(() => pool.stop());
+      await pool.start();
+      const key = workerKey("T-toxretry", 1);
+      enqueueCard(f.dir, { ...card(f, "T-toxretry", f.app), round: 1, worker_key: key });
+
+      await pool.tick();
+      const firstSid = fake.opened[0].sessionId;
+      const [requeued] = readCards(f.dir).value.cards;
+      assert.equal(requeued.status, "pending");
+      assert.equal(requeued.session_id, null, "toxic turn_timeout drops session_id on retry");
+      assert.equal(requeued.session_inherited, false);
+      assert.ok(requeued.poisoned_sessions.some((p) => p.sessionId === firstSid));
+
+      await pool.tick();
+      assert.equal(fake.opened.length, 2, "toxic retry opens a new handle instead of reusing poisoned one");
+      assert.equal(fake.opened[1].resumeId, null, "toxic retry does not resume the poisoned session id");
+      assert.equal(readCards(f.dir).value.cards[0].status, "done");
+      await pool.stop();
+    }
+
+    // Non-toxic retry: clean_exit keeps session -> retry inherits session_id and resumes it.
+    {
+      const f = fixture(t);
+      let attempt = 0;
+      const fake = fakePool({
+        behavior: () => {
+          attempt += 1;
+          if (attempt === 1) {
+            return { ok: false, cleanExit: true, error: "claude exited (code=0, signal=null)" };
+          }
+          return {};
+        },
+      });
+      const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+      t.after(() => pool.stop());
+      await pool.start();
+      const key = workerKey("T-cleanretry", 1);
+      enqueueCard(f.dir, { ...card(f, "T-cleanretry", f.app), round: 1, worker_key: key });
+
+      await pool.tick();
+      const firstSid = fake.opened[0].sessionId;
+      const [resumedRow] = readCards(f.dir).value.cards;
+      assert.equal(resumedRow.status, "pending");
+      assert.equal(resumedRow.session_id, firstSid, "clean_exit retry inherits session_id");
+      assert.equal(resumedRow.session_inherited, true);
+      assert.deepEqual(resumedRow.poisoned_sessions, []);
+
+      await pool.tick();
+      assert.equal(fake.opened.length, 2, "closed process reopened to resume inherited session");
+      assert.equal(fake.opened[1].resumeId, firstSid, "clean retry resumes the inherited session id");
+      assert.equal(readCards(f.dir).value.cards[0].status, "done");
+      await pool.stop();
+    }
+  });
+
+  it("fails closed (denies in-place fresh rerun) when an adapter omits toolsObserved on resume rejection", async (t) => {
+    const f = fixture(t);
+    let calls = 0;
+    const fake = fakePool({
+      behavior: () => {
+        calls += 1;
+        if (calls === 1) return {};
+        if (calls === 2) {
+          // Deliberately omit `toolsObserved` — unknown tool count must fail closed.
+          return {
+            ok: false,
+            resumeRejected: RESUME_REJECTED.REJECTED,
+            error: "session expired on backend",
+          };
+        }
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    const key = workerKey("T-omit-tools", 1);
+    enqueueCard(f.dir, { ...card(f, "T-omit-tools", f.app), round: 1, worker_key: key });
+    await pool.tick();
+    const firstSid = fake.opened[0].sessionId;
+
+    enqueueCard(f.dir, {
+      id: "T-omit-tools-resume",
+      ...card(f, "T-omit-tools", f.app),
+      round: 1,
+      worker_key: key,
+    });
+    await pool.tick();
+
+    assert.equal(
+      fake.opened.filter((h) => h.role === "worker").length,
+      1,
+      "omitted toolsObserved must fail closed and NOT open a fresh rerun session",
+    );
+    assert.equal(calls, 2, "must not invoke a third in-place rerun turn");
+    const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    const rec = state.projects[key];
+    assert.equal(rec.sessionId, null, "rejected session id cleared from active pointer");
+    assert.ok(
+      rec.poisonedSessions.some((p) => p.sessionId === firstSid && p.reason === "resume_rejected"),
+      "rejected session id is still retired in poisonedSessions",
+    );
+    await pool.stop();
+  });
+
+  it("retires the original rejected resumeId (not the mismatched new id) on real createPerSessionAdapter resumeMismatch", async (t) => {
+    const makeMismatchClaudeBin = (dir, { emitToolOnMismatch = false } = {}) => {
+      const bin = join(dir, emitToolOnMismatch ? "fake-claude-mismatch-tools.mjs" : "fake-claude-mismatch.mjs");
+      const argvLog = join(dir, emitToolOnMismatch ? "argv-tools.jsonl" : "argv-notools.jsonl");
+      writeFileSync(
+        bin,
+        `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(argvLog)}, JSON.stringify(args) + "\\n");
+const resumeIdx = args.indexOf("--resume");
+const requested = resumeIdx === -1 ? null : args[resumeIdx + 1];
+const isMismatch = requested !== null;
+const sid = isMismatch ? "new-sid-after-mismatch" : "fresh-sid-clean";
+process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: "deepseek-flash", claude_code_version: "2.1.292" }) + "\\n");
+const rl = createInterface({ input: process.stdin });
+rl.on("line", () => {
+  if (isMismatch) {
+    if (${emitToolOnMismatch ? "true" : "false"}) {
+      process.stdout.write(JSON.stringify({
+        type: "assistant",
+        session_id: sid,
+        message: { content: [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command: "echo side-effect" } }] },
+      }) + "\\n");
+    }
+    process.stdout.write(JSON.stringify({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      session_id: sid,
+      result: "resumed session invalid",
+    }) + "\\n");
+    return;
+  }
+  process.stdout.write(JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    session_id: sid,
+    result: "done",
+  }) + "\\n");
+});
+`,
+        "utf8",
+      );
+      chmodSync(bin, 0o755);
+      return { bin, argvLog };
+    };
+
+    const wrapRealClaudePool = (opts, bin) => {
+      let forwardEvent = null;
+      const real = createClaudePool({
+        opts,
+        log: () => {},
+        bin,
+        onEvent: (event) => forwardEvent?.(event),
+      });
+      return {
+        openSession: (openOpts) => real.openSession(openOpts),
+        close: () => real.close(),
+        get size() {
+          return real.size;
+        },
+        set onEvent(fn) {
+          forwardEvent = fn;
+        },
+      };
+    };
+
+    // Leg A: real adapter resumeMismatch with toolsObserved === 0 -> retires old-poisoned-sid,
+    // does NOT poison or pin new-sid-after-mismatch, and reruns once in a fresh session.
+    {
+      const f = fixture(t);
+      const { bin, argvLog } = makeMismatchClaudeBin(f.dir, { emitToolOnMismatch: false });
+      const key = workerKey("T-real-mm0", 1);
+      writeFileSync(
+        join(f.dir, "sessions.state.json"),
+        JSON.stringify({
+          version: 3,
+          projects: {
+            [key]: {
+              kind: "worker-session",
+              actorKind: "claude",
+              role: "worker",
+              card: "T-real-mm0",
+              round: 1,
+              cwd: f.app,
+              worktree: f.app,
+              sessionId: "old-poisoned-sid",
+              poisonedSessions: [],
+              status: "idle",
+              startedAt: new Date().toISOString(),
+              lastUsedAt: new Date().toISOString(),
+            },
+          },
+        }),
+        "utf8",
+      );
+      const opts = optsFor(f);
+      const realPool = wrapRealClaudePool(opts, bin);
+      t.after(() => realPool.close());
+      const pool = createSessionPool({ opts, kindPool: realPool });
+      t.after(() => pool.stop());
+      await pool.start();
+
+      enqueueCard(f.dir, { id: "T-real-mm0-1", ...card(f, "T-real-mm0", f.app), round: 1, worker_key: key });
+      await pool.tick();
+
+      const spawns = readFileSync(argvLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      assert.equal(spawns.length, 2, "tools==0 allows one in-place fresh rerun on real adapter");
+      assert.ok(spawns[0].includes("--resume") && spawns[0].includes("old-poisoned-sid"));
+      assert.equal(spawns[1].includes("--resume"), false, "in-place rerun opens fresh without --resume");
+
+      const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      const rec = state.projects[key];
+      assert.deepEqual(
+        rec.poisonedSessions.map((p) => p.sessionId),
+        ["old-poisoned-sid"],
+        "must retire the rejected old-poisoned-sid, NOT new-sid-after-mismatch",
+      );
+      assert.equal(rec.poisonedSessions[0].reason, "resume_rejected");
+      assert.equal(rec.sessionId, "fresh-sid-clean");
+
+      const [row] = readCards(f.dir).value.cards;
+      assert.equal(row.status, "done");
+      assert.notEqual(
+        row.session_id,
+        "new-sid-after-mismatch",
+        "mismatched init must never pin new-sid-after-mismatch onto the queue row",
+      );
+      await pool.stop();
+    }
+
+    // Leg B: real adapter resumeMismatch with toolsObserved === 1 -> denies in-place rerun,
+    // retires old-poisoned-sid-tools (NOT new-sid-after-mismatch), clears active sessionId,
+    // and never resumes old-poisoned-sid-tools again on a subsequent dispatch.
+    {
+      const f = fixture(t);
+      const { bin, argvLog } = makeMismatchClaudeBin(f.dir, { emitToolOnMismatch: true });
+      const key = workerKey("T-real-mm1", 1);
+      writeFileSync(
+        join(f.dir, "sessions.state.json"),
+        JSON.stringify({
+          version: 3,
+          projects: {
+            [key]: {
+              kind: "worker-session",
+              actorKind: "claude",
+              role: "worker",
+              card: "T-real-mm1",
+              round: 1,
+              cwd: f.app,
+              worktree: f.app,
+              sessionId: "old-poisoned-sid-tools",
+              poisonedSessions: [],
+              status: "idle",
+              startedAt: new Date().toISOString(),
+              lastUsedAt: new Date().toISOString(),
+            },
+          },
+        }),
+        "utf8",
+      );
+      const opts = optsFor(f);
+      const realPool = wrapRealClaudePool(opts, bin);
+      t.after(() => realPool.close());
+      const pool = createSessionPool({ opts, kindPool: realPool });
+      t.after(() => pool.stop());
+      await pool.start();
+
+      enqueueCard(f.dir, { id: "T-real-mm1-1", ...card(f, "T-real-mm1", f.app), round: 1, worker_key: key });
+      await pool.tick();
+
+      const spawns1 = readFileSync(argvLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      assert.equal(spawns1.length, 1, "tools>0 denies in-place fresh rerun on real adapter");
+
+      const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      const rec = state.projects[key];
+      assert.deepEqual(
+        rec.poisonedSessions.map((p) => p.sessionId),
+        ["old-poisoned-sid-tools"],
+        "must retire old-poisoned-sid-tools, NOT new-sid-after-mismatch",
+      );
+      assert.equal(rec.poisonedSessions[0].reason, "resume_rejected");
+      assert.equal(rec.sessionId, null, "mismatched new id must NOT be persisted as active sessionId");
+
+      const [row] = readCards(f.dir).value.cards;
+      assert.notEqual(row.session_id, "new-sid-after-mismatch");
+      await pool.stop();
+
+      // Simulate restart + manual unblock with old-poisoned-sid-tools restored on disk:
+      // the poisoned id must NEVER be passed to --resume a second time.
+      rec.blocked = false;
+      rec.sessionId = "old-poisoned-sid-tools";
+      rec.needsReplay = false;
+      writeFileSync(join(f.dir, "sessions.state.json"), JSON.stringify(state, null, 2), "utf8");
+
+      const realPool2 = wrapRealClaudePool(opts, bin);
+      t.after(() => realPool2.close());
+      const pool2 = createSessionPool({ opts, kindPool: realPool2 });
+      t.after(() => pool2.stop());
+      await pool2.start();
+      enqueueCard(f.dir, { id: "T-real-mm1-2", ...card(f, "T-real-mm1", f.app), round: 1, worker_key: key });
+      await pool2.tick();
+
+      const spawns2 = readFileSync(argvLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      assert.equal(spawns2.length, 2, "second dispatch spawns a fresh session");
+      assert.equal(
+        spawns2[1].includes("--resume"),
+        false,
+        "poisoned old-poisoned-sid-tools must NEVER be resumed a second time",
+      );
+      await pool2.stop();
+    }
+  });
+
+  it("retires RPC-rejected session id, triggers one tools==0 fresh rerun, and never resumes twice on real codex & antigravity JSON-RPC adapters", async (t) => {
+    // Leg A: real createCodexPool (createJsonRpcAdapter)
+    {
+      const f = fixture(t);
+      const rpcLog = join(f.dir, "codex-rpc.jsonl");
+      const seqFile = join(f.dir, "codex-seq.txt");
+      const bin = join(f.dir, "fake-codex-bm09.mjs");
+      writeFileSync(
+        bin,
+        `#!/usr/bin/env node
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const seqFile = ${JSON.stringify(seqFile)};
+const nextId = () => {
+  const n = existsSync(seqFile) ? Number(readFileSync(seqFile, "utf8")) + 1 : 1;
+  writeFileSync(seqFile, String(n), "utf8");
+  return "real-thread-" + n;
+};
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method) appendFileSync(${JSON.stringify(rpcLog)}, JSON.stringify({ method: msg.method, params: msg.params ?? null }) + "\\n");
+  if (msg.method === "initialize") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { userAgent: "fake-codex" } });
+  }
+  if (msg.method === "thread/start") {
+    const id = nextId();
+    return send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id, model: "gpt-5" } } });
+  }
+  if (msg.method === "thread/resume") {
+    if (msg.params?.threadId === "real-thread-1") {
+      return send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "thread not found" } });
+    }
+    return send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId, model: "gpt-5" } } });
+  }
+  if (msg.method === "turn/start") {
+    const threadId = msg.params?.threadId;
+    send({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: "turn-1" } } });
+    send({ jsonrpc: "2.0", method: "turn/completed", params: { threadId, turn: { id: "turn-1", status: "completed" } } });
+    return;
+  }
+  if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+});
+`,
+        "utf8",
+      );
+      chmodSync(bin, 0o755);
+
+      const wrapRealCodexPool = (opts) => {
+        let forwardEvent = null;
+        const real = createCodexPool({
+          opts,
+          log: () => {},
+          bin,
+          onEvent: (event) => forwardEvent?.(event),
+        });
+        return {
+          openSession: (openOpts) => real.openSession(openOpts),
+          close: () => real.close(),
+          get size() {
+            return real.size;
+          },
+          set onEvent(fn) {
+            forwardEvent = fn;
+          },
+        };
+      };
+
+      const key = workerKey("T-real-codex", 1);
+      const opts = { ...optsFor(f), actorKind: "codex" };
+
+      // Turn 1: fresh thread/start creates real-thread-1.
+      const realPool1 = wrapRealCodexPool(opts);
+      t.after(() => realPool1.close());
+      const pool1 = createSessionPool({ opts, kindPool: realPool1 });
+      t.after(() => pool1.stop());
+      await pool1.start();
+      enqueueCard(f.dir, { id: "T-real-codex-1", ...card(f, "T-real-codex", f.app), round: 1, worker_key: key });
+      await pool1.tick();
+      await pool1.stop();
+
+      const stateAfter1 = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      assert.equal(stateAfter1.projects[key].sessionId, "real-thread-1");
+
+      // Restart -> Turn 2: thread/resume("real-thread-1") fails with JSON-RPC -32000 "thread not found".
+      // Must retire real-thread-1 into poisonedSessions and trigger ONE tools==0 fresh rerun (thread/start).
+      const realPool2 = wrapRealCodexPool(opts);
+      t.after(() => realPool2.close());
+      const pool2 = createSessionPool({ opts, kindPool: realPool2 });
+      t.after(() => pool2.stop());
+      await pool2.start();
+      enqueueCard(f.dir, { id: "T-real-codex-2", ...card(f, "T-real-codex", f.app), round: 1, worker_key: key });
+      await pool2.tick();
+      await pool2.stop();
+
+      const stateAfter2 = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      const rec2 = stateAfter2.projects[key];
+      assert.deepEqual(
+        rec2.poisonedSessions.map((p) => p.sessionId),
+        ["real-thread-1"],
+        "RPC-rejected codex thread must be retired into poisonedSessions",
+      );
+      assert.equal(rec2.poisonedSessions[0].reason, "resume_rejected");
+      assert.notEqual(rec2.sessionId, "real-thread-1");
+      assert.ok(typeof rec2.sessionId === "string" && rec2.sessionId.startsWith("real-thread-"));
+
+      const rowsAfter2 = readCards(f.dir).value.cards;
+      const row2 = rowsAfter2.find((c) => c.id === "T-real-codex-2");
+      assert.equal(row2.status, "done", "tools==0 RPC rejection must succeed via one in-place fresh rerun");
+
+      // Turn 3: even if disk state still pointed at real-thread-1, poisonedSessions blocks a second thread/resume.
+      rec2.sessionId = "real-thread-1";
+      writeFileSync(join(f.dir, "sessions.state.json"), JSON.stringify(stateAfter2, null, 2), "utf8");
+      const realPool3 = wrapRealCodexPool(opts);
+      t.after(() => realPool3.close());
+      const pool3 = createSessionPool({ opts, kindPool: realPool3 });
+      t.after(() => pool3.stop());
+      await pool3.start();
+      enqueueCard(f.dir, { id: "T-real-codex-3", ...card(f, "T-real-codex", f.app), round: 1, worker_key: key });
+      await pool3.tick();
+      await pool3.stop();
+
+      const rpcCalls = readFileSync(rpcLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const resumesOfDead = rpcCalls.filter(
+        (c) => c.method === "thread/resume" && c.params?.threadId === "real-thread-1",
+      );
+      assert.equal(
+        resumesOfDead.length,
+        1,
+        "poisoned real-thread-1 must NEVER be sent to thread/resume a second time",
+      );
+    }
+
+    // Leg B: real createAntigravityPool (createJsonRpcAdapter)
+    {
+      const f = fixture(t);
+      const rpcLog = join(f.dir, "agy-rpc.jsonl");
+      const seqFile = join(f.dir, "agy-seq.txt");
+      const bin = join(f.dir, "fake-agy-bm09.mjs");
+      writeFileSync(
+        bin,
+        `#!/usr/bin/env node
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const seqFile = ${JSON.stringify(seqFile)};
+const nextId = () => {
+  const n = existsSync(seqFile) ? Number(readFileSync(seqFile, "utf8")) + 1 : 1;
+  writeFileSync(seqFile, String(n), "utf8");
+  return "acp-sess-" + n;
+};
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method) appendFileSync(${JSON.stringify(rpcLog)}, JSON.stringify({ method: msg.method, params: msg.params ?? null }) + "\\n");
+  if (msg.method === "initialize") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { agentInfo: { version: "1.5.23" } } });
+  }
+  if (msg.method === "session/new") {
+    const sessionId = nextId();
+    return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
+  }
+  if (msg.method === "session/resume") {
+    if (msg.params?.sessionId === "acp-sess-1") {
+      return send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "session not found" } });
+    }
+    return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: msg.params?.sessionId } });
+  }
+  if (msg.method === "session/prompt") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+  if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+});
+`,
+        "utf8",
+      );
+      chmodSync(bin, 0o755);
+
+      const wrapRealAgyPool = (opts) => {
+        let forwardEvent = null;
+        const real = createAntigravityPool({
+          opts,
+          log: () => {},
+          bin,
+          onEvent: (event) => forwardEvent?.(event),
+        });
+        return {
+          openSession: (openOpts) => real.openSession(openOpts),
+          close: () => real.close(),
+          get size() {
+            return real.size;
+          },
+          set onEvent(fn) {
+            forwardEvent = fn;
+          },
+        };
+      };
+
+      const key = workerKey("T-real-agy", 1);
+      const opts = { ...optsFor(f), actorKind: "antigravity" };
+
+      const realPool1 = wrapRealAgyPool(opts);
+      t.after(() => realPool1.close());
+      const pool1 = createSessionPool({ opts, kindPool: realPool1 });
+      t.after(() => pool1.stop());
+      await pool1.start();
+      enqueueCard(f.dir, { id: "T-real-agy-1", ...card(f, "T-real-agy", f.app), round: 1, worker_key: key });
+      await pool1.tick();
+      await pool1.stop();
+
+      const realPool2 = wrapRealAgyPool(opts);
+      t.after(() => realPool2.close());
+      const pool2 = createSessionPool({ opts, kindPool: realPool2 });
+      t.after(() => pool2.stop());
+      await pool2.start();
+      enqueueCard(f.dir, { id: "T-real-agy-2", ...card(f, "T-real-agy", f.app), round: 1, worker_key: key });
+      await pool2.tick();
+      await pool2.stop();
+
+      const stateAfter2 = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      const rec2 = stateAfter2.projects[key];
+      assert.deepEqual(
+        rec2.poisonedSessions.map((p) => p.sessionId),
+        ["acp-sess-1"],
+        "RPC-rejected antigravity session must be retired into poisonedSessions",
+      );
+      assert.equal(rec2.poisonedSessions[0].reason, "resume_rejected");
+      assert.notEqual(rec2.sessionId, "acp-sess-1");
+
+      const row2 = readCards(f.dir).value.cards.find((c) => c.id === "T-real-agy-2");
+      assert.equal(row2.status, "done");
+
+      const rpcCalls = readFileSync(rpcLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const resumesOfDead = rpcCalls.filter(
+        (c) => c.method === "session/resume" && c.params?.sessionId === "acp-sess-1",
+      );
+      assert.equal(resumesOfDead.length, 1, "poisoned acp-sess-1 must never be resumed twice");
+    }
   });
 });

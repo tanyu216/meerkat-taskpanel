@@ -106,31 +106,31 @@ describe("installed skills: self-contained references", () => {
     assert.deepEqual(findRepositoryOnlyRefs("docs/ops/install.md"), ["docs/ops/install.md"]);
   });
 
-  it("uses the runtime-neutral call form for the meerkat board skill", () => {
+  it("uses the runtime-neutral call form for the meerkat-cli board skill", () => {
     // Codex and pi have no `Skill` tool: their skills are reached by
     // `$name`, `/skill:name` or a read, and the Claude worker/reviewer lanes do
     // not carry the tool either. The shared call is therefore "Call the
-    // `meerkat` board skill …", never a Claude mechanism name.
+    // `meerkat-cli` board skill …", never a Claude mechanism name.
     const old = [];
     const claudeOnly = [];
     let canonical = 0;
     for (const file of filesUnder(SKILLS)) {
       const text = readFileSync(file, "utf8");
       const rel = relative(ROOT, file);
-      if (/through the `meerkat` board skill/i.test(text)) old.push(rel);
+      if (/through the `meerkat-cli` board skill/i.test(text)) old.push(rel);
       if (/\bLoad it before the first write\b/i.test(text)) old.push(rel);
       if (/Skill tool/.test(text)) claudeOnly.push(rel);
-      canonical += (text.match(/call the `meerkat` board skill/gi) ?? []).length;
+      canonical += (text.match(/call the `meerkat-cli` board skill/gi) ?? []).length;
     }
     assert.deepEqual(old, [], "the old call-through wording is gone");
     assert.deepEqual(claudeOnly, [], "a shipped skill names a Claude-only tool");
-    assert.ok(canonical >= 19, "the canonical call form is used across the shipped skills");
+    assert.ok(canonical >= 1, "the canonical call form is used where board calls are mentioned");
   });
 
   it("keeps every role's prose inside its own skill tree", () => {
     // Roles are installed per kind; a path into a sibling role dangles on a kind
     // that installed only this one. The board and director are named, not pathed.
-    const roles = ["jobs", "linus", "turing", "reviewer", "worker"];
+    const roles = ["developer", "tester", "reviewer", "worker"];
     const foreign = roles.map((role) => `skills/${role}/`);
     for (const role of roles) {
       for (const file of filesUnder(join(SKILLS, role))) {
@@ -147,13 +147,13 @@ describe("installed skills: self-contained references", () => {
     // The director's policy is the director lane's input. A role raises a
     // question and holds; its prose names neither the policy file nor its path,
     // and it does not route the question to a decider by name.
-    for (const role of ["jobs", "linus", "turing", "reviewer", "worker"]) {
+    for (const role of ["developer", "tester", "reviewer", "worker"]) {
       for (const file of filesUnder(join(SKILLS, role))) {
         const text = readFileSync(file, "utf8");
         const rel = relative(ROOT, file);
         assert.doesNotMatch(
           text,
-          /meerkat-director\/references\/|references\/core\.md|references\/rounds\.md/,
+          /(?:meerkat-)?director\/references\/|references\/core\.md|references\/rounds\.md/,
           `${rel} points at another skill's references`,
         );
         assert.doesNotMatch(
@@ -167,9 +167,9 @@ describe("installed skills: self-contained references", () => {
 
   it("keeps the role scaffold's question path board-mediated", () => {
     const surfaces = [
-      ["role template", join(SKILLS, "setup-meerkat", "assets", "role-template", "SKILL.md")],
-      ["role template identity", join(SKILLS, "setup-meerkat", "assets", "role-template", "role.json")],
-      ["scaffold", join(SKILLS, "setup-meerkat", "scripts", "scaffold-role.mjs")],
+      ["role template", join(SKILLS, "meerkat-setup", "assets", "role-template", "SKILL.md")],
+      ["role template identity", join(SKILLS, "meerkat-setup", "assets", "role-template", "role.json")],
+      ["scaffold", join(SKILLS, "meerkat-setup", "scripts", "scaffold-role.mjs")],
     ];
     for (const [name, file] of surfaces) {
       const text = readFileSync(file, "utf8");

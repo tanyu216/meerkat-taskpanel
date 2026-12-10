@@ -15,6 +15,13 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
+  CAPABILITY_REASON,
+  RESUME_VERDICT,
+  invokeResumeRejected,
+  invokeSupplement,
+  invokeTerminalObserved,
+} from "../../src/orchestrator/adapter-capabilities.mjs";
+import {
   createCodexPool,
   skillDeveloperInstructions,
   threadResumeParams,
@@ -30,6 +37,7 @@ import { createInterface } from "node:readline";
 const base = dirname(process.argv[1]);
 appendFileSync(join(base, "pids"), process.pid + "\\n");
 appendFileSync(join(base, "argv.jsonl"), JSON.stringify(process.argv.slice(2)) + "\\n");
+appendFileSync(join(base, "env.jsonl"), JSON.stringify({ pid: process.pid, kind: process.env.TASKCTL_ACTOR_KIND, agent: process.env.TASKCTL_AGENT, lane: process.env.TASKCTL_LANE }) + "\\n");
 
 let nextThread = 1;
 let threadCwd = process.cwd();
@@ -159,12 +167,24 @@ function fixture(t) {
     bin,
     pids: join(dir, "pids"),
     threads: join(dir, "threads.jsonl"),
+    envFile: join(dir, "env.jsonl"),
     log: () => {},
   };
 }
 
 function readLines(path) {
   return readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+}
+
+/**
+ * A host shell may carry its own `TASKCTL_AGENT`; the pool env under test must
+ * not, so an assertion proves injection rather than inheritance.
+ */
+function withoutAmbientAgent(env) {
+  const copy = { ...env };
+  delete copy.TASKCTL_AGENT;
+  delete copy.TASKCTL_LANE;
+  return copy;
 }
 
 describe("codex session params", () => {
@@ -261,6 +281,159 @@ describe("codex resident session", () => {
     const threads = readLines(f.threads);
     assert.deepEqual(threads.map((row) => row.params.cwd).sort(), [f.app, f.api].sort());
     assert.ok(threads.every((row) => row.method === "thread/start"));
+  });
+
+  // TP-0567 — the app-server is the only codex process a lane's writes flow
+  // through (`thread/start` has no per-thread env), so the row's agent must be
+  // on the server's env, beside the pinned kind.
+  it("pins the lane's agent on the app-server it spawns", async (t) => {
+    const f = fixture(t);
+    const pool = createCodexPool({
+      opts: {},
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "codex" }),
+    });
+    t.after(() => pool.close());
+    const session = pool.openSession({
+      cwd: f.app,
+      role: "reviewer",
+      agentEnv: { TASKCTL_AGENT: "Reviewer" },
+    });
+    assert.equal((await session.send("one", { timeoutMs: 5000 })).ok, true);
+    const [env] = readLines(f.envFile);
+    assert.equal(env.agent, "Reviewer", "the lane writes as the row's agent");
+    assert.equal(env.kind, "codex", "the kind stays pinned beside the agent");
+    await session.close();
+  });
+
+  it("spawns one app-server per distinct agent and reuses it for the same agent", async (t) => {
+    const f = fixture(t);
+    const pool = createCodexPool({
+      opts: {},
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "codex" }),
+    });
+    t.after(() => pool.close());
+    const reviewer = pool.openSession({
+      cwd: f.app,
+      role: "reviewer",
+      agentEnv: { TASKCTL_AGENT: "Reviewer" },
+    });
+    const worker = pool.openSession({
+      cwd: f.api,
+      role: "worker",
+      agentEnv: { TASKCTL_AGENT: "Linus" },
+    });
+    const again = pool.openSession({
+      cwd: f.app,
+      role: "reviewer",
+      agentEnv: { TASKCTL_AGENT: "Reviewer" },
+    });
+    for (const session of [reviewer, worker, again]) {
+      assert.equal((await session.send("hello", { timeoutMs: 5000 })).ok, true);
+    }
+    const envs = readLines(f.envFile);
+    assert.deepEqual(
+      envs.map((row) => row.agent).sort(),
+      ["Linus", "Reviewer"],
+      "one server env per distinct agent",
+    );
+    assert.equal(new Set(readFileSync(f.pids, "utf8").trim().split("\n")).size, 2, "two processes");
+    assert.equal(pool.size, 3, "three live sessions across the two servers");
+    for (const session of [reviewer, worker, again]) await session.close();
+  });
+
+  it("spawns no agent env when the open options carry none", async (t) => {
+    const f = fixture(t);
+    const pool = createCodexPool({
+      opts: {},
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "codex" }),
+    });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.app, role: "worker" });
+    assert.equal((await session.send("hello", { timeoutMs: 5000 })).ok, true);
+    const [env] = readLines(f.envFile);
+    assert.equal(env.agent, undefined, "no agentEnv, no TASKCTL_AGENT on the server");
+    await session.close();
+  });
+
+  it("isolates a director lane from an unpinned session opened first (no fail-open bypass)", async (t) => {
+    // TP-0594 R3 — Case 1: unpinned worker opens first (key ""), then director
+    // opens with agentEnv: { TASKCTL_LANE: "director" }. They must NOT share one
+    // app-server, or the director runs without TASKCTL_LANE and bypasses the gate.
+    const f = fixture(t);
+    const pool = createCodexPool({
+      opts: {},
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "codex" }),
+    });
+    t.after(() => pool.close());
+
+    const unpinned = pool.openSession({ cwd: f.app, role: "worker" });
+    const director1 = pool.openSession({
+      cwd: f.api,
+      role: "director",
+      agentEnv: { TASKCTL_LANE: "director" },
+    });
+    const director2 = pool.openSession({
+      cwd: f.app,
+      role: "director",
+      agentEnv: { TASKCTL_LANE: "director" },
+    });
+    for (const session of [unpinned, director1, director2]) {
+      assert.equal((await session.send("hello", { timeoutMs: 5000 })).ok, true);
+    }
+
+    const envs = readLines(f.envFile);
+    assert.equal(envs.length, 2, "two distinct app-servers: unpinned and director");
+    assert.equal(new Set(readFileSync(f.pids, "utf8").trim().split("\n")).size, 2, "two processes");
+    const unpinnedEnv = envs.find((row) => row.lane === undefined);
+    const directorEnv = envs.find((row) => row.lane === "director");
+    assert.ok(unpinnedEnv, "unpinned server keeps TASKCTL_LANE unset");
+    assert.ok(directorEnv, "director server carries TASKCTL_LANE=director");
+    assert.notEqual(unpinnedEnv.pid, directorEnv.pid, "distinct server PIDs");
+    assert.equal(pool.pid, unpinnedEnv.pid, "pool.pid stays bound to the unpinned slot");
+    assert.equal(pool.size, 3, "second director session reuses the director server");
+    for (const session of [unpinned, director1, director2]) await session.close();
+  });
+
+  it("isolates an unpinned session from a director lane opened first (no cross-lane contamination)", async (t) => {
+    // TP-0594 R3 — Case 2: director opens first with TASKCTL_LANE=director, then
+    // an unpinned worker/reviewer opens without agentEnv. The worker must NOT
+    // inherit TASKCTL_LANE=director from the director's app-server.
+    const f = fixture(t);
+    const pool = createCodexPool({
+      opts: {},
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "codex" }),
+    });
+    t.after(() => pool.close());
+
+    const director = pool.openSession({
+      cwd: f.api,
+      role: "director",
+      agentEnv: { TASKCTL_LANE: "director" },
+    });
+    assert.equal((await director.send("hello", { timeoutMs: 5000 })).ok, true);
+    assert.equal(pool.pid, null, "pool.pid is null before any unpinned session opens");
+
+    const unpinned = pool.openSession({ cwd: f.app, role: "reviewer" });
+    assert.equal((await unpinned.send("hello", { timeoutMs: 5000 })).ok, true);
+
+    const envs = readLines(f.envFile);
+    assert.equal(envs.length, 2, "two distinct app-servers: director then unpinned");
+    assert.equal(new Set(readFileSync(f.pids, "utf8").trim().split("\n")).size, 2, "two processes");
+    assert.equal(envs[0].lane, "director", "first server is the director lane");
+    assert.equal(envs[1].lane, undefined, "second server is unpinned without TASKCTL_LANE");
+    assert.equal(pool.pid, envs[1].pid, "pool.pid resolves to the unpinned server");
+    await director.close();
+    await unpinned.close();
   });
 
   it("keeps one thread across turns", async (t) => {
@@ -426,5 +599,172 @@ describe("codex session telemetry — the skill evidence (TP-0419)", () => {
     assert.equal(evidence[0].source, "file-read");
     assert.equal(evidence[0].catalog, false, "Codex has no skill discovery root");
     assert.equal(evidence[0].path, join(f.app, ".codex", "skills", "linus", "SKILL.md"));
+  });
+});
+
+describe("codex session — BM-10 tool-aware semantic watchdog", () => {
+  it("suppresses idle budget while a commandExecution item is in flight and converges true idle hangs", async (t) => {
+    const f = fixture(t);
+    const bin = join(f.dir, "fake-codex-watchdog");
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+      import { createInterface } from "node:readline";
+      const rl = createInterface({ input: process.stdin });
+      const send = (obj) => console.log(JSON.stringify(obj));
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: {} });
+        if (msg.method === "thread/start") return send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: "th-wd", sessionId: "th-wd" } } });
+        if (msg.method === "turn/start") {
+          const text = String(msg.params?.input?.[0]?.text ?? "");
+          send({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: "turn-wd", status: "inProgress" } } });
+          if (text === "LONG_TOOL") {
+            send({ jsonrpc: "2.0", method: "item/started", params: { threadId: "th-wd", item: { id: "cmd-1", type: "commandExecution", command: "sleep 1" } } });
+            setTimeout(() => {
+              send({ jsonrpc: "2.0", method: "item/completed", params: { threadId: "th-wd", item: { id: "cmd-1", type: "commandExecution", status: "completed", exitCode: 0, command: "sleep 1" } } });
+              send({ jsonrpc: "2.0", method: "item/agentMessage/delta", params: { threadId: "th-wd", delta: "codex-tool-ok" } });
+              send({ jsonrpc: "2.0", method: "turn/completed", params: { threadId: "th-wd", turn: { id: "turn-wd", status: "completed" } } });
+            }, 260);
+          }
+          return;
+        }
+        if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+      });
+      `,
+      "utf8",
+    );
+    chmodSync(bin, 0o755);
+
+    const pool = createCodexPool({ opts: {}, bin, log: f.log });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.app, role: "worker" });
+
+    const toolRes = await session.send("LONG_TOOL", {
+      idleTimeoutMs: 120,
+      toolTimeoutMs: 800,
+      watchdogTickMs: 20,
+    });
+    assert.equal(toolRes.ok, true, toolRes.error);
+    assert.equal(toolRes.result, "codex-tool-ok");
+
+    const hangRes = await session.send("HANG", {
+      idleTimeoutMs: 120,
+      toolTimeoutMs: 800,
+      watchdogTickMs: 20,
+    });
+    assert.equal(hangRes.ok, false);
+    assert.equal(hangRes.timedOut, true);
+    assert.equal(hangRes.timeoutKind, "idle");
+  });
+});
+
+describe("codex session capabilities — BM-11 fail-closed contract and tri-state resumeRejected", () => {
+  it("distinguishes not_rejected, unknown (spawn/init/crash), and rejected (RPC error) and tracks terminalObserved", async (t) => {
+    const f = fixture(t);
+
+    // 1. Checked & not rejected (even if turn/start later fails or succeeds) + terminalObserved
+    const poolOk = createCodexPool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => poolOk.close());
+    const resumedOk = poolOk.openSession({ cwd: f.app, sessionId: "th-existing", role: "worker" });
+    assert.equal(resumedOk.capabilities.supplement, null);
+    assert.equal((await invokeSupplement(resumedOk, { text: "steer" })).supported, false);
+
+    const okOutcome = await resumedOk.send("hello", { timeoutMs: 5000 });
+    assert.equal(okOutcome.ok, true, okOutcome.error);
+    assert.equal(okOutcome.terminalObserved, true);
+    assert.equal(invokeTerminalObserved(resumedOk).observed, true);
+    assert.equal(okOutcome.resumeVerdict, RESUME_VERDICT.NOT_REJECTED);
+    const vOk = invokeResumeRejected(resumedOk);
+    assert.equal(vOk.verdict, RESUME_VERDICT.NOT_REJECTED);
+    assert.equal(vOk.checked, true);
+    assert.equal(vOk.rejected, false);
+    assert.equal(vOk.optInUndetectable, false);
+
+    // Timed-out turn on the same resumed handle resets terminalObserved to false
+    // while preserving resumeVerdict as not_rejected (resume already succeeded).
+    const hung = await resumedOk.send("HANG", { timeoutMs: 120 });
+    assert.equal(hung.ok, false);
+    assert.equal(hung.timedOut, true);
+    assert.equal(hung.terminalObserved, false);
+    assert.equal(invokeTerminalObserved(resumedOk).observed, false);
+    assert.equal(invokeResumeRejected(resumedOk).verdict, RESUME_VERDICT.NOT_REJECTED);
+
+    // 2. Unable to determine (unknown): spawn failure before thread/resume
+    const poolMissing = createCodexPool({ opts: {}, bin: "/nonexistent/codex-bin", log: f.log });
+    t.after(() => poolMissing.close());
+    const resumedMissing = poolMissing.openSession({ cwd: f.app, sessionId: "th-existing", role: "worker" });
+    const missingOutcome = await resumedMissing.send("hello", { timeoutMs: 5000 });
+    assert.equal(missingOutcome.ok, false);
+    assert.equal(missingOutcome.terminalObserved, false);
+    assert.equal(missingOutcome.resumeRejected, RESUME_VERDICT.UNKNOWN);
+    const vUnknown = invokeResumeRejected(resumedMissing);
+    assert.equal(vUnknown.verdict, RESUME_VERDICT.UNKNOWN);
+    assert.equal(vUnknown.checked, false);
+    assert.equal(vUnknown.rejected, false);
+    assert.equal(vUnknown.supported, true);
+    assert.equal(vUnknown.optInUndetectable, false);
+    assert.notEqual(vUnknown.verdict, vOk.verdict);
+    assert.notEqual(vUnknown.checked, vOk.checked);
+
+    // 3. Unable to determine (unknown): initialize RPC error (not thread/resume!)
+    const initFailBin = join(f.dir, "init-fail-codex.mjs");
+    writeFileSync(
+      initFailBin,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "init refused" } }) + "\\n");
+  }
+});
+`,
+      "utf8",
+    );
+    chmodSync(initFailBin, 0o755);
+    const poolInitFail = createCodexPool({ opts: {}, bin: initFailBin, log: f.log });
+    t.after(() => poolInitFail.close());
+    const resumedInitFail = poolInitFail.openSession({ cwd: f.app, sessionId: "th-existing", role: "worker" });
+    const initFailOutcome = await resumedInitFail.send("hello", { timeoutMs: 5000 });
+    assert.equal(initFailOutcome.ok, false);
+    assert.equal(initFailOutcome.resumeRejected, RESUME_VERDICT.UNKNOWN);
+    const vInitFail = invokeResumeRejected(resumedInitFail);
+    assert.equal(vInitFail.verdict, RESUME_VERDICT.UNKNOWN);
+    assert.equal(vInitFail.checked, false);
+
+    // 4. Positively rejected: thread/resume returns server JSON-RPC error
+    const rejectBin = join(f.dir, "reject-codex.mjs");
+    writeFileSync(
+      rejectBin,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { userAgent: "fake" } }) + "\\n");
+  } else if (msg.method === "thread/resume") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "thread not found" } }) + "\\n");
+  }
+});
+`,
+      "utf8",
+    );
+    chmodSync(rejectBin, 0o755);
+    const poolReject = createCodexPool({ opts: {}, bin: rejectBin, log: f.log });
+    t.after(() => poolReject.close());
+    const resumedReject = poolReject.openSession({ cwd: f.app, sessionId: "th-gone", role: "worker" });
+    const rejectOutcome = await resumedReject.send("hello", { timeoutMs: 5000 });
+    assert.equal(rejectOutcome.ok, false);
+    assert.equal(rejectOutcome.resumeVerdict, RESUME_VERDICT.REJECTED);
+    assert.equal(rejectOutcome.resumeRejected, RESUME_VERDICT.REJECTED);
+    assert.equal(rejectOutcome.toolsObserved, 0);
+    const vRej = invokeResumeRejected(resumedReject);
+    assert.equal(vRej.verdict, RESUME_VERDICT.REJECTED);
+    assert.equal(vRej.checked, true);
+    assert.equal(vRej.rejected, true);
+    assert.equal(vRej.reason, CAPABILITY_REASON.RESUME_RPC_REJECTED);
   });
 });

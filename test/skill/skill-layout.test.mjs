@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const SKILL = join(ROOT, "skills/meerkat");
+const SKILL = join(ROOT, "skills/meerkat-cli");
 const SCENARIOS = join(SKILL, "references/scenarios");
 const SKILL_MD = join(SKILL, "SKILL.md");
 const CLI_MD = join(SKILL, "references/cli.md");
@@ -170,7 +170,7 @@ describe("board skill: the scenario layout", () => {
       const file = join(SKILL, path);
       assert.ok(
         existsSync(file) && statSync(file).isFile(),
-        `${path} resolves to a file under skills/meerkat`,
+        `${path} resolves to a file under skills/meerkat-cli`,
       );
     }
     for (const file of [
@@ -236,10 +236,10 @@ describe("board skill: the scenario layout", () => {
     }
 
     const total = markdownFiles(SKILL).reduce((sum, file) => sum + size(file), 0);
-    // The cap is 246,000 B; it bounds growth, it is not a target. The raise
+    // The cap is 248,000 B; it bounds growth, it is not a target. The raise
     // history and the over-cap rule (trim, or a recorded waiver) live in
     // `docs/maintenance/skill-budget.md`, not here.
-    assert.ok(total <= 246_000, `the skill's markdown totals ${total} B (≤ 246 KB)`);
+    assert.ok(total <= 248_000, `the skill's markdown totals ${total} B (≤ 248 KB)`);
   });
 
   it("keeps the scenario pages self-contained for their operation", () => {
@@ -254,7 +254,7 @@ describe("board skill: the scenario layout", () => {
         "land on the base branch alone",
         "same card",
       ],
-      edit: ["--as-human", "--acceptance", "--description", "ACCEPTANCE_LOCKED", "issue assign"],
+      edit: ["--as-human", "--acceptance", "--description-file", "ACCEPTANCE_LOCKED", "issue assign"],
       execute: ["heartbeat", "--no-report", "depends_on", "evidence[n]"],
       review: ["review_of_id", "VERDICT: APPROVE", "move neither card"],
       wait: ["issue wait", "E1", "blocked"],

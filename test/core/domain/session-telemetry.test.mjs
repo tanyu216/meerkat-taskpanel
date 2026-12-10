@@ -11,12 +11,16 @@ import { describe, it } from "node:test";
 
 import {
   ROLE_SKILL_SOURCES,
+  SESSION_SUMMARY_WINDOW_7D,
+  SESSION_SUMMARY_WINDOW_MS,
+  SESSION_SUMMARY_WINDOWS,
   TELEMETRY_FIELDS,
   TELEMETRY_LANE_FIELDS,
   TELEMETRY_RESET_FIELDS,
   TOKEN_SOURCES,
   asTelemetryList,
   decodeTelemetryList,
+  normalizeSessionSummaryWindow,
   normalizeSessionTelemetry,
 } from "../../../src/core/domain/session-telemetry.mjs";
 
@@ -93,7 +97,7 @@ describe("domain/session-telemetry — normalise", () => {
     const out = normalizeSessionTelemetry({
       skills: [
         {
-          name: "meerkat",
+          name: "meerkat-cli",
           sources: ["skill-tool", "file-read", "skill-tool"],
           invocations: 2,
           reads: 1,
@@ -101,14 +105,15 @@ describe("domain/session-telemetry — normalise", () => {
           last_at: "2026-11-24T19:08:00.000Z",
           via: ["main"],
           catalog: true,
+          hash: "a".repeat(64),
           extra: "dropped",
         },
-        { name: "meerkat", sources: ["file-read"] },
+        { name: "meerkat-cli", sources: ["file-read"] },
       ],
     });
     assert.deepEqual(out.skills, [
       {
-        name: "meerkat",
+        name: "meerkat-cli",
         sources: ["skill-tool", "file-read"],
         invocations: 2,
         reads: 1,
@@ -116,15 +121,25 @@ describe("domain/session-telemetry — normalise", () => {
         last_at: "2026-11-24T19:08:00.000Z",
         via: ["main"],
         catalog: true,
+        hash: "a".repeat(64),
       },
     ]);
   });
 
-  it("defaults a skill's counters and catalog flag", () => {
+  it("defaults a skill's counters, catalog flag and delivery hash", () => {
     const out = normalizeSessionTelemetry({ skills: [{ name: "pdf" }] });
     assert.deepEqual(out.skills, [
-      { name: "pdf", sources: [], invocations: 0, reads: 0, partial_reads: 0, last_at: null, via: [], catalog: true },
+      { name: "pdf", sources: [], invocations: 0, reads: 0, partial_reads: 0, last_at: null, via: [], catalog: true, hash: null },
     ]);
+  });
+
+  it("a delivery hash is the sha256 hex the skill fingerprint emits, or nothing", () => {
+    // TP-0589 — the hash is the one `skillFingerprint` definition; anything else
+    // cannot be compared against the origin ledger, so it is refused.
+    refuses(() => normalizeSessionTelemetry({ skills: [{ name: "x", hash: "deadbeef" }] }), "skills[0].hash");
+    refuses(() => normalizeSessionTelemetry({ skills: [{ name: "x", hash: 42 }] }), "skills[0].hash");
+    const out = normalizeSessionTelemetry({ skills: [{ name: "x", hash: null }] });
+    assert.equal(out.skills[0].hash, null);
   });
 
   it("accepts a real zero and never invents one", () => {
@@ -154,6 +169,7 @@ describe("domain/session-telemetry — normalise", () => {
     refuses(() => normalizeSessionTelemetry({ skills: [{ name: "x", invocations: -1 }] }), "skills[0].invocations");
     refuses(() => normalizeSessionTelemetry({ skills: [{ name: "" }] }), "skills[0].name");
     refuses(() => normalizeSessionTelemetry({ skills: [{ name: "x", sources: [1] }] }), "skills[0].sources");
+    refuses(() => normalizeSessionTelemetry({ skills: [{ name: "x", hash: "zz" }] }), "skills[0].hash");
   });
 });
 
@@ -168,5 +184,37 @@ describe("domain/session-telemetry — stored lists", () => {
   it("coerces a non-array DTO value to an empty list", () => {
     assert.deepEqual(asTelemetryList(["a"]), ["a"]);
     assert.deepEqual(asTelemetryList(null), []);
+  });
+});
+
+describe("domain/session-telemetry — summary window (TP-0612)", () => {
+  it("pins the fixed 7d window vocabulary and duration", () => {
+    assert.equal(SESSION_SUMMARY_WINDOW_7D, "7d");
+    assert.deepEqual([...SESSION_SUMMARY_WINDOWS], ["7d"]);
+    assert.equal(SESSION_SUMMARY_WINDOW_MS["7d"], 7 * 24 * 60 * 60 * 1000);
+  });
+
+  it("defaults absent or blank window to 7d and accepts 7d", () => {
+    assert.equal(normalizeSessionSummaryWindow(undefined), "7d");
+    assert.equal(normalizeSessionSummaryWindow(null), "7d");
+    assert.equal(normalizeSessionSummaryWindow(""), "7d");
+    assert.equal(normalizeSessionSummaryWindow("   "), "7d");
+    assert.equal(normalizeSessionSummaryWindow("7d"), "7d");
+    assert.equal(normalizeSessionSummaryWindow(" 7d "), "7d");
+  });
+
+  it("refuses any window other than 7d with VALIDATION_FAILED naming field=window", () => {
+    for (const bad of ["1d", "30d", "7D", "all", 7, {}]) {
+      assert.throws(
+        () => normalizeSessionSummaryWindow(bad),
+        (err) => {
+          assert.equal(err.code, "VALIDATION_FAILED");
+          assert.equal(err.details?.field, "window");
+          assert.deepEqual(err.details?.allowed, ["7d"]);
+          return true;
+        },
+        `expected refusal for ${JSON.stringify(bad)}`,
+      );
+    }
   });
 });

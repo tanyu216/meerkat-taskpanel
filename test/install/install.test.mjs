@@ -24,6 +24,12 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, describe, it } from "node:test";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
+import {
+  LOOP_ACTOR_KINDS,
+  SKILL_HOST_TARGETS,
+  actorKindDescriptor,
+  kindCommands,
+} from "../../src/foundation/actor-kinds.mjs";
 
 const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarness({
   prefix: "meerkat-taskpanel-install-",
@@ -46,7 +52,7 @@ describe("install.sh: targets", () => {
 
     assert.equal(run.status, 0, run.stderr);
     for (const agentDir of [".claude", ".codex"]) {
-      assert.ok(existsSync(join(home, agentDir, "skills", "meerkat", "SKILL.md")), `${agentDir} install missing`);
+      assert.ok(existsSync(join(home, agentDir, "skills", "meerkat-cli", "SKILL.md")), `${agentDir} install missing`);
     }
     for (const agentDir of [".openclaw", ".agents"]) {
       assert.equal(existsSync(join(home, agentDir)), false, `${agentDir} must not be installed`);
@@ -61,7 +67,7 @@ describe("install.sh: targets", () => {
 
     assert.equal(run.status, 0, run.stderr);
     for (const agentDir of [".agents", ".codex"]) {
-      assert.ok(existsSync(join(home, agentDir, "skills", "meerkat", "SKILL.md")), `${agentDir} install missing`);
+      assert.ok(existsSync(join(home, agentDir, "skills", "meerkat-cli", "SKILL.md")), `${agentDir} install missing`);
     }
     for (const agentDir of [".claude"]) {
       assert.equal(existsSync(join(home, agentDir)), false, `${agentDir} must not be installed`);
@@ -69,11 +75,12 @@ describe("install.sh: targets", () => {
   });
 
   it("prints a per-agent-kind summary and exits non-zero when an agent kind fails", () => {
-    // A target home whose parent is a regular file makes the skill copy fail with
-    // ENOTDIR — the honest "agent-kind failed" path: exit 1 and a FAIL summary line.
-    const block = join(makeTempDir(), "block");
-    writeFileSync(block, "not a directory", "utf8");
-    const home = join(block, "home");
+    // A corrupt `.claude/settings.json` passes the pre-dispatch path preflight
+    // (`.claude/skills` is writable) and fails inside `claude.sh`'s settings merge —
+    // exercising the honest "agent-kind failed" path: exit 1 and a FAIL summary line.
+    const home = makeTempDir();
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(join(home, ".claude", "settings.json"), "{not-valid-json", "utf8");
     const run = runInstall(["--target", "claude", "--prefix", home]);
 
     assert.equal(run.status, 1);
@@ -104,7 +111,7 @@ describe("install.sh: targets", () => {
     // in its native directory and is covered in depth by skill-host.test.mjs.
     const run = runInstall(["--target", "openclaw", "--dry-run"]);
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /would copy .*\.openclaw[/\\]skills[/\\]meerkat$/m);
+    assert.match(run.stdout, /would copy .*\.openclaw[/\\]skills[/\\]meerkat-cli$/m);
   });
 
   it("installs the runtime tree for --target server and no agent kind", () => {
@@ -132,7 +139,7 @@ describe("install.sh: targets", () => {
     // The agent home's config root and the server tree are different installs; moving
     // one into the other would hide the map from the agent-only CLI that used it.
     const home = makeTempDir();
-    const agentMap = join(home, ".claude", "skills", "meerkat", "projects.json");
+    const agentMap = join(home, ".claude", "skills", "meerkat-cli", "projects.json");
     mkdirSync(dirname(agentMap), { recursive: true });
     writeFileSync(agentMap, '{"projects":[{"project":"Agent","local_path":"/tmp/agent"}]}');
 
@@ -205,7 +212,7 @@ describe("install.sh: targets", () => {
     assert.ok(existsSync(join(tree, "src", "server", "main.mjs")), "all includes the server");
     for (const agentDir of [".claude", ".codex", ".agents"]) {
       assert.ok(
-        existsSync(join(home, agentDir, "skills", "meerkat", "SKILL.md")),
+        existsSync(join(home, agentDir, "skills", "meerkat-cli", "SKILL.md")),
         `${agentDir} must be installed`,
       );
     }
@@ -217,7 +224,7 @@ describe("install.sh: targets", () => {
     const run = runInstall(["--target", "all", "--no-server", "--prefix", home]);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(existsSync(join(home, ".meerkat-taskpanel")), false);
-    assert.ok(existsSync(join(home, ".claude", "skills", "meerkat", "SKILL.md")));
+    assert.ok(existsSync(join(home, ".claude", "skills", "meerkat-cli", "SKILL.md")));
   });
 
   it("--target claude,server,pi selects exactly those three", () => {
@@ -247,6 +254,18 @@ describe("install.sh: targets", () => {
     const run = runInstall(["--target", "server", "--supervisor-actor-kinds", "server", "--dry-run"]);
     assert.equal(run.status, 2);
     assert.match(run.stderr, /--supervisor-actor-kinds server/);
+  });
+
+  it("--target antigravity installs board, team/role skills, shim and scheduling under .gemini/config", () => {
+    const home = makeTempDir();
+    const run = runInstall(["--target", "antigravity", "--prefix", home]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.ok(existsSync(join(home, ".gemini", "config", "skills", "meerkat-cli", "SKILL.md")));
+    assert.ok(existsSync(join(home, ".gemini", "config", "skills", "director", "SKILL.md")));
+    assert.ok(existsSync(join(home, ".gemini", "config", "skills", "developer", "SKILL.md")));
+    assert.ok(existsSync(join(home, ".gemini", "config", "skills", "worker", "SKILL.md")));
+    assert.ok(existsSync(join(home, ".gemini", "config", "bin", "taskctl")));
+    assert.ok(existsSync(join(home, ".gemini", "config", "scheduling", "cron", "meerkat-taskpanel.cron")));
   });
 });
 
@@ -285,5 +304,41 @@ describe("kind-cli: absent CLIs are skipped, never failed", () => {
     assert.equal((run.stdout.match(/^FAIL /gm) ?? []).length, 0, run.stdout);
     assert.ok((run.stdout.match(/^SKIP /gm) ?? []).length >= 3, run.stdout);
     assert.match(run.stdout, /0 passed, 0 failed, \d+ skipped/);
+  });
+});
+
+describe("installer shell drift seam — stays aligned with foundation/actor-kinds", () => {
+  it("ships a per-kind installer script for every loop actor kind and matches CLI binaries and skill hosts in _common.sh", () => {
+    for (const kind of LOOP_ACTOR_KINDS) {
+      const script = join(ROOT, "scripts", "install", `${kind}.sh`);
+      assert.ok(existsSync(script), `missing installer script for loop actor kind: ${script}`);
+    }
+
+    const commonSh = join(ROOT, "scripts", "install", "_common.sh");
+    for (const host of SKILL_HOST_TARGETS) {
+      const check = spawnSync(
+        "bash",
+        ["-c", `. "$1" && skill_host_valid "$2" && skill_host_agent_dir "$2"`, "_", commonSh, host],
+        { encoding: "utf8" },
+      );
+      assert.equal(check.status, 0, `skill_host_valid failed for ${host}: ${check.stderr}`);
+      const expectedDir = actorKindDescriptor(host)?.agentDir ?? "";
+      assert.equal(check.stdout.trim(), expectedDir, `skill_host_agent_dir mismatch for ${host}`);
+    }
+
+    // Verify resolve_agent_cli_dir resolves the canonical CLI binary for every loop actor kind.
+    const commands = kindCommands();
+    for (const kind of LOOP_ACTOR_KINDS) {
+      const fakeBinDir = makeTempDir();
+      const binPath = join(fakeBinDir, commands[kind]);
+      writeFileSync(binPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      const resolved = spawnSync(
+        "bash",
+        ["-c", `. "$1" && PATH="$3" resolve_agent_cli_dir "$2"`, "_", commonSh, kind, fakeBinDir],
+        { encoding: "utf8" },
+      );
+      assert.equal(resolved.status, 0, resolved.stderr);
+      assert.equal(resolved.stdout.trim(), fakeBinDir, `resolve_agent_cli_dir mismatch for ${kind} -> ${commands[kind]}`);
+    }
   });
 });

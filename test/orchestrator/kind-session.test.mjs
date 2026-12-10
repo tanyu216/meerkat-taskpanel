@@ -1,0 +1,881 @@
+/**
+ * Seam 1 tests for the deepened resident-session harness (`src/orchestrator/kind-session.mjs`).
+ *
+ * Exercises both topology factories (`createPerSessionAdapter` and `createJsonRpcAdapter`)
+ * through local-substitutable fake CLI Node scripts: single-flight turn guards, opener
+ * timeouts, stdin EPIPE safety, structured `cleanExit` classification, resume mismatch,
+ * per-agent JSON-RPC server pooling, inline role-skill composition, and TP-0419 skill
+ * evidence correlation.
+ */
+
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+
+import {
+  RESUME_VERDICT,
+  agentEnvKey,
+  composeRoleSystemPrompt,
+  createJsonRpcAdapter,
+  createPerSessionAdapter,
+  interruptWithSignal,
+} from "../../src/orchestrator/kind-session.mjs";
+import {
+  classifyTurnError,
+  FAILURE_REASON,
+  isTransientTurnError,
+} from "../../src/orchestrator/turn-errors.mjs";
+import { RESUME_REJECTED } from "../../src/orchestrator/resume-lifecycle.mjs";
+
+const temps = [];
+function makeTempDir() {
+  const dir = mkdtempSync(join(tmpdir(), "meerkat-kind-session-"));
+  temps.push(dir);
+  return dir;
+}
+
+function makeFakeCli(dir, name, body) {
+  const file = join(dir, name);
+  writeFileSync(file, `#!/usr/bin/env node\n${body}\n`, "utf8");
+  chmodSync(file, 0o755);
+  return file;
+}
+
+after(() => {
+  for (const dir of temps) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("composeRoleSystemPrompt", () => {
+  it("combines the skill directory preamble, skill body, and card system prompt", () => {
+    const dir = makeTempDir();
+    const skillFile = join(dir, "SKILL.md");
+    writeFileSync(skillFile, "# Worker Role\n", "utf8");
+
+    const composed = composeRoleSystemPrompt({
+      skillPath: skillFile,
+      systemPrompt: "Card context here.",
+    });
+    assert.match(composed.directoryNote, new RegExp(`Skill directory: ${dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    assert.match(composed.inlineText, /# Worker Role/);
+    assert.match(composed.inlineText, /Card context here\./);
+  });
+
+  it("ignores a missing skill file while preserving the card system prompt", () => {
+    const composed = composeRoleSystemPrompt({
+      skillPath: "/nonexistent/path/SKILL.md",
+      systemPrompt: "Only card prompt",
+    });
+    assert.equal(composed.inlineText, "Only card prompt");
+  });
+});
+
+describe("createPerSessionAdapter — lifecycle, EPIPE, cleanExit, and TP-0419 skill tracking", () => {
+  const createEchoPool = createPerSessionAdapter({
+    actorKind: "echo",
+    defaultBin: "echo",
+    args: () => [],
+    send(prompt, ctx) {
+      ctx.writeJson({ prompt });
+    },
+    onLine(msg, ctx) {
+      if (msg.sessionId) ctx.learnSessionId(msg.sessionId);
+      if (msg.type === "tool_start") {
+        ctx.skills.beginTool(msg.id, msg.obs);
+        return;
+      }
+      if (msg.type === "tool_end") {
+        ctx.skills.completeTool(msg.id, { ok: msg.ok });
+        return;
+      }
+      if (msg.type === "done") {
+        ctx.finish({ ok: true, terminal: true, result: msg.result });
+      }
+    },
+  });
+
+  it("enforces single-flight turns, opener timeout, and resets stale pendingTools across turns", async () => {
+    const dir = makeTempDir();
+    const events = [];
+    const bin = makeFakeCli(
+      dir,
+      "fake-per-session.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const { prompt } = JSON.parse(line);
+        if (prompt === "hang") {
+          console.log(JSON.stringify({ type: "tool_start", id: "t-stale", obs: { kind: "file-read", path: "/skills/a/SKILL.md" } }));
+          return;
+        }
+        if (prompt === "complete-stale") {
+          console.log(JSON.stringify({ type: "tool_end", id: "t-stale", ok: true }));
+          console.log(JSON.stringify({ type: "tool_start", id: "t-live", obs: { kind: "file-read", path: "/skills/b/SKILL.md", partial: true } }));
+          console.log(JSON.stringify({ type: "tool_end", id: "t-live", ok: true }));
+          console.log(JSON.stringify({ type: "done", sessionId: "s-1", result: "ok" }));
+          return;
+        }
+        if (prompt === "slow") {
+          setTimeout(() => console.log(JSON.stringify({ type: "done", sessionId: "s-1", result: "slow-done" })), 250);
+        }
+      });
+      process.on("SIGINT", () => {});
+      `,
+    );
+
+    const pool = createEchoPool({ opts: {}, log: () => {}, bin, onEvent: (e) => events.push(e) });
+    const session = pool.openSession({ cwd: dir });
+
+    // Single-flight guard: second send while first is in flight fails immediately.
+    const slowP = session.send("slow");
+    const dup = await session.send("dup");
+    assert.equal(dup.ok, false);
+    assert.match(dup.error, /already in flight/);
+    const slowRes = await slowP;
+    assert.equal(slowRes.ok, true);
+    assert.equal(slowRes.sessionId, "s-1");
+
+    // Opener timeout settles with timedOut: true.
+    const timed = await session.send("hang", { timeoutMs: 80 });
+    assert.equal(timed.ok, false);
+    assert.equal(timed.timedOut, true);
+
+    // Next turn clears stale pendingTools from the timed-out turn.
+    const next = await session.send("complete-stale");
+    assert.equal(next.ok, true);
+    const skillEvents = events.filter((e) => e.type === "skill");
+    assert.equal(skillEvents.length, 1);
+    assert.equal(skillEvents[0].path, "/skills/b/SKILL.md");
+    assert.equal(skillEvents[0].partial, true);
+
+    await pool.close();
+  });
+
+  it("emits structured cleanExit=true on code=0 exit and cleanExit=false on non-zero exit", async () => {
+    const dir = makeTempDir();
+    const binClean = makeFakeCli(dir, "exit-clean.mjs", `process.stdin.once("data", () => process.exit(0));`);
+    const binFail = makeFakeCli(dir, "exit-fail.mjs", `process.stdin.once("data", () => process.exit(2));`);
+
+    const p1 = createEchoPool({ opts: {}, log: () => {}, bin: binClean });
+    const s1 = p1.openSession({ cwd: dir });
+    const r1 = await s1.send("go");
+    assert.equal(r1.ok, false);
+    assert.equal(r1.cleanExit, true);
+    assert.equal(isTransientTurnError(r1), true);
+    await p1.close();
+
+    const p2 = createEchoPool({ opts: {}, log: () => {}, bin: binFail });
+    const s2 = p2.openSession({ cwd: dir });
+    const r2 = await s2.send("go");
+    assert.equal(r2.ok, false);
+    assert.equal(r2.cleanExit, false);
+    assert.equal(isTransientTurnError(r2), false);
+    await p2.close();
+  });
+
+  it("marks resumeFailed when runtime returns a mismatched sessionId", async () => {
+    const dir = makeTempDir();
+    const events = [];
+    const bin = makeFakeCli(
+      dir,
+      "mismatch.mjs",
+      `
+      process.stdin.once("data", () => {
+        console.log(JSON.stringify({ type: "done", sessionId: "other-id", result: "hi" }));
+      });
+      `,
+    );
+    const pool = createEchoPool({ opts: {}, log: () => {}, bin, onEvent: (e) => events.push(e) });
+    const session = pool.openSession({ cwd: dir, sessionId: "expected-id" });
+    assert.equal(session.resumeId, "expected-id", "handle exposes the requested resumeId before send");
+    assert.equal(session.resumeMismatch, false);
+    const res = await session.send("go");
+    assert.equal(res.resumeFailed, true);
+    assert.equal(res.resumeMismatch, true);
+    assert.equal(res.resumeRejected, RESUME_REJECTED.REJECTED);
+    assert.equal(res.sessionId, "other-id");
+    assert.equal(session.resumeId, "expected-id", "handle preserves original resumeId after mismatch");
+    assert.equal(session.resumeMismatch, true, "handle exposes resumeMismatch=true after mismatch");
+    assert.equal(
+      events.filter((e) => e.type === "session_id").length,
+      0,
+      "mismatch must not emit session_id pin event for the mismatched new id",
+    );
+    await pool.close();
+  });
+
+  it("emits early session_id event, counts toolsObserved per turn, and reports tri-state resumeRejected", async () => {
+    const dir = makeTempDir();
+    const events = [];
+    const bin = makeFakeCli(
+      dir,
+      "bm09-harness.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const { prompt } = JSON.parse(line);
+        if (prompt === "with-tools") {
+          console.log(JSON.stringify({ type: "tool_start", sessionId: "early-sid-1", id: "t-1", obs: { kind: "file-read", path: "/skills/a/SKILL.md" } }));
+          console.log(JSON.stringify({ type: "tool_end", id: "t-1", ok: true }));
+          console.log(JSON.stringify({ type: "done", result: "ran-tool" }));
+          return;
+        }
+        if (prompt === "no-tools") {
+          console.log(JSON.stringify({ type: "done", result: "clean" }));
+          return;
+        }
+        if (prompt === "crash-1") {
+          process.exit(1);
+        }
+        if (prompt === "crash-0") {
+          process.exit(0);
+        }
+      });
+      `,
+    );
+
+    const pool = createEchoPool({ opts: {}, log: () => {}, bin, onEvent: (e) => events.push(e) });
+    const s = pool.openSession({ cwd: dir });
+    const r1 = await s.send("with-tools");
+    assert.equal(r1.ok, true);
+    assert.equal(r1.toolsObserved, 1);
+    assert.equal(r1.resumeRejected, RESUME_REJECTED.NOT_REJECTED);
+    const sidEvents = events.filter((e) => e.type === "session_id");
+    assert.equal(sidEvents.length, 1, "learnSessionId emits session_id immediately on first id");
+    assert.equal(sidEvents[0].sessionId, "early-sid-1");
+
+    const r2 = await s.send("no-tools");
+    assert.equal(r2.ok, true);
+    assert.equal(r2.toolsObserved, 0, "toolsObserved resets to 0 on next turn");
+    await pool.close();
+
+    // Opaque non-zero exit on resume -> fail-closed unknown (not rejected, not not_rejected).
+    const pUnknown = createEchoPool({ opts: {}, log: () => {}, bin });
+    const sUnknown = pUnknown.openSession({ cwd: dir, sessionId: "sid-resumed" });
+    const rUnknown = await sUnknown.send("crash-1");
+    assert.equal(rUnknown.ok, false);
+    assert.equal(rUnknown.resumeFailed, true);
+    assert.equal(rUnknown.resumeRejected, RESUME_REJECTED.UNKNOWN);
+    assert.equal(rUnknown.toolsObserved, 0);
+    await pUnknown.close();
+
+    // Clean exit on resume -> checked not_rejected.
+    const pClean = createEchoPool({ opts: {}, log: () => {}, bin });
+    const sClean = pClean.openSession({ cwd: dir, sessionId: "sid-resumed" });
+    const rClean = await sClean.send("crash-0");
+    assert.equal(rClean.ok, false);
+    assert.equal(rClean.cleanExit, true);
+    assert.equal(rClean.resumeRejected, RESUME_REJECTED.NOT_REJECTED);
+    await pClean.close();
+  });
+});
+
+describe("createJsonRpcAdapter — per-agent server pooling, handshake, error.code, and cleanExit", () => {
+  const createRpcPool = createJsonRpcAdapter({
+    actorKind: "rpc-mock",
+    defaultBin: "rpc-mock",
+    exitLabel: "rpc-mock server",
+    serverArgs: () => [],
+    async handshake(rpc) {
+      const res = await rpc.requestRaw("initialize", {});
+      return { runtimeVersion: res.version ?? null };
+    },
+    onServerRequest: () => ({ approved: true }),
+    routeKey: (_method, params) => params?.sid,
+    async open({ cwd, sessionId }, ctx) {
+      const res = await ctx.rpc.request("open", { cwd, sessionId });
+      ctx.setRouteId(res.sid);
+      ctx.learnSessionId(res.sid, { strict: true });
+      ctx.emit({ type: "init", cwd, runtimeVersion: ctx.serverMeta.runtimeVersion });
+    },
+    send(prompt, ctx) {
+      ctx.rpc
+        .request("prompt", { sid: ctx.sessionId, prompt })
+        .then((res) => ctx.finish({ ok: true, terminal: true, result: res.text }))
+        .catch((err) => ctx.finish({ ok: false, error: err.message, cleanExit: err.cleanExit }));
+    },
+    onNotification() {},
+  });
+
+  it("reuses one server per TASKCTL_AGENT, isolates distinct agents, and propagates cleanExit on server exit", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-rpc.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      let seq = 1;
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { version: "9.9.9" } }));
+        } else if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "sid-" + (seq++) } }));
+        } else if (msg.method === "prompt") {
+          if (msg.params.prompt === "exit-clean") {
+            process.exit(0);
+          }
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: process.env.TASKCTL_AGENT + ":" + process.pid } }));
+        }
+      });
+      `,
+    );
+
+    const pool = createRpcPool({ opts: {}, log: () => {}, bin });
+    const a1 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "linus" } });
+    const a2 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "linus" } });
+    const b1 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "turing" } });
+
+    const rA1 = await a1.send("hi");
+    const rA2 = await a2.send("hi");
+    const rB1 = await b1.send("hi");
+
+    assert.equal(rA1.ok, true);
+    assert.equal(rA1.result, rA2.result, "same agent shares one server process");
+    assert.notEqual(rA1.result, rB1.result, "distinct agents get isolated server processes");
+
+    const crash = await b1.send("exit-clean");
+    assert.equal(crash.ok, false);
+    assert.equal(crash.cleanExit, true);
+    assert.equal(isTransientTurnError(crash), true);
+
+    await pool.close();
+  });
+
+  it("canonicalizes agentEnv into order-independent, lane-safe server pool keys", () => {
+    assert.equal(agentEnvKey(undefined), "");
+    assert.equal(agentEnvKey(null), "");
+    assert.equal(agentEnvKey({}), "");
+    assert.equal(agentEnvKey({ TASKCTL_AGENT: "", TASKCTL_LANE: undefined }), "");
+    assert.notEqual(agentEnvKey({ TASKCTL_LANE: "director" }), "");
+    assert.notEqual(
+      agentEnvKey({ TASKCTL_LANE: "director" }),
+      agentEnvKey({ TASKCTL_AGENT: "director" }),
+    );
+    assert.equal(
+      agentEnvKey({ TASKCTL_AGENT: "Linus", TASKCTL_LANE: "director" }),
+      agentEnvKey({ TASKCTL_LANE: "director", TASKCTL_AGENT: "Linus" }),
+    );
+    assert.notEqual(
+      agentEnvKey({ A: "1=2", B: "3" }),
+      agentEnvKey({ A: "1", "2,B": "3" }),
+    );
+  });
+
+  it("isolates unpinned and TASKCTL_LANE=director servers in both open orders", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-rpc-lane.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      let seq = 1;
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { version: "1.0.0" } }));
+        } else if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "sid-" + (seq++) } }));
+        } else if (msg.method === "prompt") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: JSON.stringify({ pid: process.pid, lane: process.env.TASKCTL_LANE ?? null }) } }));
+        }
+      });
+      `,
+    );
+
+    const baseEnv = { ...process.env };
+    delete baseEnv.TASKCTL_AGENT;
+    delete baseEnv.TASKCTL_LANE;
+
+    // Order 1: unpinned first, then director
+    const pool1 = createRpcPool({ opts: {}, log: () => {}, bin, env: baseEnv });
+    const w1 = pool1.openSession({ cwd: dir });
+    const d1 = pool1.openSession({ cwd: dir, agentEnv: { TASKCTL_LANE: "director" } });
+    const rW1 = JSON.parse((await w1.send("hi")).result);
+    const rD1 = JSON.parse((await d1.send("hi")).result);
+    assert.equal(rW1.lane, null);
+    assert.equal(rD1.lane, "director");
+    assert.notEqual(rW1.pid, rD1.pid);
+    await pool1.close();
+
+    // Order 2: director first, then unpinned
+    const pool2 = createRpcPool({ opts: {}, log: () => {}, bin, env: baseEnv });
+    const d2 = pool2.openSession({ cwd: dir, agentEnv: { TASKCTL_LANE: "director" } });
+    const w2 = pool2.openSession({ cwd: dir });
+    const rD2 = JSON.parse((await d2.send("hi")).result);
+    const rW2 = JSON.parse((await w2.send("hi")).result);
+    assert.equal(rD2.lane, "director");
+    assert.equal(rW2.lane, null);
+    assert.notEqual(rD2.pid, rW2.pid);
+    await pool2.close();
+  });
+});
+
+describe("semantic turn watchdog integration (BM-10) — per-session & JSON-RPC", () => {
+  const createWatchdogPerSessionPool = createPerSessionAdapter({
+    actorKind: "wd-echo",
+    defaultBin: "wd-echo",
+    args: () => [],
+    send(prompt, ctx) {
+      ctx.writeJson({ prompt });
+    },
+    onLine(msg, ctx) {
+      if (msg.sessionId) ctx.learnSessionId(msg.sessionId);
+      if (msg.type === "progress") {
+        ctx.activity("chunk");
+        return;
+      }
+      if (msg.type === "tool_start") {
+        ctx.toolStart(msg.id, msg.name);
+        return;
+      }
+      if (msg.type === "tool_end") {
+        ctx.toolEnd(msg.id);
+        return;
+      }
+      if (msg.type === "terminal_seen") {
+        ctx.observeTerminal();
+        return;
+      }
+      if (msg.type === "done") {
+        ctx.finish({ ok: true, terminal: true, result: msg.result });
+      }
+    },
+  });
+
+  const createWatchdogRpcPool = createJsonRpcAdapter({
+    actorKind: "wd-rpc",
+    defaultBin: "wd-rpc",
+    exitLabel: "wd-rpc server",
+    serverArgs: () => [],
+    async handshake(rpc) {
+      await rpc.requestRaw("initialize", {});
+      return {};
+    },
+    onServerRequest: () => ({}),
+    routeKey: (_method, params) => params?.sid,
+    async open({ cwd }, ctx) {
+      const res = await ctx.rpc.request("open", { cwd });
+      ctx.setRouteId(res.sid);
+      ctx.learnSessionId(res.sid, { strict: true });
+    },
+    send(prompt, ctx) {
+      return ctx.rpc.request("prompt", { sid: ctx.sessionId, prompt }).then((res) => {
+        if (res?.deferred === true) return;
+        ctx.observeTerminal();
+        ctx.finish({ ok: true, terminal: true, result: res?.text ?? "" });
+      });
+    },
+    onNotification(method, params, ctx) {
+      if (method === "tool/start") ctx.toolStart(params.id, params.name);
+      else if (method === "tool/end") ctx.toolEnd(params.id);
+      else if (method === "turn/terminal_observed") ctx.observeTerminal();
+      else if (method === "turn/done") ctx.finish({ ok: true, terminal: true, result: params.text });
+      else ctx.activity(method);
+    },
+  });
+
+  it("suppresses idle budget while a tool call is in flight, converges hung tools and true idle hangs, and exempts TerminalObserved", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-wd-per-session.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      let interrupted = false;
+      process.on("SIGINT", () => { interrupted = true; });
+      rl.on("line", (line) => {
+        const { prompt } = JSON.parse(line);
+        if (prompt === "warmup") {
+          console.log(JSON.stringify({ type: "done", sessionId: "s-wd", result: "ready" }));
+          return;
+        }
+        if (prompt === "long-tool") {
+          console.log(JSON.stringify({ type: "tool_start", id: "t-1", name: "Bash" }));
+          setTimeout(() => {
+            console.log(JSON.stringify({ type: "tool_end", id: "t-1" }));
+            console.log(JSON.stringify({ type: "done", sessionId: "s-wd", result: "tool-ok" }));
+          }, 260);
+          return;
+        }
+        if (prompt === "hung-tool") {
+          console.log(JSON.stringify({ type: "tool_start", id: "t-hang", name: "Bash" }));
+          return;
+        }
+        if (prompt === "steady-progress") {
+          let n = 0;
+          const iv = setInterval(() => {
+            n += 1;
+            console.log(JSON.stringify({ type: "progress", n }));
+            if (n >= 6) {
+              clearInterval(iv);
+              console.log(JSON.stringify({ type: "done", sessionId: "s-wd", result: "no-wall-clock" }));
+            }
+          }, 50);
+          return;
+        }
+        if (prompt === "terminal-then-slow-settle") {
+          interrupted = false;
+          console.log(JSON.stringify({ type: "terminal_seen" }));
+          setTimeout(() => {
+            console.log(JSON.stringify({ type: "done", sessionId: "s-wd", result: interrupted ? "was-interrupted" : "terminal-exempt" }));
+          }, 260);
+          return;
+        }
+        if (prompt === "true-hang") {
+          return;
+        }
+      });
+      `,
+    );
+
+    const pool = createWatchdogPerSessionPool({ opts: {}, log: () => {}, bin });
+    try {
+      const session = pool.openSession({ cwd: dir });
+      // Wait for child Node startup before testing tight sub-second watchdog windows.
+      assert.equal((await session.send("warmup")).ok, true);
+
+      // 1. Tool in flight outlives idleTimeoutMs (120ms) without timing out; finishes cleanly within toolTimeoutMs (800ms).
+      const toolOk = await session.send("long-tool", {
+        idleTimeoutMs: 120,
+        toolTimeoutMs: 800,
+        watchdogTickMs: 20,
+      });
+      assert.equal(toolOk.ok, true, toolOk.error);
+      assert.equal(toolOk.result, "tool-ok");
+
+      // 2. Continuous semantic progress outlives idleTimeoutMs (no default wall clock).
+      const steady = await session.send("steady-progress", {
+        idleTimeoutMs: 140,
+        toolTimeoutMs: 800,
+        watchdogTickMs: 20,
+      });
+      assert.equal(steady.ok, true, steady.error);
+      assert.equal(steady.result, "no-wall-clock");
+
+      // 3. TerminalObserved exempts the turn from idle hang even when final settle arrives >2x idleTimeoutMs later.
+      const exempt = await session.send("terminal-then-slow-settle", {
+        idleTimeoutMs: 120,
+        toolTimeoutMs: 800,
+        watchdogTickMs: 20,
+      });
+      assert.equal(exempt.ok, true, exempt.error);
+      assert.equal(exempt.result, "terminal-exempt");
+
+      // 4. True idle hang converges after idleTimeoutMs as retryable TURN_TIMEOUT.
+      const idleHang = await session.send("true-hang", {
+        idleTimeoutMs: 120,
+        toolTimeoutMs: 800,
+        watchdogTickMs: 20,
+      });
+      assert.equal(idleHang.ok, false);
+      assert.equal(idleHang.timedOut, true);
+      assert.equal(idleHang.timeoutKind, "idle");
+      assert.equal(classifyTurnError(idleHang), FAILURE_REASON.TURN_TIMEOUT);
+
+      // 5. Hung tool converges after toolTimeoutMs (not idleTimeoutMs).
+      const started = Date.now();
+      const toolHang = await session.send("hung-tool", {
+        idleTimeoutMs: 80,
+        toolTimeoutMs: 260,
+        watchdogTickMs: 20,
+      });
+      const elapsed = Date.now() - started;
+      assert.equal(toolHang.ok, false);
+      assert.equal(toolHang.timedOut, true);
+      assert.equal(toolHang.timeoutKind, "tool");
+      assert.ok(elapsed >= 200, `hung tool waited for tool budget (~260ms), not idle (80ms); got ${elapsed}ms`);
+      assert.equal(classifyTurnError(toolHang), FAILURE_REASON.TURN_TIMEOUT);
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it("applies the same tool-aware and TerminalObserved semantics on JSON-RPC adapters", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-wd-rpc.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      let seq = 1;
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+        } else if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "rpc-" + (seq++) } }));
+        } else if (msg.method === "prompt") {
+          const { sid, prompt } = msg.params;
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { deferred: true } }));
+          if (prompt === "long-tool") {
+            console.log(JSON.stringify({ jsonrpc: "2.0", method: "tool/start", params: { sid, id: "rpc-t1", name: "exec" } }));
+            setTimeout(() => {
+              console.log(JSON.stringify({ jsonrpc: "2.0", method: "tool/end", params: { sid, id: "rpc-t1" } }));
+              console.log(JSON.stringify({ jsonrpc: "2.0", method: "turn/done", params: { sid, text: "rpc-tool-ok" } }));
+            }, 220);
+          } else if (prompt === "terminal-exempt") {
+            console.log(JSON.stringify({ jsonrpc: "2.0", method: "turn/terminal_observed", params: { sid } }));
+            setTimeout(() => {
+              console.log(JSON.stringify({ jsonrpc: "2.0", method: "turn/done", params: { sid, text: "rpc-exempt-ok" } }));
+            }, 220);
+          }
+          // "true-hang" sends nothing further.
+        }
+      });
+      `,
+    );
+
+    const pool = createWatchdogRpcPool({ opts: {}, log: () => {}, bin });
+    try {
+      const session = pool.openSession({ cwd: dir });
+
+      const toolOk = await session.send("long-tool", {
+        idleTimeoutMs: 90,
+        toolTimeoutMs: 600,
+        watchdogTickMs: 20,
+      });
+      assert.equal(toolOk.ok, true, toolOk.error);
+      assert.equal(toolOk.result, "rpc-tool-ok");
+
+      const exempt = await session.send("terminal-exempt", {
+        idleTimeoutMs: 90,
+        toolTimeoutMs: 600,
+        watchdogTickMs: 20,
+      });
+      assert.equal(exempt.ok, true, exempt.error);
+      assert.equal(exempt.result, "rpc-exempt-ok");
+
+      const hang = await session.send("true-hang", {
+        idleTimeoutMs: 90,
+        toolTimeoutMs: 600,
+        watchdogTickMs: 20,
+      });
+      assert.equal(hang.ok, false);
+      assert.equal(hang.timedOut, true);
+      assert.equal(hang.timeoutKind, "idle");
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it("escalates to SIGTERM after watchdog timeout when a per-session child ignores SIGINT (BM-10)", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-sigint-ignore.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      process.on("SIGINT", () => {});
+      rl.on("line", (line) => {
+        const { prompt } = JSON.parse(line);
+        if (prompt === "warmup") {
+          console.log(JSON.stringify({ type: "done", sessionId: "s-sig", result: "ready" }));
+        }
+        // "hang" intentionally emits nothing and ignores SIGINT.
+      });
+      `,
+    );
+
+    const createSigPool = createPerSessionAdapter({
+      actorKind: "test-wd-sig",
+      defaultBin: "node",
+      args: () => [],
+      interrupt: interruptWithSignal,
+      send(prompt, ctx) {
+        ctx.writeJson({ prompt });
+      },
+      onLine(event, ctx) {
+        if (event.type === "done") {
+          ctx.observeTerminal();
+          ctx.finish({ ok: true, terminal: true, result: event.result });
+        }
+      },
+    });
+
+    const pool = createSigPool({ opts: { interruptGraceMs: 120 }, log: () => {}, bin });
+    try {
+      const session = pool.openSession({ cwd: dir });
+      assert.equal((await session.send("warmup")).ok, true);
+      const pid = session.pid;
+      assert.equal(typeof pid, "number");
+
+      const hang = await session.send("hang", {
+        idleTimeoutMs: 90,
+        toolTimeoutMs: 600,
+        watchdogTickMs: 20,
+      });
+      assert.equal(hang.ok, false);
+      assert.equal(hang.timedOut, true);
+      assert.equal(hang.timeoutKind, "idle");
+
+      // Wait for SIGINT -> grace -> SIGTERM escalation to terminate the hung child.
+      const deadline = Date.now() + 2000;
+      while (!session.closed && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.equal(session.closed, true, "hung child ignoring SIGINT must be terminated via SIGTERM");
+      let alive = true;
+      try {
+        process.kill(pid, 0);
+      } catch {
+        alive = false;
+      }
+      assert.equal(alive, false, "child process pid must no longer be alive");
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it("ignores late send() promise rejections from a timed-out turn so the next turn is not hijacked (BM-10)", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-late-reject-rpc.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      let seq = 1;
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+        } else if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "rpc-late-" + (seq++) } }));
+        } else if (msg.method === "prompt") {
+          const { prompt } = msg.params;
+          if (prompt === "turn1-late-error") {
+            setTimeout(() => {
+              console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "late turn1 cancelled" } }));
+            }, 220);
+          } else if (prompt === "turn2-ok") {
+            setTimeout(() => {
+              console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: "turn2-clean" } }));
+            }, 260);
+          }
+        }
+      });
+      `,
+    );
+
+    const pool = createWatchdogRpcPool({ opts: {}, log: () => {}, bin });
+    try {
+      const session = pool.openSession({ cwd: dir });
+      const t1 = await session.send("turn1-late-error", {
+        idleTimeoutMs: 90,
+        toolTimeoutMs: 600,
+        watchdogTickMs: 20,
+      });
+      assert.equal(t1.ok, false);
+      assert.equal(t1.timedOut, true);
+      assert.equal(t1.timeoutKind, "idle");
+
+      // Turn 2 runs while Turn 1's delayed RPC error arrives mid-flight.
+      const t2 = await session.send("turn2-ok", {
+        idleTimeoutMs: 800,
+        toolTimeoutMs: 1200,
+        watchdogTickMs: 20,
+      });
+      assert.equal(t2.ok, true, `turn 2 must not be killed by late turn 1 error: ${t2.error}`);
+      assert.equal(t2.result, "turn2-clean");
+    } finally {
+      await pool.close();
+    }
+  });
+});
+
+describe("BM-09 + BM-11 resumeVerdict / resumeRejected consistency in kind-session", () => {
+  const createCapRpcPool = createJsonRpcAdapter({
+    actorKind: "cap-rpc",
+    defaultBin: "cap-rpc",
+    serverArgs: () => [],
+    capabilities: {
+      terminalObserved: true,
+      resumeRejected: true,
+    },
+    async handshake({ requestRaw }) {
+      await requestRaw("initialize", {});
+    },
+    routeKey: (_m, p) => p?.sid,
+    async open({ cwd, sessionId: resumeId }, ctx) {
+      let res;
+      try {
+        res = await ctx.rpc.request(resumeId === null ? "open" : "resume", { cwd, sessionId: resumeId });
+      } catch (err) {
+        if (resumeId !== null && err?.fromServer === true && err?.rpcMethod === "resume") {
+          ctx.recordResumeVerdict(RESUME_VERDICT.REJECTED, "resume_rpc_rejected");
+        }
+        throw err;
+      }
+      ctx.setRouteId(res.sid);
+      ctx.learnSessionId(res.sid, { strict: true });
+      if (resumeId !== null) {
+        ctx.recordResumeVerdict(RESUME_VERDICT.NOT_REJECTED, "resume_confirmed");
+      }
+      return { ok: true };
+    },
+    send(prompt, ctx) {
+      return ctx.rpc
+        .request("prompt", { sid: ctx.sessionId, prompt })
+        .then((res) => ctx.finish({ ok: true, terminal: true, result: res.text }));
+    },
+    onNotification() {},
+  });
+
+  it("folds checked BM-11 rejected and not_rejected verdicts into outcome.resumeRejected", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-cap-rpc.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+        } else if (msg.method === "resume") {
+          if (msg.params.sessionId === "dead-sid") {
+            console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "session not found" } }));
+            return;
+          }
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: msg.params.sessionId } }));
+        } else if (msg.method === "prompt") {
+          if (msg.params.prompt === "CRASH_AFTER_CONFIRM") {
+            process.exit(1);
+          }
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: "ok" } }));
+        }
+      });
+      `,
+    );
+
+    const pool = createCapRpcPool({ opts: {}, log: () => {}, bin });
+    try {
+      // 1. Server JSON-RPC resume rejection -> both resumeVerdict and resumeRejected are "rejected".
+      const rejectedHandle = pool.openSession({ cwd: dir, sessionId: "dead-sid" });
+      const rejectedOut = await rejectedHandle.send("hello");
+      assert.equal(rejectedOut.ok, false);
+      assert.equal(rejectedOut.resumeVerdict, RESUME_VERDICT.REJECTED);
+      assert.equal(rejectedOut.resumeRejected, RESUME_REJECTED.REJECTED);
+      assert.equal(rejectedOut.toolsObserved, 0);
+
+      // 2. Confirmed resume followed by mid-turn crash -> both resumeVerdict and resumeRejected are "not_rejected".
+      const confirmedHandle = pool.openSession({ cwd: dir, sessionId: "healthy-sid" });
+      const crashedOut = await confirmedHandle.send("CRASH_AFTER_CONFIRM");
+      assert.equal(crashedOut.ok, false);
+      assert.equal(crashedOut.resumeVerdict, RESUME_VERDICT.NOT_REJECTED);
+      assert.equal(crashedOut.resumeRejected, RESUME_REJECTED.NOT_REJECTED);
+    } finally {
+      await pool.close();
+    }
+  });
+});

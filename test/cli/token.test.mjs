@@ -273,31 +273,42 @@ describe("cli/actor", () => {
 });
 
 describe("cli/errors — exit codes and rendering", () => {
-  it("maps usage to 2 and everything else to 1", () => {
-    assert.equal(exitCodeFor(usageError("bad flag")), 2);
-    assert.equal(exitCodeFor(ioError("no server")), 1);
-    assert.equal(exitCodeFor(new DomainError("REPORT_REQUIRED")), 1);
-    assert.equal(exitCodeFor(new Error("boom")), 1);
+  it("maps the seam's own vocabulary onto the ladder", () => {
+    // The full ladder is frozen in test/contract/cli-exit-codes.test.mjs; these
+    // are the four this seam raises.
+    assert.equal(exitCodeFor(usageError("bad flag")), 5); // validation
+    assert.equal(exitCodeFor(ioError("no server")), 2); // network
+    assert.equal(exitCodeFor(new DomainError("REPORT_REQUIRED")), 5); // validation
+    assert.equal(exitCodeFor(new Error("boom")), 1); // general
   });
 
-  it("renders the delivery gate as code + message + the command that fixes it", () => {
+  it("renders the delivery gate as one line ending in the command that fixes it", () => {
     const err = new DomainError("REPORT_REQUIRED", {
       message: "cannot move PROJ-0007 to in_review: no report for delivery round 1",
       details: { round: 1 },
       hint: { command: "taskctl issue deliver PROJ-0007 --report-file -", alternative: "or the waiver" },
     });
     const text = renderErrorText(err);
+    assert.equal(text.includes("\n"), false, `the funnel owes one line, got:\n${text}`);
     assert.match(text, /^REPORT_REQUIRED: cannot move PROJ-0007/);
-    assert.match(text, /try: taskctl issue deliver PROJ-0007 --report-file -/);
-    assert.match(text, /or: or the waiver/);
+    assert.match(text, /— try: taskctl issue deliver PROJ-0007 --report-file -$/);
+    // The secondary route is a debug fact now, not part of the default line.
+    assert.match(renderErrorText(err, { debug: true }), /or the waiver/);
   });
 
-  it("prints REPORT_INVALID's issues one per line", () => {
+  it("renders a fix-only hint on the same single line", () => {
+    const text = renderErrorText(new DomainError("ACCEPTANCE_FORBIDDEN"));
+    assert.equal(text.includes("\n"), false, `the funnel owes one line, got:\n${text}`);
+    assert.match(text, /— fix: /);
+  });
+
+  it("keeps REPORT_INVALID's issues for --debug, off the default line", () => {
     const err = new DomainError("REPORT_INVALID", {
       message: "report rejected",
       details: { issues: [{ path: "acceptance[0].status", message: "must be one of …" }] },
     });
-    assert.match(renderErrorText(err), /acceptance\[0\]\.status: must be one of/);
+    assert.equal(renderErrorText(err).includes("acceptance[0].status"), false);
+    assert.match(renderErrorText(err, { debug: true }), /acceptance\[0\]\.status: must be one of/);
   });
 
   it("prints an unmatched acceptance key with its frozen candidate and hint", () => {
@@ -320,10 +331,28 @@ describe("cli/errors — exit codes and rendering", () => {
       },
     });
     const text = renderErrorText(err);
-    assert.match(text, /report key "names \.meekat\/QT-0063\/plan\.md"/);
-    assert.match(text, /normalised "names \.meekat\/qt-0063\/plan\.md"/);
-    assert.match(text, /vs frozen "names \.meerkat\/QT-0063\/plan\.md"/);
-    assert.match(text, /suspected spelling difference/);
+    assert.equal(text.includes("\n"), false, `the funnel owes one line, got:\n${text}`);
+    assert.equal(text.includes("meekat"), false);
+    const debug = renderErrorText(err, { debug: true });
+    assert.match(debug, /report key "names \.meekat\/QT-0063\/plan\.md"/);
+    assert.match(debug, /normalised "names \.meekat\/qt-0063\/plan\.md"/);
+    assert.match(debug, /vs frozen "names \.meerkat\/QT-0063\/plan\.md"/);
+    assert.match(debug, /suspected spelling difference/);
+  });
+
+  it("--debug prints the redacted payload and the cause chain under the single line", () => {
+    const err = ioError("cannot reach the board", { cause: new Error("ECONNREFUSED") });
+    const lines = renderErrorText(err, { debug: true }).split("\n");
+    assert.match(lines[0], /^CLI_IO: cannot reach the board/);
+    const payload = lines.find((line) => line.startsWith("debug: {"));
+    assert.notEqual(payload, undefined, "the debug output carries the full payload as JSON");
+    const parsed = JSON.parse(payload.slice("debug: ".length));
+    assert.equal(parsed.code, "CLI_IO");
+    assert.equal(JSON.stringify(parsed).includes(TOKEN), false);
+    assert.match(
+      lines.find((line) => line.startsWith("debug: cause[0]")),
+      /ECONNREFUSED/,
+    );
   });
 
   it("redacts a token that found its way into a message", () => {

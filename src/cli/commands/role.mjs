@@ -2,8 +2,8 @@
  * `role list|sync|record|migrate` — the local role catalog and role placement.
  *
  * The supervisor publishes the roles it discovered through `role sync`; humans
- * and the `meerkat` skill read them with `role list`. `role record` and
- * `role migrate` are setup-meerkat's writers: they persist the approved
+ * and the `meerkat-cli` skill read them with `role list`. `role record` and
+ * `role migrate` are meerkat-setup's writers: they persist the approved
  * placement and move one role between platforms. Every verb is **local by
  * construction** (`local: true`): no board, no token, no identity. The board
  * never learns roles — this file is host-local state, and the supervisor speaks
@@ -14,13 +14,14 @@
  * record; they are reconciled with disk, never a second routing source.
  *
  * `sync` is a full replacement of the discovered set, but it preserves the
- * record: the supervisor's poll must not erase what setup-meerkat recorded. An
+ * record: the supervisor's poll must not erase what meerkat-setup recorded. An
  * unchanged sync leaves `updated_at` alone; a malformed or missing file is
  * rebuilt from the new discovery, which is how a hand-broken projection heals.
  */
 
 import { homedir } from "node:os";
 
+import { LOOP_ACTOR_KINDS, loopActorKindPipe } from "../../foundation/actor-kinds.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import {
   applyRoleRecord,
@@ -40,10 +41,11 @@ import {
 } from "../../foundation/role-catalog-file.mjs";
 import { migrateRole } from "../../foundation/role-migrate.mjs";
 import { loadRoles } from "../../foundation/roles.mjs";
+import { readTextSource } from "./text-source.mjs";
 import { table } from "../output/human.mjs";
 
 /** The kinds a role can live on, in the supervisor's fixed order. */
-const LOOP_KINDS = Object.freeze(["claude", "codex", "pi"]);
+const LOOP_KINDS = LOOP_ACTOR_KINDS;
 
 /** @param {string} message @param {string} [fix] */
 function usageError(message, fix = "run `taskctl role --help`") {
@@ -171,9 +173,7 @@ async function runRoleSync(ctx) {
 
   let text;
   try {
-    text = target.trim() === "-"
-      ? await ctx.readStdin()
-      : ctx.readFile(target.trim());
+    text = await readTextSource(ctx, target.trim());
   } catch (err) {
     throw ioError(`cannot read the role catalog payload (${err?.code ?? err?.message ?? "unknown error"})`);
   }
@@ -250,9 +250,7 @@ async function runRoleRecord(ctx) {
 
   let text;
   try {
-    text = target.trim() === "-"
-      ? await ctx.readStdin()
-      : ctx.readFile(target.trim());
+    text = await readTextSource(ctx, target.trim());
   } catch (err) {
     throw ioError(`cannot read the role record payload (${err?.code ?? err?.message ?? "unknown error"})`);
   }
@@ -343,8 +341,8 @@ async function runRoleMigrate(ctx) {
   const to = ctx.flags.to;
   if (typeof to !== "string" || to.trim() === "") {
     throw usageError(
-      "`role migrate` needs --to <claude|codex|pi>",
-      "name the target platform: `taskctl role migrate turing --from claude --to codex`",
+      `\`role migrate\` needs --to <${loopActorKindPipe()}>`,
+      "name the target platform: `taskctl role migrate tester --from claude --to codex`",
     );
   }
 
@@ -470,7 +468,7 @@ export const COMMANDS = [
         key: "updatedBy",
         as: "string",
         value: "<name>",
-        summary: "The writer recorded in roles.json (default: setup-meerkat).",
+        summary: "The writer recorded in roles.json (default: meerkat-setup).",
       },
       { flag: "dry-run", key: "dryRun", as: "boolean", summary: "Print the change and write nothing." },
     ],
@@ -481,14 +479,14 @@ export const COMMANDS = [
     summary: "Move one role skill to another agent platform and record the placement.",
     usage:
       "role migrate <id> --to <kind> [--from <kind>] [--home <dir>] [--force] [--confirm-remove] [--dry-run]",
-    positionals: [{ name: "id", summary: "The role id to move (jobs, linus, turing, reviewer, worker, …)." }],
+    positionals: [{ name: "id", summary: "The role id to move (developer, tester, reviewer, worker, …)." }],
     local: true,
     flags: [
       {
         flag: "to",
         key: "to",
         as: "string",
-        value: "<claude|codex|pi>",
+        value: `<${loopActorKindPipe()}>`,
         summary: "The kind that should carry the role.",
         required: true,
       },
@@ -496,7 +494,7 @@ export const COMMANDS = [
         flag: "from",
         key: "from",
         as: "string",
-        value: "<claude|codex|pi>",
+        value: `<${loopActorKindPipe()}>`,
         summary: "The source kind; required when more than one kind carries the role.",
       },
       {

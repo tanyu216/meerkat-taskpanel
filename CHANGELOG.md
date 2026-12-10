@@ -7,6 +7,96 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-10
+
+### Added
+
+- **web:** enrich Agents and Waiting views with pulse summaries, default all-agents runs, and pipeline watch
+- **web:** categorize and sort Relations tab groups by hierarchy and action priority
+- **orchestrator:** implement BM-09 resume/session full lifecycle (TP-0582)
+- **orchestrator:** add BM-10 semantic turn watchdog with tool-aware dual budgets, TerminalObserved exemption, and awake-clock (TP-0583)
+- **orchestrator:** model adapter capabilities as fail-closed callbacks with opt-in undetectable list (BM-11, TP-0584)
+- **web:** B28 Agents view and retire sidebar roster press-to-filter write (TP-0614)
+- **server:** add GET /api/v1/tasks/sessions/summary 7d aggregation (TP-0612)
+- **storage,orchestrator:** add CAS state machine and dispatch generation fence (BM-08, TP-0581)
+- **core,orchestrator:** decouple actor, platform and model for multi-agent same-role execution (TP-0671)
+- **orchestrator:** refresh live session active_ms and token usage during long turns (TP-0666)
+- **install:** add preflight, post-write reconciliation, self-test, and upgrade red-lines (BM-18, TP-0586)
+- **web:** promote waiting view to cross-project global inbox desk (TP-0661)
+- **skills:** migrate system architecture design from linus into coding-init
+- **tasks:** add atomic issue settle command for single-transaction review settlement
+- **tasks:** add atomic issue hold and release commands in single SQLite transactions
+- **supervisor:** add antigravity agent platform via agy acp
+- **install:** seed MEERKAT_TASKPANEL_RUNTIME_GC in both installer templates (TP-0585)
+- **loop:** derive the rework breaker's count from the record rows (TP-0597)
+- **loop:** converge dispatch rejections into one branch-pointed code enum (TP-0601, BM-03b)
+- **loop:** write the settle analytics into the session close's meta
+- **loop:** breaker bounds are constitution — config may tighten, never relax
+- **lane:** the decision lane's board surface is an allowlist
+- **skills:** origin+hash ledger and dispatch receipts (BM-15, TP-0589)
+- **cli:** layered exit codes and a one-line error funnel
+- **loop:** runtime-directory GC judged by an advisory lock, not age (TP-0585)
+- **orchestrator:** number worker transcript rows with a monotonic, lock-allocated seq
+- **storage:** one in-flight run per card (BM-02, TP-0577)
+- **orchestrator:** persist the turn terminal state before the queue walks it
+- **orchestrator:** classify turn failures into failure_reason and retry infra only (TP-0578, BM-03)
+- **install:** wire --notify into the loop units by default
+- **cli:** route comment/create/intake long bodies through a file only
+- **server:** hot-reload the install-root .env on the running board
+- **skills:** rename the setup skill to meerkat-setup
+- **skills:** rename the board skill to meerkat-cli
+- **coding-init:** make the project type a step-1 fact, never skip the self-check
+- **coding-init:** initialize branch management only for development work
+
+### Changed
+
+- **web:** reference SESSION_STATUS constants in agents-view (TP-0614)
+- **roles:** streamline role skills and add Worker/Reviewer/Director fallback prompts
+- **web:** extract DOM-free detail drawer state store from DetailDrawer.vue
+- **orchestrator:** split session pool telemetry, drains, and question lane into deep modules
+- **orchestrator:** unify locked loop state store and single-owner worker retirement
+- **orchestrator:** break passes-runners-board cycle and enforce core DAG
+- **orchestrator:** extract acyclic leaf board-port from runtime
+- **foundation:** share atomic config-json file store and deepen role-catalog assignment policy
+- **orchestrator:** deepen kind-session harness and unify structured cleanExit
+- **web:** cross-project waiting-view proposal (prototype + verdict)
+- **foundation:** consolidate actor-kind descriptors and drift tests
+- **agents-view:** B28 role observability view + retire the roster press-to-filter write
+- **server:** bind the label-GC off switch to a named constant
+
+### Fixed
+
+- **web:** bind business-string literals to board-enums constants
+- **test:** avoid live-PID collision in loop-state wedgeKillAction test
+- **test:** normalize Node 22 PID in apply-guard and vary config-watch size
+- **verify:** unblock container gate on Node 22 and align install tests
+- **core:** register domain/session-state.mjs in core inventory and domain index (TP-0742)
+- **orchestrator:** reconcile BM-11 resumeVerdict into resumeRejected across kind-session, resume-lifecycle, and session (TP-0582)
+- **orchestrator:** evict timed-out handles, escalate SIGTERM on hung per-session children, guard late RPC responses, and align BM-10 tests/template (TP-0583)
+- **orchestrator:** retire rejected resumeId on mismatch and fail closed on omitted toolsObserved (TP-0582)
+- **orchestrator:** avoid board-vocabulary session_closed literal collision in CAPABILITY_REASON (TP-0584)
+- **orchestrator:** fail-closed startCardDispatch and guard stale-generation settlement side effects (BM-08, TP-0581)
+- **skills:** add antigravity to meerkat-setup AGENT_KINDS and LOOP_KINDS (TP-0709)
+- **install:** resolve repo_root via common_dir and harden preflight/reconcile checks (TP-0586)
+- **foundation:** hoist TURN_OUTCOME to board-vocabulary to clear business-strings gate
+- **orchestrator:** key JSON-RPC server pools by canonical agentEnv identity (TP-0594)
+- **cli:** treat macOS write ENOTCONN on closed stdio pipes like EPIPE (TP-0674)
+- **test:** restore /meerkat/ regex in acceptance mismatch hint tests (TP-0592)
+- **reports:** reject mismatched agent report author on review cards (TP-0568)
+- **workflow:** route review_report_not_by_reviewer through reopenOrExhausted (TP-0569)
+- **arch:** address phase 1-6 OCR review findings across core, orchestrator, and web
+- **arch:** resolve container gate polish items from phases 1-6
+- **orchestrator:** declare DELIVERY_OUTCOME in loop-state, bind the delivery-record words (TP-0637)
+- **cli:** follow's in-stream ERROR exits by the record's own class
+- **test:** restore the /meerkat/ hint assertions the rename sweep rewrote
+- **verify:** register config-watch's absent as a do-not-bind local literal
+- **business-strings:** bind the label-GC switch word to LABEL_GC_OFF (TP-0605)
+- **verify:** raise the business-strings baseline for the label-GC "off" in server/index.mjs
+- **loop:** pin the lane's agent as TASKCTL_AGENT on the session process
+- **skills:** name the board skill meerkat-cli in generated prose and src prose
+- **coding-init:** make the six internal rules agree
+- **release:** publish for real and tag the merged release tree
+
 ## [0.4.1] - 2026-12-02
 
 ### Added
@@ -625,5 +715,6 @@ First public release.
 [0.3.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.3.0
 [0.4.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.4.0
 [0.4.1]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.4.1
-[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.4.1...HEAD
+[0.4.2]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.4.2
+[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.4.2...HEAD
 [0.1.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.1.0

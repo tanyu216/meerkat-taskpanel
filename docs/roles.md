@@ -1,10 +1,33 @@
 # The role layer
 
-A **role** is a standalone skill: `skills/<role>/` carries `SKILL.md` (the workflow), `role.json`
-(the machine-readable identity, with the `meerkat-role` marker) and `references/`. The board
+A **role** is a standalone skill: `skills/<role>/` carries `SKILL.md` (the workflow) and `role.json`
+(the machine-readable identity, with the `meerkat-role` marker). The standard roles fall into two
+lanes — `worker` (`Developer`, `Tester`, `Worker`) and `reviewer` (`Reviewer`) — while `Director`
+(`skills/director/SKILL.md`) serves as the read-only decision hub. Each lane carries a built-in
+fallback prompt in `src/foundation/scheduling.mjs` when its skill is missing or fails to load. The board
 does not know roles; `taskd` stores a card's assignee as an actor id, and every role decision is
 made on the host that discovered the skills. This page describes discovery, routing, the local
-catalog and the one place roles touch a write.
+catalog, the skills' wording discipline and the one place roles touch a write.
+
+## The skills' wording: context, not authority
+
+A role skill carries **context** — the duties, the process and the boundaries — and never a
+capability promise. Injection is not authorization: what a session may actually do is decided by
+the enforcement surfaces, and the prose stays subordinate to them —
+
+- the **lane tool surface** (`src/foundation/role-tools.mjs`): worker lanes run with every tool;
+  the director and reviewer lanes are read-only (the write tools are denied);
+- the **board's own rules**: acceptance authority (`acceptance_mode` names the closer), review
+  routing, the transition gates and the human-only acts (`--as-human`, the human-only evolution
+  edits).
+
+Write duties ("run the self-check", "stop at `in_review`"). When a sentence must state what the
+role is able to do, name the authority that grants or bounds it — the lane, the board rule, or
+the role that owns the act (the reviewer's Limits section and the chat skill's "What you are not"
+are the models). A capability sentence with no named authority is a wording defect: fix the
+sentence; the enforcement is widened only by a recorded decision, never to match the prose. The
+rule binds every role skill under `skills/`, including ones added later — `test/skill/roles.test.mjs`
+keeps promise vocabulary off the skill pages and the identity files.
 
 ## Discovery
 
@@ -16,8 +39,11 @@ skills tree, `<home>/<agent-dir>/skills/*/role.json`:
   replaces the scanned set (it is still read, and is not "legacy" when it carries `role.json`);
 - otherwise each loop kind's skills tree, in the **effective order** `[primaryKind, …configured
   order]`. A kind the order omits is appended; omission is a preference, not an exclusion.
-- hits are merged by role id. The first hit wins and decides the agent name; later hits only add
-  the kind to `installedOn` and record that kind's files as a variant.
+- hits are merged by role id. The first hit wins and decides the role-level defaults and agent name;
+  later hits on other kinds add their kind to `installedOn` and record that kind's files,
+  `native_agent` and `system_prompt` in `variants[kind]`, so each platform keeps its own carrier
+  configuration (ADR 0052). Duplicate `role.id` or `agent` entries within the same kind warn and
+  keep the first copy.
 
 `role.json` is validated with bounded sizes, an id grammar, a lane vocabulary
 (`worker|reviewer`), and count caps. A malformed file is reported and skipped; it never wedges
@@ -109,7 +135,7 @@ set it discovered, and the file exists for humans and the skills.
 ## The install record
 
 `roles.json` also carries the **install record**: `recorded_on` per role (the placement
-setup-meerkat approved) and `record.orphans` (recorded roles with no disk carrier). It is a
+meerkat-setup approved) and `record.orphans` (recorded roles with no disk carrier). It is a
 projection, not a second routing source:
 
 - `installed_on` is the disk discovery and the only routing/assignee input;
@@ -128,7 +154,7 @@ as absent; the next setup run rebuilds it.
 
 `issue create` and `issue assign` read the catalog before the HTTP call. When it is non-empty,
 an `--assignee` that matches no role `agent` or `id` (case-insensitive) is refused with
-`ASSIGNEE_NOT_IN_CATALOG` (exit 1), naming the candidates and pointing at `taskctl role list` /
+`ASSIGNEE_NOT_IN_CATALOG` (exit 5), naming the candidates and pointing at `taskctl role list` /
 `--force-create`.
 
 It is skipped when:
@@ -150,17 +176,19 @@ two board-created cards are the review card (the catalog's `default_reviewer`, n
 writer that names a worker assignee is checked like anyone else.
 
 **A CLI guard, not a board invariant.** A caller that speaks HTTP directly bypasses it by
-design, because the board never learns roles. Every supported surface — the `meerkat` skill, a
+design, because the board never learns roles. Every supported surface — the `meerkat-cli` skill, a
 worker, the Director, a human — goes through `taskctl`.
 
 ## How this differs from the `actors` dictionary
 
-The board's `actors` dictionary is the identity record every write points at: an `agent` or
-`human` kind plus a display name. It is **not** a role registry; it has no lanes, shapes or
-platform installation. A role name reaches the board only when a card is assigned to it (or the
-actor first appears in a write), and the dictionary never decides which roles are valid,
-claimable or installed. The role catalog is the host-local authority for that question; the
-dictionary is the board's authority for who wrote what.
+The board's `actors` dictionary is the accountable identity record every write points at — keyed
+once by `UNIQUE(normalized_name)` (`Actor = Role / Person`, never split per platform, ADR 0052). It
+is **not** a role registry; it has no lanes, shapes or platform installation. A role name reaches
+the board only when a card is assigned to it (or the actor first appears in a write), and the
+dictionary never decides which roles are valid, claimable or installed. Execution platform
+(`actor_kind`) and inference model (`model`) travel as runtime attributes on claims, activities and
+sessions rather than multiplying actor rows. The role catalog is the host-local authority for role
+discovery; the dictionary is the board's authority for who wrote what.
 
 ## Decisions and costs
 
@@ -171,8 +199,9 @@ dictionary is the board's authority for who wrote what.
   accepting a name the next sync narrows.
 - The assignee check compares exact `agent`/`id` names; it does not replicate the dictionary's
   fuzzy prefix matching. The hint tells the caller to use an exact role name.
-- Reviewer roles are in the catalog but are not routed ordinary work; the `meerkat` skill filters
+- Reviewer roles are in the catalog but are not routed ordinary work; the `meerkat-cli` skill filters
   to worker-lane roles.
 
 See ADR 0007 (roles are skills; installation location routes), ADR 0012 (the kind order comes
-from the install) and ADR 0013 (the local catalog and the discovered scan set).
+from the install), ADR 0013 (the local catalog and the discovered scan set) and ADR 0052
+(three-layer decoupling of actor identity, platform kind and model, and per-kind role variants).

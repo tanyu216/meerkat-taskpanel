@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Install the Meerkat skills into a personal-assistant skill host.
 #
-# The host loads two skills — the board contract (`meerkat`) and the human console
+# The host loads two skills — the board contract (`meerkat-cli`) and the human console
 # (`meerkat-chat`). Nothing else is written: no director/role skills, no taskctl shim, no
 # per-kind config, no scheduling unit. The host's own agent runs `taskctl` from PATH, or with
 # MEERKAT_TASKPANEL_ROOT / MEERKAT_TASKPANEL_REPO pointing at an installed runtime.
 #
 # Surfaces (one row each — see skill_host_valid / skill_host_agent_dir in _common.sh):
-#   openclaw    <home>/.openclaw/skills/{meerkat,meerkat-chat}
-#   workbuddy   <home>/.workbuddy/skills/{meerkat,meerkat-chat}
+#   openclaw    <home>/.openclaw/skills/{meerkat-cli,meerkat-chat}
+#   workbuddy   <home>/.workbuddy/skills/{meerkat-cli,meerkat-chat}
 #   doubao-gui  the active Doubao profile's local-mode .user_skills/ directory
 #
 # Sourced environment (forwarded by install.sh):

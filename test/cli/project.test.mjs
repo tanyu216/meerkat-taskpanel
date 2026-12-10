@@ -83,7 +83,7 @@ describe("cli/project", () => {
       const result = run([
         "project", "create", "--id", "demo", "--name", "Demo", "--workspace-path", "/tmp/demo", "--json",
       ]);
-      assert.equal(result.status, 2, "an unknown option is a usage error");
+      assert.equal(result.status, 5, "an unknown option is a usage error");
       assert.equal(result.stderr, "");
       const envelope = JSON.parse(result.stdout);
       assert.equal(envelope.error.code, "CLI_USAGE");
@@ -99,7 +99,7 @@ describe("cli/project", () => {
       assert.deepEqual(updated.project.meta, { k: "v" });
 
       const nothing = run(["project", "update", "demo", "--json"]);
-      assert.equal(nothing.status, 1);
+      assert.equal(nothing.status, 5);
       assert.equal(JSON.parse(nothing.stdout).error.code, "VALIDATION_FAILED");
     });
   });
@@ -168,7 +168,7 @@ describe("cli/project — the remaining flags", () => {
   it("has no `context` group to resolve a working directory", async () => {
     await withCli(async ({ run }) => {
       const result = run(["context", "current", "--json"]);
-      assert.equal(result.status, 2, "the group is gone, so this is a usage error");
+      assert.equal(result.status, 5, "the group is gone, so this is a usage error");
       assert.equal(JSON.parse(result.stdout).error.code, "CLI_USAGE");
     });
   });
@@ -233,7 +233,7 @@ describe("cli/project — the identifier prefix (C-PREFIX-1)", () => {
   it("refuses an id that cannot supply a prefix, and creates nothing", async () => {
     await withCli(async ({ run }) => {
       const refused = run(["project", "create", "--id", "other", "--name", "Other", "--json"]);
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       const error = JSON.parse(refused.stdout).error;
       assert.equal(error.code, "VALIDATION_FAILED");
       assert.equal(error.details.field, "id");
@@ -250,7 +250,7 @@ describe("cli/project — the identifier prefix (C-PREFIX-1)", () => {
         "--meta", "prefix=OT",
         "--json",
       ]);
-      assert.equal(clash.status, 2, "a contradictory request is a usage error, not a board refusal");
+      assert.equal(clash.status, 5, "a contradictory request is a usage error, not a board refusal");
       assert.equal(JSON.parse(clash.stdout).error.code, "CLI_USAGE");
       assert.equal(dataOf(run(["project", "list", "--json"])).projects.length, 0);
 
@@ -290,7 +290,7 @@ describe("cli/project — the identifier prefix (C-PREFIX-1)", () => {
     await withCli(async ({ run }) => {
       run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
       const clash = run(["project", "create", "--id", "oth", "--name", "Other", "--meta", "prefix=demo", "--json"]);
-      assert.equal(clash.status, 1);
+      assert.equal(clash.status, 5);
       const error = JSON.parse(clash.stdout).error;
       assert.equal(error.code, "VALIDATION_FAILED");
       assert.equal(error.details.prefix, "DEMO");
@@ -301,7 +301,7 @@ describe("cli/project — the identifier prefix (C-PREFIX-1)", () => {
   it("refuses a declared prefix that normalizes to nothing, and creates nothing", async () => {
     await withCli(async ({ run }) => {
       const refused = run(["project", "create", "--id", "zombie", "--name", "Zombie", "--meta", "prefix=####", "--json"]);
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       assert.equal(JSON.parse(refused.stdout).error.code, "VALIDATION_FAILED");
       assert.equal(dataOf(run(["project", "list", "--json"])).projects.length, 0);
     });
@@ -324,7 +324,7 @@ describe("cli/project — no project reviewer or acceptance (0031/0002)", () => 
           "project", "create", "--id", "legacy", "--name", "Legacy",
           flag, "sometimes", "--json",
         ]);
-        assert.equal(retired.status, 2, `${flag} is gone`);
+        assert.equal(retired.status, 5, `${flag} is gone`);
         assert.equal(JSON.parse(retired.stdout).error.code, "CLI_USAGE");
       }
     });

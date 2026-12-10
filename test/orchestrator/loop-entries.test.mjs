@@ -25,6 +25,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,6 +34,8 @@ import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
 import { readOpenQuestions, readPendingIntake } from "../../src/orchestrator/board.mjs";
+import { TASK_GC_META_FILE } from "../../src/foundation/card-brief.mjs";
+import { RUNTIME_ORPHAN_TTL_MS } from "../../src/orchestrator/runtime-gc.mjs";
 import {
   claimPatrolCard,
   createProjectAdmission,
@@ -40,15 +43,24 @@ import {
   isGitCheckout,
   recordPatrolAdmissionFailure,
   reassignCard,
+  runContinue,
   runPatrolOnce,
+  runPollOnce,
   settlePatrolDispatchFailure,
 } from "../../src/orchestrator/passes.mjs";
+import {
+  readCardForRedispatch,
+  readIntakeOutcome,
+  readOpenQuestionForCard,
+  readRouteOutcome,
+  settleIntakeExhausted,
+  settleIntakeUnroutable,
+} from "../../src/orchestrator/board-port.mjs";
 import { createDeferralRecorder, readDeferralLedger } from "../../src/orchestrator/deferrals.mjs";
 import { holdCard, releaseCard } from "../../src/orchestrator/holds.mjs";
 import { claimCards, enqueueCard, QUEUE_FILES, readCards } from "../../src/orchestrator/queue.mjs";
 import { findWorkspace, upsertWorkspaceRecord } from "../../src/orchestrator/workspace.mjs";
 import {
-  runContinue,
   runIntakeTick,
   runPollTick,
   runQuestionTick,
@@ -58,13 +70,7 @@ import {
   acquireContinueLock,
   boardProbeUrl,
   loadContinueLock,
-  readCardForRedispatch,
-  readIntakeOutcome,
-  readOpenQuestionForCard,
-  readRouteOutcome,
   recordContinuePid,
-  settleIntakeExhausted,
-  settleIntakeUnroutable,
   killWedgedPool,
   probeBoardHealth,
   releaseContinueLock,
@@ -918,7 +924,7 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
   });
 
   it("scans the public pool as the discovered Worker role, not as the writer identity", () => {
-    // setup-meerkat may never have run, so no scan-set key exists — none is needed:
+    // meerkat-setup may never have run, so no scan-set key exists — none is needed:
     // the Worker role skill is what owns the public pool. The writer identity
     // (`pollbot`, from USER) must not become claimable by accident.
     const dir = tempDir("tp-entry-poll-worker-");
@@ -1428,9 +1434,19 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
     writeFileSync(
       script,
       [
-        'import { appendFileSync } from "node:fs";',
+        'import { appendFileSync, readSync } from "node:fs";',
         "const argv = process.argv.slice(2);",
-        "appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(argv)}\\n`);",
+        // The audit comment's body rides stdin (`--file -`), so both are logged.
+        "const chunks = [];",
+        "for (;;) {",
+        "  const buf = Buffer.alloc(65536);",
+        "  let n = 0;",
+        "  try { n = readSync(0, buf); } catch { break; }",
+        "  if (n <= 0) break;",
+        "  chunks.push(buf.subarray(0, n));",
+        "}",
+        'const input = Buffer.concat(chunks).toString("utf8");',
+        "appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify({ argv, input })}\\n`);",
         "const at = argv.indexOf('assign');",
         "let data = { candidates: [], tasks: [], actions: [], comments: [] };",
         "if (at !== -1) data = { task: { identifier: 'T-1', version: 4 } };",
@@ -1453,19 +1469,20 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
     assert.equal(result.version, 4, "the post-assign version is handed to the claim");
 
     const all = calls(record);
-    const assign = all.find((call) => call.includes("assign"));
+    const assign = all.find((call) => call.argv.includes("assign"));
     assert.ok(assign, "the route is rewritten first");
-    assert.equal(assign[assign.indexOf("--assignee") + 1], "Worker");
-    assert.equal(assign[assign.indexOf("--if-version") + 1], "3", "the scan's version guards the reassignment");
-    assert.equal(assign[assign.indexOf("--agent") + 1], "Board");
-    assert.equal(assign[assign.indexOf("--actor-kind") + 1], "system");
+    assert.equal(assign.argv[assign.argv.indexOf("--assignee") + 1], "Worker");
+    assert.equal(assign.argv[assign.argv.indexOf("--if-version") + 1], "3", "the scan's version guards the reassignment");
+    assert.equal(assign.argv[assign.argv.indexOf("--agent") + 1], "Board");
+    assert.equal(assign.argv[assign.argv.indexOf("--actor-kind") + 1], "system");
 
-    const comment = all.find((call) => call.includes("comment") && call.includes("add"));
+    const comment = all.find((call) => call.argv.includes("comment") && call.argv.includes("add"));
     assert.ok(comment, "the fallback is auditable");
-    assert.equal(comment[comment.indexOf("--kind") + 1], "change");
-    assert.match(comment.join(" "), /Ghost/);
-    assert.match(comment.join(" "), /not installed/);
-    assert.equal(comment[comment.indexOf("--agent") + 1], "Board");
+    assert.equal(comment.argv[comment.argv.indexOf("--kind") + 1], "change");
+    assert.equal(comment.argv[comment.argv.indexOf("--file") + 1], "-", "the body rides stdin");
+    assert.match(comment.input, /Ghost/);
+    assert.match(comment.input, /not installed/);
+    assert.equal(comment.argv[comment.argv.indexOf("--agent") + 1], "Board");
   });
 
   it("claims a stale patrol card as the planned assignee, never the holder", () => {
@@ -1495,6 +1512,153 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
     const claim = all[0];
     assert.equal(claim[claim.indexOf("--agent") + 1], "Linus", "the assignee's role claims, not the holder");
     assert.equal(claim.includes("--if-version"), false, "no reassignment, so no version guard");
+  });
+
+  it("claims a stale patrol card with the resolved target actorKind instead of opts.actorKind (ADR 0052)", () => {
+    const dir = tempDir("tp-patrol-claim-kind-");
+    const record = join(dir, "calls.jsonl");
+    const script = join(dir, "claim-cli.mjs");
+    writeFileSync(
+      script,
+      [
+        'import { appendFileSync } from "node:fs";',
+        "const argv = process.argv.slice(2);",
+        "appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(argv)}\\n`);",
+        'process.stdout.write(`${JSON.stringify({ ok: true, data: {} })}\\n`);',
+      ].join("\n"),
+      "utf8",
+    );
+    const result = claimPatrolCard(
+      { cli: script, actorKind: "claude", cliEnv: { TP_SENTINEL: record } },
+      () => {},
+      "T-1",
+      { kind: "claim", agent: "Linus" },
+      { ifVersion: 3, actorKind: "codex" },
+    );
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const claim = calls(record)[0];
+    assert.equal(claim[claim.indexOf("--agent") + 1], "Linus");
+    assert.equal(claim[claim.indexOf("--actor-kind") + 1], "codex", "uses target actorKind, not supervisor primary");
+  });
+
+  it("poll claims with the role's target actorKind when the role runs on a non-primary or fallback platform (ADR 0052)", async () => {
+    const dir = tempDir("tp-poll-target-kind-");
+    const app = join(dir, "app");
+    mkdirSync(app, { recursive: true });
+    writeFileSync(join(dir, "projects.json"), JSON.stringify({ projects: [{ project: "P", local_path: app }] }));
+    writeLivePool(dir, { version: 2, capabilities: [] });
+    const home = join(dir, "home");
+    // Supervisor primary is claude, but Turing is installed on both claude and codex
+    // while only codex is available (fallback), and Linus is installed only on codex.
+    seedRole(home, "claude", "turing", "Turing");
+    seedRole(home, "codex", "turing", "Turing");
+    const record = join(dir, "calls.jsonl");
+    const script = join(dir, "poll-kind-cli.mjs");
+    writeFileSync(
+      script,
+      [
+        'import { appendFileSync } from "node:fs";',
+        "const argv = process.argv.slice(2);",
+        "appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(argv)}\\n`);",
+        "let data = { candidates: [], tasks: [], actions: [], comments: [], reports: [], workflow: { alerts: [], actions: [], changes: [], summary: {} } };",
+        "if (argv.includes('candidates')) {",
+        "  data = { candidates: [{ identifier: 'T-7', id: 'uuid-7', project: 'P', assignee: 'Turing', assignee_kind: 'agent', status: 'todo', reason: 'ready', version: 1, delivery_round: 1 }] };",
+        "} else if (argv.includes('export') && argv.includes('watch')) {",
+        "  data = { running: true, owned: false, cards: [] };",
+        "}",
+        'process.stdout.write(`${JSON.stringify({ ok: true, data })}\\n`);',
+      ].join("\n"),
+      "utf8",
+    );
+    const code = await runPollOnce({
+      actorKind: "claude",
+      agents: ["Turing"],
+      home,
+      cli: script,
+      repo: dir,
+      workspace: "shared",
+      projectsJson: join(dir, "projects.json"),
+      state: join(dir, "state.json"),
+      log: join(dir, "log"),
+      config: join(dir, ".env.claude"),
+      cliEnv: { TP_SENTINEL: record },
+      kindAvailable: (kind) => kind === "codex",
+      watchCards: async () => ({ ok: true, running: true, owned: false, cards: [] }),
+      dryRun: false,
+    });
+    assert.equal(code, 0);
+    const claimCall = calls(record).find((argv) => argv.includes("issue") && argv.includes("claim"));
+    assert.ok(claimCall, `expected an issue claim call; got ${JSON.stringify(calls(record))}`);
+    assert.equal(claimCall[claimCall.indexOf("--agent") + 1], "Turing");
+    assert.equal(
+      claimCall[claimCall.indexOf("--actor-kind") + 1],
+      "codex",
+      "poll must claim with the fallback target actorKind, not supervisor primary claude",
+    );
+    const queue = JSON.parse(readFileSync(join(dir, "cards.queue.json"), "utf8"));
+    assert.equal(queue.cards[0].actor_kind, "codex", "queued handoff matches the claimed platform");
+  });
+
+  it("patrol claims with the role's target actorKind when recovering a stale card on a non-primary platform (ADR 0052)", async () => {
+    const dir = tempDir("tp-patrol-target-kind-");
+    const app = join(dir, "app");
+    mkdirSync(app, { recursive: true });
+    writeFileSync(join(dir, "projects.json"), JSON.stringify({ projects: [{ project: "P", local_path: app }] }));
+    writeLivePool(dir, { version: 2, capabilities: [] });
+    const home = join(dir, "home");
+    seedRole(home, "codex", "linus", "Linus");
+    const record = join(dir, "calls.jsonl");
+    const script = join(dir, "patrol-kind-cli.mjs");
+    const staleAt = new Date(Date.now() - 8 * 60 * 60 * 1000).toISOString();
+    writeFileSync(
+      script,
+      [
+        'import { appendFileSync } from "node:fs";',
+        "const argv = process.argv.slice(2);",
+        "appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(argv)}\\n`);",
+        "let data = { tasks: [], alerts: [], comments: [], reports: [] };",
+        "if (argv.includes('issue') && argv.includes('list')) {",
+        `  data = { tasks: [{ identifier: 'T-8', id: 'uuid-8', project_id: 'P', status: 'in_progress', assignee: { id: 'a1', display_name: 'Linus', kind: 'agent' }, assignee_kind: 'agent', claimed_by: 'Linus', heartbeat_at: ${JSON.stringify(staleAt)}, version: 2, delivery_round: 1 }] };`,
+        "} else if (argv.includes('export') && argv.includes('watch')) {",
+        "  data = { running: true, owned: false, cards: [] };",
+        "}",
+        'process.stdout.write(`${JSON.stringify({ ok: true, data })}\\n`);',
+      ].join("\n"),
+      "utf8",
+    );
+    const code = await runPatrolOnce({
+      actorKind: "claude",
+      agents: ["Linus"],
+      home,
+      cli: script,
+      repo: dir,
+      workspace: "shared",
+      projectsJson: join(dir, "projects.json"),
+      state: join(dir, "state.json"),
+      log: join(dir, "log"),
+      config: join(dir, ".env.claude"),
+      patrolLlm: true,
+      patrolInterval: 300,
+      slaLeader: null,
+      slaLastOk: join(dir, "sla-last-ok"),
+      slaLedger: join(dir, "sla-ledger.json"),
+      slaPeer: null,
+      cliEnv: { TP_SENTINEL: record },
+      kindAvailable: (kind) => kind === "codex",
+      watchCards: async () => ({ ok: true, running: true, owned: false, cards: [] }),
+      dryRun: false,
+    });
+    assert.equal(code, 0);
+    const claimCall = calls(record).find((argv) => argv.includes("issue") && argv.includes("claim"));
+    assert.ok(claimCall, `expected an issue claim call; got ${JSON.stringify(calls(record))}`);
+    assert.equal(claimCall[claimCall.indexOf("--agent") + 1], "Linus");
+    assert.equal(
+      claimCall[claimCall.indexOf("--actor-kind") + 1],
+      "codex",
+      "patrol must claim with target actorKind codex, not supervisor primary claude",
+    );
+    const queue = JSON.parse(readFileSync(join(dir, "cards.queue.json"), "utf8"));
+    assert.equal(queue.cards[0].actor_kind, "codex", "queued patrol handoff matches the claimed platform");
   });
 
   it("re-routes to Worker before a patrol claim, with the version chain (ADR 0015)", () => {
@@ -1792,6 +1956,56 @@ describe("the patrol's cleanup sees the terminal cards local files name", () => 
       listCalls.filter((call) => call.includes("--identifier")).length,
       1,
       "one batched read of the locally named refs",
+    );
+  });
+
+  // TP-0585 — the runtime GC rides the same patrol pass: a terminal card's
+  // task dir is reclaimed, an orphan past the TTL goes, a stray file stays,
+  // and the round logs its counts.
+  it("reclaims a terminal card's task dir and an aged orphan, logging the counts", () => {
+    const dir = tempDir("tp-patrol-gc-");
+    const { script, record } = cleanupSentinel(dir);
+    const meerkat = join(dir, ".meerkat");
+    const doneDir = join(meerkat, "T-DONE");
+    mkdirSync(doneDir, { recursive: true });
+    writeFileSync(join(doneDir, "card.md"), "# done\n");
+    writeFileSync(
+      join(doneDir, TASK_GC_META_FILE),
+      `${JSON.stringify({ version: 1, task: "T-DONE", created_at: new Date().toISOString() })}\n`,
+    );
+    const orphan = join(meerkat, "TP-GONE");
+    mkdirSync(orphan, { recursive: true });
+    const old = new Date(Date.now() - 2 * RUNTIME_ORPHAN_TTL_MS);
+    utimesSync(orphan, old, old);
+    writeFileSync(join(meerkat, "stray.txt"), "not a task dir\n");
+    // The loop's project enumeration comes from the workspace registry.
+    writeFileSync(
+      join(dir, "workspaces.json"),
+      JSON.stringify({
+        version: 1,
+        workspaces: [
+          { identifier: "T-DONE", round: 1, path: dir, branch: "lane/T-DONE", project: "P", project_dir: dir },
+        ],
+      }),
+    );
+
+    const run = runEntry(
+      "passes.mjs",
+      [
+        "--actor-kind", "claude", "--agent", "alice",
+        "--cli", script, "--repo", dir,
+        "--state", join(dir, "state.json"), "--log", join(dir, "log"),
+      ],
+      { TP_SENTINEL: record },
+      "patrol",
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(existsSync(doneDir), false, "the terminal card's dir is reclaimed");
+    assert.equal(existsSync(orphan), false, "the orphan past the TTL is reclaimed");
+    assert.equal(existsSync(join(meerkat, "stray.txt")), true, "a stray file is not a task dir");
+    assert.match(
+      readFileSync(join(dir, "log"), "utf8"),
+      /runtime_gc: dirs=2 kept_locked=0 kept_active=0 reclaimed=1 orphaned=1 artifacts=0 unreadable=0/,
     );
   });
 
@@ -2677,6 +2891,7 @@ describe("the resident poll dispatch", () => {
     const outcome = await dispatch(action, card);
     assert.equal(outcome.ok, false);
     assert.match(outcome.error, /no available platform carries role/);
+    assert.equal(outcome.code, "ROLE_NO_PLATFORM", "the refusal names the branch's reason (TP-0601)");
     assert.equal(readCards(f.dir).value.cards.length, 0, "no row is written for an unreachable role");
   });
 
@@ -3349,7 +3564,7 @@ describe("worktree admission", () => {
     );
     assert.equal(result.ok, false);
     assert.match(result.why, /WORKSPACE_CREATE_FAILED/);
-    assert.equal(result.code, "WORKSPACE_CREATE_FAILED");
+    assert.equal(result.code, "ADMISSION_WORKSPACE", "the ledger code is the enum member (TP-0601)");
     assert.equal(result.accounted, true);
     assert.equal(admission.dirFor("T-2"), null);
     assert.equal(findWorkspace(f.dir, { identifier: "T-2" }), null, "nothing is registered");
@@ -3385,6 +3600,22 @@ describe("worktree admission", () => {
     assert.equal(record.branch, "lane/T-3-r2");
   });
 
+  it("names ADMISSION_WORKSPACE when the worktree cannot be created (TP-0601)", async () => {
+    const f = fixture();
+    const runGit = (cmd, argv) =>
+      argv.includes("rev-parse")
+        ? { status: 0, stdout: "dev\n", stderr: "" }
+        : { status: 1, stdout: "", stderr: "fatal: nope" };
+    const admission = admissionFor(f, runGit);
+    const result = await admission.admit(
+      { identifier: "T-2", agent: "alice" },
+      { identifier: "T-2", project: "P", delivery_round: 1 },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "ADMISSION_WORKSPACE", "the ledger code is the enum member");
+    assert.match(result.why, /WORKSPACE_CREATE_FAILED/, "the prose keeps which workspace cause");
+  });
+
   it("fails a review admission when the original workspace is gone, never using the shared tree", async () => {
     const f = fixture();
     upsertWorkspaceRecord(f.dir, {
@@ -3406,7 +3637,8 @@ describe("worktree admission", () => {
       },
     );
     assert.equal(result.ok, false);
-    assert.equal(result.code, "WORKSPACE_REVIEW_TARGET_MISSING");
+    assert.equal(result.code, "ADMISSION_WORKSPACE", "the ledger code is the enum member (TP-0601)");
+    assert.match(result.why, /WORKSPACE_REVIEW_TARGET_MISSING/, "the prose keeps which workspace cause");
     assert.equal(result.accounted, true);
     assert.equal(admission.dirFor("R-1"), null, "no shared-tree fallback");
   });
@@ -3797,10 +4029,10 @@ describe("patrol admission settlement", () => {
     return { dir, record, input, stopped, discarded };
   }
 
-  /** The board moves this fixture made, as the argv tail from `issue`. */
+  /** The board hold/release transitions this fixture made, as the argv tail from `issue`. */
   function moves(record) {
     return calls(record)
-      .filter((call) => call.includes("issue") && call.includes("move"))
+      .filter((call) => call.includes("issue") && (call.includes("hold") || call.includes("release")))
       .map((call) => call.slice(call.indexOf("issue")));
   }
 
@@ -3816,7 +4048,7 @@ describe("patrol admission settlement", () => {
     });
     assert.deepEqual(result, { ok: false });
     assert.deepEqual(moves(f.record), [
-      ["issue", "move", "T-1", "todo", "--reason", "no reviewer-lane executor"],
+      ["issue", "release", "T-1", "--reason", "no reviewer-lane executor", "--file", "-"],
     ]);
     assert.equal(readDeferralLedger(f.dir).value.cards["T-1"].count, 1);
     assert.deepEqual(f.stopped, [{ ref: "T-1", out: "/tmp/T-1.md" }], "the watch is released");
@@ -3830,15 +4062,14 @@ describe("patrol admission settlement", () => {
     await settle();
     await settle();
     assert.deepEqual(
-      moves(f.record).map((call) => call[3]),
-      ["todo", "todo"],
+      moves(f.record).map((call) => call[1]),
+      ["release", "release"],
       "the first two failures hand the claim back",
     );
     await settle();
     const held = moves(f.record).at(-1);
-    assert.deepEqual(held.slice(0, 6), [
-      "issue", "move", "T-1", "blocked", "--blocked-reason", "resource",
-    ]);
+    assert.deepEqual(held.slice(0, 3), ["issue", "hold", "T-1"]);
+    assert.equal(held[held.indexOf("--blocked-reason") + 1], "resource");
     assert.equal(
       readDeferralLedger(f.dir).value.cards["T-1"],
       undefined,
@@ -3886,9 +4117,9 @@ describe("patrol admission settlement", () => {
     assert.deepEqual(moves(f.record), [], "an admission failure never moves the card");
     const fifth = await record(5);
     assert.equal(fifth.held, true);
-    assert.deepEqual(moves(f.record).at(-1).slice(0, 6), [
-      "issue", "move", "T-2", "blocked", "--blocked-reason", "external",
-    ]);
+    const held = moves(f.record).at(-1);
+    assert.deepEqual(held.slice(0, 3), ["issue", "hold", "T-2"]);
+    assert.equal(held[held.indexOf("--blocked-reason") + 1], "external");
     assert.equal(readDeferralLedger(f.dir).value.cards["T-2"], undefined);
   });
 });
@@ -4092,5 +4323,113 @@ describe("continue — a failed pass is one record, not a dead tick (TP-0335 mat
     assert.doesNotMatch(second.stderr, /level=error/, second.stderr);
     const registry = JSON.parse(readFileSync(state, "utf8"));
     assert.deepEqual(Object.keys(registry.running), [], "the next tick pruned the dead pid");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Dispatch reject codes named at the branch (TP-0601)
+// ---------------------------------------------------------------------------
+
+describe("dispatch reject codes at the admission and dispatch branches (TP-0601)", () => {
+  // The same shape as "the resident poll dispatch"'s fixture, local to this
+  // describe so the block stays self-contained.
+  function fixture() {
+    const dir = tempDir("tp-reject-codes-");
+    const app = join(dir, "app");
+    mkdirSync(app, { recursive: true });
+    const projectsJson = join(dir, "projects.json");
+    writeFileSync(projectsJson, JSON.stringify({ projects: [{ project: "P", local_path: app }] }));
+    const opts = { projectsJson, actorKind: "claude", dryRun: false };
+    const watchCards = () => ({ ok: true, running: true });
+    return { dir, app, opts, watchCards };
+  }
+
+  it("names ADMISSION_PROJECT_DIR for a project the map refuses", async () => {
+    const f = fixture();
+    const admission = createProjectAdmission({
+      opts: f.opts,
+      projectConcurrency: 2,
+      watchCards: f.watchCards,
+    });
+    const result = await admission.admit(
+      { identifier: "T-9", agent: "alice" },
+      { identifier: "T-9", project: "NO-SUCH-PROJECT", delivery_round: 1 },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "ADMISSION_PROJECT_DIR", "the ledger code is the enum member");
+    assert.match(result.why, /PROJECT_DIR_/, "the prose keeps which directory cause");
+    assert.equal(result.accounted, true);
+  });
+
+  it("names REVIEWER_ROLE_MISSING when a review card has no reviewer role to run it", async () => {
+    const f = fixture();
+    const opts = {
+      ...f.opts,
+      roles: {
+        roles: [],
+        defaultReviewer: null,
+        director: { kind: "claude", skillDir: null, exists: false },
+        warnings: [],
+      },
+    };
+    const admission = createProjectAdmission({
+      opts,
+      projectConcurrency: 1,
+      watchCards: f.watchCards,
+    });
+    const action = { identifier: "R-1", agent: "Reviewer", reason: "ready" };
+    const card = { id: "uuid-r", identifier: "R-1", project: "P", title: "review", review_of: "T-1", review_round: 1 };
+    assert.equal((await admission.admit(action, card)).ok, true);
+    const dispatch = createQueueDispatch({
+      opts,
+      config: { reviewers: [] },
+      stateDir: f.dir,
+      admission,
+    });
+    const outcome = await dispatch(action, card);
+    assert.equal(outcome.ok, false);
+    assert.equal(outcome.code, "REVIEWER_ROLE_MISSING", "the refusal names the branch's reason");
+    assert.match(outcome.error, /not an installed reviewer-lane role/);
+  });
+
+  it("stamps the held card with loop_hold_code and loop_hold_at in one atomic issue hold call", async () => {
+    const dir = tempDir("tp-hold-code-");
+    const { script, record } = sentinelCli(dir);
+    const opts = { cli: script, actorKind: "system", dryRun: false, cliEnv: { TP_SENTINEL: record } };
+    const result = holdCard(opts, () => {}, "T-1", { code: "DISPATCH_FAILED", reason: "third failure" });
+    assert.equal(result.ok, true);
+    const holdCalls = calls(record).filter((call) => call.includes("issue") && call.includes("hold"));
+    assert.equal(holdCalls.length, 1, "the hold runs as one atomic CLI command");
+    const [hold] = holdCalls;
+    assert.deepEqual(
+      hold.slice(hold.indexOf("issue"), hold.indexOf("issue") + 3),
+      ["issue", "hold", "T-1"],
+    );
+    assert.equal(hold[hold.indexOf("--code") + 1], "DISPATCH_FAILED", "the code is the branch's member");
+    assert.ok(hold.includes("--hold-at"), "the crash witness rides the atomic hold");
+    assert.ok(hold.includes("--file") && hold.includes("-"), "the comment body rides stdin");
+  });
+
+  it("reports a refused atomic hold cleanly without partial writes", async () => {
+    const dir = tempDir("tp-hold-code-fail-");
+    const record = join(dir, "calls.jsonl");
+    const script = join(dir, "refusing-cli.mjs");
+    writeFileSync(
+      script,
+      [
+        'import { appendFileSync } from "node:fs";',
+        'appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(process.argv.slice(2))}\n`);',
+        "process.exit(1);",
+      ].join("\n"),
+      "utf8",
+    );
+    const opts = { cli: script, actorKind: "system", dryRun: false, cliEnv: { TP_SENTINEL: record } };
+    const warnings = [];
+    const result = holdCard(opts, (line, meta) => {
+      if (meta?.level === "warn") warnings.push(line);
+    }, "T-1", { code: "ADMISSION_WORKSPACE", reason: "lane unusable" });
+    assert.equal(result.ok, false, "a refused atomic hold returns ok: false");
+    assert.equal(calls(record).length, 1, "only one atomic CLI call was attempted");
+    assert.ok(warnings.some((line) => /hold T-1: failed/.test(line)), "the refusal is logged as a warning");
   });
 });

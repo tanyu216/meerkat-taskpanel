@@ -17,17 +17,29 @@
  * Node builtins only; no network, no dependencies.
  */
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { acquireFileLock, releaseFileLock } from "../foundation/file-lock.mjs";
 
+import { writeDeliveryRecord } from "./deliveries.mjs";
+import { readJsonFile, writeJsonFile } from "./loop-store.mjs";
+import {
+  decideRetrySessionInheritance,
+  mergePoisonedSessions,
+  normalizePoisonedSessions,
+  retirePoisonedSession,
+} from "./resume-lifecycle.mjs";
+export { readJsonFile, writeJsonFile } from "./loop-store.mjs";
+
 // The names live in the shared foundation module now; re-exported because this
 // module was their first home and the loop tests import them from here.
 export { QUEUE_FILES } from "../foundation/loop-state.mjs";
 import {
+  canTransitionQueueStatus,
+  DISPATCH_REJECT_REASON,
   LIVE_STATUSES,
   QUEUE_FILES,
   QUEUE_KIND,
@@ -57,6 +69,98 @@ export const DEFAULT_RECOVERY_MAX = 3;
  */
 const TERMINAL_CARD_STATUSES = new Set([QUEUE_STATUS.DONE, QUEUE_STATUS.FAILED, QUEUE_STATUS.INTERRUPTED]);
 const isTerminalCard = (entry) => TERMINAL_CARD_STATUSES.has(String(entry?.status ?? ""));
+export const isTerminalCardRow = isTerminalCard;
+
+/**
+ * Extract the `(expectedGeneration, expectedDispatchedAt)` CAS fence from a
+ * claimed queue row. Returns `{}` for a pre-BM-08 or unclaimed row so legacy
+ * callers keep working without inventing a bogus fence.
+ *
+ * @param {object|null|undefined} row
+ * @returns {{expectedGeneration?: number, expectedDispatchedAt?: string}}
+ */
+export function dispatchFenceOf(row) {
+  const fence = {};
+  if (Number.isInteger(row?.dispatch_gen) && row.dispatch_gen > 0) {
+    fence.expectedGeneration = row.dispatch_gen;
+  }
+  if (typeof row?.dispatchedAt === "string" && row.dispatchedAt !== "") {
+    fence.expectedDispatchedAt = row.dispatchedAt;
+  }
+  return fence;
+}
+
+/**
+ * Whether `entry` matches an optional `(dispatch_gen, dispatchedAt)` generation fence (BM-08).
+ *
+ * @param {object} entry
+ * @param {{expectedGeneration?: number|null, expectedDispatchedAt?: string|null}} [fence]
+ * @returns {boolean}
+ */
+function matchesDispatchFence(entry, fence = {}) {
+  if (fence.expectedGeneration !== undefined && fence.expectedGeneration !== null) {
+    if (Number(entry?.dispatch_gen ?? 0) !== Number(fence.expectedGeneration)) return false;
+  }
+  if (fence.expectedDispatchedAt !== undefined && fence.expectedDispatchedAt !== null) {
+    if ((entry?.dispatchedAt ?? null) !== String(fence.expectedDispatchedAt)) return false;
+  }
+  return true;
+}
+
+/**
+ * Single CAS state + generation guard shared by every queue mutator (BM-08).
+ *
+ * Returns `{ ok: true, reason: null }` only when:
+ *   1. `from -> targetStatus` is permitted by `QUEUE_ALLOWED_TRANSITIONS`,
+ *   2. `from` is in `allowedFrom` (when specified), and
+ *   3. the row's `(dispatch_gen, dispatchedAt)` matches the caller's fence (when specified).
+ *
+ * @param {object} entry
+ * @param {string} targetStatus
+ * @param {{allowedFrom?: string[]|null, expectedGeneration?: number|null, expectedDispatchedAt?: string|null}} [guard]
+ * @returns {{ok: boolean, reason: null|"invalid_transition"|"stale_dispatch"}}
+ */
+function checkQueueCas(entry, targetStatus, guard = {}) {
+  if (!matchesDispatchFence(entry, guard)) {
+    return { ok: false, reason: "stale_dispatch" };
+  }
+  const from = String(entry?.status ?? "");
+  if (!canTransitionQueueStatus(from, targetStatus)) {
+    return { ok: false, reason: "invalid_transition" };
+  }
+  if (Array.isArray(guard.allowedFrom) && !guard.allowedFrom.includes(from)) {
+    return { ok: false, reason: "invalid_transition" };
+  }
+  return { ok: true, reason: null };
+}
+
+/**
+ * Persist the 待交付 witness for one row that is about to walk terminal —
+ * TP-0576. The invariant this buys: *the row is terminal ⇒ the record exists*.
+ * A refused write skips the row's walk (the caller reports the error; the next
+ * tick retries the same terminal write), so no row is ever terminal without
+ * its record.
+ *
+ * @param {string} stateDir
+ * @param {object} entry the queue row
+ * @param {object|null} delivery the caller's payload (outcome, report, hold, …)
+ * @param {string} at the walk's timestamp
+ * @param {number} attempts the count the walk lands with (the witness quotes
+ *   the count the hold body will, post-increment for the attempt-cap arm)
+ * @returns {{ok: boolean, error: string|null}}
+ */
+function writeRowDeliveryRecord(stateDir, entry, delivery, at, attempts) {
+  if (delivery === null || delivery === undefined) return { ok: true, error: null };
+  return writeDeliveryRecord(stateDir, {
+    ...delivery,
+    id: entry.id,
+    card: entry.card,
+    role: entry.role,
+    round: rowRound(entry),
+    attempts,
+    at,
+  });
+}
 
 /**
  * @param {string} stateDir
@@ -94,49 +198,6 @@ export function ensureStateDir(dir) {
     return { ok: true, error: null };
   } catch (err) {
     return { ok: false, error: `${dir}: ${err.message}` };
-  }
-}
-
-/**
- * Read a JSON state file, or `null` when it is missing or unreadable. A corrupt
- * file is reported through `status` so a caller can log it without throwing.
- *
- * @param {string} file
- * @param {*} [fallback]
- * @returns {{value: *, error: string|null}}
- */
-export function readJsonFile(file, fallback = null) {
-  try {
-    if (!existsSync(file)) return { value: fallback, error: null };
-    return { value: JSON.parse(readFileSync(file, "utf8")), error: null };
-  } catch (err) {
-    return { value: fallback, error: `${file}: ${err.message}` };
-  }
-}
-
-/**
- * Atomically replace `file` with `value`. The temp name carries the pid so two
- * writers cannot collide; the rename is the commit point.
- *
- * @param {string} file
- * @param {*} value
- * @returns {{ok: boolean, error: string|null, code: string|null}} the errno
- *   (`ENOSPC`, `EISDIR`, …) of a refused write, so the caller can record it.
- */
-export function writeJsonFile(file, value) {
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-    renameSync(tmp, file);
-    return { ok: true, error: null, code: null };
-  } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-      // A stale temp file must not hide the real write error.
-    }
-    return { ok: false, error: `${file}: ${err.message}`, code: err?.code ?? null };
   }
 }
 
@@ -216,6 +277,13 @@ function continuityFields(row) {
   };
 }
 
+/** @param {unknown} value @returns {string|null} */
+function nonEmptySessionId(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
 /** The canonical shape of one queue row. */
 function normaliseRow(row, id = undefined) {
   return {
@@ -244,6 +312,16 @@ function normaliseRow(row, id = undefined) {
     claimedAt: null,
     claimedBy: null,
     claimedByPid: null,
+    // BM-08 — monotonic dispatch generation + dispatch timestamp fence.
+    // Starts at 0 while pending, increments on every `claimCards`, and is
+    // preserved across requeue/resume/supersede so a stale generation can
+    // never start, acknowledge, requeue, or close a newer claim.
+    dispatch_gen:
+      Number.isInteger(Number(row.dispatch_gen)) && Number(row.dispatch_gen) >= 0
+        ? Number(row.dispatch_gen)
+        : 0,
+    dispatchedAt: row.dispatchedAt ?? null,
+    startedAt: row.startedAt ?? null,
     attempts: Number(row.attempts ?? 0),
     // Crash recoveries are not delivery attempts: a crash is not a failure, but
     // a card that crashes three times in a row is a loop and is stopped.
@@ -252,6 +330,16 @@ function normaliseRow(row, id = undefined) {
     // row on the row id; `question_id` is kept as the legacy spelling.
     dispatch_key: row.dispatch_key ?? row.question_id ?? null,
     lastError: null,
+    // Why the last turn failed (BM-03): one stable failure_reason the retry
+    // whitelist reads. `null` until a settled failure writes it; a mutator
+    // write without one clears it, the same latest-wins rule as `lastError`.
+    failure_reason: row.failure_reason ?? null,
+    // BM-09 — session pointer lifecycle: pinned mid-flight (fill-empty-slot
+    // only), inherited across non-toxic retries, retired on positive poison.
+    session_id: nonEmptySessionId(row.session_id),
+    session_inherited: typeof row.session_inherited === "boolean" ? row.session_inherited : null,
+    poisoned_sessions: normalizePoisonedSessions(row.poisoned_sessions),
+    retry_of_id: nonEmptySessionId(row.retry_of_id),
   };
 }
 
@@ -336,8 +424,10 @@ function enqueueCardUnlocked(stateDir, card) {
     // A pending row for an older round/tree is superseded in place: one row per
     // (card, role), so the round bump cannot be swallowed by the coalescer.
     const index = value.cards.indexOf(existing);
+    const preservedGen = Math.max(Number(existing.dispatch_gen ?? 0), Number(card.dispatch_gen ?? 0));
     value.cards[index] = {
       ...normaliseRow(card, existing.id),
+      dispatch_gen: preservedGen,
       attempts: 0,
       lastError: `superseded by round ${rowRound(card)}`,
     };
@@ -379,7 +469,12 @@ function reownCardsUnlocked(stateDir, ids, options = {}) {
   const owned = [];
   for (const entry of value.cards) {
     if (!wanted.has(String(entry.id))) continue;
-    if (entry.status !== QUEUE_STATUS.PROCESSING) continue;
+    const guard = checkQueueCas(entry, QUEUE_STATUS.PROCESSING, {
+      allowedFrom: [QUEUE_STATUS.PROCESSING],
+      expectedGeneration: options.expectedGeneration,
+      expectedDispatchedAt: options.expectedDispatchedAt,
+    });
+    if (!guard.ok) continue;
     entry.claimedBy = String(options.claimedBy ?? entry.claimedBy ?? UNKNOWN_VALUE);
     entry.claimedByPid = Number.isInteger(options.claimedByPid)
       ? options.claimedByPid
@@ -393,6 +488,340 @@ function reownCardsUnlocked(stateDir, ids, options = {}) {
 }
 
 /**
+ * Acknowledge / start a claimed dispatch under the triple fence
+ * `(id, expectedGeneration, expectedDispatchedAt)` (BM-08).
+ *
+ * A stale dispatch carrying an older generation or `dispatchedAt` matches 0
+ * rows and returns `{ ok: true, started: false, reason: "stale_dispatch" }`,
+ * preventing an outdated turn from starting a newer claim generation.
+ *
+ * @param {string} stateDir
+ * @param {string} id
+ * @param {{expectedGeneration?: number|null, expectedDispatchedAt?: string|null, now?: string}} [options]
+ * @returns {{ok: boolean, started: boolean, reason: string|null, row: object|null, error: string|null}}
+ */
+export function startCardDispatch(stateDir, id, options = {}) {
+  return locked(
+    stateDir,
+    { ok: false, started: false, reason: "locked", row: null, error: null },
+    () => startCardDispatchUnlocked(stateDir, id, options),
+  );
+}
+
+function startCardDispatchUnlocked(stateDir, id, options = {}) {
+  const read = readCards(stateDir);
+  if (read.error !== null) {
+    return { ok: false, started: false, reason: "read_error", row: null, error: read.error };
+  }
+  const value = read.value;
+  const targetId = String(id ?? "");
+  let entry = value.cards.find((row) => String(row.id) === targetId && !isTerminalCard(row));
+  if (entry === undefined) {
+    for (let i = value.cards.length - 1; i >= 0; i -= 1) {
+      if (String(value.cards[i].id) === targetId) {
+        entry = value.cards[i];
+        break;
+      }
+    }
+  }
+  if (entry === undefined) {
+    return { ok: true, started: false, reason: "not_found", row: null, error: null };
+  }
+  const guard = checkQueueCas(entry, QUEUE_STATUS.PROCESSING, {
+    allowedFrom: [QUEUE_STATUS.PROCESSING],
+    expectedGeneration: options.expectedGeneration,
+    expectedDispatchedAt: options.expectedDispatchedAt,
+  });
+  if (!guard.ok) {
+    return {
+      ok: true,
+      started: false,
+      reason: guard.reason === "stale_dispatch" ? "stale_dispatch" : "not_processing",
+      row: entry,
+      error: null,
+    };
+  }
+  entry.startedAt = options.now ?? new Date().toISOString();
+  const written = writeCards(stateDir, value);
+  return {
+    ok: written.ok,
+    started: written.ok,
+    reason: written.ok ? null : "write_error",
+    row: written.ok ? entry : null,
+    error: written.error,
+  };
+}
+
+/**
+ * Mid-flight session pin (BM-09): fill-empty-slot only, including terminal /
+ * interrupted (cancelled) rows for provenance.
+ *
+ * Semantics:
+ *   - If `entry.session_id` is empty (`null` or `""`), writes `sessionId` and
+ *     returns `{ ok: true, pinned: true, alreadyPinned: false }`.
+ *   - If `entry.session_id` is already populated, refuses to overwrite and
+ *     returns `{ ok: true, pinned: false, alreadyPinned: true, existingSessionId }`.
+ *   - Does NOT restrict `entry.status`: a row that transitioned to `interrupted`
+ *     (cancelled) or `done`/`failed` while the async pin was in flight still
+ *     fills its empty slot.
+ *   - When `expectedGeneration` is provided, refuses if `entry.dispatch_gen`
+ *     has moved to a newer generation (`stale: true`, BM-08 fence).
+ *
+ * @param {string} stateDir
+ * @param {string} id
+ * @param {string} sessionId
+ * @param {{expectedGeneration?: number|null}} [options]
+ * @returns {{ok: boolean, pinned: boolean, alreadyPinned: boolean, stale: boolean,
+ *   existingSessionId?: string|null, reason?: string|null, row: object|null, error: string|null}}
+ */
+export function pinCardSession(stateDir, id, sessionId, options = {}) {
+  const sid = nonEmptySessionId(sessionId);
+  if (sid === null) {
+    return {
+      ok: false,
+      pinned: false,
+      alreadyPinned: false,
+      stale: false,
+      reason: "empty_session_id",
+      row: null,
+      error: "session id must be a non-empty string",
+    };
+  }
+  return locked(
+    stateDir,
+    {
+      ok: false,
+      pinned: false,
+      alreadyPinned: false,
+      stale: false,
+      reason: "locked",
+      row: null,
+      error: null,
+    },
+    () => pinCardSessionUnlocked(stateDir, id, sid, options),
+  );
+}
+
+function pinCardSessionUnlocked(stateDir, id, sid, options = {}) {
+  const read = readCards(stateDir);
+  if (read.error !== null) {
+    return {
+      ok: false,
+      pinned: false,
+      alreadyPinned: false,
+      stale: false,
+      reason: "read_error",
+      row: null,
+      error: read.error,
+    };
+  }
+  const value = read.value;
+  const targetId = String(id ?? "");
+  const hasGenFence =
+    options.expectedGeneration !== undefined && options.expectedGeneration !== null;
+  const expectedGen = hasGenFence ? Number(options.expectedGeneration) : null;
+
+  let entry;
+  if (hasGenFence) {
+    // Prefer an exact generation match (in any status, including interrupted/terminal).
+    for (let i = value.cards.length - 1; i >= 0; i -= 1) {
+      const candidate = value.cards[i];
+      if (String(candidate.id) === targetId && Number(candidate.dispatch_gen ?? 0) === expectedGen) {
+        entry = candidate;
+        break;
+      }
+    }
+  }
+  if (entry === undefined) {
+    entry = value.cards.find((row) => String(row.id) === targetId && !isTerminalCard(row));
+  }
+  if (entry === undefined) {
+    for (let i = value.cards.length - 1; i >= 0; i -= 1) {
+      if (String(value.cards[i].id) === targetId) {
+        entry = value.cards[i];
+        break;
+      }
+    }
+  }
+  if (entry === undefined) {
+    return {
+      ok: true,
+      pinned: false,
+      alreadyPinned: false,
+      stale: false,
+      reason: "not_found",
+      row: null,
+      error: null,
+    };
+  }
+  if (hasGenFence && Number(entry.dispatch_gen ?? 0) !== expectedGen) {
+    return {
+      ok: true,
+      pinned: false,
+      alreadyPinned: false,
+      stale: true,
+      reason: "stale_dispatch",
+      row: entry,
+      error: null,
+    };
+  }
+  const existing = nonEmptySessionId(entry.session_id);
+  if (existing !== null) {
+    return {
+      ok: true,
+      pinned: false,
+      alreadyPinned: true,
+      stale: false,
+      existingSessionId: existing,
+      reason: "already_pinned",
+      row: entry,
+      error: null,
+    };
+  }
+  entry.session_id = sid;
+  const written = writeCards(stateDir, value);
+  return {
+    ok: written.ok,
+    pinned: written.ok,
+    alreadyPinned: false,
+    stale: false,
+    reason: written.ok ? null : "write_error",
+    row: written.ok ? entry : null,
+    error: written.error,
+  };
+}
+
+/**
+ * Build a retry child queue row from a failed/settled parent row (BM-09).
+ *
+ * Applies `decideRetrySessionInheritance`: clean failures inherit `session_id`
+ * (`session_inherited: true`), while toxic failures (or already-retired ids)
+ * retire the poisoned session into `poisoned_sessions` and drop `session_id`
+ * (`null`, `session_inherited: false`).
+ *
+ * @param {object} parentRow
+ * @param {{id?: string, failureReason?: string|null, resumeRejected?: string|null,
+ *   poisonedSessions?: unknown, now?: string, attempts?: number}} [options]
+ * @returns {{row: object, inherited: boolean, poisoned: boolean, reason: string}}
+ */
+export function buildRetryCardRow(parentRow, options = {}) {
+  const now = options.now ?? new Date().toISOString();
+  const existingPoisoned = mergePoisonedSessions(
+    parentRow?.poisoned_sessions,
+    options.poisonedSessions,
+  );
+  const parentSid = nonEmptySessionId(parentRow?.session_id);
+  const inheritance = decideRetrySessionInheritance({
+    sessionId: parentSid,
+    failureReason: options.failureReason ?? parentRow?.failure_reason ?? null,
+    resumeRejected: options.resumeRejected ?? null,
+    poisonedSessions: existingPoisoned,
+  });
+  const poisonedList =
+    inheritance.poisoned && parentSid !== null
+      ? retirePoisonedSession(existingPoisoned, parentSid, {
+          reason: inheritance.reason,
+          at: now,
+        }).list
+      : existingPoisoned;
+  const nextAttempts = Number(options.attempts ?? parentRow?.attempts ?? 0);
+  const childId =
+    typeof options.id === "string" && options.id !== ""
+      ? options.id
+      : `${String(parentRow?.id ?? parentRow?.card ?? "card")}-retry-${nextAttempts + 1}`;
+  const row = normaliseRow(
+    {
+      ...parentRow,
+      id: childId,
+      retry_of_id: String(parentRow?.id ?? ""),
+      enqueuedAt: now,
+      dispatch_gen: Math.max(Number(parentRow?.dispatch_gen ?? 0), 0),
+      dispatchedAt: null,
+      startedAt: null,
+      completedAt: undefined,
+      attempts: nextAttempts,
+      recoveries: Number(parentRow?.recoveries ?? 0),
+      failure_reason: null,
+      lastError: null,
+      session_id: inheritance.inherit ? inheritance.sessionId : null,
+      session_inherited: inheritance.inherit,
+      poisoned_sessions: poisonedList,
+    },
+    childId,
+  );
+  delete row.completedAt;
+  return {
+    row,
+    inherited: inheritance.inherit,
+    poisoned: inheritance.poisoned,
+    reason: inheritance.reason,
+  };
+}
+
+/**
+ * Persist a retry child row derived from an existing parent row in
+ * `cards.queue.json` (BM-09).
+ *
+ * @param {string} stateDir
+ * @param {string} parentRowId
+ * @param {{id?: string, failureReason?: string|null, resumeRejected?: string|null,
+ *   poisonedSessions?: unknown, now?: string, attempts?: number}} [options]
+ * @returns {{ok: boolean, row: object|null, inherited: boolean, poisoned: boolean,
+ *   reason: string|null, error: string|null}}
+ */
+export function enqueueRetryCard(stateDir, parentRowId, options = {}) {
+  return locked(
+    stateDir,
+    { ok: false, row: null, inherited: false, poisoned: false, reason: "locked", error: null },
+    () => enqueueRetryCardUnlocked(stateDir, parentRowId, options),
+  );
+}
+
+function enqueueRetryCardUnlocked(stateDir, parentRowId, options = {}) {
+  const read = readCards(stateDir);
+  if (read.error !== null) {
+    return {
+      ok: false,
+      row: null,
+      inherited: false,
+      poisoned: false,
+      reason: "read_error",
+      error: read.error,
+    };
+  }
+  const value = read.value;
+  const targetId = String(parentRowId ?? "");
+  let parent;
+  for (let i = value.cards.length - 1; i >= 0; i -= 1) {
+    if (String(value.cards[i].id) === targetId) {
+      parent = value.cards[i];
+      break;
+    }
+  }
+  if (parent === undefined) {
+    return {
+      ok: false,
+      row: null,
+      inherited: false,
+      poisoned: false,
+      reason: "not_found",
+      error: `parent queue row ${targetId} not found`,
+    };
+  }
+  const built = buildRetryCardRow(parent, options);
+  value.cards.push(built.row);
+  const written = writeCards(stateDir, value);
+  return {
+    ok: written.ok,
+    row: written.ok ? built.row : null,
+    inherited: built.inherited,
+    poisoned: built.poisoned,
+    reason: built.reason,
+    error: written.error,
+  };
+}
+
+/**
  * Return processing rows to pending **without** counting a delivery attempt.
  * Worker recovery uses this: a crash is not a failure, and the next tick
  * resumes the stored session. Crashes have their own counter — after
@@ -401,11 +830,11 @@ function reownCardsUnlocked(stateDir, ids, options = {}) {
  *
  * @param {string} stateDir
  * @param {string[]} ids
- * @param {{error?: string|null, maxRecoveries?: number}} [options]
+ * @param {{error?: string|null, failureReason?: string|null, maxRecoveries?: number}} [options]
  * @returns {{ok: boolean, resumed: number, failed: number, failedIds: string[], error: string|null}}
  */
 export function resumeCards(stateDir, ids, options = {}) {
-  return locked(stateDir, { ok: false, resumed: 0, failed: 0, failedIds: [], error: null }, () =>
+  return locked(stateDir, { ok: false, resumed: 0, failed: 0, failedIds: [], staleIds: [], error: null }, () =>
     resumeCardsUnlocked(stateDir, ids, options),
   );
 }
@@ -414,21 +843,49 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
   const wanted = new Set((ids ?? []).map(String));
   const maxRecoveries = Number(options.maxRecoveries ?? DEFAULT_RECOVERY_MAX);
   const read = readCards(stateDir);
-  if (read.error !== null) return { ok: false, resumed: 0, failed: 0, failedIds: [], error: read.error };
+  if (read.error !== null) {
+    return { ok: false, resumed: 0, failed: 0, failedIds: [], staleIds: [], error: read.error };
+  }
   const value = read.value;
+  const now = options.now ?? new Date().toISOString();
   let resumed = 0;
   let failed = 0;
   const failedIds = [];
+  const staleIds = [];
   for (const entry of value.cards) {
     if (!wanted.has(String(entry.id))) continue;
-    if (entry.status !== QUEUE_STATUS.PROCESSING) continue;
     const recoveries = Number(entry.recoveries ?? 0) + 1;
+    const walksTerminal = recoveries >= maxRecoveries;
+    const targetStatus = walksTerminal ? QUEUE_STATUS.FAILED : QUEUE_STATUS.PENDING;
+    const guard = checkQueueCas(entry, targetStatus, {
+      allowedFrom: [QUEUE_STATUS.PROCESSING],
+      expectedGeneration: options.expectedGeneration,
+      expectedDispatchedAt: options.expectedDispatchedAt,
+    });
+    if (!guard.ok) {
+      if (guard.reason === "stale_dispatch") staleIds.push(String(entry.id));
+      continue;
+    }
+    const existingSid = nonEmptySessionId(entry.session_id);
+    const inheritance = decideRetrySessionInheritance({
+      sessionId: existingSid,
+      failureReason: options.failureReason ?? null,
+      resumeRejected: options.resumeRejected ?? null,
+      poisonedSessions: entry.poisoned_sessions,
+    });
+    if (inheritance.poisoned && existingSid !== null) {
+      entry.poisoned_sessions = retirePoisonedSession(entry.poisoned_sessions, existingSid, {
+        reason: inheritance.reason,
+        at: now,
+      }).list;
+    }
     entry.recoveries = recoveries;
     entry.claimedAt = null;
     entry.claimedBy = null;
     entry.claimedByPid = null;
     entry.lastError = options.error ?? null;
-    if (recoveries >= maxRecoveries) {
+    entry.failure_reason = options.failureReason ?? null;
+    if (walksTerminal) {
       // A crash is not a delivery failure, but a card that crashes this many
       // times is a loop: stop replaying it and let the caller hold the card.
       entry.status = QUEUE_STATUS.FAILED;
@@ -437,11 +894,17 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
       failedIds.push(String(entry.id));
     } else {
       entry.status = QUEUE_STATUS.PENDING;
+      entry.dispatchedAt = null;
+      entry.startedAt = null;
+      if (existingSid !== null) {
+        entry.session_id = inheritance.inherit ? inheritance.sessionId : null;
+        entry.session_inherited = inheritance.inherit;
+      }
       resumed += 1;
     }
   }
   if (resumed === 0 && failed === 0) {
-    return { ok: true, resumed: 0, failed: 0, failedIds: [], error: null };
+    return { ok: true, resumed: 0, failed: 0, failedIds: [], staleIds, error: null };
   }
   const written = writeCards(stateDir, value);
   return {
@@ -449,6 +912,7 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
     resumed: written.ok ? resumed : 0,
     failed: written.ok ? failed : 0,
     failedIds: written.ok ? failedIds : [],
+    staleIds,
     error: written.error,
   };
 }
@@ -483,10 +947,16 @@ function claimCardsUnlocked(stateDir, options = {}) {
   const claimed = [];
   for (const entry of value.cards) {
     if (claimed.length >= limit) break;
-    if (entry.status !== QUEUE_STATUS.PENDING) continue;
     if (wanted !== null && !wanted.has(String(entry.id))) continue;
     if (queueKind !== null && String(entry.queue_kind ?? QUEUE_KIND.HANDOFF) !== queueKind) continue;
+    const guard = checkQueueCas(entry, QUEUE_STATUS.PROCESSING, {
+      allowedFrom: [QUEUE_STATUS.PENDING],
+    });
+    if (!guard.ok) continue;
     entry.status = QUEUE_STATUS.PROCESSING;
+    entry.dispatch_gen = Number(entry.dispatch_gen ?? 0) + 1;
+    entry.dispatchedAt = now;
+    entry.startedAt = null;
     entry.claimedBy = claimedBy;
     entry.claimedByPid = Number.isInteger(options.pid) ? options.pid : null;
     entry.claimedAt = now;
@@ -561,7 +1031,10 @@ function retireLegacyDispatchedUnlocked(stateDir) {
   const now = new Date().toISOString();
   let retired = 0;
   for (const entry of value.cards) {
-    if (entry.status !== QUEUE_STATUS.DISPATCHED) continue;
+    const guard = checkQueueCas(entry, QUEUE_STATUS.DONE, {
+      allowedFrom: [QUEUE_STATUS.DISPATCHED],
+    });
+    if (!guard.ok) continue;
     entry.status = QUEUE_STATUS.DONE;
     entry.lastError = "background dispatch retired";
     entry.completedAt = now;
@@ -576,12 +1049,16 @@ function retireLegacyDispatchedUnlocked(stateDir) {
  * Finish claimed handoffs. `failed` entries stay visible for inspection; a
  * requeue is the caller's explicit next step.
  *
+ * `options.delivery` (TP-0576) writes the pending-delivery record before each
+ * row walks terminal; a refused record skips that row's walk, so the ordering
+ * invariant — terminal ⇒ record exists — never breaks.
+ *
  * @param {string} stateDir
  * @param {string[]} ids
- * @param {{status?: "done"|"failed"|"interrupted", error?: string|null, now?: string}} [options]
+ * @param {{status?: "done"|"failed"|"interrupted", error?: string|null, failureReason?: string|null, now?: string, delivery?: object|null}} [options]
  */
 export function completeCards(stateDir, ids, options = {}) {
-  return locked(stateDir, { ok: false, error: null }, () =>
+  return locked(stateDir, { ok: false, updated: 0, staleIds: [], error: null }, () =>
     completeCardsUnlocked(stateDir, ids, options),
   );
 }
@@ -589,16 +1066,43 @@ export function completeCards(stateDir, ids, options = {}) {
 function completeCardsUnlocked(stateDir, ids, options = {}) {
   const wanted = new Set(ids.map(String));
   const read = readCards(stateDir);
-  if (read.error !== null) return { ok: false, error: read.error };
+  if (read.error !== null) return { ok: false, updated: 0, staleIds: [], error: read.error };
   const value = read.value;
+  const now = options.now ?? new Date().toISOString();
+  const targetStatus = options.status ?? QUEUE_STATUS.DONE;
+  let deliveryError = null;
+  let updated = 0;
+  const staleIds = [];
   for (const entry of value.cards) {
     if (!wanted.has(String(entry.id))) continue;
-    if (isTerminalCard(entry)) continue;
-    entry.status = options.status ?? QUEUE_STATUS.DONE;
+    const guard = checkQueueCas(entry, targetStatus, {
+      allowedFrom: options.allowedFrom ?? null,
+      expectedGeneration: options.expectedGeneration,
+      expectedDispatchedAt: options.expectedDispatchedAt,
+    });
+    if (!guard.ok) {
+      if (guard.reason === "stale_dispatch") staleIds.push(String(entry.id));
+      continue;
+    }
+    const witness = writeRowDeliveryRecord(stateDir, entry, options.delivery, now, Number(entry.attempts ?? 0));
+    if (witness.ok !== true) {
+      // No walk without a witness: the row stays live and the caller retries
+      // the same terminal write on its next pass.
+      deliveryError ??= witness.error;
+      continue;
+    }
+    entry.status = targetStatus;
     entry.lastError = options.error ?? null;
-    entry.completedAt = options.now ?? new Date().toISOString();
+    entry.failure_reason = options.failureReason ?? null;
+    entry.completedAt = now;
+    updated += 1;
   }
-  return writeCards(stateDir, value);
+  if (updated === 0) {
+    return { ok: deliveryError === null, updated: 0, staleIds, error: deliveryError };
+  }
+  const written = writeCards(stateDir, value);
+  if (written.ok !== true) return { ok: false, updated: 0, staleIds, error: written.error };
+  return { ok: deliveryError === null, updated, staleIds, error: deliveryError };
 }
 
 /** Terminal rows older than this are dropped; history lives on the board. */
@@ -647,15 +1151,21 @@ function pruneCardsUnlocked(stateDir, options = {}) {
 /**
  * Return claimed handoffs to pending, or mark them failed past the attempt cap.
  *
+ * `options.delivery` (TP-0576) writes the pending-delivery record for the rows
+ * this call walks terminal — the attempt-cap `failed` arm — before the queue
+ * write; a refused record leaves that row unspent (still `processing`), so the
+ * caller retries the settle on its next pass. Rows requeued below the cap
+ * never produce a record: their walk is not terminal.
+ *
  * @param {string} stateDir
  * @param {string[]} ids
- * @param {{maxAttempts?: number, error?: string|null, retryAt?: string|null}} [options]
+ * @param {{maxAttempts?: number, error?: string|null, retryAt?: string|null, failureReason?: string|null, delivery?: object|null}} [options]
  * @returns {{ok: boolean, requeued: number, failed: number, failedIds: string[], attempts: Record<string, number>, error: string|null}}
  */
 export function requeueCards(stateDir, ids, options = {}) {
   return locked(
     stateDir,
-    { ok: false, requeued: 0, failed: 0, failedIds: [], attempts: {}, error: null },
+    { ok: false, requeued: 0, failed: 0, failedIds: [], staleIds: [], attempts: {}, error: null },
     () => requeueCardsUnlocked(stateDir, ids, options),
   );
 }
@@ -670,42 +1180,105 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
       requeued: 0,
       failed: 0,
       failedIds: [],
+      staleIds: [],
       attempts: {},
       error: read.error,
     };
   }
   const value = read.value;
+  const now = new Date().toISOString();
+  const delivery = options.delivery
+    ? // The row's own failure reason fills the record unless the caller named one.
+      { error: options.error ?? null, ...options.delivery }
+    : null;
   let requeued = 0;
   let failed = 0;
   const failedIds = [];
+  const staleIds = [];
   const attemptsById = {};
+  let deliveryError = null;
   for (const entry of value.cards) {
     if (!wanted.has(String(entry.id))) continue;
-    if (isTerminalCard(entry)) continue;
     const attempts = Number(entry.attempts ?? 0) + 1;
+    const walksTerminal = attempts >= maxAttempts;
+    const targetStatus = walksTerminal ? QUEUE_STATUS.FAILED : QUEUE_STATUS.PENDING;
+    const guard = checkQueueCas(entry, targetStatus, {
+      allowedFrom: options.allowedFrom ?? null,
+      expectedGeneration: options.expectedGeneration,
+      expectedDispatchedAt: options.expectedDispatchedAt,
+    });
+    if (!guard.ok) {
+      if (guard.reason === "stale_dispatch") staleIds.push(String(entry.id));
+      continue;
+    }
+    if (walksTerminal && delivery !== null) {
+      // The witness quotes the post-increment count the hold body will.
+      const witness = writeRowDeliveryRecord(stateDir, entry, delivery, now, attempts);
+      if (witness.ok !== true) {
+        // The attempt is not spent: the row stays `processing` (its in-memory
+        // counter below never moves) and the caller retries the settle, record
+        // first, exactly as before.
+        deliveryError ??= witness.error;
+        continue;
+      }
+    }
+    const existingSid = nonEmptySessionId(entry.session_id);
+    const inheritance = decideRetrySessionInheritance({
+      sessionId: existingSid,
+      failureReason: options.failureReason ?? null,
+      resumeRejected: options.resumeRejected ?? null,
+      poisonedSessions: entry.poisoned_sessions,
+    });
+    if (inheritance.poisoned && existingSid !== null) {
+      entry.poisoned_sessions = retirePoisonedSession(entry.poisoned_sessions, existingSid, {
+        reason: inheritance.reason,
+        at: now,
+      }).list;
+    }
     entry.attempts = attempts;
     attemptsById[String(entry.id)] = attempts;
     entry.claimedAt = null;
     entry.claimedBy = null;
+    entry.claimedByPid = null;
     entry.lastError = options.error ?? null;
+    entry.failure_reason = options.failureReason ?? null;
     entry.retry_at = options.retryAt ?? null;
-    if (attempts >= maxAttempts) {
+    if (walksTerminal) {
       entry.status = QUEUE_STATUS.FAILED;
       failed += 1;
       failedIds.push(String(entry.id));
     } else {
       entry.status = QUEUE_STATUS.PENDING;
+      entry.dispatchedAt = null;
+      entry.startedAt = null;
+      if (existingSid !== null) {
+        entry.session_id = inheritance.inherit ? inheritance.sessionId : null;
+        entry.session_inherited = inheritance.inherit;
+      }
       requeued += 1;
     }
   }
+  if (requeued === 0 && failed === 0) {
+    return {
+      ok: deliveryError === null,
+      requeued: 0,
+      failed: 0,
+      failedIds: [],
+      staleIds,
+      attempts: {},
+      error: deliveryError,
+    };
+  }
   const written = writeCards(stateDir, value);
+  const error = written.error ?? deliveryError;
   return {
-    ok: written.ok,
+    ok: written.ok && deliveryError === null,
     requeued,
     failed,
     failedIds: written.ok ? failedIds : [],
+    staleIds,
     attempts: written.ok ? attemptsById : {},
-    error: written.error,
+    error,
   };
 }
 
@@ -859,7 +1432,7 @@ function recoverStaleCardsUnlocked(stateDir, options = {}) {
 }
 
 /** Whether a row belongs to the director lane, which has its own clock. */
-const isQuestionRow = (row) => String(row?.queue_kind ?? QUEUE_KIND.HANDOFF) === QUEUE_KIND.QUESTION;
+export const isQuestionRow = (row) => String(row?.queue_kind ?? QUEUE_KIND.HANDOFF) === QUEUE_KIND.QUESTION;
 
 /**
  * The dead-row judgement: a `processing` handoff row whose **process is gone**
@@ -938,8 +1511,8 @@ export function planDeadRowRecovery(input = {}) {
         // like a worker (ADR 0009) instead of being replayed forever.
         code:
           String(row.role ?? ROLE_LANE.WORKER) === "reviewer"
-            ? "REVIEW_SESSION_UNRESTORABLE"
-            : "WORKER_SESSION_UNRESTORABLE",
+            ? DISPATCH_REJECT_REASON.REVIEW_SESSION_UNRESTORABLE
+            : DISPATCH_REJECT_REASON.WORKER_SESSION_UNRESTORABLE,
       };
     }
     return { action: "resume", reason: "the worker process is gone" };
@@ -957,7 +1530,7 @@ export function planDeadRowRecovery(input = {}) {
       action: "park",
       reason: "stale claim recovery exhausted",
       parkedBy: "attempts",
-      code: "STALE_CLAIM_EXHAUSTED",
+      code: DISPATCH_REJECT_REASON.STALE_CLAIM_EXHAUSTED,
     };
   }
   return { action: "requeue", reason: "no session record and no live owner" };
@@ -1113,7 +1686,7 @@ function recoverDeadRowsUnlocked(stateDir, options = {}) {
       return {
         id: String(row.id),
         card: String(row.card ?? ""),
-        code: decision?.code ?? "DISPATCH_FAILED",
+        code: decision?.code ?? DISPATCH_REJECT_REASON.DISPATCH_FAILED,
         reason: decision?.reason ?? "recovery exhausted",
       };
     });

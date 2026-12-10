@@ -10,9 +10,10 @@
  *
  * `repeat` and the coercion are *not* repeated here: both come from the field's
  * declared type, so a list field cannot be spelled as a scalar by accident. The
- * two places the CLI's own vocabulary wins are `--meta k=v` (a `kv` binding for
- * a field the wire calls an object) and `--report-file`, whose value is a path
- * the command reads and parses rather than the object it eventually sends.
+ * places the CLI's own vocabulary wins are `--meta k=v` (a `kv` binding for
+ * a field the wire calls an object) and the `--*-file` reads (`--report-file`,
+ * `--description-file`), whose value is a path the command reads and parses
+ * rather than the text or object it eventually sends.
  *
  * ## Why the CLI may import that module and not the core barrel
  *
@@ -65,7 +66,9 @@ export const SPELLING = Object.freeze({
   [TASK_OPS.create]: Object.freeze({
     project_id: { flag: "project", key: "project", value: "<id>", required: true },
     title: { value: "<text>", required: true },
-    description: { value: "<text>" },
+    // The body text arrives as a file (TP-0563): the flag names the path (or
+    // `-` for stdin), the command reads it, and the wire field stays a string.
+    description: { flag: "description-file", key: "descriptionFile", value: "<path|->" },
     status: { value: "<status>" },
     priority: { value: "<low|medium|high|urgent>" },
     kind: {
@@ -133,7 +136,9 @@ export const SPELLING = Object.freeze({
   }),
   [TASK_OPS.update]: Object.freeze({
     title: { value: "<text>" },
-    description: { value: "<text>" },
+    // Same read as create: the path (or `-`) is the flag's value, the text is
+    // read from it. An empty file clears the description.
+    description: { flag: "description-file", key: "descriptionFile", value: "<path|->" },
     priority: { value: "<priority>" },
     kind: { value: "<task|epic>" },
     labels: { flag: "label", value: "<label>" },
@@ -207,6 +212,34 @@ export const SPELLING = Object.freeze({
   }),
   [TASK_OPS.reopen]: Object.freeze({
     reason: { value: "<why>", summary: "Why the card is being reopened (audited; at least 8 characters)." },
+  }),
+  [TASK_OPS.hold]: Object.freeze({
+    code: { value: "<code>", summary: "Machine-readable hold code written to meta.loop_hold_code." },
+    blocked_reason: {
+      value: "<class>",
+      summary: "Blocked classification written with the move to blocked (default: resource).",
+    },
+    reason: { value: "<why>", summary: "Audit reason for moving the card to blocked." },
+    body: { value: "<text>", summary: "Optional question comment body written atomically with the hold." },
+    file: { value: "<path|->", summary: "Read hold comment body from a file or `-` for stdin." },
+    hold_at: { value: "<iso>", summary: "Optional ISO timestamp written to meta.loop_hold_at." },
+  }),
+  [TASK_OPS.release]: Object.freeze({
+    reason: { value: "<why>", summary: "Audit reason for returning the card to todo." },
+    body: { value: "<text>", summary: "Optional note comment body written atomically with the release." },
+    file: { value: "<path|->", summary: "Read release note body from a file or `-` for stdin." },
+  }),
+  [TASK_OPS.settle]: Object.freeze({
+    outcome: {
+      value: "<auto_accept|approve|record_verdict|reject_task>",
+      summary: "Review settlement outcome executed atomically in one transaction.",
+    },
+    review_ref: { value: "<id|identifier>", summary: "Review card to close atomically with this settlement." },
+    meta: { as: "kv" },
+    body: { value: "<text>", summary: "Optional comment body written on the original card." },
+    file: { value: "<path|->", summary: "Read original-card comment body from a file or `-` for stdin." },
+    review_note: { value: "<text>", summary: "Optional note written on the review card before closing it." },
+    must_fix: { value: "<text>", summary: "Must-fix acceptance item appended on reject_task (repeatable)." },
   }),
   [TASK_OPS.claim]: Object.freeze({
     check_blockers: {

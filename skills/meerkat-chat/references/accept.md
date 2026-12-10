@@ -3,7 +3,7 @@
 Operation 4. Acceptance is an act, not a status read and not a kindness: it says the current
 round's evidence covers the frozen contract. The card's `acceptance_mode` names who may do it.
 
-The matrix and the gate have one home — [`../../meerkat/references/lifecycle/acceptance.md`](../../meerkat/references/lifecycle/acceptance.md)
+The matrix and the gate have one home — [`../../meerkat-cli/references/lifecycle/acceptance.md`](../../meerkat-cli/references/lifecycle/acceptance.md)
 §7; below is what chat needs to decide whether to offer the close.
 
 ## Who may close

@@ -128,8 +128,14 @@ holds whichever toolchain the ranges resolve to.
 
 Two `@source` directives limit class scanning to `index.html` and `app.js`
 (`@import "tailwindcss" source(none)` disables auto-detection, so nothing else on
-disk can leak classes into the bundle). Current output: **205 KB** (`tw.css` = 210007
-bytes, 2026-11-11 — R19's three-row examples added 57 bytes to 209950; before that the
+disk can leak classes into the bundle). Current output: **216 KB** (`tw.css` = 215977
+bytes, 2026-12-04 — the Active-agents design round's B28 rules added 5970 bytes to 210007,
+all of them added lines: the pinned toolchain (tailwindcss 4.3.3 / daisyUI 5.7.47)
+reproduces the committed file byte for byte, so the diff is the round's own rules; the
+diff review caught and reworded two scanner accidents — daisyUI's `.stats`, fired by the
+`agents.stats.*` key names in the markup's `data-i18n` seats (renamed `agents.metric.*`),
+and Tailwind's `.\!visible`, fired by a `!visible` expression in `app.js` (the variable
+renamed)). Before that, R19's three-row examples added 57 bytes to 209950; before that the
 line had gone stale: it still read 205057 while the file had grown to 208140 across the
 rounds after it, and that change took 42 bytes back off; the
 paragraph above says why a rebuild will not land on the number either. That R13 修订 rebuild
@@ -205,9 +211,10 @@ the style guide's token blocks in `src/input.css` are unlayered. Two consequence
 | I17 | Board empty state (R10) | the board view shows its empty state instead of bare columns whenever no card survives the filters — including a project that holds none at all | `[data-board-view]` → `data-board-state` → `[data-board]` / `[data-empty][data-empty-kind="no-results"]` |
 | I18 | Drawer auto-save (R10) | the drawer's assignee, reporter and labels commit as they change — focus loss with a moved value, an accepted roster row, a label chip added or dropped — and report through one state region | `[data-detail-save]` → `data-save-state` · `[data-detail-save-error]` · `[data-detail-save-field]` on `[data-detail-assignee]` / `[data-detail-reporter]` / `[data-detail-labels]` |
 | I19 | Status filter (R11) | the bar's second dropdown and its only multi-select: a press toggles one of the seven first-class statuses in or out of the set, `all` clears it, and the pass re-runs. The chosen set is OR inside the field, AND against the other filters | `[data-filter-status]` → `data-filter-status-value` → `[data-filter-status-summary]` / `[data-filter-status-text]` · `[data-filter-status-option]` → `data-status-value` |
-| I20 | Roster assignee pick (R11 ②, rewritten by R13 修订) | a press on a name in Active agents writes that name into the assignee control — **exactly** the move of choosing it in the bar's dropdown, and nothing else: no view switch, no status write, no menu, no toast, no `✕`. The name in force wears a capsule; pressing it again changes nothing (a dropdown does not close itself on a repeat pick), so the one removal path is the control's own `Assignee: All` row | `[data-agents-presence]` → `[data-agent-assignee]` → `[data-filter-assignee]` (value) + one `applyFilters()` + `[data-assignee-item]` → `data-assignee-active` |
+| I20 | Roster assignee pick (**retired by the Active-agents design round** — TP-0613) | *was:* a press on a name in Active agents wrote that name into the assignee control, exactly the move of choosing it in the bar's dropdown, and the name in force wore a capsule. The write is **gone**: the capsule still renders from the control's value — its search rows are the one writer of a named value left — but the press itself no longer touches the filter at all (see I24) | `[data-assignee-item]` → `data-assignee-active` (still value-driven) · `[data-filter-assignee]` search rows (the named writer) |
 | I21 | Activity view (R12x) | the sidebar's third destination opens B26 — a press routes through `setView()`, the feed narrows from three controls, the unread number is shared by the sidebar pill and the feed boundary, `Mark all read` clears it, a row's open button lands on B09, and `j`/`k` walk the visible rows | `[data-nav-item="activity"]` → `[data-activity-view]` · `[data-activity-filter]` · `[data-activity-mark-read]` · `[data-activity-open]` · `[data-activity-more]` |
 | I23 | Detail-drawer tabs | the drawer body is split by information role — **Details** / **Activity** / **Reports** / **Acceptance** / **Leftovers** / **Sessions**. Details is the resting face; a press selects a tab, `←`/`→` cycle the visible tabs, `Home`/`End` jump to the ends, and the selected tab owns `aria-selected="true"` + `tabindex="0"` while every other panel is `hidden`. **Sessions** is the session trail and exists only when the card has session rows (its body's children are the switch) | `[data-detail-tabs][role="tablist"]` → `[data-detail-tab]` → `[data-detail-panel]` · `[data-detail-agent-session-body]` |
+| I24 | Agents view (the Active-agents design round, TP-0613) | the sidebar's fifth destination opens B28, the role observability page. A press on the nav row arrives with no role — the overview face, the runs region showing its unselected hint. A press on a roster name arrives with the name as the **role parameter**: `setView("agents")` plus the role, one selection model. The role rides the view root's `[data-agents-view] data-agents-role` (the one truth); the renderer restates each row's `aria-current`, the runs header's role chip, and the one visible run face — the role's group, the empty state, or the hint. The view's own rows select too, so a role can be re-scoped without leaving the page, and a repeat select is idempotent | `[data-nav-item="agents"]` → `[data-agents-view]` · `[data-agents-role]` (the one truth) · `[data-agents-select]` · `[data-agents-run-group]` · `[data-agents-runs-role]` · `[data-agents-runs-empty]` · `[data-agents-runs-unselected]` |
 **I22 is withdrawn.** R13's *Assignee clear* was the `✕` beside the assignee control that took a given name back out of the filter; **R13 修订 (Terry 2026-10-13, 决定甲)** removed the control, its three rules and its key, so the row is gone from this table rather than left dangling. What it used to do — clear a given name and nothing else — is now the assignee control's own `Assignee: All` row, which already had a seat (`filters.assignee.all`). The name the select grows on demand (`[data-assignee-filter-option]`) and the capsule (`[data-assignee-item]` → `data-assignee-active`) both survive, and both moved into **I20**.
 
 The footer's three rows act directly — none of them opens a dialog except the settings
@@ -324,13 +331,14 @@ looking at it (DESIGN.md §12).
 | Evolution create | the create dialog is one description and one project; a description naming an outcome over several deliveries is filed by the director as a `backlog` evolution draft, and the person confirms the freeze on the card (R20; the TP-0234 kind switch and its structured panel were withdrawn) |
 | Session telemetry | a session row in the Sessions tab carries a four-row strip — Model / Tokens / Time / Skills — covering running, closed, partial (missing values render `—` with the reason on `title`) and no-telemetry (the strip is absent, not an empty skeleton) states; several models and more than five skills cap at `+N` with the full list on `title` (TP-0415) |
 | Evolution brief and progress | one board card states `met / total` criteria and `round / max` with a meter; the drawer's Evolution section adds the goal, the criteria ledger (`met` / `partial` / `not_met` / `pending` + evaluation + round note), the budget and the earlier increments (TP-0234) |
-| Assignee filter | the Assignee control's domain gains a **given name** on demand — the name is written into the select (as an `[data-assignee-filter-option]`) when an Active-agents name is pressed, and taken out again when the control leaves it (R13) |
-| Assignee capsule | the roster item the control's value names wears a **width-neutral** accent capsule — `padding: 0 6px` cancelled by `margin-inline: -6px` — so no row's one line is elided at any viewport (R13) |
-| Assignee removal | **the control's own `Assignee: All` row, and nothing else.** A roster press is the dropdown's own selection, so it neither routes the view nor writes a status, and no second control exists to undo it (R13 修订 · 决定甲) |
+| Assignee filter | the Assignee control's domain gains a **given name** on demand — the name is written into the menu (as a `[data-assignee-filter-option]` row) by the control's own search, and taken out again when the control leaves it (R13; the Active-agents design round retired the roster press as a writer — the search rows are the one named writer left) |
+| Assignee capsule | the roster item the control's value names wears a **width-neutral** accent capsule — `padding: 0 6px` cancelled by `margin-inline: -6px` — so no row's one line is elided at any viewport (R13; still value-driven, now reachable through the control's search rows) |
+| Assignee removal | **the control's own `Assignee: All` row, and nothing else.** A roster press no longer participates in the filter at all (the Active-agents design round retired the write), and no second control exists to undo the control's own selection (R13 修订 · 决定甲) |
+| Agents view | the sidebar's fifth destination opens B28 — the roster with each role's five-metric strip inline (7-day turns, outcome, duration p50/p90, cost — em dash when the platform reports none — and last active), and recent runs as drawer-session-material rows scoped by the selected role; the role parameter rides `data-agents-role` on the view root, and the demo's `linus` holds no runs so the empty state is press-reachable (the Active-agents design round, TP-0613) |
 | Themes | three states cycled from the footer — **Light** (default) → **Dark** → **Auto** (follows `prefers-color-scheme`, CSS-only) → Light; no-record default is Light, not the system preference |
-| Language | English (default) + Chinese via the language dropdown — 339 key pairs, mirrored |
+| Language | English (default) + Chinese via the language dropdown — 372 key pairs, mirrored |
 | Activity | the sidebar's third destination opens a real view (R12x): 17 rows over 4 day groups, one folded burst, an unread boundary that reads the same number as the sidebar pill, three narrowing controls, `Load older`, and two empty states — all of it static markup |
-| Waiting | the sidebar's fourth destination opens a real queue (R12x): 5 items ordered by how long each has waited, two reason kinds (`question` / `blocked`), a count in its heading, no filters, and an empty state — all of it static markup |
+| Waiting | the sidebar's fourth destination opens the board-wide inbox desk (TP-0661, re-pinned from R12x): 5 cross-project items grouped by `question | blocked | acceptance` with category tabs, project badges, inline reply seats on `question` rows, single wait-age thresholds (>12h amber, >72h red), board pulse rail, and a zero-state duty board — all static markup |
 | List columns | six labelled columns — ID · Title · Status · Assignee · Priority · Revision — with the header sharing the row's grid template; the middle three hide at ≤759px (R8) |
 | Access model | B19 access & token panel: binds `0.0.0.0`, CIDR whitelist, token required from outside localhost; no user / account / sign-in element anywhere |
 | Footer | one row of three equal thirds at ≥1024px, three stacked full-width rows at ≤1023px (R7, revised) — theme · language · settings — a three-state theme cycle, a dropdown and an icon-only button |
@@ -462,6 +470,62 @@ The i18n accounting is a **net −1**: `assignee.clear` goes, so `MESSAGES` is *
 each language (281 → 280) and `index.html`'s `data-i18n-aria-label` seats are **72** (73 →
 72, the `✕` having been the only seat of that key). The round adds **no** key and takes
 exactly one — which is the R12 baseline restored, not a budget spent.
+
+*(That number has since moved with the rounds after it; the counts this file names are
+measurements, re-pinned per round — the Active-agents design round's own accounting is the
+next block down.)*
+
+---
+
+## The Active-agents design round — the press becomes navigation, and B28 lands
+
+The parent epic (TP-0610) rebuilds the sidebar's Active agents section from an assignee-filter
+entry into the entry to a **role observability view** — the Multica agent-page value (online
+status, recent runs, success rate, cost) on this board's own roster. Three decisions were made
+before the round opened: the press carries the **role parameter**; the stats strip holds
+**7-day turns, outcome, duration p50/p90, cost (em dash when missing), last active**; and the
+window is **fixed at 7 days**. Cost is the claude platform's alone, so the other platforms
+render the em dash permanently — missing data never becomes 0.
+
+**(1) The press-to-filter route is retired.** All three earlier semantics are recorded and
+withdrawn in `design/fidelity-r13.md` §11: R11 routed to the list with the two in-flight
+statuses; R13 wrote the name into the assignee control; R13 修订 kept the write and dropped the
+route. Now the write is gone too. A press on a roster name is `setView("agents")` plus the name
+as the role parameter — the same move as the new **Agents** nav row (the sidebar's fifth
+destination), landed on that name. The assignee control keeps its whole surface: the four
+static rows, the named-value domain extension, the search rows — whose press remains the one
+writer of a named assignee value — and the width-neutral capsule, which still renders from the
+control's value exactly as R13 修订 left it. What changed on the name button is its *state
+attribute*: `aria-pressed` (a toggle state the press no longer owns) is replaced by
+`aria-current="true"` when the name is the role the Agents view is showing.
+
+**(2) B28 — the Agents view.** The page has three regions: the **roster** (one row per role,
+presence mirrored from the sidebar, the role's own metrics strip inline — five fixed cells per
+row), and **recent runs** (the selected role's runs as rows in the drawer session segment's
+materials — platform badge, session id, outcome, duration, cost, started — under a column-head
+row that shares the row's grid template). The one truth is the view root's `data-agents-role`;
+present and non-empty the view is scoped to that role, absent it shows the overview face. The
+demo's `linus` holds no runs in the window, so the empty state is reachable by press alone.
+`design/fidelity-agents-view.md` is the contract; `DESIGN.md` §38 and `BLOCKS.md` B28 carry the
+prose.
+
+The i18n accounting is **+15** keys (`nav.agents`, `agents.title`, `agents.subtitle`, five
+`agents.metric.*` labels, `agents.runs.title` / `.unselected` / `.empty`, three
+`agents.run.outcome.*` words, `agents.runs.col.started`), so `MESSAGES` is **354** keys in each
+language (339 → 354). The shipped catalogue excludes them until P4 (TP-0614) ships the view —
+the same ruling the B16 Resume removal used in the other direction — and removing that
+exclusion is part of P4's landing. `index.html`'s `data-i18n*` seats are **1004** (890 → 1004;
+653 / 218 / 94 / 32 / 7). The rebuilt `tw.css` is **215977** bytes (210007 → 215977, +5970,
+all added lines — the pinned toolchain (tailwindcss 4.3.3 / daisyUI 5.7.47) reproduces the
+committed file byte for byte, so the diff is the round's own rules and nothing else; two
+scanner accidents were caught by the diff review and reworded away). Zero new custom
+properties; the run outcome's dot goes through the waiting reasons' one-attribute rule.
+
+The capture set in `screenshots/` is again left whole rather than half-refreshed: no frame in
+it shows the Agents view, the roster's stills are unchanged (the press semantics are not a
+pixel and the capsule is untouched), and the round's own frames live in
+`design/assets/agents-view/` — five frames through the real handlers (overview, the scoped
+landing, the empty state, the Chinese overview, the 760px narrow band).
 
 One cost is accounted for rather than fixed: because the press no longer switches the view,
 a press made while the Activity or Waiting destination is current writes the assignee value

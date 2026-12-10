@@ -34,7 +34,7 @@ import {
   SSE_SUBSCRIBE_IDLE_MS,
 } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
-import { errorPayload, usageError } from "../../foundation/transport/errors.mjs";
+import { errorPayload, exitCodeFor, usageError } from "../../foundation/transport/errors.mjs";
 import { activityFrames, streamFailure } from "../activity-stream.mjs";
 import { hubAnswer, hubError, hubRecords } from "../hub/client.mjs";
 import { ensureHub, hubHealthy, hubPaths, readJsonFile } from "../hub/runtime.mjs";
@@ -316,13 +316,13 @@ async function watchViaHub(ctx, refs, target, ttlMs) {
       if (record?.type === WATCH_LINE.ERROR) {
         if (!opened) throw hubError(record.data);
         ctx.emit(record);
-        return { streamed: true, exit: CLI_EXIT.ERROR };
+        return { streamed: true, exit: exitCodeFor(hubError(record.data)) };
       }
     }
   } catch (err) {
     if (!opened) throw err;
     ctx.emit({ type: WATCH_LINE.ERROR, data: errorPayload(err) });
-    return { streamed: true, exit: CLI_EXIT.ERROR };
+    return { streamed: true, exit: exitCodeFor(err) };
   }
   if (!opened) {
     throw new DomainError(ERROR_CODE.CLI_IO, {
@@ -424,7 +424,7 @@ export const COMMANDS = [
           data: { cards: cards.length, missing, differing, up_to_date: stale.length === 0, out },
           human,
           warnings: stale.length === 0 ? [] : [`${stale.length} card(s) are not up to date; run \`${rerun}\``],
-          exit: stale.length === 0 ? CLI_EXIT.OK : CLI_EXIT.DIFFERENCES,
+          exit: stale.length === 0 ? CLI_EXIT.OK : CLI_EXIT.OUTCOME,
         };
       }
 
@@ -653,7 +653,7 @@ export const COMMANDS = [
         }
         firstPass.push({
           card,
-          outcome: writeCardFile(path, card.markdown),
+          outcome: writeCardFile(path, card.markdown, { task: card.identifier }),
         });
       }
 
@@ -725,7 +725,7 @@ export const COMMANDS = [
               });
             }
             const status = typeof card.status === "string" ? card.status : null;
-            const outcome = writeCardFile(path, card.markdown);
+            const outcome = writeCardFile(path, card.markdown, { task: card.identifier });
             // A terminal card has no further changes to follow.
             if (status !== null && TERMINAL_CARD_STATUSES.includes(status)) watched.delete(taskId);
             else watched.set(taskId, { identifier: card.identifier, path });
@@ -804,7 +804,7 @@ export const COMMANDS = [
           exit = CLI_EXIT.OK;
         } else {
           terminal = { type: WATCH_LINE.ERROR, data: errorPayload(err) };
-          exit = CLI_EXIT.ERROR;
+          exit = exitCodeFor(err);
         }
       }
 

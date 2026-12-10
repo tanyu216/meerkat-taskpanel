@@ -3,7 +3,11 @@
  * trail, and the resume key (§4.1).
  */
 
-import { normalizeSessionTelemetry } from "../domain/session-telemetry.mjs";
+import {
+  SESSION_SUMMARY_WINDOW_MS,
+  normalizeSessionSummaryWindow,
+  normalizeSessionTelemetry,
+} from "../domain/session-telemetry.mjs";
 import { pidMatches, processStartToken } from "../../foundation/daemon-state.mjs";
 import { ACTIVITY_EVENT, SESSION_STATUS } from "../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
@@ -61,6 +65,39 @@ export function liveSessionTaskIds(repos, taskIds) {
 }
 
 /**
+ * The running run that would share this card with a new one, if any.
+ *
+ * **Mirror of the partial unique index `ux_sessions_one_inflight` (0014)** —
+ * `UNIQUE(agent_sessions.task_id) WHERE status = 'running'`, this table's
+ * single-state spelling of Multica's per-issue queue guard. The index is the
+ * enforcement for every writer, including a registration this read can race
+ * with; the predicate only repeats it in JS so the common refusal is a
+ * `SESSION_IN_FLIGHT` sentence instead of a raw constraint failure. A row under
+ * the caller's own natural key `(seg, ownerKind, owner)` (0015 / ADR 0052) is
+ * never a twin: re-registering the same platform lane is the
+ * `ux_sessions_natural` upsert path, which flips that row in place; a running
+ * row under a different `ownerKind` IS a twin run and is refused.
+ *
+ * @param {object} repos @param {string} taskId @param {{seg: string, owner: string, ownerKind?: string, status: string}} lane
+ *   `status` is the registration's own target status — a write that does not
+ *   land `running` starts no run and cannot conflict, exactly as the index only
+ *   constrains rows that are `running`.
+ * @returns {object|null} the conflicting row (camelCase), or `null`
+ */
+export function inflightRun(repos, taskId, { seg, owner, ownerKind, status }) {
+  if (status !== SESSION_STATUS.RUNNING) return null;
+  return (
+    repos.sessions.listByTask(taskId).find(
+      (row) =>
+        row.status === SESSION_STATUS.RUNNING &&
+        (row.seg !== seg ||
+          row.owner !== owner ||
+          (ownerKind !== undefined && row.ownerKind !== ownerKind)),
+    ) ?? null
+  );
+}
+
+/**
  * @param {object} ctx
  * @param {{taskId: string, seg: string, owner?: string, actor?: object, ownerKind: string, sessionId: string, phase?: string|null, pid?: number|null, status?: string, goal?: string, meta?: object, telemetry?: object}} input
  *   `telemetry` is the snake_case body object (plan §7.2); it is validated here
@@ -68,6 +105,7 @@ export function liveSessionTaskIds(repos, taskIds) {
  */
 export function registerSession(ctx, input) {
   const actor = actorOf(input.actor ?? { kind: BOARD_ACTOR.kind, id: input.owner ?? BOARD_ACTOR.id });
+  const owner = input.owner ?? actor.id;
   const now = ctx.now();
   // Validate before the transaction opens: a bad snapshot is a refusal, not a
   // half-written row.
@@ -92,10 +130,26 @@ export function registerSession(ctx, input) {
     ctx.db,
     () => {
       const task = ctx.repos.tasks.requireAnyRef(input.taskId);
+      // The in-flight-run guard, checked inside the write transaction (the mirror
+      // above names the index that backs it up). `registerSession` is the loop's
+      // dispatch write, so this refusal is the board telling a duplicated
+      // dispatcher to stand down — `SESSION_IN_FLIGHT`, never a constraint error.
+      const twin = inflightRun(ctx.repos, task.id, {
+        seg: input.seg,
+        owner,
+        ownerKind: input.ownerKind,
+        status: input.status ?? SESSION_STATUS.RUNNING,
+      });
+      if (twin !== null) {
+        throw new DomainError(ERROR_CODE.SESSION_IN_FLIGHT, {
+          message: `card ${input.taskId} already has an in-flight run (${twin.seg}/${twin.owner}, registered ${twin.ts}); close it before starting another`,
+          details: { taskId: task.id, seg: twin.seg, owner: twin.owner, registeredAt: twin.ts },
+        });
+      }
       const session = ctx.repos.sessions.upsertByNaturalKey({
         taskId: task.id,
         seg: input.seg,
-        owner: input.owner ?? actor.id,
+        owner,
         ownerKind: input.ownerKind,
         sessionId: input.sessionId,
         phase: input.phase ?? null,
@@ -109,6 +163,10 @@ export function registerSession(ctx, input) {
         // supplied one merges into them.
         meta,
         telemetry,
+        dispatchedAt: input.dispatchedAt,
+        expectedStatus: input.expectedStatus,
+        expectedDispatchGen: input.expectedDispatchGen,
+        expectedDispatchedAt: input.expectedDispatchedAt,
       });
       ctx.repos.activities.append({
         taskId: task.id,
@@ -125,14 +183,18 @@ export function registerSession(ctx, input) {
 }
 
 /**
- * Close a session by its row id, or by its natural key `(task, seg, owner)`.
+ * Close a session by its row id, or by its natural key `(task, seg, owner[, ownerKind])`.
  *
  * The natural key is the one a caller can derive before it has listed anything
  * (`session id` returns the deterministic id; the key is what produced it), so
  * a resumed conversation can close itself without a read first.
  *
  * @param {object} ctx
- * @param {{sessionId?: string, taskId?: string, seg?: string, owner?: string, actor?: object, status?: "closed"|"failed", telemetry?: object}} input
+ * @param {{sessionId?: string, taskId?: string, seg?: string, owner?: string, ownerKind?: string, actor?: object, status?: "closed"|"failed", meta?: object, telemetry?: object}} input
+ *   `meta` is the close's opaque metadata merge — the settle analytics
+ *   (`role`/`duration_ms`/`tokens_*`/`cost_usd`/`outcome`) ride here. Like
+ *   telemetry, an omitted object keeps the recorded keys; a supplied one
+ *   merges shallowly over them.
  */
 export function closeSession(ctx, input) {
   const actor = actorOf(input.actor ?? BOARD_ACTOR);
@@ -140,16 +202,28 @@ export function closeSession(ctx, input) {
   // Close is a merge: a reaper or a caller with no snapshot passes nothing and
   // the recorded telemetry survives (0013, plan §10).
   const telemetry = normalizeSessionTelemetry(input.telemetry);
+  requireSessionMeta(input.meta);
 
   return transaction(
     ctx.db,
     () => {
       const session = input.sessionId !== undefined
-        ? ctx.repos.sessions.close(input.sessionId, { ts: now, status: input.status ?? SESSION_STATUS.CLOSED, telemetry })
-        : ctx.repos.sessions.closeByNaturalKey(input.taskId, input.seg, input.owner, {
+        ? ctx.repos.sessions.close(input.sessionId, {
             ts: now,
             status: input.status ?? SESSION_STATUS.CLOSED,
+            meta: input.meta,
             telemetry,
+            expectedDispatchGen: input.expectedDispatchGen,
+            expectedDispatchedAt: input.expectedDispatchedAt,
+          })
+        : ctx.repos.sessions.closeByNaturalKey(input.taskId, input.seg, input.owner, {
+            ownerKind: input.ownerKind,
+            ts: now,
+            status: input.status ?? SESSION_STATUS.CLOSED,
+            meta: input.meta,
+            telemetry,
+            expectedDispatchGen: input.expectedDispatchGen,
+            expectedDispatchedAt: input.expectedDispatchedAt,
           });
       ctx.repos.activities.append({
         taskId: session.taskId,
@@ -200,7 +274,24 @@ export function reapDeadSessions(ctx, input = {}) {
     // An unreadable or future stamp is not proof of age; leave the row alone.
     if (!Number.isFinite(registeredAt) || registeredAt > cutoff) continue;
     if (isSessionLive(row)) continue;
-    reaped.push(closeSession(ctx, { sessionId: row.id, status: SESSION_STATUS.FAILED }));
+    try {
+      reaped.push(
+        closeSession(ctx, {
+          sessionId: row.id,
+          status: SESSION_STATUS.FAILED,
+          expectedDispatchGen: row.dispatchGen,
+          expectedDispatchedAt: row.dispatchedAt,
+        }),
+      );
+    } catch (err) {
+      // BM-08 — a row that already finished (`closed`) or advanced to a newer
+      // dispatch generation between `listRunning` and `closeSession` loses its
+      // CAS fence cleanly instead of clobbering the winner.
+      if (err?.code === ERROR_CODE.SESSION_STALE_DISPATCH || err?.code === ERROR_CODE.INVALID_TRANSITION) {
+        continue;
+      }
+      throw err;
+    }
   }
   return { scanned: rows.length, reaped };
 }
@@ -229,4 +320,22 @@ export function listSessions(ctx, input = {}) {
     });
   }
   return ctx.repos.sessions.list(input);
+}
+
+/**
+ * TP-0612 — read-only 7d session observability summary grouped by `(role, owner_kind)`.
+ *
+ * Computes the `[since, until]` bounds from the context clock (`ctx.now()`),
+ * validates the fixed `window` vocabulary (`7d`), and delegates the aggregation
+ * formula to the repository's single SQL/JSON1 query.
+ *
+ * @param {object} ctx
+ * @param {{window?: string}} [input]
+ */
+export function summarizeSessions(ctx, input = {}) {
+  const window = normalizeSessionSummaryWindow(input.window);
+  const until = ctx.now();
+  const since = new Date(Date.parse(until) - SESSION_SUMMARY_WINDOW_MS[window]).toISOString();
+  const entries = ctx.repos.sessions.summarize({ since, until });
+  return { window, since, until, entries };
 }

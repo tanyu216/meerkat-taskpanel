@@ -76,6 +76,10 @@ export const EVENT_LEVELS = Object.freeze({
   shutdown_signal: "info",
   shutdown_complete: "info",
   board_opened: "info",
+  // TP-0561 — the config hot reload (docs/ops/observability.md § event catalogue).
+  config_watch_scheduled: "info",
+  config_reloaded: "info",
+  token_reloaded: "info",
   request: "info",
   task_created: "info",
   task_claimed: "info",
@@ -95,6 +99,11 @@ export const EVENT_LEVELS = Object.freeze({
   allow_list_invalid: "warn",
   sla_config_invalid: "warn",
   log_level_invalid: "warn",
+  // TP-0561 — a config hot reload the daemon declined: the last applied values
+  // stay in force, so the process carries on — but the edit did not land, and
+  // silence would hide that.
+  config_reload_failed: "warn",
+  token_reload_failed: "warn",
   // A declared resource bound was hit and the stream surface degraded: the
   // process carries on, so this is a warning, not an exception boundary.
   sse_stream_limited: "warn",
@@ -163,6 +172,23 @@ export function levelFromEnv(env = {}, fallback = "info") {
   if (raw === undefined || raw === "") return { level: fallback, raw: null, valid: true };
   const parsed = parseLogLevel(raw);
   return parsed === null ? { level: fallback, raw, valid: false } : { level: parsed, raw, valid: true };
+}
+
+/**
+ * A positive integer from an environment value, else the default. `0` means
+ * "unset" — callers with a meaningful zero spell it themselves.
+ *
+ * Shared by the daemon's log parameters and the config hot reload, which must
+ * re-derive them with exactly the same leniency a start had.
+ *
+ * @param {string|undefined} raw
+ * @param {number} fallback
+ * @returns {number}
+ */
+export function envPositiveInt(raw, fallback) {
+  if (typeof raw !== "string" || !/^\d+$/.test(raw.trim())) return fallback;
+  const value = Number.parseInt(raw, 10);
+  return value > 0 ? value : fallback;
 }
 
 /** Canonical level name; anything unrecognised is `info`. */
@@ -333,7 +359,7 @@ export function stderrSink(line) {
  * @param {{path: string, maxBytes?: number, keep?: number, mode?: number, dirMode?: number}} options
  */
 export function createFileSink(options = {}) {
-  const {
+  let {
     path,
     maxBytes = 10 * 1024 * 1024,
     keep = 5,
@@ -398,6 +424,19 @@ export function createFileSink(options = {}) {
   write.rotate = rotate;
   write.close = () => {};
   write.path = path;
+  /**
+   * The rotation bound a config hot reload re-derived (TP-0561). The judgment
+   * still happens per write, so a changed value takes effect at the latest by
+   * the next rotation decision — no timer, no re-open.
+   *
+   * @param {{maxBytes?: number, keep?: number}} [next]
+   */
+  write.setParams = (next = {}) => {
+    if (Number.isFinite(next.maxBytes)) maxBytes = next.maxBytes;
+    if (Number.isFinite(next.keep)) keep = next.keep;
+  };
+  /** The bound in force, for a test (or an operator page) to read back. */
+  write.params = () => ({ maxBytes, keep });
   return write;
 }
 
@@ -441,11 +480,13 @@ export function createLogger(options = {}) {
     useContext = true,
   } = options;
 
-  const threshold = normalizeLevel(level);
+  // Mutable because the config hot reload re-derives the level at runtime
+  // (TP-0561): `setLevel` is the one writer, `emit`/`isLevelEnabled` read it.
+  let threshold = normalizeLevel(level);
   const sinkList = (Array.isArray(sinks) ? sinks : [sinks]).filter(
     (sink) => typeof sink === "function",
   );
-  const includeStack = LOG_LEVELS[threshold] <= LOG_LEVELS.debug;
+  let includeStack = LOG_LEVELS[threshold] <= LOG_LEVELS.debug;
 
   function emit(input) {
     const record = normalizeRecord(input);
@@ -488,7 +529,21 @@ export function createLogger(options = {}) {
 
   log.level = threshold;
   log.isLevelEnabled = (value) => LOG_LEVELS[normalizeLevel(value)] >= LOG_LEVELS[threshold];
-  log.child = (extraMeta = {}) => createLogger({ ...options, meta: { ...meta, ...extraMeta } });
+  /**
+   * The hot reload's seam: one call per reload, before the next record is
+   * emitted. The debug stack rule follows the threshold, exactly as a start
+   * with the new level would have derived it.
+   *
+   * @param {string} next
+   */
+  log.setLevel = (next) => {
+    threshold = normalizeLevel(next);
+    includeStack = LOG_LEVELS[threshold] <= LOG_LEVELS.debug;
+    log.level = threshold;
+  };
+  // A child derives from the level in force *now*, not the one at construction
+  // — a reload between `createLogger` and `child` must not be silently undone.
+  log.child = (extraMeta = {}) => createLogger({ ...options, level: threshold, meta: { ...meta, ...extraMeta } });
   log.close = () => {
     for (const sink of sinkList) {
       if (typeof sink.close !== "function") continue;

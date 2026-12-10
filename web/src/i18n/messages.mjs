@@ -48,6 +48,7 @@ export const ERROR_TEXT_KEYS = Object.freeze({
   ACCEPTANCE_FORBIDDEN: "error.acceptanceForbidden",
   REVIEW_PENDING: "error.reviewPending",
   REVIEW_REQUIRED: "error.reviewRequired",
+  REVIEW_AUTHOR_MISMATCH: "error.reviewAuthorMismatch",
   CHILDREN_OPEN: "error.childrenOpen",
   // ADR 0027 §6.1 — an evolution APPROVE whose frozen criteria are not all met.
   // The two shapes that have their own sentence answer from `SHAPE_TEXT_KEYS`;

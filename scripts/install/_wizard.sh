@@ -268,13 +268,13 @@ wizard_targets() {
 
   printf '\nAgent kinds — each gets the board skill; the first claude/codex/pi you\n' >&2
   printf 'pick is the primary kind and also gets the team (director, chat, roles, setup).\n' >&2
-  printf 'A skill host (openclaw/workbuddy/doubao-gui) gets only meerkat + meerkat-chat.\n' >&2
+  printf 'A skill host (openclaw/workbuddy/doubao-gui) gets only meerkat-cli + meerkat-chat.\n' >&2
   agents="$(wizard_multi "$default_agents" \
-    "claude=claude     ${prefix}/.claude/skills/meerkat (board; team if primary)" \
-    "codex=codex      ${prefix}/.codex/skills/meerkat (board; team if primary, claim trigger)" \
-    "pi=pi         ${prefix}/.agents/skills/meerkat (board; team if primary)" \
-    "openclaw=openclaw   ${prefix}/.openclaw/skills/{meerkat,meerkat-chat} (skill host)" \
-    "workbuddy=workbuddy  ${prefix}/.workbuddy/skills/{meerkat,meerkat-chat} (skill host)" \
+    "claude=claude     ${prefix}/.claude/skills/meerkat-cli (board; team if primary)" \
+    "codex=codex      ${prefix}/.codex/skills/meerkat-cli (board; team if primary, claim trigger)" \
+    "pi=pi         ${prefix}/.agents/skills/meerkat-cli (board; team if primary)" \
+    "openclaw=openclaw   ${prefix}/.openclaw/skills/{meerkat-cli,meerkat-chat} (skill host)" \
+    "workbuddy=workbuddy  ${prefix}/.workbuddy/skills/{meerkat-cli,meerkat-chat} (skill host)" \
     "doubao-gui=doubao-gui ${prefix}/Library/Application Support/Doubao/<profile>/…/.user_skills (skill host)")" || return 2
 
   if [ "$mode" = "full" ]; then
@@ -382,7 +382,7 @@ run_wizard() {
   IFS=','
   for target in $targets; do
     case "$target" in
-      claude | codex | pi) has_agent=1; has_loop=1 ;;
+      claude | codex | pi | antigravity) has_agent=1; has_loop=1 ;;
       server) has_server=1 ;;
     esac
   done

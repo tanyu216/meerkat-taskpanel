@@ -38,11 +38,17 @@ import {
   readToken,
 } from "../core/index.mjs";
 import {
+  CONFIG_WATCH_INTERVAL_MS,
   LABEL_GC_ENV,
   HUMAN_KIND,
   LABEL_GC_INTERVAL_MS,
+  LABEL_GC_OFF,
   LABEL_TTL_DAYS_DEFAULT,
   LABEL_TTL_DAYS_ENV,
+  LOG_KEEP_DEFAULT,
+  LOG_KEEP_ENV,
+  LOG_MAX_BYTES_DEFAULT,
+  LOG_MAX_BYTES_ENV,
   SESSION_REAP_GRACE_MS,
   SESSION_REAP_INTERVAL_MS,
   SSE_HEARTBEAT_MS,
@@ -59,10 +65,12 @@ import {
 } from "../foundation/constants.mjs";
 import { SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
-import { withLogContext } from "../foundation/log.mjs";
+import { envPositiveInt, levelFromEnv, withLogContext } from "../foundation/log.mjs";
+import { loadEnvFile } from "../foundation/env-config.mjs";
 import { slaConfigToWire } from "../foundation/wire.mjs";
 import { allowListFrom, readAccessConfig } from "./access-config.mjs";
 import { authorize } from "./auth.mjs";
+import { createConfigWatcher, watchFileChanges } from "./config-watch.mjs";
 import { createHealthProbe } from "./health.mjs";
 import { shape, str } from "./requests.mjs";
 import { countOpenFds, streamAdmission } from "./resource-bounds.mjs";
@@ -273,6 +281,9 @@ function headerOf(req, name) {
  *   processEnv?: NodeJS.ProcessEnv|null, // the unmerged environment (source decisions)
  *   envFile?: string|null,   // the config file path (Access panel / errors)
  *   envVars?: Map<string,string>|Record<string,string>|null, // the parsed `.env` layer
+ *   configWatchIntervalMs?: number, // TP-0561 hot-reload poll period (tests shrink it)
+ *   reloadEnv?: () => object, // the start-shaped config load (main); a direct caller's
+ *                             // explicit `envFile` is loaded flag-named by default
  * }} [options]
  * @returns {Promise<{server: import('node:http').Server, url: string, port: number, host: string, board: object, token: string, close: () => Promise<void>}>}
  */
@@ -370,6 +381,106 @@ export async function createTaskd(options = {}) {
   healthProbe.start();
   const router = createRouter();
   const surface = { board, token, logger, access: accessState };
+
+  // TP-0561 — the config hot reload. `liveEnv` is what the request path reads
+  // (an unnamed actor defaults to the live `TASKCTL_HUMAN`); `accessState`,
+  // `surface.token`, the logger and the label GC are the owners a reload
+  // re-derives. The watcher (below) turns a hand edit of `.env` into the same
+  // setters a panel save and a rotate already drive.
+  let liveEnv = env;
+  const applyConfigReload = (loaded) => {
+    // Phase 1 — derive everything first. One throw declines the whole reload
+    // before any live state moves: a half-applied reload would be a state no
+    // restart could produce.
+    const nextAccess = readAccessConfig({
+      env: processEnv ?? env,
+      envFile,
+      envVars: loaded.vars,
+      ...(options.allowCidrs === undefined ? {} : { allowCidrs: options.allowCidrs }),
+    });
+    const nextLevel = levelFromEnv(loaded.env);
+    const nextMaxBytes = envPositiveInt(loaded.env[LOG_MAX_BYTES_ENV], LOG_MAX_BYTES_DEFAULT);
+    const nextKeep = envPositiveInt(loaded.env[LOG_KEEP_ENV], LOG_KEEP_DEFAULT);
+
+    // Phase 2 — apply, through the owners' own setters.
+    accessState.set(nextAccess);
+    if (nextAccess.invalid?.length > 0 && typeof logger === "function") {
+      logger({ event: "allow_list_invalid", entries: nextAccess.invalid });
+    }
+    liveEnv = loaded.env;
+    if (typeof logger?.setLevel === "function") {
+      logger.setLevel(nextLevel.level);
+      // Parity with a start: the raw process environment's bad value is
+      // refused to the fallback, and said so, exactly like `createDaemonLogger`.
+      if (!nextLevel.valid) {
+        logger({ event: "log_level_invalid", value: nextLevel.raw, fallback: nextLevel.level });
+      }
+    }
+    if (Array.isArray(logger?.sinks)) {
+      for (const sink of logger.sinks) sink.setParams?.({ maxBytes: nextMaxBytes, keep: nextKeep });
+    }
+    labelGc.reconfigure(loaded.env);
+  };
+
+  const watchIntervalMs = options.configWatchIntervalMs ?? CONFIG_WATCH_INTERVAL_MS;
+  const configWatch = envFile
+    ? createConfigWatcher({
+        file: envFile,
+        // The same load a start performed — same path resolution, same
+        // strictness. `main` passes the shape it loaded with (default vs
+        // `--env-file`); a direct caller named the file explicitly.
+        load: options.reloadEnv ?? (() => loadEnvFile({ flag: envFile, env: processEnv ?? env })),
+        intervalMs: watchIntervalMs,
+        apply: applyConfigReload,
+        logger,
+        // The diff baseline is the state a start applied, so the first reload
+        // reports the keys that really changed since then.
+        vars: envVars instanceof Map ? envVars : new Map(Object.entries(envVars ?? {})),
+      })
+    : { stop: () => {} };
+
+  // The served credential lives in the data directory, not in `.env`; a hand
+  // edit of that file takes the same path a rotate does — re-read, swap the
+  // live token, keep the last known one on any failure. The token itself
+  // never reaches the log.
+  const tokenWatch = board.token
+    ? watchFileChanges({
+        file: board.token.file,
+        intervalMs: watchIntervalMs,
+        onChange: () => {
+          let next = null;
+          let failure = null;
+          try {
+            next = readToken(board.dataDir);
+            if (next === null) {
+              failure = {
+                code: null,
+                message: "the token file is gone; the board keeps accepting the last known credential",
+              };
+            }
+          } catch (err) {
+            failure = { code: err?.code ?? null, message: err?.message ?? String(err) };
+          }
+          if (failure !== null) {
+            if (typeof logger === "function") {
+              logger({
+                event: "token_reload_failed",
+                code: failure.code,
+                message: failure.message,
+                token_file: board.token.file,
+              });
+            }
+            return;
+          }
+          if (next === surface.token) return; // a no-op touch of the file
+          surface.token = next;
+          if (typeof logger === "function") {
+            logger({ event: "token_reloaded", token_file: board.token.file });
+          }
+        },
+      })
+    : { stop: () => {} };
+
   const staticHost = createStaticHost({
     root: options.staticDir === undefined || options.staticDir === null
       ? resolve(REPO_ROOT, STATIC_DIR_REL)
@@ -511,7 +622,10 @@ export async function createTaskd(options = {}) {
     // record through `withLogContext`. An inbound id is believed only when it is
     // a bounded, separator-free token, so a client cannot smuggle a log line.
     const requestId = requestIdOf(req);
-    const actor = actorFromRequest(req, env);
+    // The **live** merged environment: a config reload replaced it, and the
+    // next request must judge with the new values (an unnamed actor's
+    // `TASKCTL_HUMAN` among them).
+    const actor = actorFromRequest(req, liveEnv);
     if (typeof logger === "function") {
       const started = Date.now();
       res[REQUEST_ID] = { id: requestId, path: pathname };
@@ -791,8 +905,11 @@ export async function createTaskd(options = {}) {
      * during the close must not write to a closed board.
      */
     async close() {
-      // The probe and the reaper read and write the database; both must stop
-      // before the connection closes.
+      // The watchers go first: a change landing mid-close must not re-derive
+      // against a closing board. The probe and the reaper read and write the
+      // database; both must stop before the connection closes.
+      configWatch.stop();
+      tokenWatch.stop();
       healthProbe.stop();
       labelGc.stop();
       sessionReaper.stop();
@@ -947,7 +1064,7 @@ function malformedPercentEncoding(url) {
 /** The GC period in ms: `0` disables it. `TASKD_LABEL_GC=off` is the env switch. */
 export function labelGcIntervalMs(env, override) {
   if (Number.isFinite(override)) return Math.max(0, override);
-  if (env[LABEL_GC_ENV] === "off") return 0;
+  if (env[LABEL_GC_ENV] === LABEL_GC_OFF) return 0;
   return LABEL_GC_INTERVAL_MS;
 }
 
@@ -1015,25 +1132,43 @@ export function startLabelGc(input) {
   // On by default (F1-C). `TASKD_LABEL_GC=off` — or an explicit `gc: false` —
   // turns off *both* the startup sweep and the timer; `gcIntervalMs: 0` only
   // silences the timer while keeping the startup sweep.
-  const enabled = options.gc === undefined ? env[LABEL_GC_ENV] !== "off" : options.gc !== false;
-  const intervalMs = enabled ? labelGcIntervalMs(env, options.gcIntervalMs) : 0;
-  const ttlDays = labelGcTtlDays(env, options.gcTtlDays);
-  const state = { intervalMs, ttlDays, last: null, timer: null };
+  const enabled = options.gc === undefined ? env[LABEL_GC_ENV] !== LABEL_GC_OFF : options.gc !== false;
+  const state = {
+    enabled,
+    intervalMs: enabled ? labelGcIntervalMs(env, options.gcIntervalMs) : 0,
+    ttlDays: labelGcTtlDays(env, options.gcTtlDays),
+    last: null,
+    timer: null,
+  };
 
   // Whether housekeeping is on, and on what schedule, is a startup fact an
   // operator should be able to read back without inferring it from silence.
   if (typeof logger === "function") {
     logger({
       event: enabled ? "label_gc_scheduled" : "label_gc_disabled",
-      interval_ms: intervalMs,
-      ttl_days: ttlDays,
+      interval_ms: state.intervalMs,
+      ttl_days: state.ttlDays,
     });
   }
+
+  const stopTimer = () => {
+    if (state.timer !== null) {
+      clearInterval(state.timer);
+      state.timer = null;
+    }
+  };
+
+  const arm = () => {
+    if (state.timer !== null || !state.enabled || !(state.intervalMs > 0)) return;
+    state.timer = setInterval(run, state.intervalMs);
+    // Unref'd like every housekeeping timer: never a reason to stay alive.
+    if (typeof state.timer.unref === "function") state.timer.unref();
+  };
 
   const run = () => {
     let result;
     try {
-      result = board.commands.collectUnusedLabels({ ttlDays });
+      result = board.commands.collectUnusedLabels({ ttlDays: state.ttlDays });
       if ((result.archived.length > 0 || result.mismatched.length > 0) && typeof logger === "function") {
         logger({
           // A log event (`docs/ops/observability.md` § event catalogue), not the
@@ -1056,24 +1191,64 @@ export function startLabelGc(input) {
   };
 
   if (enabled) run();
-  if (enabled && intervalMs > 0) {
-    state.timer = setInterval(run, intervalMs);
-    if (typeof state.timer.unref === "function") state.timer.unref();
-  }
+  arm();
 
   return {
-    enabled,
-    intervalMs,
-    ttlDays,
+    get enabled() {
+      return state.enabled;
+    },
+    get intervalMs() {
+      return state.intervalMs;
+    },
+    get ttlDays() {
+      return state.ttlDays;
+    },
     run,
+    /**
+     * The config hot reload's seam (TP-0561): re-derive the schedule from a
+     * freshly loaded environment and re-arm to match — the same values a
+     * restart with that environment would derive. A start-time test override
+     * (`options.gcIntervalMs`) is deliberately *not* honoured here: it is a
+     * test seam, not configuration. A TTL-only change swaps silently (the
+     * next sweep already uses it); a schedule change is re-announced with the
+     * same `label_gc_scheduled`/`label_gc_disabled` records a start emits.
+     *
+     * @param {NodeJS.ProcessEnv} nextEnv
+     * @returns {boolean} whether anything changed
+     */
+    reconfigure(nextEnv) {
+      const nextEnabled = nextEnv[LABEL_GC_ENV] !== LABEL_GC_OFF;
+      const nextIntervalMs = nextEnabled ? labelGcIntervalMs(nextEnv) : 0;
+      const nextTtlDays = labelGcTtlDays(nextEnv);
+      if (
+        nextEnabled === state.enabled
+        && nextIntervalMs === state.intervalMs
+        && nextTtlDays === state.ttlDays
+      ) return false;
+      const rescheduled = nextEnabled !== state.enabled || nextIntervalMs !== state.intervalMs;
+      state.enabled = nextEnabled;
+      state.intervalMs = nextIntervalMs;
+      state.ttlDays = nextTtlDays;
+      stopTimer();
+      arm();
+      if (rescheduled && typeof logger === "function") {
+        logger({
+          event: nextEnabled ? "label_gc_scheduled" : "label_gc_disabled",
+          interval_ms: nextIntervalMs,
+          ttl_days: nextTtlDays,
+        });
+      }
+      return true;
+    },
     get last() {
       return state.last;
     },
+    /** Is a timer armed? (`close()` answers false afterwards.) */
+    get running() {
+      return state.timer !== null;
+    },
     stop() {
-      if (state.timer !== null) {
-        clearInterval(state.timer);
-        state.timer = null;
-      }
+      stopTimer();
     },
   };
 }

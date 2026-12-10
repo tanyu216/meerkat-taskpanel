@@ -121,8 +121,8 @@ describe("bundle: detectBundle", () => {
 describe("bundle: skill resolution", () => {
   it("adds declared roots to the format defaults, keeping only existing directories", async () => {
     const dir = await makeTempDir();
-    await put(dir, "skills/meerkat/SKILL.md", skillMd());
-    await put(dir, "extra/meerkat/SKILL.md", skillMd());
+    await put(dir, "skills/meerkat-cli/SKILL.md", skillMd());
+    await put(dir, "extra/meerkat-cli/SKILL.md", skillMd());
 
     assert.deepEqual(resolveSkillRoots(dir, "claude", {}), ["skills"]);
     assert.deepEqual(resolveSkillRoots(dir, "claude", { skills: ["./skills", "extra"] }), ["skills", "extra"]);
@@ -148,7 +148,7 @@ describe("bundle: skill resolution", () => {
     assert.deepEqual(findSkills(children, "nope"), []);
   });
 
-  it("resolves the shipped bundles to a loadable meerkat skill", () => {
+  it("resolves the shipped bundles to a loadable meerkat-cli skill", () => {
     for (const [kind, meta] of Object.entries(KIND_BUNDLES)) {
       const info = inspectBundle(join(ROOT, meta.dir));
       const skill = info.skills.find((s) => s.name === SKILL_NAME);
@@ -190,7 +190,7 @@ describe("bundle: parseMarketplace", () => {
     // shared tree, so it exposes every skill in `skills/`; that is not a second marketplace plugin.
     //
     // The entry is the plugin's name, not a skill's: the board skill has been renamed
-    // (`meerkat-taskpanel` → `meerkat`) while the published plugin keeps its identity, so
+    // (`meerkat-taskpanel` → `meerkat-cli`) while the published plugin keeps its identity, so
     // the two must not be tied together.
     const plugin = JSON.parse(await readFile(join(ROOT, CLAUDE_MANIFEST), "utf8"));
     assert.deepEqual(market.entries.map((entry) => entry.name), [plugin.name]);

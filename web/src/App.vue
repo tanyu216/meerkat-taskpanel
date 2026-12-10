@@ -23,6 +23,7 @@ import Board from "./components/board/Board.vue";
 import ListView from "./components/board/ListView.vue";
 import ActivityView from "./components/board/ActivityView.vue";
 import WaitingView from "./components/board/WaitingView.vue";
+import AgentsView from "./components/board/AgentsView.vue";
 import Sidebar from "./components/shell/Sidebar.vue";
 import TopBar from "./components/shell/TopBar.vue";
 import ToastRegion from "./components/shell/ToastRegion.vue";
@@ -70,8 +71,13 @@ let uninstallAnchoredMenus = () => {};
  * board and the waiting view. The list and activity views have their own
  * surfaces.
  */
-const showTruncationBanner = computed(
-  () => (view.value === "board" || view.value === "waiting") && board.activeIncomplete,
+const showTruncationBanner = computed(() =>
+  view.value === "waiting"
+    ? board.inboxIncomplete
+    : view.value === "board" && board.activeIncomplete,
+);
+const truncatedCount = computed(() =>
+  view.value === "waiting" ? board.inboxTotal : board.activeTotal,
 );
 
 /**
@@ -176,11 +182,11 @@ onUnmounted(() => {
         :hidden="!showTruncationBanner"
         data-truncated-kind="active"
         :data-truncated-total="board.taskTotal"
-        :data-truncated-active="board.activeTotal"
+        :data-truncated-active="truncatedCount"
       >
         <strong class="text-[13px]" data-i18n="board.truncated.title">{{ $t("board.truncated.title") }}</strong>
-        <span class="text-[12px]" data-i18n="board.truncated.hint" :data-i18n-arg="board.activeTotal">
-          {{ $t("board.truncated.hint", board.activeTotal) }}
+        <span class="text-[12px]" data-i18n="board.truncated.hint" :data-i18n-arg="truncatedCount">
+          {{ $t("board.truncated.hint", truncatedCount) }}
         </span>
         <span class="text-[12px] text-(--brand-text-2)" data-i18n="board.truncated.active">
           {{ $t("board.truncated.active") }}
@@ -196,6 +202,9 @@ onUnmounted(() => {
       <!-- M1 · the 「等你回复」view. A nav destination, not a third value of the
            top bar's `board | list` toggle (that domain is frozen). -->
       <WaitingView v-show="view === 'waiting'" />
+      <!-- TP-0613 / TP-0614 · B28 Agents view — the fifth nav destination,
+           beside board, list, activity and waiting. -->
+      <AgentsView v-show="view === 'agents'" />
 
       <!-- The manual `?after=` resync used to sit here as a lone button in a
            second `.td-filters` strip, then in the Access panel (B19); it has

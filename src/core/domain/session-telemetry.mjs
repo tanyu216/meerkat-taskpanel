@@ -28,6 +28,19 @@ export const ROLE_SKILL_SOURCES = Object.freeze(["host-inject", "opener"]);
 export const TOKEN_SOURCES = Object.freeze(["runtime-report", "host-measured", "mixed"]);
 
 /**
+ * TP-0612 — the session-summary aggregation window vocabulary.
+ *
+ * Fixed to `7d` by product decision (TP-0610): no switchable time range.
+ * Declared once here so the HTTP route's request schema (`oneOf`), the command
+ * layer and tests all bind to the same closed set (TS-12 / TS-13).
+ */
+export const SESSION_SUMMARY_WINDOW_7D = "7d";
+export const SESSION_SUMMARY_WINDOWS = Object.freeze([SESSION_SUMMARY_WINDOW_7D]);
+export const SESSION_SUMMARY_WINDOW_MS = Object.freeze({
+  [SESSION_SUMMARY_WINDOW_7D]: 7 * 24 * 60 * 60 * 1000,
+});
+
+/**
  * The telemetry fields, in camelCase — the DTO names the repository and the
  * command layer carry. The HTTP body and the wire are snake_case; the mapping
  * lives in `normalizeSessionTelemetry` (in) and `sessionToWire` (out).
@@ -144,14 +157,22 @@ function optionalMember(input, key, field, allowed) {
  *
  * The evidence model is plan §3.5: a name, every source that loaded it, the
  * counters, the last observation and whether the path resolved through the
- * catalog. Unknown keys are dropped — a later phase may add a member without
- * teaching this validator, but only the documented ones reach the board.
+ * catalog. `hash` (TP-0589 · BM-15) is the skill directory's content
+ * fingerprint **at delivery time** — the one `skillFingerprint` sha256, so the
+ * dispatch receipt and the origin ledger speak the same number; `null` when
+ * the content could not be fingerprinted (a path outside the catalog, a
+ * vanished dir). Unknown keys are dropped — a later phase may add a member
+ * without teaching this validator, but only the documented ones reach the
+ * board.
  *
  * @param {unknown} entry
  * @param {number} index
  * @returns {{name: string, sources: string[], invocations: number, reads: number,
- *   partial_reads: number, last_at: string|null, via: string[], catalog: boolean}}
+ *   partial_reads: number, last_at: string|null, via: string[], catalog: boolean,
+ *   hash: string|null}}
  */
+const SKILL_HASH_PATTERN = /^[0-9a-f]{64}$/;
+
 function normalizeSkill(entry, index) {
   if (!isPlainObject(entry)) invalid(`skills[${index}]`, entry, "must be an object");
   const name = typeof entry.name === "string" ? entry.name.trim() : "";
@@ -172,6 +193,10 @@ function normalizeSkill(entry, index) {
   if (lastAt !== null && (typeof lastAt !== "string" || Number.isNaN(Date.parse(lastAt)))) {
     invalid(`skills[${index}].last_at`, lastAt, "must be an ISO timestamp or null");
   }
+  const hash = entry.hash ?? null;
+  if (hash !== null && (typeof hash !== "string" || !SKILL_HASH_PATTERN.test(hash))) {
+    invalid(`skills[${index}].hash`, entry.hash, "must be a sha256 hex digest or null");
+  }
   return {
     name,
     sources: strings(entry.sources, "sources"),
@@ -181,6 +206,7 @@ function normalizeSkill(entry, index) {
     last_at: lastAt,
     via: strings(entry.via, "via"),
     catalog: entry.catalog !== false,
+    hash,
   };
 }
 
@@ -279,4 +305,27 @@ export function decodeTelemetryList(text) {
 /** @param {unknown} value @returns {unknown[]} */
 export function asTelemetryList(value) {
   return Array.isArray(value) ? value : [];
+}
+
+/**
+ * Validate the `window` parameter for `GET /api/v1/tasks/sessions/summary`.
+ *
+ * Omitted or blank defaults to `7d`; any other value is refused loudly with
+ * `VALIDATION_FAILED` naming `field: "window"` (TS-13).
+ *
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function normalizeSessionSummaryWindow(raw) {
+  if (raw === undefined || raw === null) return SESSION_SUMMARY_WINDOW_7D;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed === "") return SESSION_SUMMARY_WINDOW_7D;
+    if (SESSION_SUMMARY_WINDOWS.includes(trimmed)) return trimmed;
+  }
+  throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+    message: `window must be one of ${SESSION_SUMMARY_WINDOWS.join(", ")}, got ${JSON.stringify(raw)}`,
+    details: { field: "window", received: raw, allowed: [...SESSION_SUMMARY_WINDOWS] },
+    hint: { fix: `pass window=${SESSION_SUMMARY_WINDOW_7D} or omit it` },
+  });
 }

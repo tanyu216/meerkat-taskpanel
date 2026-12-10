@@ -285,17 +285,18 @@ describe("announceStalls — one note per (card, round, reason)", () => {
 
   function sentinel() {
     const calls = [];
-    const invoke = (args) => {
+    const inputs = [];
+    const invoke = (args, options = {}) => {
       calls.push(args);
+      inputs.push(options.input ?? null);
       return { ok: true, data: {} };
     };
-    return { invoke, calls };
+    return { invoke, calls, inputs };
   }
 
   it("writes the marker, the note, then the ledger", () => {
     const dir = tempDir();
-    const { invoke, calls } = sentinel();
-    const records = plan([task()]);
+    const { invoke, calls, inputs } = sentinel();    const records = plan([task()]);
     const result = announceStalls({ invoke, stateDir: dir, records, tasks: [task()], now: NOW });
     assert.equal(result.commented, 1);
     const meta = calls.find((args) => args[1] === "meta");
@@ -304,8 +305,10 @@ describe("announceStalls — one note per (card, round, reason)", () => {
     assert.match(meta[meta.indexOf("--meta") + 1], /unknown_stall/);
     const comment = calls.find((args) => args[1] === "add");
     assert.equal(comment[comment.indexOf("--kind") + 1], "note");
-    assert.match(comment[comment.indexOf("--body") + 1], /Stall \(unknown_stall\)/);
-    assert.match(comment[comment.indexOf("--body") + 1], /Next:/);
+    assert.equal(comment[comment.indexOf("--file") + 1], "-", "the body rides stdin");
+    const input = inputs[calls.indexOf(comment)];
+    assert.match(input, /Stall \(unknown_stall\)/);
+    assert.match(input, /Next:/);
     const ledger = readStallLedger(dir);
     assert.equal(ledger.value.cards["P-1"].reason, "unknown_stall");
   });

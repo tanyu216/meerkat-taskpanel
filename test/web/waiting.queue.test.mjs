@@ -16,15 +16,22 @@ import {
   AWAITING_CATEGORIES,
   WAITING_REASON_KINDS,
   actionKeyOf,
+  annotateProject,
   firstSentence,
   isBlockedDecision,
   openKeyOf,
   payloadCommentOf,
+  projectPulse,
+  pulseTotalsOf,
   reasonKeyOf,
   reasonKindOf,
   sinceOf,
+  waitAgeOf,
+  waitingCountsByProject,
   waitingRow,
   waitingRows,
+  waitingSummaryOf,
+  waitingWatchlistOf,
 } from "../../web/src/lib/waiting-queue.js";
 import { firstSentence as domainFirstSentence, payloadOf } from "../../src/core/domain/awaiting.mjs";
 
@@ -454,3 +461,286 @@ import {
   acceptanceWaitingTasks as acceptanceWaitingTasksFor,
   mergeWaitingRows,
 } from "../../web/src/lib/waiting-queue.js";
+
+/* --------------------------------------------------- TP-0661 · the inbox desk */
+
+/**
+ * TP-0661 — the queue's rows are board-wide, so a row names the project it
+ * waits in (the badge's prefix + name), a row states how long it has waited in
+ * the one named ladder (12 h amber, 72 h red), and the desk's per-project
+ * surfaces (rail, duty board, sidebar badges) read one projection.
+ */
+describe("TP-0661 · the inbox desk's projections", () => {
+  const projects = [
+    { id: "p1", name: "TaskPanel", prefix: "TP" },
+    { id: "p2", name: "QuantTrader", prefix: "QT" },
+  ];
+  const ids = (tasks) => tasks.map((task) => task.id);
+
+  it("carries the card's project id on every row", () => {
+    const [row] = waitingRows([card("1", "TP-1", { project_id: "p1" })], {}, NOW);
+    assert.equal(row.projectId, "p1");
+    const [accepted] = acceptanceRowsFrom([{ id: "2", identifier: "TP-2", project_id: "p1", acceptance_mode: "human", acceptance_ready: true }], NOW);
+    assert.equal(accepted.projectId, "p1");
+  });
+
+  it("annotates a row with the badge's prefix and name, read off the project list", () => {
+    const rows = annotateProject(
+      waitingRows([card("1", "TP-1", { project_id: "p1" }), card("2", "QT-9", { project_id: "p2" })], {}, NOW),
+      projects,
+    );
+    assert.deepEqual(
+      rows.map((row) => row.project),
+      [
+        { id: "p1", prefix: "TP", name: "TaskPanel" },
+        { id: "p2", prefix: "QT", name: "QuantTrader" },
+      ],
+    );
+  });
+
+  it("annotates a row of an unknown project with the id and empty faces", () => {
+    const [row] = annotateProject(waitingRows([card("1", "ZZ-1", { project_id: "nope" })], {}, NOW), projects);
+    assert.deepEqual(row.project, { id: "nope", prefix: "", name: "" });
+    const [blank] = annotateProject(waitingRows([card("2", "ZZ-2", { project_id: null })], {}, NOW), projects);
+    assert.deepEqual(blank.project, { id: null, prefix: "", name: "" });
+  });
+
+  it("states the age ladder once: fresh to 12 h, warn to 72 h, stale past it", () => {
+    assert.equal(waitAgeOf(at(0), NOW), "fresh");
+    assert.equal(waitAgeOf(at(12 * 60), NOW), "fresh", "12h exactly is not yet amber");
+    assert.equal(waitAgeOf(at(12 * 60 + 1), NOW), "warn");
+    assert.equal(waitAgeOf(at(72 * 60), NOW), "warn", "72h exactly is not yet red");
+    assert.equal(waitAgeOf(at(72 * 60 + 1), NOW), "stale");
+    assert.equal(waitAgeOf("", NOW), "fresh", "an unreadable instant is not a colour");
+  });
+
+  it("counts the desk's owed cards per project", () => {
+    const counts = waitingCountsByProject([
+      card("1", "TP-1", { project_id: "p1" }),
+      card("2", "QT-1", { project_id: "p2" }),
+      card("3", "QT-2", { project_id: "p2" }),
+      card("4", "ZZ-1", { project_id: null }),
+    ]);
+    assert.equal(counts.get("p1"), 1);
+    assert.equal(counts.get("p2"), 2);
+    assert.equal(counts.get(""), 1, "an unprojected card still counts, under the empty key");
+    assert.equal(waitingCountsByProject([]).size, 0);
+  });
+
+  it("reads one per-project pulse: running, in-review, todo, the next card, and the owed count", () => {
+    const tasks = [
+      { id: "1", identifier: "TP-1", project_id: "p1", status: "in_progress", assignee: { display_name: "linus" } },
+      { id: "2", identifier: "TP-2", project_id: "p1", status: "in_review", assignee: null },
+      { id: "3", identifier: "TP-3", project_id: "p1", status: "todo", title: "Next up", assignee: { display_name: "turing" } },
+      { id: "4", identifier: "TP-4", project_id: "p1", status: "backlog", title: "Queued later", assignee: null },
+      { id: "5", identifier: "QT-1", project_id: "p2", status: "blocked", assignee: null },
+      { id: "6", identifier: "QT-2", project_id: "p2", status: "awaiting", assignee: null },
+    ];
+    const pulse = projectPulse(tasks, projects);
+    assert.deepEqual(
+      pulse.map((entry) => entry.project.id),
+      ["p1", "p2"],
+      "the pulse reads the board's own project order",
+    );
+    const [tp, qt] = pulse;
+    assert.equal(tp.running, 1);
+    assert.equal(tp.review, 1);
+    assert.equal(tp.todo, 2, "backlog and todo are one 待办 band");
+    assert.deepEqual(tp.next, { identifier: "TP-3", title: "Next up", actor: "turing" }, "the next card is the first backlog/todo card in the read's order");
+    assert.equal(qt.running, 0);
+    assert.equal(qt.review, 0);
+    assert.equal(qt.todo, 0, "blocked and awaiting are neither running nor todo");
+    assert.deepEqual(qt.next, null);
+  });
+
+  it("totals the board for the rail's foot, and skips projects the board does not name", () => {
+    const tasks = [
+      { id: "1", identifier: "TP-1", project_id: "p1", status: "in_progress" },
+      { id: "2", identifier: "TP-2", project_id: "p1", status: "in_review" },
+      { id: "3", identifier: "TP-3", project_id: "p1", status: "todo" },
+      { id: "4", identifier: "TP-4", project_id: "p1", status: "blocked" },
+      { id: "5", identifier: "ZZ-1", project_id: "ghost", status: "todo" },
+    ];
+    projectPulse(tasks, projects); // the ghost project simply does not render
+    assert.deepEqual(
+      pulseTotalsOf(tasks),
+      { running: 1, review: 1, todo: 2, blocked: 1 },
+      "the totals are board-wide, not the listed projects' sum",
+    );
+  });
+
+  it("enriches waiting rows with priority, card kind, E1–E5 gate, labels, and full multi-line body beyond preview", () => {
+    const multiBody = "Choose caching strategy.\n- Option A: SQLite WAL cache (Recommended)\n- Option B: In-memory LRU";
+    const [qRow] = waitingRows(
+      [
+        card("1", "TP-10", {
+          priority: "urgent",
+          kind: "evolution",
+          awaiting_reason: "E5",
+          delivery_round: 2,
+          subtask_total: 4,
+          subtask_done: 3,
+          labels: ["arch", "perf"],
+        }),
+      ],
+      { 1: { kind: "question", body: multiBody, created_at: at(900) } },
+      NOW,
+    );
+    assert.equal(qRow.priority, "urgent");
+    assert.equal(qRow.cardKind, "evolution");
+    assert.equal(qRow.awaitingCategory, "E5");
+    assert.equal(qRow.deliveryRound, 2);
+    assert.equal(qRow.subtaskTotal, 4);
+    assert.equal(qRow.subtaskDone, 3);
+    assert.deepEqual(qRow.labels, ["arch", "perf"]);
+    assert.equal(qRow.preview, "Choose caching strategy.");
+    assert.equal(qRow.hasExtraBody, true);
+    assert.match(qRow.bodyRest, /Option A/);
+
+    const [singleRow] = waitingRows(
+      [card("2", "TP-11", { awaiting_reason: "blocked", status: "blocked", blocked_reason: "decision" })],
+      { 2: { kind: "question", body: "Approve scope?", created_at: at(30) } },
+      NOW,
+    );
+    assert.equal(singleRow.hasExtraBody, false);
+    assert.equal(singleRow.bodyRest, "");
+    assert.equal(singleRow.awaitingCategory, null);
+    assert.equal(singleRow.blockedReason, "decision");
+  });
+
+  it("computes the 4-card desk summary, always-on pipeline watchlist, and enriched rail segments/agents", () => {
+    const inbox = [
+      // 1 awaiting question (warn >12h)
+      card("w1", "TP-1", { project_id: "p1", awaiting_reason: "E3", updated_at: at(15 * 60) }),
+      // 1 blocked decision (stale >72h)
+      card("w2", "QT-1", {
+        project_id: "p2",
+        status: "blocked",
+        awaiting_reason: null,
+        blocked_reason: "decision",
+        updated_at: at(80 * 60),
+      }),
+      // 1 human acceptance ready (fresh)
+      {
+        id: "w3",
+        identifier: "TP-2",
+        project_id: "p1",
+        title: "Ready for human",
+        status: "in_review",
+        acceptance_mode: "human",
+        acceptance_ready: true,
+        delivery_round: 1,
+        acceptance_count: 2,
+        status_changed_at: at(45),
+        updated_at: at(45),
+        assignee: { display_name: "jobs", kind: "claude" },
+      },
+      // In-flight: live in_progress + independent review card in_review
+      {
+        id: "f1",
+        identifier: "TP-3",
+        project_id: "p1",
+        title: "Implement pulse",
+        status: "in_progress",
+        priority: "high",
+        live_session: true,
+        updated_at: at(5),
+        assignee: { display_name: "linus", kind: "claude" },
+      },
+      {
+        id: "f2",
+        identifier: "TP-4",
+        project_id: "p1",
+        title: "Review: TP-2",
+        status: "in_review",
+        kind: "review",
+        role: "review",
+        review_of: "TP-2",
+        review_round: 1,
+        acceptance_mode: "off",
+        acceptance_ready: false,
+        status_changed_at: at(15),
+        updated_at: at(15),
+        assignee: { display_name: "reviewer", kind: "codex" },
+      },
+      // Non-decision blocked + todo queue
+      {
+        id: "h1",
+        identifier: "QT-2",
+        project_id: "p2",
+        title: "Feed connector",
+        status: "blocked",
+        blocked_reason: "dependency",
+        stall: { reason: "blocked_dependency", next_step: "Wait for QT-0" },
+        updated_at: at(120),
+        assignee: { display_name: "turing", kind: "codex" },
+      },
+      {
+        id: "q1",
+        identifier: "QT-3",
+        project_id: "p2",
+        title: "Backtest runner",
+        status: "todo",
+        priority: "medium",
+        updated_at: at(200),
+        assignee: { display_name: "linus", kind: "claude" },
+      },
+    ];
+
+    const merged = annotateProject(
+      mergeWaitingRows(
+        waitingRows(
+          inbox.filter((t) => t.status === "awaiting" || isBlockedDecision(t)),
+          {},
+          NOW,
+        ),
+        acceptanceRowsFrom(inbox.filter((t) => t.acceptance_mode === "human" && t.acceptance_ready === true), NOW),
+      ),
+      projects,
+    ).map((r) => ({ ...r, age: waitAgeOf(r.since, NOW) }));
+
+    const summary = waitingSummaryOf(merged, inbox);
+    assert.deepEqual(summary.waiting, {
+      total: 3,
+      question: 1,
+      blocked: 1,
+      acceptance: 1,
+      warn: 1,
+      stale: 1,
+    });
+    assert.deepEqual(summary.running, {
+      inProgress: 1,
+      live: 1,
+      activeAgents: 3, // jobs, linus, reviewer across in_progress / in_review / awaiting
+    });
+    assert.deepEqual(summary.review, {
+      inReview: 2,
+      auditing: 1,
+      readyForHuman: 1,
+    });
+    assert.deepEqual(summary.pool, {
+      otherBlocked: 1,
+      stalled: 1,
+      todo: 1,
+      backlog: 0,
+    });
+
+    const watch = waitingWatchlistOf(inbox, projects, NOW);
+    // Queue items w1, w2, w3 must NOT duplicate inside the watchlist
+    assert.deepEqual(watch.inFlight.map((r) => r.identifier), ["TP-3", "TP-4"]);
+    assert.equal(watch.inFlight[0].live, true);
+    assert.equal(watch.inFlight[0].project.prefix, "TP");
+    assert.equal(watch.inFlight[1].reviewOf, "TP-2");
+    assert.deepEqual(watch.holdsAndNext.map((r) => r.identifier), ["QT-2", "QT-3"]);
+    assert.equal(watch.holdsAndNext[0].blockedReason, "dependency");
+    assert.equal(watch.holdsAndNext[0].stallReason, "blocked_dependency");
+
+    const pulse = projectPulse(inbox, projects);
+    assert.equal(pulse[0].blocked, 0);
+    assert.equal(pulse[0].awaiting, 1);
+    assert.ok(pulse[0].segments.runningPct > 0 && pulse[0].segments.reviewPct > 0);
+    assert.deepEqual(pulse[0].agents, ["jobs", "linus", "reviewer"]);
+    assert.equal(pulse[0].liveCount, 1);
+    assert.equal(pulse[1].blocked, 2);
+  });
+});

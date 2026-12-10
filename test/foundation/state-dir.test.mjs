@@ -45,7 +45,7 @@ describe("state-dir — agent paths", () => {
     assert.equal("state" in paths, false);
     assert.equal("stateDir" in paths, false);
     assert.equal(paths.agentDir, ".claude");
-    assert.equal(paths.boardSkill, join(HOME, ".claude", "skills", "meerkat"));
+    assert.equal(paths.boardSkill, join(HOME, ".claude", "skills", "meerkat-cli"));
   });
 
   it("names the legacy state dir per kind, and null for an unknown kind", () => {

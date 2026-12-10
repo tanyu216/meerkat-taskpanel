@@ -11,9 +11,12 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
+  buildRetryCardRow,
   claimCards,
   completeCards,
   enqueueCard,
+  enqueueRetryCard,
+  pinCardSession,
   readCards,
   recoverDeadRows,
   recoverStaleCards,
@@ -26,6 +29,11 @@ import {
   retireLegacyDispatched,
   resumeCards,
 } from "../../src/orchestrator/queue.mjs";
+import { RESUME_REJECTED } from "../../src/orchestrator/resume-lifecycle.mjs";
+import { FAILURE_REASON } from "../../src/orchestrator/turn-errors.mjs";
+import {
+  readDeliveryRecords,
+} from "../../src/orchestrator/deliveries.mjs";
 
 function dirFor(t) {
   const dir = mkdtempSync(join(tmpdir(), "tp-queue-"));
@@ -981,5 +989,327 @@ describe("dead-row recovery — the process is gone, the row is work again", () 
       assert.equal(result.ok, false);
       assert.match(result.error, /cards\.queue\.json/);
     });
+  });
+});
+
+describe("card queue — the row records why a turn failed (BM-03)", () => {
+  const card = (ref, role = "worker") => ({
+    card: ref,
+    role,
+    agent: "alice",
+    project: "TaskPanel",
+    target_dir: "/work/app",
+    handoff: `handoff ${ref}`,
+  });
+
+  it("defaults failure_reason to null on a fresh row", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, card("T-1"));
+    const [row] = readCards(dir).value.cards;
+    assert.equal(row.failure_reason, null);
+  });
+
+  it("requeueCards records the reason of the failure it requeues", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, card("T-1"));
+    const claimed = claimCards(dir, { claimedBy: "pool", limit: 1 });
+    const result = requeueCards(dir, claimed.cards.map((entry) => entry.id), {
+      error: "turn timed out after 1800000ms",
+      failureReason: "turn_timeout",
+    });
+    assert.equal(result.requeued, 1);
+    const [row] = readCards(dir).value.cards;
+    assert.equal(row.failure_reason, "turn_timeout");
+  });
+
+  it("completeCards records the reason of the failure it closes", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, card("T-1"));
+    const claimed = claimCards(dir, { claimedBy: "pool", limit: 1 });
+    completeCards(dir, claimed.cards.map((entry) => entry.id), {
+      status: "failed",
+      error: "error_max_turns",
+      failureReason: "agent_turn_error",
+    });
+    const [row] = readCards(dir).value.cards;
+    assert.equal(row.status, "failed");
+    assert.equal(row.failure_reason, "agent_turn_error");
+  });
+
+  it("resumeCards records the crash reason the clean exit left behind", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, card("T-1"));
+    const claimed = claimCards(dir, { claimedBy: "pool", limit: 1 });
+    const result = resumeCards(dir, claimed.cards.map((entry) => entry.id), {
+      error: "claude exited (code=0, signal=null)",
+      failureReason: "clean_exit",
+    });
+    assert.equal(result.resumed, 1);
+    const [row] = readCards(dir).value.cards;
+    assert.equal(row.failure_reason, "clean_exit");
+  });
+
+  it("a mutator write without a reason overwrites a stale one, like lastError", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, card("T-1"));
+    const claimed = claimCards(dir, { claimedBy: "pool", limit: 1 });
+    requeueCards(dir, claimed.cards.map((entry) => entry.id), {
+      error: "turn timed out after 1800000ms",
+      failureReason: "turn_timeout",
+    });
+    const second = claimCards(dir, { claimedBy: "pool", limit: 1 });
+    requeueCards(dir, second.cards.map((entry) => entry.id), { error: "stale claim recovered" });
+    const [row] = readCards(dir).value.cards;
+    assert.equal(row.failure_reason, null, "latest write wins, same as lastError");
+  });
+});
+
+describe("pending delivery records — the walk writes the witness first", () => {
+  it("writes the record before a completed walk", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    const walked = completeCards(dir, ["T-1-worker"], {
+      delivery: { outcome: "completed", report: "did the work", sessionKey: "worker:T-1:r1" },
+    });
+    assert.equal(walked.ok, true, walked.error);
+    assert.equal(rowStatus(dir, "T-1-worker"), "done");
+    const index = readDeliveryRecords(dir);
+    assert.equal(index.records.length, 1);
+    const entry = index.records[0];
+    assert.equal(entry.id, "T-1-worker");
+    assert.equal(entry.card, "T-1");
+    assert.equal(entry.outcome, "completed");
+    assert.equal(entry.report, "did the work");
+    assert.equal(entry.sessionKey, "worker:T-1:r1");
+  });
+
+  it("writes the record with the hold witness before a failed-at-cap walk", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    bumpAttempts(dir, "T-1-worker", 2);
+    const requeued = requeueCards(dir, ["T-1-worker"], {
+      error: "spawn failed",
+      delivery: {
+        outcome: "failed",
+        report: "spawn failed",
+        hold: { code: "HANDOFF_FAILED", blockedReason: "resource" },
+      },
+    });
+    assert.equal(requeued.failed, 1, requeued.error);
+    assert.equal(rowStatus(dir, "T-1-worker"), "failed");
+    const [entry] = readDeliveryRecords(dir).records;
+    assert.equal(entry.outcome, "failed");
+    assert.deepEqual(entry.hold, { code: "HANDOFF_FAILED", blockedReason: "resource" });
+    assert.equal(entry.attempts, 3, "the record carries the count the hold body quotes");
+    assert.equal(entry.error, "spawn failed");
+  });
+
+  it("writes no record for a requeue below the attempt cap", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    const requeued = requeueCards(dir, ["T-1-worker"], {
+      error: "spawn failed",
+      delivery: { outcome: "failed", hold: { code: "HANDOFF_FAILED", blockedReason: "resource" } },
+    });
+    assert.equal(requeued.requeued, 1);
+    assert.equal(rowStatus(dir, "T-1-worker"), "pending");
+    assert.deepEqual(readDeliveryRecords(dir).records, []);
+  });
+
+  it("writes no record for a row that is already terminal", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    completeCards(dir, ["T-1-worker"], { delivery: { outcome: "completed" } });
+    const second = completeCards(dir, ["T-1-worker"], { delivery: { outcome: "completed" } });
+    assert.equal(second.ok, true);
+    assert.equal(readDeliveryRecords(dir).records.length, 1, "the first record still stands");
+  });
+
+  it("skips the walk when the record cannot be written — no walk without a witness", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    // A regular file where the records directory belongs: every write fails.
+    writeFileSync(join(dir, "deliveries"), "not a directory");
+    const walked = completeCards(dir, ["T-1-worker"], { delivery: { outcome: "completed" } });
+    assert.equal(walked.ok, false);
+    assert.match(walked.error, /deliveries/);
+    assert.equal(rowStatus(dir, "T-1-worker"), "pending", "the row never walked");
+  });
+
+  it("spends no attempt when the record cannot be written", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    claimCards(dir, { claimedBy: "/work/app", pid: 4242, limit: 1 });
+    bumpAttempts(dir, "T-1-worker", 2);
+    writeFileSync(join(dir, "deliveries"), "not a directory");
+    const requeued = requeueCards(dir, ["T-1-worker"], {
+      error: "spawn failed",
+      delivery: { outcome: "failed", hold: { code: "HANDOFF_FAILED", blockedReason: "resource" } },
+    });
+    assert.equal(requeued.ok, false);
+    const row = readCards(dir).value.cards.find((entry) => entry.id === "T-1-worker");
+    assert.equal(row.status, "processing", "the row stays live");
+    assert.equal(row.attempts, 2, "the skipped attempt is not spent on disk either");
+  });
+
+  it("writes nothing for a caller that passes no delivery", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    completeCards(dir, ["T-1-worker"]);
+    assert.deepEqual(readDeliveryRecords(dir).records, []);
+    assert.equal(rowStatus(dir, "T-1-worker"), "done");
+  });
+
+  function rowStatus(dir, id) {
+    return readCards(dir).value.cards.find((entry) => entry.id === id)?.status ?? null;
+  }
+
+  function bumpAttempts(dir, id, attempts) {
+    const read = readCards(dir);
+    const row = read.value.cards.find((entry) => entry.id === id);
+    row.attempts = attempts;
+    writeFileSync(
+      join(dir, "cards.queue.json"),
+      `${JSON.stringify(read.value, null, 2)}\n`,
+      "utf8",
+    );
+  }
+});
+
+describe("BM-09 queue session pin (fill-empty-slot) and toxicity-based retry inheritance", () => {
+  it("pins into an empty slot only and refuses to overwrite an existing session_id", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    const [claimed] = claimCards(dir, { claimedBy: "pool", limit: 1 }).cards;
+
+    const first = pinCardSession(dir, claimed.id, "sid-first", {
+      expectedGeneration: claimed.dispatch_gen,
+    });
+    assert.equal(first.ok, true);
+    assert.equal(first.pinned, true);
+    assert.equal(first.alreadyPinned, false);
+    assert.equal(first.row.session_id, "sid-first");
+
+    const second = pinCardSession(dir, claimed.id, "sid-overwrite", {
+      expectedGeneration: claimed.dispatch_gen,
+    });
+    assert.equal(second.ok, true);
+    assert.equal(second.pinned, false);
+    assert.equal(second.alreadyPinned, true);
+    assert.equal(second.existingSessionId, "sid-first");
+    assert.equal(readCards(dir).value.cards[0].session_id, "sid-first");
+
+    // Stale generation fence is refused without mutating the newer generation's row.
+    requeueCards(dir, [claimed.id], {
+      expectedGeneration: claimed.dispatch_gen,
+      failureReason: FAILURE_REASON.TURN_TIMEOUT,
+    });
+    const [gen2] = claimCards(dir, { claimedBy: "pool", limit: 1 }).cards;
+    assert.equal(gen2.dispatch_gen, 2);
+    assert.equal(gen2.session_id, null);
+    const stale = pinCardSession(dir, gen2.id, "sid-stale-gen1", { expectedGeneration: 1 });
+    assert.equal(stale.ok, true);
+    assert.equal(stale.pinned, false);
+    assert.equal(stale.stale, true);
+    assert.equal(readCards(dir).value.cards[0].session_id, null);
+  });
+
+  it("fills an empty session_id slot even after the row became interrupted (cancelled)", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-2", role: "worker" });
+    const [claimed] = claimCards(dir, { claimedBy: "pool", limit: 1 }).cards;
+    completeCards(dir, [claimed.id], {
+      expectedGeneration: claimed.dispatch_gen,
+      status: "interrupted",
+      error: "card left its claim cycle",
+    });
+
+    const pinned = pinCardSession(dir, claimed.id, "sid-late-after-cancel", {
+      expectedGeneration: claimed.dispatch_gen,
+    });
+    assert.equal(pinned.ok, true);
+    assert.equal(pinned.pinned, true);
+    const [row] = readCards(dir).value.cards;
+    assert.equal(row.status, "interrupted", "pin never resurrects a cancelled/interrupted row");
+    assert.equal(row.session_id, "sid-late-after-cancel");
+  });
+
+  it("requeueCards / resumeCards inherit session_id on clean failures and retire/drop it on toxic failures", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-clean", role: "worker" });
+    const [cleanClaim] = claimCards(dir, { claimedBy: "pool", limit: 1, ids: ["T-clean-worker"] }).cards;
+    pinCardSession(dir, cleanClaim.id, "sid-clean-1", { expectedGeneration: cleanClaim.dispatch_gen });
+    resumeCards(dir, [cleanClaim.id], {
+      expectedGeneration: cleanClaim.dispatch_gen,
+      failureReason: FAILURE_REASON.CLEAN_EXIT,
+      resumeRejected: RESUME_REJECTED.NOT_REJECTED,
+    });
+    const cleanRow = readCards(dir).value.cards.find((r) => r.id === cleanClaim.id);
+    assert.equal(cleanRow.status, "pending");
+    assert.equal(cleanRow.session_id, "sid-clean-1", "clean_exit retry inherits session_id");
+    assert.equal(cleanRow.session_inherited, true);
+    assert.deepEqual(cleanRow.poisoned_sessions, []);
+
+    enqueueCard(dir, { card: "T-toxic", role: "worker" });
+    const [toxicClaim] = claimCards(dir, { claimedBy: "pool", limit: 1, ids: ["T-toxic-worker"] }).cards;
+    pinCardSession(dir, toxicClaim.id, "sid-toxic-1", { expectedGeneration: toxicClaim.dispatch_gen });
+    requeueCards(dir, [toxicClaim.id], {
+      expectedGeneration: toxicClaim.dispatch_gen,
+      failureReason: FAILURE_REASON.TURN_TIMEOUT,
+      resumeRejected: RESUME_REJECTED.NOT_REJECTED,
+    });
+    const toxicRow = readCards(dir).value.cards.find((r) => r.id === toxicClaim.id);
+    assert.equal(toxicRow.status, "pending");
+    assert.equal(toxicRow.session_id, null, "toxic failure drops session_id so retry starts fresh");
+    assert.equal(toxicRow.session_inherited, false);
+    assert.equal(toxicRow.poisoned_sessions.length, 1);
+    assert.equal(toxicRow.poisoned_sessions[0].sessionId, "sid-toxic-1");
+    assert.equal(toxicRow.poisoned_sessions[0].reason, FAILURE_REASON.TURN_TIMEOUT);
+  });
+
+  it("enqueueRetryCard / buildRetryCardRow create retry child rows honoring session toxicity", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-parent-clean", role: "worker" });
+    const [c1] = claimCards(dir, { claimedBy: "pool", limit: 1, ids: ["T-parent-clean-worker"] }).cards;
+    pinCardSession(dir, c1.id, "sid-p-clean");
+    completeCards(dir, [c1.id], { status: "failed", failureReason: FAILURE_REASON.TURN_IN_FLIGHT });
+
+    const cleanChild = enqueueRetryCard(dir, c1.id, {
+      failureReason: FAILURE_REASON.TURN_IN_FLIGHT,
+      resumeRejected: RESUME_REJECTED.NOT_REJECTED,
+    });
+    assert.equal(cleanChild.ok, true);
+    assert.equal(cleanChild.inherited, true);
+    assert.equal(cleanChild.poisoned, false);
+    assert.equal(cleanChild.row.retry_of_id, c1.id);
+    assert.equal(cleanChild.row.session_id, "sid-p-clean");
+    assert.equal(cleanChild.row.session_inherited, true);
+
+    enqueueCard(dir, { card: "T-parent-toxic", role: "worker" });
+    const [c2] = claimCards(dir, { claimedBy: "pool", limit: 1, ids: ["T-parent-toxic-worker"] }).cards;
+    pinCardSession(dir, c2.id, "sid-p-toxic");
+    completeCards(dir, [c2.id], { status: "failed", failureReason: FAILURE_REASON.STREAM_BROKEN });
+
+    const toxicChild = enqueueRetryCard(dir, c2.id, {
+      failureReason: FAILURE_REASON.STREAM_BROKEN,
+      resumeRejected: RESUME_REJECTED.NOT_REJECTED,
+    });
+    assert.equal(toxicChild.ok, true);
+    assert.equal(toxicChild.inherited, false);
+    assert.equal(toxicChild.poisoned, true);
+    assert.equal(toxicChild.row.retry_of_id, c2.id);
+    assert.equal(toxicChild.row.session_id, null);
+    assert.equal(toxicChild.row.session_inherited, false);
+    assert.equal(toxicChild.row.poisoned_sessions[0].sessionId, "sid-p-toxic");
+
+    // ResumeRejected.REJECTED also poisons and prevents inheritance on retry child row.
+    const rejectedChild = buildRetryCardRow(
+      { id: "X-1", card: "X", session_id: "sid-rej", failure_reason: FAILURE_REASON.UNKNOWN },
+      { failureReason: FAILURE_REASON.UNKNOWN, resumeRejected: RESUME_REJECTED.REJECTED },
+    );
+    assert.equal(rejectedChild.inherited, false);
+    assert.equal(rejectedChild.poisoned, true);
+    assert.equal(rejectedChild.row.session_id, null);
+    assert.equal(rejectedChild.row.poisoned_sessions[0].reason, "resume_rejected");
   });
 });

@@ -13,6 +13,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import {
+  CAPABILITY_REASON,
+  RESUME_VERDICT,
+  invokeResumeRejected,
+  invokeSupplement,
+  invokeTerminalObserved,
+} from "../../src/orchestrator/adapter-capabilities.mjs";
 import { createPiPool, sessionArgs } from "../../src/orchestrator/actor-kinds/pi.mjs";
 
 const FAKE = `#!/usr/bin/env node
@@ -27,6 +34,7 @@ const sid = at === -1 ? "pi-sid-1" : args[at + 1];
 appendFileSync(join(base, "pids"), process.pid + "\\n");
 appendFileSync(join(base, "argv.jsonl"), JSON.stringify(args) + "\\n");
 appendFileSync(join(base, "cwd"), process.cwd() + "\\n");
+appendFileSync(join(base, "env.jsonl"), JSON.stringify({ kind: process.env.TASKCTL_ACTOR_KIND, agent: process.env.TASKCTL_AGENT, path: process.env.PATH }) + "\\n");
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
 
 const rl = createInterface({ input: process.stdin });
@@ -52,8 +60,8 @@ rl.on("line", (line) => {
       send({ type: "tool_execution_end", toolCallId: "r1", toolName: "read", args: { path: ".agents/skills/pdf/SKILL.md", limit: 10 }, isError: false });
       send({ type: "tool_execution_start", toolCallId: "r2", toolName: "read", args: { path: ".agents/skills/failed/SKILL.md" } });
       send({ type: "tool_execution_end", toolCallId: "r2", toolName: "read", args: { path: ".agents/skills/failed/SKILL.md" }, isError: true });
-      send({ type: "tool_execution_start", toolCallId: "b1", toolName: "bash", args: { command: "head -n 20 .agents/skills/meerkat/SKILL.md" } });
-      send({ type: "tool_execution_end", toolCallId: "b1", toolName: "bash", args: { command: "head -n 20 .agents/skills/meerkat/SKILL.md" }, isError: false });
+      send({ type: "tool_execution_start", toolCallId: "b1", toolName: "bash", args: { command: "head -n 20 .agents/skills/meerkat-cli/SKILL.md" } });
+      send({ type: "tool_execution_end", toolCallId: "b1", toolName: "bash", args: { command: "head -n 20 .agents/skills/meerkat-cli/SKILL.md" }, isError: false });
       send({ type: "tool_execution_start", toolCallId: "b2", toolName: "bash", args: { command: "grep name .agents/skills/grep/SKILL.md" } });
       send({ type: "tool_execution_end", toolCallId: "b2", toolName: "bash", args: { command: "grep name .agents/skills/grep/SKILL.md" }, isError: false });
       send({ type: "message_end", message: { role: "system", content: "Available skills: pdf, meerkat." } });
@@ -169,8 +177,19 @@ function fixture(t, source = FAKE) {
     pids: join(dir, "pids"),
     argv: join(dir, "argv.jsonl"),
     cwd: join(dir, "cwd"),
+    envFile: join(dir, "env.jsonl"),
     log: () => {},
   };
+}
+
+/**
+ * A host shell may carry its own `TASKCTL_AGENT`; the pool env under test must
+ * not, so an assertion proves injection rather than inheritance.
+ */
+function withoutAmbientAgent(env) {
+  const copy = { ...env };
+  delete copy.TASKCTL_AGENT;
+  return copy;
 }
 
 describe("pi session args", () => {
@@ -232,6 +251,47 @@ describe("pi session args", () => {
 });
 
 describe("pi resident session", () => {
+  // TP-0567 — the lane's agent identity rides the open options and lands in the
+  // spawned process's env, beside the pinned kind.
+  it("pins the row's agent beside the kind on the session process", async (t) => {
+    const f = fixture(t);
+    const pool = createPiPool({
+      opts: {},
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "pi" }),
+    });
+    t.after(() => pool.close());
+    const session = pool.openSession({
+      cwd: f.project,
+      role: "reviewer",
+      agentEnv: { TASKCTL_AGENT: "Reviewer" },
+    });
+    const first = await session.send("one", { timeoutMs: 5000 });
+    assert.equal(first.ok, true, first.error);
+    const env = JSON.parse(readFileSync(f.envFile, "utf8").trim());
+    assert.equal(env.agent, "Reviewer", "the lane writes as the row's agent");
+    assert.equal(env.kind, "pi", "the kind stays pinned beside the agent");
+    await session.close();
+  });
+
+  it("injects no agent when the open options carry none", async (t) => {
+    const f = fixture(t);
+    const pool = createPiPool({
+      opts: {},
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "pi" }),
+    });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.project, role: "worker" });
+    const first = await session.send("one", { timeoutMs: 5000 });
+    assert.equal(first.ok, true, first.error);
+    const env = JSON.parse(readFileSync(f.envFile, "utf8").trim());
+    assert.equal(env.agent, undefined, "no agentEnv, no TASKCTL_AGENT on the child");
+    await session.close();
+  });
+
   it("keeps one process across two turns", async (t) => {
     const f = fixture(t);
     const pool = createPiPool({ opts: {}, bin: f.bin, log: f.log });
@@ -412,9 +472,106 @@ describe("pi session telemetry — the skill evidence (TP-0419)", () => {
       .map((event) => `${event.source}:${event.name ?? event.path}${event.partial === true ? "(partial)" : ""}`)
       .sort();
     assert.deepEqual(evidence, [
-      "file-read:.agents/skills/meerkat/SKILL.md",
+      "file-read:.agents/skills/meerkat-cli/SKILL.md",
       "file-read:.agents/skills/pdf/SKILL.md(partial)",
       "slash:pdf",
     ]);
+  });
+});
+
+describe("pi session — BM-10 tool-aware semantic watchdog", () => {
+  it("suppresses idle budget between tool_execution_start and tool_execution_end and converges true idle hangs", async (t) => {
+    const f = fixture(t);
+    const bin = join(f.dir, "fake-pi-watchdog");
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+      import { createInterface } from "node:readline";
+      const rl = createInterface({ input: process.stdin });
+      const send = (obj) => console.log(JSON.stringify(obj));
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.type === "get_state") return send({ type: "response", id: msg.id, success: true, data: { sessionId: "pi-wd" } });
+        if (msg.type === "abort") return send({ type: "response", id: msg.id, success: true, data: {} });
+        if (msg.type === "prompt") {
+          send({ type: "response", id: msg.id, success: true, data: {} });
+          if (msg.message === "WARMUP") {
+            send({ type: "agent_settled" });
+            return;
+          }
+          if (msg.message === "LONG_TOOL") {
+            send({ type: "tool_execution_start", toolCallId: "pi-t1", toolName: "bash", args: { command: "sleep 1" } });
+            setTimeout(() => {
+              send({ type: "tool_execution_end", toolCallId: "pi-t1", toolName: "bash", isError: false });
+              send({ type: "message_end", message: { role: "assistant", content: "pi-tool-ok" } });
+              send({ type: "agent_settled" });
+            }, 260);
+          }
+        }
+      });
+      `,
+      "utf8",
+    );
+    chmodSync(bin, 0o755);
+
+    const pool = createPiPool({ opts: {}, bin, log: f.log });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    assert.equal((await handle.send("WARMUP")).ok, true);
+
+    const toolRes = await handle.send("LONG_TOOL", {
+      idleTimeoutMs: 120,
+      toolTimeoutMs: 800,
+      watchdogTickMs: 20,
+    });
+    assert.equal(toolRes.ok, true, toolRes.error);
+    assert.equal(toolRes.result, "pi-tool-ok");
+
+    const hangRes = await handle.send("HANG", {
+      idleTimeoutMs: 120,
+      toolTimeoutMs: 800,
+      watchdogTickMs: 20,
+    });
+    assert.equal(hangRes.ok, false);
+    assert.equal(hangRes.timedOut, true);
+    assert.equal(hangRes.timeoutKind, "idle");
+  });
+});
+
+describe("pi session capabilities — BM-11 opt-in undetectable resumeRejected and terminalObserved", () => {
+  it("stays fail-closed unknown for resumeRejected (opt-in undetectable) while observing agent_settled", async (t) => {
+    const f = fixture(t);
+    const pool = createPiPool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => pool.close());
+
+    assert.equal(pool.declaredCapabilities.resumeRejectionUndetectable, true);
+    assert.equal(pool.declaredCapabilities.resumeRejected, false);
+    assert.equal(pool.declaredCapabilities.terminalObserved, true);
+    assert.equal(pool.declaredCapabilities.supplement, false);
+
+    const handle = pool.openSession({ cwd: f.project, sessionId: "pi-saved-1", role: "worker" });
+    assert.equal(handle.capabilities.resumeRejected, null);
+    assert.equal(handle.capabilities.supplement, null);
+    assert.equal((await invokeSupplement(handle, { text: "steer" })).supported, false);
+
+    const outcome = await handle.send("hello", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+    assert.equal(outcome.terminalObserved, true);
+    assert.equal(invokeTerminalObserved(handle).observed, true);
+    assert.equal(outcome.resumeVerdict, RESUME_VERDICT.UNKNOWN);
+
+    // Even after a resumed turn completes, pi stays fail-closed unknown (never optimistic not_rejected).
+    const verdict = invokeResumeRejected(handle);
+    assert.equal(verdict.verdict, RESUME_VERDICT.UNKNOWN);
+    assert.equal(verdict.checked, false);
+    assert.equal(verdict.rejected, false);
+    assert.equal(verdict.supported, false);
+    assert.equal(verdict.optInUndetectable, true);
+    assert.equal(verdict.reason, CAPABILITY_REASON.BACKEND_UNDETECTABLE_OPT_IN);
+
+    const hung = await handle.send("HANG", { timeoutMs: 120 });
+    assert.equal(hung.timedOut, true);
+    assert.equal(hung.terminalObserved, false);
+    assert.equal(invokeTerminalObserved(handle).observed, false);
   });
 });

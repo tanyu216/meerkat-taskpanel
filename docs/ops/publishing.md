@@ -199,11 +199,16 @@ one can stop the next:
    `chore(release): <version>` must stay in `main`'s history for the tag step to find it.
 
 3. **`release-tag`** (`workflow_dispatch`, inputs `version`, `commit`, `dry_run` — default
-   **true**) — resolves the version from `main`, resolves the release commit, checks it out
-   detached, and runs the tag gate (tag-version, version, strict changelog, contract,
-   route-request, paths, signposts). It then creates the annotated tag `v<version>`, pushes
-   it, and dispatches `release.yml`. A tag that already exists is never moved: same commit
-   is a re-dispatch, a different commit is a refusal.
+   **true**) — resolves the version from `main`, resolves the release commit, and tags
+   `main`'s merged tip when the only file between that commit and the tip is `CHANGELOG.md`
+   (the human editor's release-notes wording). Any other delta means `main` moved after the
+   release PR, so the workflow refuses and requires an explicit `commit=<sha>`. It checks
+   the tagged commit out detached and runs the tag gate (tag-version, version, strict
+   changelog, contract, route-request, paths, signposts), then creates the annotated tag
+   `v<version>`, pushes it, and dispatches `release.yml` with `dry_run=false` —
+   `release.yml`'s own dispatch default is a dry run, and a tag with no publish is not a
+   release. A tag that already exists is never moved: same commit is a re-dispatch, a
+   different commit is a refusal.
 
    ```bash
    gh workflow run release-tag.yml -f dry_run=true     # then, once it looks right:
@@ -259,8 +264,11 @@ node scripts/release/changelog-from-log.mjs 1.2.3 --from v1.2.2
 
 The generated entries are a **draft**: conventional commits map to `Added` / `Changed` /
 `Fixed` / `Removed`, card ids, PR refs and commit hashes are stripped, and the PR's human
-editor owns the final wording. A range with no releasable commit is an error — the tool
-never writes `_Nothing yet._` and calls it a release.
+editor owns the final wording. That edit is a commit after the bump on the release branch;
+`release-tag` targets the merged tip precisely so the tag carries it, and refuses when
+anything but `CHANGELOG.md` changed since the release commit (§3 step 3). A range with no
+releasable commit is an error — the tool never writes `_Nothing yet._` and calls it a
+release.
 
 The rule lives in one reusable, offline checker — `scripts/verify/changelog.mjs`:
 
@@ -443,7 +451,7 @@ supported answer.
 
 The loop used to be a second entry, sourced at a `plugins/loop` bundle that carried the loop
 skill and nothing else so it could be installed alone. That bundle is gone: the director,
-the chat console, `setup-meerkat`, `coding-init` and the role skills are installed by
+the chat console, `meerkat-setup`, `coding-init` and the role skills are installed by
 `install.sh` on the **primary** agent kind, and a marketplace install of the board brings the
 shared tree with it (it is not filtered per entry).
 

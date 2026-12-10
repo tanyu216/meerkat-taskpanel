@@ -72,7 +72,7 @@ const MODULE_PATH = resolve(HERE, "blocks.contract.mjs");
 // R12x adds B26 (the Activity view) and B27 (the Waiting view): the inventory
 // grows by two, exactly as C6 grew the nav domain, and the series stays
 // continuous with no gap or duplicate.
-const EXPECTED_BLOCK_IDS = Array.from({ length: 27 }, (_, i) => `B${String(i + 1).padStart(2, "0")}`);
+const EXPECTED_BLOCK_IDS = Array.from({ length: 28 }, (_, i) => `B${String(i + 1).padStart(2, "0")}`);
 const EXPECTED_CONSISTENCY_IDS = Array.from({ length: 10 }, (_, i) => `C${String(i + 1).padStart(2, "0")}`);
 
 /** The three kinds the plan names, plus the vocabulary this contract adds around them. */
@@ -304,7 +304,8 @@ describe("web/blocks.contract — inventory completeness", () => {
   it("transcribes the prototype-only blocks in full but holds them out of the implementation", () => {
     const prototypeOnly = ALL_CONTRACT_ITEMS.filter((item) => item.status === PROTOTYPE_ONLY_STATUS);
     // The design brief's ruling of 2026-10-12: the sidebar legend (B15) and the
-    // states gallery (B18) are demonstrations, not requirements.
+    // states gallery (B18) are demonstrations, not requirements. B28 is now
+    // active (shipped in TP-0614).
     assert.deepEqual(prototypeOnly.map((item) => item.id), ["B15", "B18"]);
 
     for (const item of prototypeOnly) {

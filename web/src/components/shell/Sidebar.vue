@@ -22,32 +22,31 @@ import { computed } from "vue";
 import {
   assigneeFilterValue,
   board,
-  isAgentKind,
-  platformForActor,
   selectProject,
+  waitingByProject,
   waitingCount,
-  writeAssigneeFilter,
 } from "../../stores/board.js";
-import { STATUS } from "../../lib/board-enums.js";
+import { deriveAgentRoster } from "../../lib/agents-view.js";
 import { unreadCount as activityUnreadCount } from "../../stores/activity.js";
+import { agents as agentsState } from "../../stores/agents.js";
 import { navigate } from "../../stores/route.js";
 import { view } from "../../stores/ui.js";
 
 import SidebarFooter from "./SidebarFooter.vue";
 
-// B03 · the nav items. M1 appends `waiting` after `board | list | activity` —
-// the deliberately-approved extension of the frozen `3` (design §10-C6), which
-// is why B03's `count [data-nav-item]` and `DOMAINS.NAV` move with it.
-const nav = ["board", "list", "activity", "waiting"];
+// B03 · the nav items. M1 appended `waiting` (design §10-C6), and TP-0613/TP-0614
+// append `agents` (B28 — fifth destination, approved with `DOMAINS.NAV`).
+const nav = ["board", "list", "activity", "waiting", "agents"];
 
 // The rail glyph of each view, matching the prototype's B03 nav icons: board =
-// three bars, list = three rules, activity = a clock, waiting = a speech mark
-// (the question this view answers).
+// three bars, list = three rules, activity = a clock, waiting = a speech mark,
+// agents = a pulse line (`design/prototype/index.html` `[data-nav-item="agents"]`).
 const navIcons = {
   board: "M4 5h4v14H4zM10 5h4v9h-4zM16 5h4v11h-4z",
   list: "M4 6h16M4 12h16M4 18h16",
   activity: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7v5l3 2",
   waiting: "M5 5h14v10H9l-4 4V5Z",
+  agents: "M3 12h4l2-6 4 12 2-6h6",
 };
 
 const projects = computed(() =>
@@ -70,87 +69,45 @@ const projects = computed(() =>
     // array holds only the *current* project's tasks, so reading `.length` here
     // filled one row in three (Terry's fidelity finding, 2026-10-12).
     count: project.task_count ?? null,
+    waiting: waitingByProject.value.get(project.id) ?? 0,
     rank: index + 1,
     score: board.orderDebug[project.id]?.total ?? 0,
   })),
 );
 
-// Presence is derived from the board's own data: an agent is "running" while it
-// holds a task in progress or review, "idle" otherwise.
-//
-// One row per **agent**, each wearing its platform badge — the acceptance's
-// first item. The roster used to be grouped into one row per platform and its
-// names joined by commas; a row now names exactly one agent, so the badge
-// repeats per row and presence is the agent's own. Rows stay grouped by
-// platform in first-appearance order (the reading the grouped rows had), and
-// `Array.prototype.sort` is stable, so roster order survives inside a platform.
-const agents = computed(() => {
-  // The columns page, so a busy agent's card may sit beyond a loaded page. The
-  // non-terminal queue read is the complete set; before it lands, the visible
-  // reading is the best available answer.
-  const reading = board.activeLoaded ? board.activeTasks : board.tasks;
-  const busy = new Set(
-    reading
-      .filter((task) => task.status === STATUS.IN_PROGRESS || task.status === STATUS.IN_REVIEW)
-      .map((task) => task.assignee?.display_name)
-      .filter(Boolean),
-  );
-  const rows = [];
-  const platformRank = new Map();
-  for (const entry of board.assignees) {
-    // An **agent** is anyone the board has not recorded as the human, and since
-    // 0023 the kind a roster entry shows is aggregated from the references that
-    // named them — so the platform is a real one rather than the generic `agent`
-    // this used to skip. An entry nothing has ever named has no kind, and cannot
-    // be placed on a platform row at all.
-    if (!isAgentKind(entry.kind)) continue;
-    // The kind names the platform when it carries one; an agent written with
-    // only the generic `agent` kind falls back to a platform-shaped handle
-    // (`platformForActor`), then to `claude` — the historical fallback, kept so
-    // a roster with no platform data still renders a row.
-    const platform = platformForActor(entry.display_name, entry.kind) ?? "claude";
-    if (!platformRank.has(platform)) platformRank.set(platform, platformRank.size);
-    rows.push({
-      name: entry.display_name,
-      platform,
-      presence: busy.has(entry.display_name) ? "running" : "idle",
-    });
-  }
-  return rows.sort((a, b) => platformRank.get(a.platform) - platformRank.get(b.platform));
-});
+// Presence is derived from the board's own data via `deriveAgentRoster` — the
+// single shared derivation that keeps `Sidebar.vue` and `AgentsView.vue`
+// mirrored 1:1 (`design/fidelity-agents-view.md` §9 O-1).
+const agents = computed(() => deriveAgentRoster(board));
 
-// The nav items that are real *views*. All four route now: R12x closed the last
-// two stand-ins — `activity` opens the project's ledger (B26) and `waiting` the
-// 「等你回复」view — so the rule "every nav item routes" holds in one place
-// instead of two (DESIGN.md §29.2), and there is no name left that answers with a
-// toast.
-//
-// R16 §4.5 — the press goes through `navigate()` rather than writing the view
-// directly: the address is what decides the view now, and a press that changed
-// the view without moving the address would be exactly the stale address bar the
-// round exists to remove.
-const ROUTABLE = ["board", "list", "activity", "waiting"];
+// Every nav item routes through `navigate()` (`stores/route.js`). TP-0614 adds
+// `agents` as the fifth routable destination; pressing the nav item clears the
+// role parameter so the view opens on its overview face.
+const ROUTABLE = ["board", "list", "activity", "waiting", "agents"];
 function onNav(item) {
   if (ROUTABLE.includes(item)) navigate(item);
 }
 
 /**
- * R13 修订（seg3 · 决定甲）— a roster name is a **narrowing**, nothing else.
- *
- * Pressing a name does one thing: the name is written into the assignee control,
- * exactly as choosing it in the bar's own menu would (`design/fidelity-r13.md`
- * §10.1 row 1). The view is **not** switched, no status / priority / label /
- * search / project condition is touched, and the press is **idempotent** — the
- * name already in force is written again, so there is no toggle-off (R13 §10.2
- * retires the old four-step route and the toggle branch; §10.3 C1.2/C1.3/C2).
- * The removal path is the control's own `Assignee: All` row
- * (`filters.assignee.all`), which is why this round gives back the
- * `assignee.clear` key rather than adding one.
+ * Choosing a project from the sidebar while on the board-wide waiting desk
+ * switches to that project and lands on its kanban board (TP-0661).
+ */
+function onSelectProject(id) {
+  if (id !== board.currentProjectId) selectProject(id).catch(() => {});
+  if (view.value === "waiting") navigate("board");
+}
+
+/**
+ * Active-agents design round (TP-0613 / TP-0614 · `design/fidelity-r13.md` §11)
+ * — pressing a roster name routes to the Agents view scoped to that role and
+ * writes **no** filter value (`writeAssigneeFilter` is retired here; the
+ * filters bar's search menu remains the named-assignee writer, and the
+ * `[data-assignee-item]` capsule stays value-driven).
  *
  * @param {string} name
  */
 function onAssignee(name) {
-  writeAssigneeFilter(name);
+  navigate("agents", { role: name });
 }
 </script>
 
@@ -237,7 +194,7 @@ function onAssignee(name) {
           :data-order-score="project.score"
           :aria-current="project.id === board.currentProjectId ? 'page' : undefined"
           :title="project.name"
-          @click="selectProject(project.id).catch(() => {})"
+          @click="onSelectProject(project.id)"
         >
           <!-- The prefix monogram is the rail's stand-in for the name, so it is
                desktop-hidden and rail-visible — one element, two faces
@@ -271,12 +228,25 @@ function onAssignee(name) {
                rail's hide hook, and no longer carries `data-project-count` at
                all — so the hook names the number and only the number. `0`
                renders, an unknown count (`null`) does not. -->
+          <!-- TP-0661 — when a project has waiting items, a brand-coloured
+               waiting badge replaces `task_count`; at 0 it falls back to
+               `task_count`. Both stay resident and swap via `hidden`, keeping
+               B03's `[data-project-count]` contract intact while painting only
+               the active badge. -->
           <span
             v-if="project.count !== null"
             class="badge badge-sm td-count"
             :data-project-count="project.count"
             data-side-count
+            :hidden="project.waiting > 0"
           >{{ project.count }}</span>
+          <span
+            class="badge badge-sm td-mono td-project-waiting bg-primary text-primary-content"
+            :data-project-waiting="project.waiting"
+            data-side-count
+            :hidden="project.waiting === 0"
+            :title="$t('sidebar.projectWaiting', project.waiting)"
+          >{{ project.waiting }}</span>
         </button>
       </div>
     </section>
@@ -329,7 +299,7 @@ function onAssignee(name) {
                 :data-agent-assignee="agent.name"
                 :data-assignee="agent.name"
                 data-assignee-kind="agent"
-                :aria-pressed="assigneeFilterValue() === agent.name ? 'true' : 'false'"
+                :aria-current="view === 'agents' && agentsState.selectedRole === agent.name ? 'true' : undefined"
                 @click="onAssignee(agent.name)"
               >{{ agent.name }}</button>
             </span>

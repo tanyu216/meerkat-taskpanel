@@ -53,6 +53,9 @@ export function createCommands(ctx) {
     heartbeat: (input) => tasks.heartbeat(ctx, input),
     moveStatus: (input) => tasks.moveStatus(ctx, input),
     reopenStatus: (input) => tasks.reopenStatus(ctx, input),
+    holdTask: (input) => tasks.holdTask(ctx, input),
+    releaseTask: (input) => tasks.releaseTask(ctx, input),
+    settleReview: (input) => tasks.settleReview(ctx, input),
     canMove: (input) => tasks.canMove(ctx, input),
     archive: (input) => tasks.archive(ctx, input),
     listTasks: (filter) => tasks.listTasks(ctx, filter),
@@ -103,6 +106,7 @@ export function createCommands(ctx) {
     registerSession: (input) => agentSessions.registerSession(ctx, input),
     closeSession: (input) => agentSessions.closeSession(ctx, input),
     listSessions: (input) => agentSessions.listSessions(ctx, input),
+    summarizeSessions: (input) => agentSessions.summarizeSessions(ctx, input),
     // Internal housekeeping, like the label GC: the daemon's reaper calls it.
     reapDeadSessions: (input) => agentSessions.reapDeadSessions(ctx, input),
 

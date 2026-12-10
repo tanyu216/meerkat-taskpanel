@@ -11,30 +11,37 @@
  * ---------------------------------------------------------------------------
  * Measured counts (host-static, re-pinned after R17 · T-20261013-184457,
  * R14 · T-20261014-082533, T-20261014-212017-3, TP-0074, the
- * 2026-11-08 B16 Resume removal and TP-0415's B16 telemetry strip)
+ * 2026-11-08 B16 Resume removal, TP-0415's B16 telemetry strip and
+ * TP-0613's Active-agents design round)
  * ---------------------------------------------------------------------------
- *   prototype MESSAGES  en 340 / zh 340 (exact 1:1 mirror)
- *   this catalogue      en 321 / zh 321 — the 340 minus the 19 prototype-only
- *                       keys listed below, still an exact 1:1 mirror (identical
- *                       key sets, identical key order, no duplicates, no empty
- *                       values)
- *   `%s` placeholders  311 keys carry none, 25 carry one, 4 carry two — and the
- *                       histogram is identical for en and zh, key for key (no
- *                       prototype-only key carries a placeholder)
- *   data-i18n* hooks    894 in `design/prototype/index.html`:
- *                         586 `data-i18n=`
- *                         195 `data-i18n-arg=`
- *                          88 `data-i18n-aria-label=`
- *                          18 `data-i18n-title=`
+ *   prototype MESSAGES  en 354 / zh 354 (exact 1:1 mirror)
+ *   this catalogue      en 320 / zh 320 — the 354 minus the 34 prototype-only
+ *                       keys listed in `i18n.catalogue.test.mjs` (the 19 design
+ *                       demonstrations plus the 15 `agents.*` names of B28,
+ *                       whose consumer P4/TP-0614 has not shipped yet), still an
+ *                       exact 1:1 mirror (identical key sets, identical key
+ *                       order, no duplicates, no empty values)
+ *   `%s` placeholders  324 keys carry none, 26 carry one, 4 carry two — and the
+ *                       histogram is identical for en and zh, key for key
+ *   data-i18n* hooks    1004 in `design/prototype/index.html`:
+ *                         653 `data-i18n=`
+ *                         218 `data-i18n-arg=`
+ *                          94 `data-i18n-aria-label=`
+ *                          32 `data-i18n-title=`
  *                           7 `data-i18n-placeholder=`
  *
  * ---------------------------------------------------------------------------
  * Prototype-only keys (deliberately not shipped)
  * ---------------------------------------------------------------------------
- * Nineteen keys: the two `sidebar.*` demo entries (the B15 legend's label and
- * the B18 gallery opener), the twelve `states.*` strings of the gallery itself,
- * the three `toast.sample.*` static samples that only the gallery rendered, and
- * `drawer.resume` / `toast.resume` from the B16 Resume control. Terry's ruling
+ * Thirty-four keys. Nineteen of them: the two `sidebar.*` demo entries (the B15
+ * legend's label and the B18 gallery opener), the twelve `states.*` strings of
+ * the gallery itself, the three `toast.sample.*` static samples that only the
+ * gallery rendered, and `drawer.resume` / `toast.resume` from the B16 Resume
+ * control. The fifteen `nav.agents` / `agents.*` names of B28 (TP-0613's design
+ * round) hold the other seats: the prototype carries the role observability
+ * view's vocabulary, and its consumer — P4 (TP-0614) — has not shipped the view
+ * yet, so the keys stay prototype-only by the same ruling until that card lands
+ * (the list lives in `i18n.catalogue.test.mjs`, which names the removal move). Terry's ruling
  * of 2026-10-12: the legend and the gallery are **product-design
  * demonstrations, not functional requirements** — the shipped app renders
  * neither, so their vocabulary has no consumer. Terry's ruling of 2026-11-08
@@ -69,12 +76,13 @@
  * ---------------------------------------------------------------------------
  * Coverage: every hook the prototype's own markup authors resolves
  * ---------------------------------------------------------------------------
- * All 540 `data-i18n`, 84 `-aria-label`, 19 `-title` and 11 `-placeholder`
- * values are real catalogue keys — except the 18 prototype-only demo values the
- * shipped app does not render (17 of them on `data-i18n`, `states.close` on
- * `-aria-label`), which the suite tracks by name. Every key composed at runtime
+ * Every `data-i18n`, `-aria-label`, `-title` and `-placeholder` seat value
+ * resolves — in the catalogue, or in the prototype-only exclusion when the
+ * shipped app does not render the key yet (the design demonstrations, plus
+ * B28's `agents.*` names until P4 lands). The suite tracks the exclusions by
+ * name and re-measures the seats on each run. Every key composed at runtime
  * (`status.*`, `priority.*`, `access.theme.*`, `access.lang.short.*` in `app.js`)
- * exists too. `data-i18n-arg` is different in kind: its 188 values (45 distinct)
+ * exists too. `data-i18n-arg` is different in kind: its 218 values (54 distinct)
  * are arguments, not keys — the prototype resolves one with `text(arg)`, which
  * returns the argument verbatim when it is not itself a key. 38 of the 45 are
  * literals ("ci", "ux", "3", "TD-134"); the rest name keys. `translate()`
@@ -414,14 +422,47 @@ export const CATALOGUE = {
       "activity.empty.filter.hint": "Widen the filters to see the full log.",
       "activity.empty.filter.reset": "Reset filters",
       "waiting.title": "Waiting on me",
-      "waiting.subtitle": "Everything waiting on your answer, oldest first.",
+      "waiting.subtitle": "Only what needs your reply, sign-off or acceptance — across all projects, oldest first.",
       "waiting.count": "%s waiting on you",
+      "waiting.scope": "All %s projects",
+      "waiting.tabs.label": "Filter by type",
+      "waiting.tab.all": "All",
+      "waiting.group.question": "Awaiting reply",
+      "waiting.group.blocked": "Awaiting decision",
+      "waiting.group.acceptance": "Awaiting acceptance",
+      "waiting.group.question.hint": "Agent asked a question — card is paused until you answer",
+      "waiting.group.blocked.hint": "Decision blocked — waiting for your confirmation to continue",
+      "waiting.group.acceptance.hint": "Delivered — waiting for your acceptance to land",
+      "waiting.reply.placeholder": "Reply to %s…",
+      "waiting.reply.send": "Send",
+      "waiting.rail.title": "Board pulse",
+      "waiting.rail.counts": "%s active · %s in review",
+      "waiting.rail.foot": "Board now: %s active · %s in review · %s todo · %s blocked",
+      "waiting.rail.ageHint": "Wait thresholds: >12h amber, >72h red.",
+      "waiting.duty.label": "Duty board",
+      "waiting.duty.nums": "%s active · %s in review · %s todo",
+      "waiting.duty.idle": "Idle · no active cards",
       "waiting.reason.question": "Question",
       "waiting.reason.blocked": "Blocked",
       "waiting.reason.acceptance": "Ready for acceptance",
       "waiting.open": "Open %s",
-      "waiting.empty": "Nothing is waiting on you",
-      "waiting.empty.hint": "Blocked, in-review and handed-off tasks land here.",
+      "waiting.empty": "All clear — nothing waiting on you",
+      "waiting.empty.hint": "Duty board below shows what every project is moving right now.",
+      "nav.agents": "Agents",
+      "agents.title": "Agents",
+      "agents.subtitle": "Each role's last 7 days: turns, outcomes, duration and cost.",
+      "agents.metric.turns": "Turns",
+      "agents.metric.outcome": "Outcome",
+      "agents.metric.duration": "Duration",
+      "agents.metric.cost": "Cost",
+      "agents.metric.lastActive": "Last active",
+      "agents.runs.title": "Recent runs",
+      "agents.runs.unselected": "Select a role to see its recent runs.",
+      "agents.runs.empty": "No runs from %s in the last 7 days.",
+      "agents.run.outcome.running": "Running",
+      "agents.run.outcome.completed": "Completed",
+      "agents.run.outcome.failed": "Failed",
+      "agents.runs.col.started": "Started",
   },
   zh: {
       "app.title": "MeerkatTaskPanel — 看板",
@@ -736,14 +777,47 @@ export const CATALOGUE = {
       "activity.empty.filter.hint": "放宽筛选即可看到完整记录。",
       "activity.empty.filter.reset": "重置筛选",
       "waiting.title": "等你处理",
-      "waiting.subtitle": "所有等你答复或验收的事项，最久的排在最前。",
-      "waiting.count": "%s 项等你回复",
+      "waiting.subtitle": "只有需要你回复、放行或验收的事会出现在这里 —— 跨全部项目，最久的排最前。",
+      "waiting.count": "%s 件在等你",
+      "waiting.scope": "全部 %s 个项目",
+      "waiting.tabs.label": "按类型筛选",
+      "waiting.tab.all": "全部",
+      "waiting.group.question": "等你回复",
+      "waiting.group.blocked": "等你放行",
+      "waiting.group.acceptance": "等你验收",
+      "waiting.group.question.hint": "agent 提问，等你的答案 —— 卡停着不走",
+      "waiting.group.blocked.hint": "决策受阻，等你的选择 —— 不确认不动",
+      "waiting.group.acceptance.hint": "交付完成，等你的接受 —— 通过即落地",
+      "waiting.reply.placeholder": "回复 %s…",
+      "waiting.reply.send": "发送",
+      "waiting.rail.title": "全板脉搏",
+      "waiting.rail.counts": "进行 %s · 在审 %s",
+      "waiting.rail.foot": "此刻全板：%s 进行中 · %s 在审 · %s 待办 · %s 受阻",
+      "waiting.rail.ageHint": "等待时长提示：>12h 变黄，>72h 变红。",
+      "waiting.duty.label": "值班板",
+      "waiting.duty.nums": "进行 %s · 在审 %s · 待办 %s",
+      "waiting.duty.idle": "空转中 · 无活跃卡",
       "waiting.reason.question": "待回答",
       "waiting.reason.blocked": "已阻塞",
       "waiting.reason.acceptance": "待你验收",
       "waiting.open": "打开 %s",
-      "waiting.empty": "没有等你处理的事",
-      "waiting.empty.hint": "被阻塞、待复核或已交接的任务会出现在这里。",
+      "waiting.empty": "清空 —— 没有在等你的事",
+      "waiting.empty.hint": "下面是值班板：全板此刻的推进画面。有事时这里会换回等待队列。",
+      "nav.agents": "Agent",
+      "agents.title": "Agent",
+      "agents.subtitle": "每个角色近 7 天的 turn 数、结局、时长与成本。",
+      "agents.metric.turns": "Turn 数",
+      "agents.metric.outcome": "结局",
+      "agents.metric.duration": "时长",
+      "agents.metric.cost": "成本",
+      "agents.metric.lastActive": "最近活跃",
+      "agents.runs.title": "近期运行",
+      "agents.runs.unselected": "选择一个角色，查看它的近期运行。",
+      "agents.runs.empty": "%s 近 7 天没有运行。",
+      "agents.run.outcome.running": "运行中",
+      "agents.run.outcome.completed": "已完成",
+      "agents.run.outcome.failed": "已失败",
+      "agents.runs.col.started": "开始于",
   },
 };
 

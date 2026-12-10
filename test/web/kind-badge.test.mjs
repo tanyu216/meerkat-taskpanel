@@ -134,8 +134,12 @@ describe("web · TP-0259 — the reopen control is a button, not a badge", () =>
   });
 
   it("keeps the >= 8-character reason flow", () => {
+    const detailStore = readFileSync(
+      new URL("../../web/src/stores/detail.js", import.meta.url),
+      "utf8",
+    );
     assert.match(
-      DRAWER,
+      detailStore,
       /reopenReady\s*=\s*computed\(\(\)\s*=>\s*reopenReason\.value\.trim\(\)\.length\s*>=\s*8\)/,
       "the reopen readiness must still require a reason of at least 8 characters",
     );

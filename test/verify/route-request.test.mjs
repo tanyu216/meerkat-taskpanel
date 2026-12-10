@@ -404,11 +404,12 @@ describe("route-request.mjs — the CLI", () => {
     // POST /tasks/:ref/sessions/close; 42 since project ensure added
     // PUT /api/v1/projects/:id; 43 since the activity ledger gained the
     // board-wide GET /api/v1/activities; 48 since 0007 added the five intake
-    // routes (submit, list, read, complete, fail).
-    assert.match(result.stdout, /route-request: OK — 48 routes/);
-    // Nine since the reopen verb declared `tasks.reopen` beside the eight
-    // commands that already projected their input.
-    assert.match(result.stdout, /9 command inputs paired/);
+    // routes (submit, list, read, complete, fail); 51 since Phase 6 added
+    // tasks.hold, tasks.release and tasks.settle; 52 since TP-0612 added
+    // GET /api/v1/tasks/sessions/summary.
+    assert.match(result.stdout, /route-request: OK — 52 routes/);
+    // Twelve since Phase 6 added `tasks.hold`, `tasks.release`, and `tasks.settle`.
+    assert.match(result.stdout, /12 command inputs paired/);
     assert.match(result.stdout, /5 out-of-router endpoints acknowledged/);
   });
 

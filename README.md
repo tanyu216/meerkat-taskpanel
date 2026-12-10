@@ -91,7 +91,7 @@ Underneath it all, the board is local-first: a single SQLite file (`node:sqlite`
 
 ### Initialize a project with `/coding-init`
 
-The architecture comes first: usually the `linus` role designs it and writes `docs/architecture.md` and `docs/tech-spec.md`; you can also write it yourself. `/coding-init` then turns it into a working project. It sets up the scaffold and a Makefile entry point, the documents, the `docs/agents/` rules described below, agent instructions, the security toolchain, the local gates (pre-commit on staged files, pre-push, tag), CI that reports through one aggregate check, and the release and deploy paths. Last, it adds the worktree rules and the guard that keeps parallel work in `.worktrees/`. The command only adds what is missing and merges into existing files rather than replacing them.
+`/coding-init` starts with the system architecture: when none is recorded yet, it guides you through framing the system, choosing the architecture style and tech stack, and writing `docs/architecture.md`, `docs/tech-spec.md` and `docs/adr/` with your confirmation; when you already wrote them, it reads and verifies them in place. It then turns the architecture into a working project: it sets up the scaffold and a Makefile entry point, the documents, the `docs/agents/` rules described below, agent instructions, the security toolchain, the local gates (pre-commit on staged files, pre-push, tag), CI that reports through one aggregate check, and the release and deploy paths. Last, it adds the worktree rules and the guard that keeps parallel work in `.worktrees/`. The command only adds what is missing and merges into existing files rather than replacing them.
 
 ### Define your card-creation rules
 
@@ -116,7 +116,7 @@ The acceptance mode is set at creation and never changes. It decides whether a f
 | `human` | yes — the review still runs | a person, after the review |
 | `off` | no review | the deliverer |
 
-Record in `docs/agents/create-card.md` when a card should be `human` or `off`; a review card is always `off`, and `/coding-init`'s project-rules step creates the file. Write only what this project changes — anything unstated follows the `meerkat` skill's manual. A director escalation during the run parks a card in `awaiting` for an answer — that is an answer, not acceptance.
+Record in `docs/agents/create-card.md` when a card should be `human` or `off`; a review card is always `off`, and `/coding-init`'s project-rules step creates the file. Write only what this project changes — anything unstated follows the `meerkat-cli` skill's manual. A director escalation during the run parks a card in `awaiting` for an answer — that is an answer, not acceptance.
 
 ### Define your own task orchestration
 
@@ -124,7 +124,7 @@ An orchestration is a template for a batch of cards: who does what, in what orde
 
 - **Where**: `docs/agents/epic-graphs.md`, one `##` section per graph.
 - **What**: an `Epic mode` line (how the epic is accepted); a stage table listing stage, role, acceptance mode and dependencies; and a Title/Acceptance block for each stage.
-- **How to use it**: tell the agent "build the cards from the requirement graph"; the `meerkat` skill creates the epic and its children and wires the dependencies.
+- **How to use it**: tell the agent "build the cards from the requirement graph"; the `meerkat-cli` skill creates the epic and its children and wires the dependencies.
 - **Prerequisite**: every role in the graph must already be installed, or creating the cards is refused. A graph has at most eight stages.
 
 A minimal graph looks like this:
@@ -157,11 +157,11 @@ When a worker cannot decide something, it asks the director; the director decide
 
 The five roles that ship with the board — `jobs`, `linus`, `turing`, `reviewer` and `worker` — describe one process: software development. That is the system's default scenario, not the board's limit. On the board everything is a card, a role or a graph, so a different business process is just a different set of roles plus a graph that orders them. Write your stages into `docs/agents/epic-graphs.md` ([Define your own task orchestration](#define-your-own-task-orchestration) shows the format), install one role per stage, and the same lifecycle — claim, deliver with evidence, independent review, acceptance — carries your process with the same append-only trail. Research pipelines, editorial review, data operations, release runbooks: anything you can state as stages with acceptance criteria runs here.
 
-`/setup-meerkat` builds a role from the shipped template. You give it an id, choose what work it takes — `worker` claims ordinary cards, `reviewer` takes only reviews — and describe the scope it owns. It writes only into an installed kind's skills tree, and `taskctl role list` then shows the new assignee. The two halves fit together: a graph names a role per stage and card creation is refused until every role in it is installed, so install the roles your graph needs first.
+`/meerkat-setup` builds a role from the shipped template. You give it an id, choose what work it takes — `worker` claims ordinary cards, `reviewer` takes only reviews — and describe the scope it owns. It writes only into an installed kind's skills tree, and `taskctl role list` then shows the new assignee. The two halves fit together: a graph names a role per stage and card creation is refused until every role in it is installed, so install the roles your graph needs first.
 
 ```text
-/setup-meerkat add an assignee role: data migration
-/setup-meerkat move the reviewer role to codex
+/meerkat-setup add an assignee role: data migration
+/meerkat-setup move the reviewer role to codex
 ```
 
 ## Repository layout
@@ -182,8 +182,8 @@ meerkat-taskpanel/
 ├── skills/                       # meerkat (board), meerkat-director (decisions),
 │                                 #   meerkat-chat (the human's live console),
 │                                 #   jobs/linus/turing/reviewer/worker (roles),
-│                                 #   setup-meerkat (four steps; primary-kind copy),
-│                                 #   coding-init (project initialization; primary-kind copy)
+│                                 #   meerkat-setup (four steps; primary-kind copy),
+│                                 #   coding-init (architecture & project initialization; primary-kind copy)
 ├── .claude-plugin/               # marketplace + the board plugin manifest (plugin root = the repo root)
 ├── .pi/                          # the Pi extension (declared by package.json's `pi` field)
 ├── design/                       # design artifacts: DESIGN / BLOCKS, prototype/, brand/, assets/
@@ -218,9 +218,9 @@ Run it in a terminal and an interactive wizard walks you through every setting; 
 
 | Agent kind | `--target` | Skill directory | Bundle |
 |---|---|---|---|
-| Claude Code | `claude` | `~/.claude/skills/meerkat` | `.claude-plugin/plugin.json` (plugin root = the repository root) |
-| Codex | `codex` | `~/.codex/skills/meerkat` | the same root bundle, through the marketplace |
-| Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat` | the root `package.json`'s `pi` field |
+| Claude Code | `claude` | `~/.claude/skills/meerkat-cli` | `.claude-plugin/plugin.json` (plugin root = the repository root) |
+| Codex | `codex` | `~/.codex/skills/meerkat-cli` | the same root bundle, through the marketplace |
+| Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat-cli` | the root `package.json`'s `pi` field |
 
 Every bundle write merges into what is already there and is safe to repeat: a second install exits 0, leaves each managed file and key as it was, and prints `left unchanged — use --force to overwrite`. Only `--force` overwrites anything, and `--agent-name <name>` sets the agent's identity on the board (default `Worker`). The team skills — director, chat, setup, init and every role — are installed for one primary agent kind, while all kinds share the repository's single `skills/` tree. How that kind is chosen, and every other flag, is in [`docs/ops/install.md`](docs/ops/install.md).
 
@@ -230,7 +230,7 @@ Configuration is one `.env` at the install root. The process environment wins ke
 
 The kinds above run the loop. Personal-assistant agents such as **OpenClaw**, **WorkBuddy**
 and **Doubao Work GUI** already have a chat/IM window and can load Agent Skills, so they can
-be the human side of the board. Install the two skills — `meerkat` (the board contract) and
+be the human side of the board. Install the two skills — `meerkat-cli` (the board contract) and
 `meerkat-chat` (your console) — into the assistant's own skills directory:
 
 ```bash
@@ -339,8 +339,6 @@ The system record is [docs/architecture.md](docs/architecture.md) — boundaries
 
 ## Roadmap
 
-Ordered by priority; IM integration is the next planned item.
-
 | Area | Contents | Status |
 |---|---|---|
 | **Engine** | `src/core/` — domain model, SQLite storage + migrations, state machine, invariants pushed down into database triggers, `openBoard()` | *landed* |
@@ -350,9 +348,14 @@ Ordered by priority; IM integration is the next planned item.
 | **Board API & frontend** | `src/server/` — the full board HTTP API and its SSE stream; `web/` — the Vue 3 board built to `web/dist` | *landed* |
 | **supervisor + director** | `skills/meerkat-director/` and the five role skills — the external supervisor: a 60s ping, a 600s deterministic tick (SLA patrol → workflow → poll), the multi-kind session pool, and the director's dedicated decision session; drives the board through `taskctl` only | *landed* |
 | **human console** | `skills/meerkat-chat/` — the human's live view: progress, awaiting questions, pending acceptance, board health and abnormal-card triage; records the human's own words with `--as-human` | *landed* |
-| **IM integration** | Push “needs a human” items (awaiting / agent questions / pending acceptance) to IM, record decisions and acceptances from IM, and answer progress questions. The engine gets a plugin host + `channel-kit`; each platform (Feishu, Slack, WeChat, WhatsApp, Teams, Telegram) is an independent adapter package built on a third-party SDK. See [docs/im-integration.md](docs/im-integration.md). | *(planned — priority above the items below)* |
-| **Epic view** | Visual view of epic hierarchy / progress / rollup — see an epic and how the statuses of its child cards aggregate | *(planned)* |
+| **LLM routing rules** | Route tasks to different LLMs via rules editable in the UI — match task attributes (kind, role, priority, etc.) to a target model, with available LLMs reported by the CLI per agent kind since each agent supports a different model set | *(planned)* |
+| **Run steering** | Guide an agent mid-run — a reply can land in the current turn instead of the next one: the message persists as a supplement row with a per-run receipt (delivered / failed / retryable), agents never steer themselves, and one run accepts at most a few | *(planned)* |
+| **Autopilots** | Scheduled card creation — a cron trigger plus a runbook prompt and an assignee files a real card into the existing queue on each firing: offline-tolerant (the card persists until the loop claims it) and idempotent (a lease and a unique slot block double fires; late fires are abandoned), with scheduling state kept in the database | *(planned)* |
+| **Preview environments** | A repo declares how it runs in `environments.toml` (start / ready / stop / TTL); an agent pulls up a supervised preview with its own port segment — readiness probe, TTL-bounded lifetime that survives restart — and the card carries the URL, redacted log tails and crash excerpts, so reviewing a UI change becomes opening a link | *(planned)* |
+| **Epic & evolution view** | Visual view of containers — the epic hierarchy with child-card status/progress rollup, and an evolution's round line: plan → execute → evaluate per delivery round, with synthesis reviews and the decision each round reached — so container work aggregates over both children and rounds | *(planned)* |
 | **Iteration management** | Iteration (sprint) cycle management: group tasks into iterations, with in-iteration progress and capacity | *(planned)* |
+| **Custom agent adapters** | User-extensible agent adapters beyond the built-in `claude` / `antigravity` / `codex` / `pi` runtimes — register external or third-party agent CLIs through an adapter extension contract when the built-in set does not cover your preferred agent | *(planned)* |
+| **IM integration** | Push “needs a human” items (awaiting / agent questions / pending acceptance) to IM, record decisions and acceptances from IM, and answer progress questions. The engine gets a plugin host + `channel-kit`; each platform (Feishu, Slack, WeChat, WhatsApp, Teams, Telegram) is an independent adapter package built on a third-party SDK. See [docs/im-integration.md](docs/im-integration.md). | *(planned — deferred; may be dropped)* |
 
 ## License
 

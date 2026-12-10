@@ -26,3 +26,4 @@ export * from "./claim.mjs";
 export * from "./invariants.mjs";
 export * from "./workflow.mjs";
 export * from "./session-telemetry.mjs";
+export * from "./session-state.mjs";

@@ -18,11 +18,11 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { ROLE_LANE, SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
+import { ROLE_LANE, SESSION_STATUS, TURN_OUTCOME, TURN_OUTCOMES } from "../foundation/board-vocabulary.mjs";
 import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 
-import { isProcessAlive, runCli } from "./runtime.mjs";
+import { isProcessAlive, runCli, runCliAsync } from "./runtime.mjs";
 
 /** One board write must never hold a turn longer than this. */
 export const BOARD_SESSION_CLI_TIMEOUT_MS = 5_000;
@@ -61,6 +61,76 @@ function metaArgs(meta) {
   return Object.entries(meta)
     .filter(([key, value]) => key !== "" && value !== undefined && value !== null && String(value) !== "")
     .flatMap(([key, value]) => ["--meta", `${key}=${String(value)}`]);
+}
+
+/** A stored counter: a non-negative integer, or `null` when unknown. */
+function analyticsCount(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+/** A stored amount: a non-negative finite number, or `null` when unknown. */
+function analyticsAmount(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+// TP-0611 — re-exported from `foundation/board-vocabulary.mjs` so existing
+// orchestrator callers and tests keep one source of truth without re-spelling
+// the outcome literals here.
+export { TURN_OUTCOME, TURN_OUTCOMES };
+
+/**
+ * The close's analytics meta — the observation layer's one write payload.
+ *
+ * The turn settlement folds the accumulator's final snapshot into the close's
+ * `--meta` keys, so `agent_sessions.meta_json` becomes the aggregation data
+ * source (TP-0610's red line: the loop still speaks only taskctl, zero schema
+ * migration). The keys, all flat strings on the wire:
+ *
+ *   `role`         the roster role that ran the turn (the lane's selected role,
+ *                  falling back to the acting agent)
+ *   `duration_ms`  the last finished turn's wall clock (`telemetry.lastTurnMs`)
+ *   `tokens_in` / `tokens_out` / `tokens_cached`
+ *                  the usage session's cumulative counters; `tokens_cached` is
+ *                  cache-read + cache-write (the known ones summed, an unknown
+ *                  one counts as absent, not as 0)
+ *   `cost_usd`     claude only (已拍板): the runtime's own cumulative figure
+ *                  from the turn result's `modelUsage`/`total_cost_usd`. Codex
+ *                  reports no cost and Pi's price-table estimate stays in the
+ *                  telemetry columns — neither enters the analytics layer.
+ *   `outcome`      one of `TURN_OUTCOMES`
+ *
+ * Everything is best-effort like every write here: a value the pool never
+ * observed is omitted (缺省), never invented as 0 — the aggregation layer reads
+ * a missing key as missing data. Nothing but the close carries these keys;
+ * `register`/`annotate` keep the identity metadata, and a reaper's close
+ * passes no analytics at all.
+ *
+ * @param {{actorKind?: string|null, role?: string|null, telemetry?: object|null,
+ *   outcome?: string|null}} input
+ * @returns {object|undefined} the meta object, or undefined when nothing was observed
+ */
+export function closeAnalyticsMeta(input = {}) {
+  const telemetry = input.telemetry !== null && typeof input.telemetry === "object" ? input.telemetry : {};
+  const meta = {};
+  const role = typeof input.role === "string" ? input.role.trim() : "";
+  if (role !== "") meta.role = role;
+  const durationMs = analyticsCount(telemetry.lastTurnMs);
+  if (durationMs !== null) meta.duration_ms = durationMs;
+  const tokensIn = analyticsCount(telemetry.tokensInput);
+  if (tokensIn !== null) meta.tokens_in = tokensIn;
+  const tokensOut = analyticsCount(telemetry.tokensOutput);
+  if (tokensOut !== null) meta.tokens_out = tokensOut;
+  const cacheRead = analyticsCount(telemetry.tokensCacheRead);
+  const cacheWrite = analyticsCount(telemetry.tokensCacheWrite);
+  if (cacheRead !== null || cacheWrite !== null) {
+    meta.tokens_cached = (cacheRead ?? 0) + (cacheWrite ?? 0);
+  }
+  if (input.actorKind === "claude") {
+    const cost = analyticsAmount(telemetry.costUsd);
+    if (cost !== null) meta.cost_usd = cost;
+  }
+  if (TURN_OUTCOMES.includes(input.outcome)) meta.outcome = input.outcome;
+  return Object.keys(meta).length === 0 ? undefined : meta;
 }
 
 /**
@@ -118,12 +188,14 @@ export function telemetryArgs(telemetry) {
  *   opts: object,
  *   log?: (line: string, meta?: object) => void,
  *   run?: Function,
+ *   runAsync?: Function,
  *   isAlive?: (pid: number) => boolean,
  * }} input
  * @returns {{
  *   loopId: string|null,
  *   register: (input: object) => object,
  *   annotate: (input: object) => object,
+ *   annotateAsync: (input: object) => Promise<object>,
  *   close: (input: object) => object,
  *   read: (input: object) => object|null,
  *   reconcile: (input: object) => object,
@@ -133,6 +205,12 @@ export function createBoardSession(input = {}) {
   const opts = input.opts ?? {};
   const log = typeof input.log === "function" ? input.log : () => {};
   const run = typeof input.run === "function" ? input.run : runCli;
+  const runAsync =
+    typeof input.runAsync === "function"
+      ? input.runAsync
+      : typeof input.run === "function"
+        ? (...args) => Promise.resolve(input.run(...args))
+        : runCliAsync;
   const isAlive = typeof input.isAlive === "function" ? input.isAlive : isProcessAlive;
   // A stable `loop.id` in the state directory is the loop's identity; a state
   // directory written before the id existed falls back to its absolute path.
@@ -158,12 +236,10 @@ export function createBoardSession(input = {}) {
   let warned = false;
 
   /**
-   * @param {string[]} args
+   * @param {object} result
    * @param {{ignore?: string[]}} [options]
    */
-  function call(args, options = {}) {
-    if (opts.dryRun === true) return { ok: true, dryRun: true };
-    const result = run(bounded, BOARD_ACTOR_ID, args, { actorKind: SYSTEM_KIND });
+  function handleCallResult(result, options = {}) {
     if (result?.ok === true) return result;
     const ignored = Array.isArray(options.ignore) ? options.ignore : [];
     if (ignored.includes(result?.code)) return result;
@@ -174,6 +250,32 @@ export function createBoardSession(input = {}) {
       });
     }
     return result;
+  }
+
+  /**
+   * @param {string[]} args
+   * @param {{ignore?: string[]}} [options]
+   */
+  function call(args, options = {}) {
+    if (opts.dryRun === true) return { ok: true, dryRun: true };
+    const result = run(bounded, BOARD_ACTOR_ID, args, { actorKind: SYSTEM_KIND });
+    return handleCallResult(result, options);
+  }
+
+  /**
+   * Non-blocking counterpart to `call` for periodic mid-turn telemetry syncs
+   * so a slow board never stalls the pool's event loop.
+   *
+   * @param {string[]} args
+   * @param {{ignore?: string[]}} [options]
+   */
+  async function callAsync(args, options = {}) {
+    if (opts.dryRun === true) return { ok: true, dryRun: true };
+    const result = await runAsync(bounded, BOARD_ACTOR_ID, args, {
+      actorKind: SYSTEM_KIND,
+      timeoutMs: bounded.cliTimeoutMs,
+    });
+    return handleCallResult(result, options);
   }
 
   /**
@@ -234,7 +336,8 @@ export function createBoardSession(input = {}) {
    *
    * @param {{card: string, seg: string, owner: string, ownerKind?: string|null, phase?: string|null, pid?: number|null, meta?: object, telemetry?: object}} input
    */
-  function annotate(input = {}) {
+  /** Shared argv builder for sync and async session-row annotations. */
+  function buildAnnotateArgs(input = {}) {
     const card = String(input.card ?? "");
     const seg = String(input.seg ?? "");
     const owner = String(input.owner ?? "").trim();
@@ -258,7 +361,25 @@ export function createBoardSession(input = {}) {
     if (Number.isInteger(pid) && pid > 1) args.push("--pid", String(pid));
     args.push(...metaArgs(input.meta));
     args.push(...telemetryArgs(input.telemetry));
-    return call(args);
+    return { ok: true, args };
+  }
+
+  function annotate(input = {}) {
+    const built = buildAnnotateArgs(input);
+    if (built.ok !== true) return built;
+    return call(built.args);
+  }
+
+  /**
+   * Asynchronous counterpart to `annotate` for throttled mid-turn telemetry
+   * refreshes (`active_ms` and cumulative token usage) while a turn runs.
+   *
+   * @param {{card: string, seg: string, owner: string, ownerKind?: string|null, phase?: string|null, pid?: number|null, meta?: object, telemetry?: object}} input
+   */
+  async function annotateAsync(input = {}) {
+    const built = buildAnnotateArgs(input);
+    if (built.ok !== true) return built;
+    return callAsync(built.args);
   }
 
   /**
@@ -266,7 +387,10 @@ export function createBoardSession(input = {}) {
    * board was down at the start of the turn) answers `NOT_FOUND`; that is not a
    * failure worth a line.
    *
-   * @param {{card: string, seg: string, owner: string, failed?: boolean, telemetry?: object}} input
+   * `meta` is the settle analytics' carrier (`closeAnalyticsMeta`) — the only
+   * place the observation keys ride; the reaper's close passes none.
+   *
+   * @param {{card: string, seg: string, owner: string, ownerKind?: string|null, failed?: boolean, meta?: object, telemetry?: object}} input
    */
   function close(input = {}) {
     const card = String(input.card ?? "");
@@ -275,10 +399,14 @@ export function createBoardSession(input = {}) {
     if (card === "" || seg === "" || owner === "") {
       return { ok: false, skipped: true, error: "a session row needs a card, a segment and an owner" };
     }
+    const ownerKind = typeof input.ownerKind === "string" ? input.ownerKind.trim() : "";
     const args = ["session", "close", card, "--seg", seg, "--owner", owner];
+    if (ownerKind !== "") args.push("--owner-kind", ownerKind);
     if (input.failed === true) args.push("--failed");
-    // The final snapshot merges with the close: the board keeps any value the
-    // pool did not observe (0013, plan §6.2).
+    // The analytics keys (TP-0611) join the close's meta merge...
+    args.push(...metaArgs(input.meta));
+    // ...and the final snapshot merges with the close: the board keeps any
+    // value the pool did not observe (0013, plan §6.2).
     args.push(...telemetryArgs(input.telemetry));
     return call(args, { ignore: [ERROR_CODE.NOT_FOUND] });
   }
@@ -293,7 +421,7 @@ export function createBoardSession(input = {}) {
    * Best effort: a board that is down answers `null`, exactly like every other
    * write here.
    *
-   * @param {{card: string, seg: string, owner: string}} input
+   * @param {{card: string, seg: string, owner: string, ownerKind?: string|null}} input
    * @returns {object|null} the wire session row, or null
    */
   function read(input = {}) {
@@ -301,10 +429,18 @@ export function createBoardSession(input = {}) {
     const seg = String(input.seg ?? "");
     const owner = String(input.owner ?? "").trim();
     if (card === "" || seg === "" || owner === "") return null;
+    const ownerKind = typeof input.ownerKind === "string" ? input.ownerKind.trim() : "";
     const listed = call(["session", "list", card, "--json"]);
     if (listed?.ok !== true) return null;
     const rows = Array.isArray(listed.data?.sessions) ? listed.data.sessions : [];
-    return rows.find((row) => row?.seg === seg && row?.owner === owner) ?? null;
+    return (
+      rows.find(
+        (row) =>
+          row?.seg === seg &&
+          row?.owner === owner &&
+          (ownerKind === "" || row?.owner_kind === ownerKind),
+      ) ?? null
+    );
   }
 
   /**
@@ -341,7 +477,12 @@ export function createBoardSession(input = {}) {
         continue;
       }
       const taskId = String(row?.task_id ?? "");
-      if (taskId === "" || liveKeys.has(`${taskId}|${row?.seg}|${row?.owner}`)) {
+      const rowKind = typeof row?.owner_kind === "string" ? row.owner_kind.trim() : "";
+      if (
+        taskId === "" ||
+        liveKeys.has(`${taskId}|${row?.seg}|${row?.owner}`) ||
+        (rowKind !== "" && liveKeys.has(`${taskId}|${row?.seg}|${rowKind}|${row?.owner}`))
+      ) {
         skipped += 1;
         continue;
       }
@@ -354,6 +495,7 @@ export function createBoardSession(input = {}) {
         card: taskId,
         seg: String(row?.seg ?? ""),
         owner: String(row?.owner ?? ""),
+        ...(rowKind === "" ? {} : { ownerKind: rowKind }),
         failed: true,
       });
       if (result?.ok === true) closed += 1;
@@ -362,5 +504,5 @@ export function createBoardSession(input = {}) {
     return { ok: true, closed, skipped, failed, timedOut };
   }
 
-  return { loopId, register, annotate, close, read, reconcile };
+  return { loopId, register, annotate, annotateAsync, close, read, reconcile };
 }

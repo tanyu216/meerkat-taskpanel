@@ -23,7 +23,7 @@ import { readFrontmatterField } from "../../scripts/verify/lib/frontmatter.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const CHAT_SKILL = join(ROOT, "skills", "meerkat-chat");
-const DIRECTOR_SKILL = join(ROOT, "skills", "meerkat-director");
+const DIRECTOR_SKILL = join(ROOT, "skills", "director");
 
 describe("chat skill: shape", () => {
   it("carries SKILL.md and its references, and no execution body", () => {
@@ -125,7 +125,7 @@ describe("chat skill: the description reaches the human's questions", () => {
   });
 
   it("hands board mechanics and decisions to their own skills", () => {
-    assert.match(description, /`?meerkat`? skill|board operations/i);
+    assert.match(description, /`?meerkat-cli`? skill|board operations/i);
     assert.match(description, /director/i);
   });
 });
@@ -386,7 +386,7 @@ describe("chat skill: references resolve where the skill is installed", () => {
         .map((match) => match[1])
         .filter(
           (target) =>
-            target.startsWith("../..") && !/^\.\.\/\.\.\/(meerkat|meerkat-director)\//.test(target),
+            target.startsWith("../..") && !/^\.\.\/\.\.\/(meerkat-cli|director)\//.test(target),
         );
       assert.deepEqual(climbing, [], `${file}: links must not climb out of the skill`);
     }
@@ -410,8 +410,8 @@ describe("chat skill: references resolve where the skill is installed", () => {
 
   it("points at the board and director skills without reaching into the repo", () => {
     const text = read("SKILL.md");
-    assert.match(text, /\.\.\/meerkat\/SKILL\.md/);
-    assert.match(text, /\.\.\/meerkat-director\/SKILL\.md/);
+    assert.match(text, /\.\.\/meerkat-cli\/SKILL\.md/);
+    assert.match(text, /\.\.\/director\/SKILL\.md/);
     assert.equal(text.includes("src/"), false, "the skill runs taskctl, not repository code");
   });
 });
@@ -437,15 +437,9 @@ describe("chat skill: the manual front end has one home", () => {
     assert.match(consoleDoc, /answered_pending_release/);
   });
 
-  it("keeps the decision policy's decision-round protocol", () => {
-    // The rounds are how a question is asked, not who answers it; the chat skill
-    // reuses them, so `rounds.md` keeps its one home.
-    const rounds = readFileSync(
-      join(DIRECTOR_SKILL, "references", "rounds.md"),
-      "utf8",
-    );
-    assert.match(rounds, /## Decision rounds/);
-    assert.match(rounds, /frontier/);
-    assert.match(rounds, /so "yes" accepts/i);
+  it("keeps the director skill focused on decision workflows without console clutter", () => {
+    const director = readFileSync(join(DIRECTOR_SKILL, "SKILL.md"), "utf8");
+    assert.match(director, /worker\s+→\s+director\s+→\s+human/);
+    assert.match(director, /E1–E5/);
   });
 });

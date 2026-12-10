@@ -31,10 +31,10 @@ import { taskToWire } from "../../src/foundation/wire.mjs";
 import { taskDetail } from "../../src/server/task-view.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
-const WIRE = readFileSync(join(ROOT, "skills/meerkat/references/schema/wire.md"), "utf8");
-const RECORDS = readFileSync(join(ROOT, "skills/meerkat/references/schema/records.md"), "utf8");
+const WIRE = readFileSync(join(ROOT, "skills/meerkat-cli/references/schema/wire.md"), "utf8");
+const RECORDS = readFileSync(join(ROOT, "skills/meerkat-cli/references/schema/records.md"), "utf8");
 const BLOCKED = readFileSync(
-  join(ROOT, "skills/meerkat/references/schema/blocked-reason.md"),
+  join(ROOT, "skills/meerkat-cli/references/schema/blocked-reason.md"),
   "utf8",
 );
 

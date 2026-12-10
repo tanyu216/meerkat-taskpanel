@@ -2144,6 +2144,27 @@ five items. Its frame is therefore driven by the capture script moving two attri
 queue stands down and the empty state stands up — the same arrangement the activity design's own
 empty-state frames used, and the same disclosure.
 
+**Revision, 2026-12-07 (TP-0661 — cross-project global inbox desk).** `/waiting` (B27) is
+promoted from a per-project projection to a board-wide inbox desk (`design/specs/cross-project-waiting.md`
+§4, A direction + C's duty board and inline reply seat; B03 nav count unchanged at 4):
+
+- **Un-narrowed board-wide read.** The queue derives from a single board-wide non-terminal read
+  (`GET /api/v1/tasks?active=1`, no `project_id`), immune to both board filters and the sidebar's
+  assignee narrowing (reversing TP-0021's per-project assignee narrowing, which would silently hide
+  cross-project owed items). The nav pill and sidebar `[data-project-waiting]` badges share the
+  same derivation.
+- **Grouped desk + tabs + inline reply.** Rows carry a `[data-waiting-project]` badge (`prefix` +
+  name) and `data-waiting-age="fresh|warn|stale"` (`>12h` amber, `>72h` red — single named rule),
+  group under `question | blocked | acceptance` with `[data-waiting-tabs]` as pure appearance
+  filtering, and offer `[data-waiting-reply]` inline on `question` rows (wired to `addComment`).
+- **Duty board + pulse rail.** `[data-waiting-rail]` shows per-project `running / in_review`
+  (「在审」) and waiting counts plus board totals; at 0 items `[data-waiting-empty]` (B12 `-lg`)
+  pairs with `[data-waiting-duty]` showing per-project `running / in_review / todo` and next card.
+- **Sidebar & topbar.** Sidebar project rows swap `[data-project-count]` for a brand-coloured
+  `[data-project-waiting]` badge when waiting > 0 (falling back to `task_count` at 0); the topbar
+  project switcher shows `All projects` / `全部项目` on `/waiting` and jumps to the chosen project's
+  kanban board on selection.
+
 ### 30.5 Checked
 
 `verify/probe-waiting.mjs` (the card's workspace, not the repository) drives a real Chromium
@@ -3022,3 +3043,76 @@ confirm）。这是本轮明确接受的取舍；给网页补确认入口不在�
   本轮没有新增样式、token 或 hook。
 - **不在本轮：** 截图重拍（`10`/`26` 帧若含 kind switch 才需重拍）、`tw.css` 增量、
   服务端/CLI 契约、网页冻结确认入口。
+
+---
+
+## 38. 设计轮 — Active agents 重构：press 直达 Agents 视图（B28 · 角色观测页）
+
+> 卡 `TP-0613`（父史诗 `TP-0610`，Active agents → 角色观测视图）· 2026-12-04。
+> 三项已拍板（epic 开工前）：press 带**角色参数**直达；统计条含**近 7d turns / 结局比 /
+> 时长 p50 p90 / 成本（em dash 兜底）/ last-active**；窗口**固定 7d**。成本仅 claude 平台
+> 携带。可执行契约：`design/fidelity-agents-view.md`（B28）与 `design/fidelity-r13.md` §11
+> （press 写值的退役）；`design/BLOCKS.md` B28 为块目。
+
+### 38.1 侧栏：从筛选入口到观测入口（R13 链的第四步）
+
+R11 让名册名成为路由（list + 两个在飞状态），R13 把它扩写为「路由 + 按名收窄」，R13 修订
+（决定甲）把路由撤掉、只留「等同下拉选择」的写值。本轮把**写值**也退役：按下名册名 =
+`setView("agents")` + 名字作为**角色参数** —— 与新增的第五条 nav 行（`Agents`）同一动作、
+落在该名。四轮语义全部留档（`fidelity-r13.md` §11.1 的四行表）；assignee 控件的整个面
+（四静态行、具名值域、搜索行、宽度中性胶囊）**原样保留**——搜索行成为具名值的唯一写者，
+胶囊仍由值渲染。名按钮的状态属性由 `aria-pressed` 改为 `aria-current`（= 该名是视图正在
+显示的角色）：press 不再切换 pressed 态，toggle 语义失真即谎言；`aria-current` 与导航动作
+同义。已实现 app（`web/src/**`）在 P4 落地前照旧运行 R13 修订语义——本轮零实现，镜像面
+的差距是记录在案的 P4 义务，不是静默漂移。
+
+nav 计数 4 → 5 与 M1 的 3 → 4 是同一类冻结基线扩展。入口需要 nav 行的硬理由：≤1023px 名册
+整体隐藏，仅名册入口会让视图在窄轨不可达；观测页也需要一个无参概览落点（R12x 的教训反向
+同用——每个名字必须通向某处，每个目的地必须有一条名字）。
+
+### 38.2 B28：两入口、一选择模型、三个区域
+
+视图根 `[data-agents-view]` 的 `data-agents-role` 是**单一真相**：在且非空 = scoping 到该
+角色，缺席 = 概览面。一个写者（`selectAgentsRole`）一遍重述（`renderAgentsView`）——B04
+值驱动的同构形状，胶囊的教训在这里直接复用：行高亮（`aria-current`）、scope chip、四张
+互斥脸（角色组 / 空态 / 未选提示 / 全隐）全部由值重述，press 不直写样式。
+
+- **roster**：一角色一行，presence 与侧栏同源镜像（P4 由板数据派生）；身份半是真按钮
+  （press 即选择），统计条是展示半。
+- **统计条**：五格域（`turns / outcome / duration / cost / lastActive`），缺数据 → em dash
+  + `title` 说明（P2 契约：缺数据不出 0；渲染端不得补 0）；成本仅 claude 平台。
+- **近期 runs**：抽屉会话段的**材质**（平台徽 / session id / outcome / duration / cost /
+  started）装进**行**形态，列头共享 grid 模板（R8 ② 的规矩）；只读，钻取仍是抽屉 Sessions
+  页的职责。
+
+`linus` 是演示数据里的零运行角色：空态**纯点击可达**——空态不是画出来的装饰，是一条真实
+路径的终点（P4 的「空态」DOM 腿据此而立）。
+
+### 38.3 取舍与代价（如实记账）
+
+- **`aria-pressed` → `aria-current`** 的代价：已实现 app 的 B03 规则与 dom-smoke 的 R13 段
+  断言 pressed 集——P4 落地时随其冻结验收改写（「writeAssigneeFilter 调用面盘点成文」）。
+- **i18n +15 键**：`MESSAGES` 339 → 354（en/zh 1:1）。两份 catalogue 的消费者（P4）未落地，
+  15 键按 B16 Resume 撤钮的同一条 ruling（无消费者 ⇒ 不出货）进 prototype-only 排除清单；
+  P4 摘除并拷入两份 catalogue（parity 测试守门）。`data-i18n*` 座位 890 → 1004。
+- **`tw.css` 210007 → 215977（+5970，全为新增行）**：钉版工具链（tailwindcss 4.3.3 /
+  daisyUI 5.7.47）对基线逐字节复现 ⇒ diff 全为本轮规则。零新令牌：run outcome 圆点走
+  waiting reasons 的一属性规则（`[data-run-outcome]` → `--status-color`）。
+- **扫描器意外两起**（diff 复审抓到、改写清零）：daisyUI `.stats`（`agents.stats.*` 键名
+  经 markup 座位触发 → 键改名 `agents.metric.*`）；Tailwind `.\!visible`（`app.js` 的
+  `!visible` 表达式 → 变量改名）。README §Build 的老规矩再验一次：扫描读注释与键值，prose 要避开裸组件词。
+- **原型不接 URL 层**：R16 §⑤ 实测原型无路由层是其设计；角色参数由属性承载，
+  `/agents?role=` 归 P4 的 ROUTABLE。
+- **截图集照例整集不半刷新**：48 帧无一带 Agents 视图或 press 语义（静帧不可见）；本轮
+  5 帧入 `design/assets/agents-view/`（真处理器驱动，DSF 2）。
+
+### 38.4 测量
+
+- 机检 A/B/C 全绿（五档 1512/1240/980/760/430 × en/zh + JS-off 结构腿 + 九组交互
+  C1–C9），`console.error` = 0、`pageerror` = 0；脚本与原始读数在本卡工作区
+  （`.meerkat/TP-0613/verify/`，不进仓），帧证据进仓。
+- 回归：`blocks.contract` / `i18n.catalogue` / `i18n.parity` 三套件 **65/65 通过**
+  （STALE_PROSE_COUNTS 重测 1004 hooks / 354 keys；README key-pair 同步 354）。
+- 被否决备选 ≥9 条见 `design/fidelity-agents-view.md` §7（仅名册入口 / 区头入口 /
+  master-detail / 卡片栅格 / 整卡 runs / open 钮 / 保留 aria-pressed / 统计条进侧栏 /
+  原型接 URL）。

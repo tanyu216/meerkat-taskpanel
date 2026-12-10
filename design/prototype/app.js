@@ -409,19 +409,59 @@
          The reason chips read as the *state of the item*, not as an action, which
          is what keeps them short in both languages. */
       "waiting.title": "Waiting on me",
-      "waiting.subtitle": "Everything waiting on your answer, oldest first.",
+      "waiting.subtitle": "Only what needs your reply, sign-off or acceptance — across all projects, oldest first.",
       "waiting.count": "%s waiting on you",
+      "waiting.scope": "All %s projects",
+      "waiting.tabs.label": "Filter by type",
+      "waiting.tab.all": "All",
+      "waiting.group.question": "Awaiting reply",
+      "waiting.group.blocked": "Awaiting decision",
+      "waiting.group.acceptance": "Awaiting acceptance",
+      "waiting.group.question.hint": "Agent asked a question — card is paused until you answer",
+      "waiting.group.blocked.hint": "Decision blocked — waiting for your confirmation to continue",
+      "waiting.group.acceptance.hint": "Delivered — waiting for your acceptance to land",
+      "waiting.reply.placeholder": "Reply to %s…",
+      "waiting.reply.send": "Send",
+      "waiting.rail.title": "Board pulse",
+      "waiting.rail.counts": "%s active · %s in review",
+      "waiting.rail.foot": "Board now: %s active · %s in review · %s todo · %s blocked",
+      "waiting.rail.ageHint": "Wait thresholds: >12h amber, >72h red.",
+      "waiting.duty.label": "Duty board",
+      "waiting.duty.nums": "%s active · %s in review · %s todo",
+      "waiting.duty.idle": "Idle · no active cards",
       "waiting.reason.question": "Question",
       "waiting.reason.blocked": "Blocked",
       "waiting.reason.acceptance": "Ready for acceptance",
       "waiting.open": "Open %s",
-      "waiting.empty": "Nothing is waiting on you",
+      "waiting.empty": "All clear — nothing waiting on you",
       /* The second line the state was missing: B12's empty states read as a
          title plus a hint, and one line alone says what is not there without
-         saying what would be. It names the three reasons the queue collects
-         (blocked / in review / handed off) and stops — there is nothing to
-         press here, so it promises no button. */
-      "waiting.empty.hint": "Blocked, in-review and handed-off tasks land here.",
+         saying what would be. Re-pinned in TP-0661 to introduce the duty board
+         beneath it. */
+      "waiting.empty.hint": "Duty board below shows what every project is moving right now.",
+      /* Active-agents design round (TP-0613) · B28's dictionary. The nav name
+         and the heading are one name, as `waiting`'s are. The five strip
+         labels are also the runs table's column words where the two overlap
+         (outcome / duration / cost), so a metric is called the same thing in
+         the roster row and in the run row under it. An em dash cell explains
+         itself through `agents.runs.empty` (a role with no runs in the
+         window) or the session strip's own not-reported wording, never
+         through a zero. */
+      "nav.agents": "Agents",
+      "agents.title": "Agents",
+      "agents.subtitle": "Each role's last 7 days: turns, outcomes, duration and cost.",
+      "agents.metric.turns": "Turns",
+      "agents.metric.outcome": "Outcome",
+      "agents.metric.duration": "Duration",
+      "agents.metric.cost": "Cost",
+      "agents.metric.lastActive": "Last active",
+      "agents.runs.title": "Recent runs",
+      "agents.runs.unselected": "Select a role to see its recent runs.",
+      "agents.runs.empty": "No runs from %s in the last 7 days.",
+      "agents.run.outcome.running": "Running",
+      "agents.run.outcome.completed": "Completed",
+      "agents.run.outcome.failed": "Failed",
+      "agents.runs.col.started": "Started",
     },
     zh: {
       /* chrome */
@@ -771,17 +811,53 @@
       /* R12x · B27 的词典，与上方 en 逐键对应。两条 reason 用状态词而非动词短语：
          `已阻塞` 与 `status.blocked` 是同一个词。 */
       "waiting.title": "等你处理",
-      "waiting.subtitle": "所有等你答复或验收的事项，最久的排在最前。",
-      "waiting.count": "%s 项等你回复",
+      "waiting.subtitle": "只有需要你回复、放行或验收的事会出现在这里 —— 跨全部项目，最久的排最前。",
+      "waiting.count": "%s 件在等你",
+      "waiting.scope": "全部 %s 个项目",
+      "waiting.tabs.label": "按类型筛选",
+      "waiting.tab.all": "全部",
+      "waiting.group.question": "等你回复",
+      "waiting.group.blocked": "等你放行",
+      "waiting.group.acceptance": "等你验收",
+      "waiting.group.question.hint": "agent 提问，等你的答案 —— 卡停着不走",
+      "waiting.group.blocked.hint": "决策受阻，等你的选择 —— 不确认不动",
+      "waiting.group.acceptance.hint": "交付完成，等你的接受 —— 通过即落地",
+      "waiting.reply.placeholder": "回复 %s…",
+      "waiting.reply.send": "发送",
+      "waiting.rail.title": "全板脉搏",
+      "waiting.rail.counts": "进行 %s · 在审 %s",
+      "waiting.rail.foot": "此刻全板：%s 进行中 · %s 在审 · %s 待办 · %s 受阻",
+      "waiting.rail.ageHint": "等待时长提示：>12h 变黄，>72h 变红。",
+      "waiting.duty.label": "值班板",
+      "waiting.duty.nums": "进行 %s · 在审 %s · 待办 %s",
+      "waiting.duty.idle": "空转中 · 无活跃卡",
       "waiting.reason.question": "待回答",
       "waiting.reason.blocked": "已阻塞",
       "waiting.reason.acceptance": "待你验收",
       "waiting.open": "打开 %s",
-      "waiting.empty": "没有等你处理的事",
-      /* B12 的空态是「标题 + 提示」两段式；这一态原本只有一行。第二行只说明
-         队列会收进哪三类事项（阻塞 / 待复核 / 已交接），不提按钮 —— 这里没有
-         可按的东西。 */
-      "waiting.empty.hint": "被阻塞、待复核或已交接的任务会出现在这里。",
+      "waiting.empty": "清空 —— 没有在等你的事",
+      /* B12 的空态是「标题 + 提示」两段式；TP-0661 升格为值班板，第二行
+         引出下方各项目的推进画面。 */
+      "waiting.empty.hint": "下面是值班板：全板此刻的推进画面。有事时这里会换回等待队列。",
+      /* Active-agents 设计轮（TP-0613）· B28 的词典，与上方 en 逐键对应。
+         统计条的五格用词与 runs 表头共用（结局 / 时长 / 成本），同一指标在
+         名册行与它下面的 run 行里同名。缺数据的格子用 `agents.runs.empty`
+         （窗口内没有运行）或会话条的 not-reported 措辞说明自己，绝不补 0。 */
+      "nav.agents": "Agent",
+      "agents.title": "Agent",
+      "agents.subtitle": "每个角色近 7 天的 turn 数、结局、时长与成本。",
+      "agents.metric.turns": "Turn 数",
+      "agents.metric.outcome": "结局",
+      "agents.metric.duration": "时长",
+      "agents.metric.cost": "成本",
+      "agents.metric.lastActive": "最近活跃",
+      "agents.runs.title": "近期运行",
+      "agents.runs.unselected": "选择一个角色，查看它的近期运行。",
+      "agents.runs.empty": "%s 近 7 天没有运行。",
+      "agents.run.outcome.running": "运行中",
+      "agents.run.outcome.completed": "已完成",
+      "agents.run.outcome.failed": "已失败",
+      "agents.runs.col.started": "开始于",
     },
   };
 
@@ -1297,7 +1373,12 @@
       var $item = $(this);
       var active = $item.attr("data-assignee-item") === value;
       $item.attr("data-assignee-active", String(active));
-      $item.find("[data-agent-assignee]").attr("aria-pressed", String(active));
+      /* The name button carries no `pressed` state any more: since the
+         Active-agents design round retired the press-to-filter route, a press
+         on a name is navigation (it routes to the Agents view with the name
+         as the role parameter) and announces `aria-current` for that, not a
+         toggle. The capsule above stays — it is the assignee value's own
+         display, and the control's search rows can still name a value. */
     });
   }
 
@@ -2022,6 +2103,14 @@
     $("[data-activity-view]").prop("hidden", view !== "activity");
     $("[data-waiting-view]").prop("hidden", view !== "waiting");
 
+    /* Active-agents design round (TP-0613) — B28 is the fifth destination. A
+       nav press arrives with no role in force, so entering the view here
+       clears the selection and the page shows its overview face; the roster
+       press path (`selectAgentsRole`) sets the role *before* routing and is
+       why the clear happens only on this nav entry. */
+    $("[data-agents-view]").prop("hidden", view !== "agents");
+    if (view === "agents") selectAgentsRole(null);
+
     /* R12x — the filter bar belongs to the board area: it narrows cards, and the
        activity feed is narrowed by its own three controls, so above the feed it
        would be a row of controls that changes nothing. It stands down on the two
@@ -2059,6 +2148,82 @@
     if (view === "list") {
       setListState("loading");
       state.listTimer = window.setTimeout(renderList, LIST_LOAD_MS);
+    }
+  }
+
+  /* ------------------------------------------- B28 · agents view · selection */
+
+  /* The one truth of the Agents view is the root's own attribute:
+     `[data-agents-view] data-agents-role`. Present and non-empty = the view
+     is scoped to that roster role; absent or empty = the overview face. One
+     writer (`selectAgentsRole`) and one reader (`renderAgentsView`) keep the
+     restatement single-pass, the same shape B04's assignee control gives its
+     value — which is also why the roster press and the in-view select press
+     are the same one call plus a render, never two code paths. */
+  function agentsRole() {
+    var value = $("[data-agents-view]").attr("data-agents-role");
+    return value == null || value === "" ? null : String(value);
+  }
+
+  /* Writes the role parameter (null clears it) and restates the page. */
+  function selectAgentsRole(name) {
+    var $root = $("[data-agents-view]");
+    if (name == null || name === "") {
+      $root.removeAttr("data-agents-role");
+    } else {
+      $root.attr("data-agents-role", String(name));
+    }
+    renderAgentsView();
+  }
+
+  /* Restates the three regions from the one truth: each row's select button
+     is `aria-current="true"` exactly when it names the role in force; the
+     runs header names the scope with its role chip; and exactly one of the
+     four run-area faces is on screen — the role's own group, the empty state
+     (a named role whose window holds no rows; the demo's linus is that
+     role), the unselected hint, or nothing at all when the view is elsewhere.
+     Re-entry is idempotent: selecting the role already in force rewrites the
+     same truth, like choosing the same activity filter again. */
+  function renderAgentsView() {
+    var role = agentsRole();
+    var $root = $("[data-agents-view]");
+    var shown = !$root.prop("hidden");
+
+    $root.find("[data-agents-row]").each(function () {
+      var $row = $(this);
+      var isRole = role != null && $row.attr("data-agents-name") === role;
+      $row.find("[data-agents-select]").attr("aria-current", isRole ? "true" : "false");
+    });
+
+    var $chip = $root.find("[data-agents-runs-role]");
+    if (role != null) {
+      $chip.text(role);
+      $chip.removeAttr("hidden");
+    } else {
+      $chip.attr("hidden", "");
+      $chip.text("");
+    }
+
+    var $unselected = $root.find("[data-agents-runs-unselected]");
+    var $empty = $root.find("[data-agents-runs-empty]");
+    var $list = $root.find("[data-agents-runs-body]");
+    var hasRows = false;
+    $root.find("[data-agents-run-group]").each(function () {
+      var $group = $(this);
+      var show = shown && role != null && $group.attr("data-agents-run-group") === role;
+      $group.prop("hidden", !show);
+      if (show) hasRows = $group.find("[data-agents-run]").length > 0;
+    });
+
+    $unselected.prop("hidden", !shown || role != null);
+    $empty.prop("hidden", !shown || role == null || hasRows);
+    $list.prop("hidden", !shown || role == null || !hasRows);
+
+    /* The empty sentence names its role, so the arg rides on the element and
+       is restated here — a language switch re-translates the attribute seat,
+       and a role change re-words the sentence around the new name. */
+    if (role != null) {
+      $empty.find(".td-empty-title").attr("data-i18n-arg", role);
     }
   }
 
@@ -4031,12 +4196,32 @@
        A queue whose only live part is a 24px glyph would be the defect this
        round exists to remove, one view over. */
     $("[data-waiting-list]").on("click", "[data-waiting-item]", function (event) {
-      if ($(event.target).closest("button").length) return;
+      if ($(event.target).closest("button, form, input, textarea, a").length) return;
       openWaitingItem($(this));
     });
 
     $("[data-waiting-open]").on("click", function () {
       openWaitingItem($(this).closest("[data-waiting-item]"));
+    });
+
+    /* TP-0661 — category tab appearance filter on the board-wide waiting desk. */
+    $("[data-waiting-tabs]").on("click", "[data-waiting-tab]", function () {
+      var kind = $(this).attr("data-waiting-tab") || "all";
+      $("[data-waiting-tab]").attr("aria-pressed", "false");
+      $(this).attr("aria-pressed", "true");
+      $("[data-waiting-group]").each(function () {
+        var groupKind = $(this).attr("data-waiting-group");
+        if (kind === "all" || groupKind === kind) $(this).removeAttr("hidden");
+        else $(this).attr("hidden", "hidden");
+      });
+    });
+
+    $("[data-waiting-list]").on("submit", "[data-waiting-reply]", function (event) {
+      event.preventDefault();
+      var $input = $(this).find("[data-waiting-reply-input]");
+      if (!String($input.val() || "").trim()) return;
+      $input.val("");
+      toast(text("toast.commented"), "success");
     });
 
     /* The identifier and the title open the same drawer the row body opens, in
@@ -4189,26 +4374,31 @@
       }
     );
 
-    /* I19 · R11 ② · R13 · R13 修订（Terry 2026-10-13 · 决定甲）— a roster name is
-       the assignee value and nothing else. R11 made the press switch to the list
-       view with the two in-flight statuses in force and wrote the name into no
-       filter, because the assignee control's domain (`all|me|human|agent`, B04)
-       held no given name. R13 extended that domain (a name is written into the
-       control on demand) and kept the route. 甲 keeps the domain extension and
-       drops the route: the press is exactly the move of choosing that name in
-       the bar's dropdown, so it is the name plus one filter pass — the view and
-       the status set are not touched, and no `✕` appears.
-       Repeating the press on the name already in force changes nothing: a
-       dropdown does not close itself when the value it already states is picked
-       again. The one removal path is the control's own `Assignee: All` row. */
+    /* I24 · Active-agents design round (TP-0613) — a roster name is the role
+       parameter and nothing else. The three earlier semantics are all retired
+       and recorded (fidelity-r13.md §11): R11 routed to the list with the two
+       in-flight statuses; R13 wrote the name into the assignee control (whose
+       domain gained given names); R13 修订（决定甲）kept the write and dropped
+       the route. This round drops the write: the press is `setView("agents")`
+       plus the name as the role parameter — the same move as the `Agents` nav
+       row, landed on that name. It writes no filter value, no status set, and
+       opens no menu; the assignee control is not touched, and its own search
+       rows remain the only writer of a named assignee value.
+       The same one call serves the view's own roster rows (`[data-agents-select]`),
+       so a role can be re-scoped without leaving the page; a nav-row press
+       clears the role and shows the overview face. */
     $("[data-agents-presence]").on(
       "click",
       "[data-agent-assignee]",
       function () {
-        writeAssigneeFilter($(this).attr("data-assignee"));
-        applyFilters();
+        setView("agents");
+        selectAgentsRole($(this).attr("data-assignee"));
       }
     );
+
+    $("[data-agents-view]").on("click", "[data-agents-select]", function () {
+      selectAgentsRole($(this).closest("[data-agents-row]").attr("data-agents-name"));
+    });
 
     $("[data-filter-toggle]").on("click", function () {
       var $button = $(this);
@@ -4975,6 +5165,11 @@
        first `applyLang`, which is what draws the feed's first pass. */
     readActivityHash();
     syncActivityControls();
+
+    /* B28 starts on its overview face; the first pass restates the static
+       markup's resting state explicitly, so the invariant does not depend on
+       the markup staying hand-aligned. */
+    renderAgentsView();
 
     /* The stand-in token is minted once per load, then rendered masked. */
     state.token.value = newToken();

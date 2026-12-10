@@ -6,6 +6,21 @@ free zones, and the optional runtime guard that makes the rules hard to ignore. 
 project's rule, and without a scope file it is also the guard's opt-in marker; the guard is a
 best practice, not a mandatory install.
 
+## Development work only
+
+The project type is step 1's record; this page is the development path and does not decide it.
+Branch management belongs to a project whose cards change the tree — features, bugs,
+implementation, refactors.
+
+**Default: a non-development project does not get branch management.** A **non-development**
+project — operations, research, coordination, writing — stops here: it writes no rules page, no
+scope file, declares no `base_ref`/`merge_ref` and installs no guard, and its cards run without
+branches (the instruction entry and `CONTRIBUTING.md` say so). The host's `--workspace=shared`
+setting, not this project's rule, is what makes every card run in the checkout. If an earlier run
+wrote a page or declared refs, report them and ask — never delete them silently.
+
+Only a development project continues with the rest of this page.
+
 **Install it last.** Every other primary-checkout write comes first — scaffold, documents, the
 `docs/agents/` rules, the instruction entry, security and CI files. Once the page exists and a
 guard is active, a primary-checkout write is denied; a guard already active from an earlier run
@@ -31,8 +46,9 @@ writes: do them from `.worktrees/<slug>` and land them with the rest of step 9.
 
 ## The branches
 
-The entry states these for orientation; the project map holds the values and `CONTRIBUTING.md`
-owns the steps.
+The entry states these for orientation; the project map holds the values and this page owns the
+rules and the landing steps. `CONTRIBUTING.md` carries only the steps a person executes and
+points here for the workflow rules.
 
 - The integration branch is the only development branch, and both the ref a change starts from
   and the ref it lands on.
@@ -227,7 +243,7 @@ After the write:
    pi has no `--cwd`; the launch directory is the only reliable pin, and the extension is a
    guardrail.
 3. **Verify:** run `taskctl worktree status` from the project and paste one sample payload
-   through the guard (the reference in the `meerkat` skill's `references/cli.md` has the exact
+   through the guard (the reference in the `meerkat-cli` skill's `references/cli.md` has the exact
    shapes).
 4. **Report** each kind as `written` / `unchanged` / `skipped` / `conflict`, and name the Codex
    trust step as still open until the user confirms it.

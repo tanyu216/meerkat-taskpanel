@@ -35,6 +35,8 @@ import {
   planPatrol,
 } from "../../src/foundation/scheduling.mjs";
 import {
+  DEFAULT_TURN_IDLE_MS,
+  DEFAULT_TURN_TOOL_MS,
   LONG_TURN_VISIBLE_MS,
   OPENER_TIMEOUT_MS,
   POOL_HEARTBEAT_MS,
@@ -44,6 +46,8 @@ import {
   POOL_VERDICTS,
   SESSION_DEFAULTS,
   STALE_CLAIM_FALLBACK_MS,
+  WATCHDOG_SUSPEND_THRESHOLD_MS,
+  WATCHDOG_TICK_MS,
   startKillDeadlineMs,
 } from "../../src/foundation/loop-state.mjs";
 import * as loopStateModule from "../../src/foundation/loop-state.mjs";
@@ -64,6 +68,22 @@ describe("scheduling/time-contract — the process-level clocks relate", () => {
       Object.hasOwn(SESSION_DEFAULTS, "turnTimeoutMs"),
       false,
       "a turn runs until its child exits (ADR 0039)",
+    );
+  });
+
+  it("semantic watchdog budgets relate: opener < idle < tool, tick < suspend threshold", () => {
+    assert.equal(DEFAULT_TURN_IDLE_MS, 2 * 60 * 60_000);
+    assert.equal(DEFAULT_TURN_TOOL_MS, 4 * 60 * 60_000);
+    assert.equal(SESSION_DEFAULTS.turnIdleMs, DEFAULT_TURN_IDLE_MS);
+    assert.equal(SESSION_DEFAULTS.turnToolMs, DEFAULT_TURN_TOOL_MS);
+    assert.ok(OPENER_TIMEOUT_MS < DEFAULT_TURN_IDLE_MS, "skill opener is far tighter than semantic idle");
+    assert.ok(
+      DEFAULT_TURN_IDLE_MS < DEFAULT_TURN_TOOL_MS,
+      "an in-flight tool call gets a larger independent budget than semantic silence",
+    );
+    assert.ok(
+      WATCHDOG_TICK_MS < WATCHDOG_SUSPEND_THRESHOLD_MS,
+      "normal ticks never look like a host suspend jump",
     );
   });
 

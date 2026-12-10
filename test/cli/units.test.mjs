@@ -10,13 +10,16 @@
  */
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { after, describe, it } from "node:test";
 
-import { createContext, readStdin, run, wantsJson } from "../../src/cli/index.mjs";
+import { createContext, installCliStreamGuard, readStdin, run, wantsJson } from "../../src/cli/index.mjs";
 import { COMMANDS as tokenCommands } from "../../src/cli/commands/token.mjs";
 import { allCommands, commandPath, groups, registry, topLevel } from "../../src/cli/commands/index.mjs";
 import { BOOLEAN_FLAGS, tokenize } from "../../src/cli/argv.mjs";
@@ -99,16 +102,16 @@ describe("cli/index — the program, with injected streams", () => {
 
   it("reports a usage failure on the chosen stream, with the right exit code", async () => {
     const human = capture();
-    assert.equal(await run(["nope"], human.io), 2);
+    assert.equal(await run(["nope"], human.io), 5);
     assert.match(human.err.join(""), /^CLI_USAGE: /);
 
     const json = capture();
-    assert.equal(await run(["nope", "--json"], json.io), 2);
+    assert.equal(await run(["nope", "--json"], json.io), 5);
     assert.equal(json.err.join(""), "");
     assert.equal(JSON.parse(json.out.join("")).error.code, "CLI_USAGE");
   });
 
-  it("reports a runtime failure on the chosen stream, exit 1", async () => {
+  it("reports a runtime failure on the chosen stream, exit 2", async () => {
     const dir = mkdtempSync(join(tmpdir(), "meerkat-taskpanel-unit-"));
     tempDirs.push(dir);
     const emptyEnvFile = join(dir, "empty.env");
@@ -122,11 +125,11 @@ describe("cli/index — the program, with injected streams", () => {
     };
 
     const human = capture();
-    assert.equal(await run(["project", "list"], { ...human.io, env }), 1);
+    assert.equal(await run(["project", "list"], { ...human.io, env }), 2);
     assert.match(human.err.join(""), /^CLI_IO: /);
 
     const json = capture();
-    assert.equal(await run(["project", "list", "--json"], { ...json.io, env }), 1);
+    assert.equal(await run(["project", "list", "--json"], { ...json.io, env }), 2);
     const envelope = JSON.parse(json.out.join(""));
     assert.equal(envelope.error.code, "CLI_IO");
     assert.equal(envelope.error.details.token_source, "none");
@@ -145,19 +148,19 @@ describe("cli/index — the program, with injected streams", () => {
     };
 
     const missing = capture();
-    assert.equal(await run(["project", "list", "--json"], { ...missing.io, env: base }), 2);
+    assert.equal(await run(["project", "list", "--json"], { ...missing.io, env: base }), 5);
     const error = JSON.parse(missing.out.join("")).error;
     assert.equal(error.code, "CLI_USAGE");
     assert.match(error.message, /--actor-kind is required/);
 
     // `--as-human` is the explicit human spelling and satisfies the requirement.
     const asHuman = capture();
-    assert.equal(await run(["project", "list", "--json", "--as-human=true"], { ...asHuman.io, env: base }), 1);
+    assert.equal(await run(["project", "list", "--json", "--as-human=true"], { ...asHuman.io, env: base }), 2);
     assert.equal(JSON.parse(asHuman.out.join("")).error.code, "CLI_IO");
 
     // Declaring the reserved kind is still refused.
     const reserved = capture();
-    assert.equal(await run(["project", "list", "--json", "--actor-kind", "human"], { ...reserved.io, env: base }), 1);
+    assert.equal(await run(["project", "list", "--json", "--actor-kind", "human"], { ...reserved.io, env: base }), 5);
     assert.equal(JSON.parse(reserved.out.join("")).error.code, "VALIDATION_FAILED");
   });
 
@@ -176,7 +179,7 @@ describe("cli/index — the program, with injected streams", () => {
         ...cap.io,
         env: {},
       }),
-      1,
+       2,
     );
     const error = JSON.parse(cap.out.join("")).error;
     assert.equal(error.code, "CLI_IO");
@@ -186,6 +189,101 @@ describe("cli/index — the program, with injected streams", () => {
     assert.equal(await run(["--help", "--env-file", "/nonexistent/taskctl.env"], help.io), 0);
     const version = capture();
     assert.equal(await run(["--version", "--env-file", "/nonexistent/taskctl.env"], version.io), 0);
+  });
+
+  it("exits 0 quietly on EPIPE and ENOTCONN for one-shot commands, swallows for long-lived, and re-throws others", () => {
+    const stdout = new EventEmitter();
+    const stderr = new EventEmitter();
+    const exits = [];
+    let longLived = false;
+    const guard = installCliStreamGuard({
+      streams: [stdout, stderr],
+      exit: (code) => exits.push(code),
+      longLived: () => longLived,
+    });
+
+    try {
+      stdout.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+      stderr.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" }));
+      stdout.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" }));
+      assert.deepEqual(exits, [0, 0, 0], "one-shot CLI exits 0 on EPIPE and ENOTCONN");
+
+      longLived = true;
+      stdout.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+      stderr.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" }));
+      assert.deepEqual(exits, [0, 0, 0], "long-lived entry swallows closed-pipe errors without exiting");
+
+      const other = Object.assign(new Error("bad file descriptor"), { code: "EBADF" });
+      assert.throws(() => stdout.emit("error", other), /bad file descriptor/);
+      assert.deepEqual(exits, [0, 0, 0], "other stream errors re-throw instead of exiting 0");
+    } finally {
+      guard.uninstall();
+    }
+
+    assert.throws(
+      () => stdout.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" })),
+      /write ENOTCONN/,
+      "uninstall removes the stream listener",
+    );
+  });
+
+  it("combines crash-guard and CLI stream guard cleanly on ENOTCONN vs non-pipe errors in a child process", async () => {
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+    const cliUrl = pathToFileURL(join(root, "src", "cli", "index.mjs")).href;
+    const guardUrl = pathToFileURL(join(root, "src", "foundation", "crash-guard.mjs")).href;
+
+    const runScript = (script) =>
+      new Promise((resolveRun) => {
+        const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (chunk) => { stdout += chunk; });
+        child.stderr.on("data", (chunk) => { stderr += chunk; });
+        child.on("exit", (code, signal) => resolveRun({ code, signal, stdout, stderr }));
+      });
+
+    // One-shot CLI: ENOTCONN exits 0 quietly without triggering process_crash.
+    const oneShot = await runScript(`
+      import { installEntryCrashGuard } from ${JSON.stringify(guardUrl)};
+      import { installCliStreamGuard } from ${JSON.stringify(cliUrl)};
+      installEntryCrashGuard("taskctl");
+      installCliStreamGuard();
+      process.stdout.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" }));
+      process.exit(99);
+    `);
+    assert.equal(oneShot.signal, null);
+    assert.equal(oneShot.code, 0, oneShot.stderr);
+    assert.equal(oneShot.stderr, "");
+
+    // Long-lived entry dispatched via CLI: ENOTCONN is swallowed and execution continues.
+    const longLived = await runScript(`
+      import { installEntryCrashGuard, registerLongLivedEntry } from ${JSON.stringify(guardUrl)};
+      import { installCliStreamGuard } from ${JSON.stringify(cliUrl)};
+      installEntryCrashGuard("taskctl");
+      installCliStreamGuard();
+      registerLongLivedEntry();
+      process.stderr.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" }));
+      process.stdout.write("SURVIVED\\n");
+      process.exit(0);
+    `);
+    assert.equal(longLived.signal, null);
+    assert.equal(longLived.code, 0, longLived.stderr);
+    assert.equal(longLived.stdout.trim(), "SURVIVED");
+    assert.equal(longLived.stderr, "");
+
+    // Non-pipe stream error: still crashes with process_crash and exit 1.
+    const crash = await runScript(`
+      import { installEntryCrashGuard } from ${JSON.stringify(guardUrl)};
+      import { installCliStreamGuard } from ${JSON.stringify(cliUrl)};
+      installEntryCrashGuard("taskctl");
+      installCliStreamGuard();
+      process.stdout.emit("error", Object.assign(new Error("bad fd"), { code: "EBADF" }));
+    `);
+    assert.equal(crash.signal, null);
+    assert.equal(crash.code, 1);
+    assert.match(crash.stderr, /event=process_crash/);
   });
 });
 
@@ -200,12 +298,14 @@ describe("cli/commands — the registry", () => {
       // and a read-only surface for a human. `events` is the live activity
       // stream the loop's subscriber consumes; it is the one NDJSON command.
       // `role` is the local role catalog the supervisor publishes for humans and
-      // the `meerkat` skill: host-local state, never a board request.
+      // the `meerkat-cli` skill: host-local state, never a board request.
       // `worktree` is the session half of the loop's isolation: local git state,
       // never a board request.
       // `intake` is 0007's free-text work request: the web composer's write, the
       // supervisor's pending scan and the decision lane's two answers.
-      ["project", "issue", "comment", "relation", "intake", "attachment", "session", "actors", "labels", "report", "export", "token", "sla", "events", "role", "worktree"],
+      // `skill` is BM-15's foreign-skill origin ledger (TP-0589): host-local state,
+      // never a board request, beside `role`.
+      ["project", "issue", "comment", "relation", "intake", "attachment", "session", "actors", "labels", "report", "export", "token", "sla", "events", "role", "skill", "worktree"],
     );
     for (const { group, command } of allCommands()) {
       assert.equal(

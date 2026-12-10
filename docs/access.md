@@ -9,7 +9,7 @@ The decision lives in [`src/server/auth.mjs`](../src/server/auth.mjs); the polic
 built by [`src/server/access-config.mjs`](../src/server/access-config.mjs) and
 [`src/server/cidr.mjs`](../src/server/cidr.mjs); the credential is
 [`src/core/storage/secrets/token-store.mjs`](../src/core/storage/secrets/token-store.mjs).
-What a client may *do* once inside — claiming, delivering, reviewing — is the `meerkat`
+What a client may *do* once inside — claiming, delivering, reviewing — is the `meerkat-cli`
 skill's rules; this page is only about reaching the service at all.
 
 ## 1. The trust model: loopback is the owner's console
@@ -99,7 +99,7 @@ loader enforces both halves: setting `TASKD_TOKEN` *and* `TASKD_TOKEN_FILE` in t
 `CONFIG_FILE_INVALID` error ("keep exactly one"), and a file that carries an inline `TASKD_TOKEN`
 must be `0600` — anything wider is `CONFIG_FILE_INSECURE`. Prefer `TASKD_TOKEN_FILE` when the
 credential should not sit in a file that also holds ordinary settings. See
-[`skills/meerkat/references/cli.md`](../skills/meerkat/references/cli.md).
+[`skills/meerkat-cli/references/cli.md`](../skills/meerkat-cli/references/cli.md).
 
 **Rotation.** `POST /api/v1/token` (loopback only) mints a fresh token and swaps the in-process
 copy at once, so a remote holder of the old token is locked out on its next request. The

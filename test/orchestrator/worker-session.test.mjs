@@ -10,12 +10,13 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
+  WORKER_TRANSCRIPT_DIR,
   WORKER_TRANSCRIPT_MAX_CHARS,
   WORKER_TRANSCRIPT_MAX_TURNS,
   appendWorkerTurn,
@@ -38,6 +39,7 @@ import {
   roundOf,
   sessionResetRequested,
   transcriptFile,
+  transcriptLockFile,
   workerKey,
   workerRecordIsRunning,
 } from "../../src/orchestrator/worker-session.mjs";
@@ -163,6 +165,41 @@ describe("planWorkerOpen", () => {
     assert.equal(plan.mode, "blocked");
     assert.match(plan.reason, /replay failed/);
   });
+
+  it("refuses to resume a poisoned session id (forces replay instead of second resume)", () => {
+    const poisoned = {
+      ...base,
+      poisonedSessions: [
+        { sessionId: "sid-1", reason: "resume_rejected", retiredAt: "2026-12-08T00:00:00.000Z" },
+      ],
+    };
+    const plan = planWorkerOpen(poisoned, {
+      targetDir: "/work/tp-1-r2",
+      now: Date.now(),
+      maxAgeMs: 86_400_000,
+    });
+    assert.equal(plan.mode, "replay");
+    assert.equal(plan.poisoned, true);
+    assert.equal(plan.sessionId, undefined);
+
+    // Also blocks when the poisoned list comes from options (queue row).
+    const planFromOpts = planWorkerOpen(base, {
+      targetDir: "/work/tp-1-r2",
+      now: Date.now(),
+      maxAgeMs: 86_400_000,
+      poisonedSessions: [{ sessionId: "sid-1", reason: "turn_timeout", retiredAt: "2026-12-08T00:00:00.000Z" }],
+    });
+    assert.equal(planFromOpts.mode, "replay");
+    assert.equal(planFromOpts.poisoned, true);
+
+    // A non-poisoned session id still resumes normally even if an older id was retired.
+    const cleanNext = planWorkerOpen(
+      { ...poisoned, sessionId: "sid-2" },
+      { targetDir: "/work/tp-1-r2", now: Date.now(), maxAgeMs: 86_400_000 },
+    );
+    assert.equal(cleanNext.mode, "resume");
+    assert.equal(cleanNext.sessionId, "sid-2");
+  });
 });
 
 describe("worker prompts", () => {
@@ -223,6 +260,135 @@ describe("worker transcript", () => {
       const corrupt = readWorkerTranscript(dir, key);
       assert.deepEqual(corrupt.turns, []);
       assert.ok(corrupt.error);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("numbers turns monotonically and a retry continues instead of resetting", () => {
+    const dir = mkdtempSync(join(tmpdir(), "worker-session-"));
+    try {
+      const key = workerKey("TP-9", 1);
+      // Attempt 1 — dispatch and its failed result.
+      appendWorkerTurn(dir, key, { kind: "dispatch", text: "resume TP-9" });
+      appendWorkerTurn(dir, key, { kind: "result", text: "turn failed: handoff closed" });
+      // Attempt 2 — the requeue re-dispatches the same round; the rows land in
+      // the same file and must continue the numbering, not restart it.
+      appendWorkerTurn(dir, key, { kind: "dispatch", text: "resume TP-9 again" });
+      appendWorkerTurn(dir, key, { kind: "result", text: "delivered" });
+      const read = readWorkerTranscript(dir, key);
+      assert.deepEqual(
+        read.turns.map((turn) => turn.seq),
+        [1, 2, 3, 4],
+        "the merged records of two attempts order strictly ascending by seq",
+      );
+      assert.equal(read.turns[2].text, "resume TP-9 again", "attempt 2 follows attempt 1");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps numbering past the trim bound", () => {
+    const dir = mkdtempSync(join(tmpdir(), "worker-session-"));
+    try {
+      const key = workerKey("TP-9", 2);
+      for (let index = 0; index < WORKER_TRANSCRIPT_MAX_TURNS + 1; index += 1) {
+        appendWorkerTurn(dir, key, { kind: "note", text: `turn ${index}` });
+      }
+      // The oldest row was trimmed; the highest seq survived it.
+      const trimmed = readWorkerTranscript(dir, key);
+      assert.equal(trimmed.turns.length, WORKER_TRANSCRIPT_MAX_TURNS);
+      assert.equal(trimmed.turns[0].seq, 2);
+      appendWorkerTurn(dir, key, { kind: "note", text: "after trim" });
+      const read = readWorkerTranscript(dir, key);
+      assert.equal(read.turns.at(-1).seq, WORKER_TRANSCRIPT_MAX_TURNS + 2, "no reset after trim");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a held lock loses no rows and numbering continues after it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "worker-session-"));
+    try {
+      const key = workerKey("TP-10", 1);
+      appendWorkerTurn(dir, key, { kind: "note", text: "first" });
+      // A live foreign holder (the test runner's parent process) keeps the lock.
+      writeFileSync(
+        transcriptLockFile(dir, key),
+        JSON.stringify({ pid: process.ppid, pidStart: "", token: "test-holder", at: new Date().toISOString() }),
+        "utf8",
+      );
+      const busy = appendWorkerTurn(dir, key, { kind: "note", text: "dropped?" });
+      assert.equal(busy.ok, false, "a busy lock refuses the write instead of a lost update");
+      assert.equal(busy.busy, true);
+      assert.deepEqual(
+        readWorkerTranscript(dir, key).turns.map((turn) => turn.text),
+        ["first"],
+        "the refused write left the file untouched",
+      );
+      rmSync(transcriptLockFile(dir, key), { force: true });
+      const next = appendWorkerTurn(dir, key, { kind: "note", text: "second" });
+      assert.equal(next.ok, true);
+      assert.deepEqual(
+        readWorkerTranscript(dir, key).turns.map((turn) => turn.seq),
+        [1, 2],
+        "numbering continues after the busy window",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a carried transcript continues numbering in the next round", () => {
+    const dir = mkdtempSync(join(tmpdir(), "worker-session-"));
+    try {
+      const previous = workerKey("TP-11", 1);
+      const rework = workerKey("TP-11", 2);
+      appendWorkerTurn(dir, previous, { kind: "dispatch", text: "a" });
+      appendWorkerTurn(dir, previous, { kind: "result", text: "b" });
+      assert.equal(copyWorkerTranscript(dir, previous, rework).copied, true);
+      appendWorkerTurn(dir, rework, { kind: "dispatch", text: "c" });
+      assert.deepEqual(
+        readWorkerTranscript(dir, rework).turns.map((turn) => turn.seq),
+        [1, 2, 3],
+        "the carried rows keep their seqs and the next append continues",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("renders merged turns in seq order, not file order", () => {
+    const shuffled = [
+      { at: "2026-01-01T00:00:02.000Z", kind: "result", text: "second", seq: 2 },
+      { at: "2026-01-01T00:00:01.000Z", kind: "dispatch", text: "first", seq: 1 },
+      { at: "2026-01-01T00:00:03.000Z", kind: "result", text: "third", seq: 3 },
+    ];
+    assert.match(renderReplay({ turns: shuffled }), /^.*first[\s\S]*second[\s\S]*third/);
+    // Legacy rows without a seq keep their file order at the tie.
+    const legacy = [
+      { at: "2026-01-01T00:00:01.000Z", kind: "note", text: "a" },
+      { at: "2026-01-01T00:00:02.000Z", kind: "note", text: "b" },
+    ];
+    assert.match(renderReplay(legacy), /a[\s\S]*b/);
+  });
+
+  it("numbers legacy rows without a seq from 1", () => {
+    const dir = mkdtempSync(join(tmpdir(), "worker-session-"));
+    try {
+      const key = workerKey("TP-12", 1);
+      mkdirSync(join(dir, WORKER_TRANSCRIPT_DIR), { recursive: true });
+      writeFileSync(
+        transcriptFile(dir, key),
+        JSON.stringify({
+          version: 1,
+          turns: [{ at: "2026-01-01T00:00:00.000Z", kind: "note", text: "legacy" }],
+        }),
+        "utf8",
+      );
+      const next = appendWorkerTurn(dir, key, { kind: "note", text: "new" });
+      assert.equal(next.ok, true);
+      assert.equal(next.turns.at(-1).seq, 1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -314,6 +480,18 @@ describe("rework continuity", () => {
     );
     assert.equal(planWorkerCarry({ ...previous, blocked: true }, good).ok, false);
     assert.equal(planWorkerCarry({ ...previous, worktree_gone: true }, good).ok, false);
+    assert.equal(
+      planWorkerCarry(
+        {
+          ...previous,
+          sessionId: "sid-bad",
+          poisonedSessions: [{ sessionId: "sid-bad", reason: "agent_turn_error", retiredAt: "2026-12-08T00:00:00.000Z" }],
+        },
+        good,
+      ).ok,
+      false,
+      "a poisoned session must not be carried into rework",
+    );
     assert.equal(planWorkerCarry(null, good).ok, false);
   });
 

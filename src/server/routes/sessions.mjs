@@ -7,7 +7,7 @@
  */
 
 import { sessionToWire } from "../../foundation/wire.mjs";
-import { ROLE_SKILL_SOURCES, TOKEN_SOURCES } from "../../core/index.mjs";
+import { ROLE_SKILL_SOURCES, SESSION_SUMMARY_WINDOWS, TOKEN_SOURCES } from "../../core/index.mjs";
 import { arr, int, intOrUndefined, obj, oneOf, REQUEST, shape, str } from "../requests.mjs";
 import { resolveTask, sessionsWire } from "../task-view.mjs";
 
@@ -56,14 +56,20 @@ const REGISTER_BODY = shape({
   telemetry: TELEMETRY_BODY,
 });
 
-/** `POST /api/v1/tasks/:ref/sessions/:sessionId/close` — `status` defaults to `closed`. */
-const CLOSE_BODY = shape({ status: REQUEST.sessionStatus, telemetry: TELEMETRY_BODY });
+/**
+ * `POST /api/v1/tasks/:ref/sessions/:sessionId/close` — `status` defaults to
+ * `closed`. `meta` is the close's metadata merge (TP-0611 — the settle
+ * analytics ride here); an omitted object keeps the recorded keys.
+ */
+const CLOSE_BODY = shape({ status: REQUEST.sessionStatus, meta: obj(), telemetry: TELEMETRY_BODY });
 
 /** `POST /api/v1/tasks/:ref/sessions/close` — close by the natural key. */
 const CLOSE_BY_KEY_BODY = shape({
   seg: str(),
   owner: str(),
+  owner_kind: str(),
   status: REQUEST.sessionStatus,
+  meta: obj(),
   telemetry: TELEMETRY_BODY,
 });
 
@@ -74,6 +80,39 @@ const LIST_QUERY = shape({
   status: REQUEST.sessionStatus,
   limit: str(),
 });
+
+/** `GET /api/v1/tasks/sessions/summary` — fixed 7d role × owner_kind aggregation (TP-0612). */
+const SUMMARY_QUERY = shape({
+  window: oneOf(SESSION_SUMMARY_WINDOWS),
+});
+
+/** One summary row → snake_case JSON (keeps `foundation/wire.mjs` untouched per TP-0612 scope). */
+function summaryEntryToJson(entry) {
+  return {
+    role: entry.role,
+    owner_kind: entry.ownerKind,
+    turns: entry.turns,
+    outcomes: {
+      completed: entry.outcomes.completed,
+      failed: entry.outcomes.failed,
+      interrupted: entry.outcomes.interrupted,
+    },
+    duration_ms: {
+      p50: entry.durationMs.p50,
+      p90: entry.durationMs.p90,
+    },
+    cost_usd: entry.costUsd,
+    last_active_at: entry.lastActiveAt,
+    running_tasks: entry.runningTasks.map((task) => ({
+      task_id: task.taskId,
+      identifier: task.identifier,
+      title: task.title,
+      session_id: task.sessionId,
+      seg: task.seg,
+      ts: task.ts,
+    })),
+  };
+}
 
 /** @param {object} router @param {{board: object}} surface */
 export function registerSessionRoutes(router, surface) {
@@ -88,6 +127,19 @@ export function registerSessionRoutes(router, surface) {
     });
     return { sessions: sessions.map(sessionToWire) };
   }, { query: LIST_QUERY });
+
+  router.get("/api/v1/tasks/sessions/summary", ({ query }) => {
+    const window = query.get("window");
+    const summary = commands.summarizeSessions({
+      ...(window === null ? {} : { window }),
+    });
+    return {
+      window: summary.window,
+      since: summary.since,
+      until: summary.until,
+      entries: summary.entries.map(summaryEntryToJson),
+    };
+  }, { query: SUMMARY_QUERY });
 
   router.get("/api/v1/tasks/:ref/sessions", ({ params }) => {
     const task = resolveTask(repos, params.ref);
@@ -119,7 +171,9 @@ export function registerSessionRoutes(router, surface) {
       taskId: task.id,
       seg: body.seg,
       owner: body.owner ?? actor?.id,
+      ownerKind: body.owner_kind,
       status: body.status,
+      meta: body.meta,
       telemetry: body.telemetry,
       actor,
     });
@@ -131,6 +185,7 @@ export function registerSessionRoutes(router, surface) {
     const closed = commands.closeSession({
       sessionId: params.sessionId,
       status: body.status,
+      meta: body.meta,
       telemetry: body.telemetry,
       actor,
     });

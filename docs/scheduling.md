@@ -15,7 +15,7 @@ source, and every clock is a bounded, idempotent pass over state the board alrea
 | **ping** clock | prunes dead pids, probes the board's `/health`, keeps the registry honest | no board **API** read and no model turn; the probe never stops the board |
 | **tick** clock | runs the deterministic passes in-process | one tick per cadence, under one lock |
 | **poll** | scans candidates, claims, enqueues the handoff | **the atomic claim is the single dispatch source** |
-| **patrol** | the SLA pass: stale claims, review aging, recovery | no silent state; every alert is re-checked before emit |
+| **patrol** | the SLA pass: stale claims, review aging, recovery, and the runtime directories' GC (TP-0585) | no silent state; every alert is re-checked before emit; every GC round logs its counts |
 | **workflow** | review dispatch, verdict application, containers | the delivery gate is enforced by the board, not the prompt |
 | **session pool** | worker and reviewer sessions per card, a director lane per project | one writer per card; concurrency is capped |
 | **director** | assigns unowned cards, answers worker questions, plans replans and checkpoints, escalates an unsure reserved matter | the only LLM decision lane; it moves nothing to `done`; at a replan/checkpoint it may run at most three one-shot lens children |
@@ -146,13 +146,20 @@ starts and writes nothing.
 ## The time contract
 
 The clocks are not independent knobs: each one is a bound on another, and the inequalities
-are asserted in `test/orchestrator/time-contract.test.mjs`. There is deliberately no agent
-turn bound: a card turn runs until its child exits (ADR 0039). Every clock below is a
-process-level fact.
+are asserted in `test/orchestrator/time-contract.test.mjs`. There is deliberately no default
+wall-clock turn bound: a productive long turn is never cut for running long (ADR 0039).
+Instead, the semantic turn watchdog (`turn-watchdog.mjs`, BM-10 / TP-0583) bounds *awake*
+semantic silence with two configurable budgets — idle (`MEERKAT_TASKPANEL_TURN_IDLE_MS`)
+and tool-in-flight (`MEERKAT_TASKPANEL_TURN_TOOL_MS`) — excludes host suspend gaps via an
+awake-clock, and exempts any turn once `TerminalObserved` is latched. Every clock below is a
+process-level or semantic-liveness fact.
 
 | Clock | Default | Home |
 |---|---:|---|
 | skill opener timeout | 10 min (`OPENER_TIMEOUT_MS`) | `loop-state.mjs`, `session.mjs` |
+| semantic watchdog idle budget | 2 h (`DEFAULT_TURN_IDLE_MS`, `MEERKAT_TASKPANEL_TURN_IDLE_MS`; `0` = off) | `loop-state.mjs`, `turn-watchdog.mjs` |
+| semantic watchdog tool-in-flight budget | 4 h (`DEFAULT_TURN_TOOL_MS`, `MEERKAT_TASKPANEL_TURN_TOOL_MS`; `0` = off) | `loop-state.mjs`, `turn-watchdog.mjs` |
+| semantic watchdog tick / host-suspend threshold | 5 s (`WATCHDOG_TICK_MS`) / 30 s (`WATCHDOG_SUSPEND_THRESHOLD_MS`) | `loop-state.mjs`, `turn-watchdog.mjs` |
 | worker heartbeat | ≤ 10 min | worker handoff |
 | loop card heartbeat during a turn | 5 min (`CARD_HEARTBEAT_MS`) | `session.mjs` |
 | `HEARTBEAT_FRESH_MS` / `CLAIM_STALE_SAME_MS` / `CLAIM_STALE_ANY_MS` | 10 min / 30 min / 6 h | `foundation/constants.mjs` |
@@ -186,9 +193,24 @@ Every cycle is bounded, and every bound has one exported constant. The recovery 
 (`test/contract/recovery-inventory.test.mjs`) fails when a bound changes without its table
 changing with it; it does not parse prose.
 
-- A card turn has no wall-clock bound: its child runs until it exits. A clean exit after an
-  interrupt is transient and spends the crash-recovery counter (`recoveries`), not an attempt;
-  three in a row park the card. The only timer the pool arms is the skill opener's 10 minutes.
+- A card turn has no default wall-clock bound (ADR 0039): continuous semantic progress runs
+  without an upper wall-clock cap. A genuinely hung turn converges under the semantic watchdog
+  (`src/orchestrator/turn-watchdog.mjs`, BM-10): awake silence past `DEFAULT_TURN_IDLE_MS`
+  (2 h, `MEERKAT_TASKPANEL_TURN_IDLE_MS`) interrupts the turn and classifies as retryable
+  `turn_timeout`; while any tool call is in flight, the idle budget does not apply and the
+  independent `DEFAULT_TURN_TOOL_MS` (4 h, `MEERKAT_TASKPANEL_TURN_TOOL_MS`) governs instead;
+  host sleep/suspend gaps above `WATCHDOG_SUSPEND_THRESHOLD_MS` (30 s) are excluded from awake
+  silence; and once `TerminalObserved` is latched, the turn is exempt from hang
+  reclassification. A clean exit after an interrupt is transient and spends the crash-recovery
+  counter (`recoveries`), not an attempt; three in a row park the card. The skill opener keeps
+  its own 10-minute wall-clock bound (`OPENER_TIMEOUT_MS`).
+- A failed turn classifies into one stable `failure_reason` on the queue row
+  (`src/orchestrator/turn-errors.mjs`). Only infrastructure reasons — a timeout, a broken
+  stream, a dead session, a send refused while a turn is in flight — ride the attempt bound;
+  an agent-class failure (the turn ran and produced a bad outcome), a spawn failure, or
+  anything unclassifiable parks the card on the first failure with a hold that names the
+  reason. A retry is a paid turn, so the whitelist is deny-by-default
+  (ADR [0050](adr/0050-failure-reasons-drive-the-retry-whitelist.md)).
 - A `processing` row whose process is gone is recovered by the resident pool's **dead-row
   scan** (`DEAD_ROW_SCAN_MS`, 1 s), armed after the startup reattach and its post-drain pass.
   It skips in-flight rows and busy session keys, never preempts a live pool's claim, and never
@@ -214,6 +236,43 @@ changing with it; it does not parse prose.
 - A one-shot pass is bounded by its CLI child bound; an unreadable board fails the pass, not
   the process.
 
+### Guard counts: where each lives, and what the guard reads
+
+Every bounded cycle's counter and its bound are pinned by the recovery inventory
+(`test/contract/recovery-inventory.test.mjs`). This is where each count **lives** and what
+its guard **reads** — the audit-as-state-machine rule (TP-0597) is: when record rows already
+carry the count, the guard reads the rows, and a separate counter is at most a migration
+mirror.
+
+**Loop side** (JSON files under the loop state dir; a failed dispatch never reaches the
+board, so there is no record surface to derive from — building one is a recorded decision,
+not a drift):
+
+| Count | Lives in | Guard |
+|---|---|---|
+| delivery attempts | queue row `attempts` (`cards.queue.json`) | cap 3 → row `failed` + hold; `rowDispatches` bounds the director lane (2) |
+| crash recoveries | queue row `recoveries`, the session rows' own counters | cap 3 → park |
+| admission-deferral streak | `deferrals.json` `count` (plus `claim_refusals`) | alert 3, hold 5, dispatch 3 (`shouldHoldDeferral`) |
+| boot-failure streak | the boot ledger | `BOOT_FAILURE_THRESHOLD` 3 |
+
+**Board side** (SQLite; every write leaves a `task_activities` row and `comments` refuses
+UPDATE/DELETE, so the comment trail is an append-only record):
+
+| Count | Lives in | Guard reads |
+|---|---|---|
+| applied rework rejections | the `VERDICT: REJECT (review …, round …).` record comments (`foundation/reject-record.mjs` owns the shape) | **the record rows**, through `comments.countAppliedRejections` → `reviewRejectEpoch`; `meta.review_rejects` stays written as the mirror and retires after the dual-source period |
+| review re-dispatches | `meta.review_retry` on the review card | the mirror (the reopen note's body embeds prose, and the reopen moves are shared with human moves — a weaker record signature; the next candidate) |
+| landing-resolution rejections | `meta.landing_resolution_rejects` on the resolution card | the mirror (the `escalate` tier reset writes `0`, so the epoch needs a decision first) |
+| delivery/rework rounds | `delivery_round`, `meta.rework_round` | markers, not counters — already record-carried |
+| handoff round settlement | `meta.handoff_consumed_round` / `handoff_declined_round` | markers through the one reader (`foundation/handoff-round.mjs`) |
+
+The record read has one named failure mode: a crash between the rejection's `setMeta` and
+its comment leaves the mirror one ahead of the record, and the record wins — costing at most
+one extra rework round before the human hold, never a premature park (at-most-once is the
+deliberate bias). An evolution's rejection posts the same record line but is a **replan**
+(ADR [0027](adr/0027-evolution-is-a-card-kind.md)); the rework breaker never reads an
+evolution card, so the line's meaning is partitioned by the card's own kind.
+
 ### Settled levels
 
 `taskctl loop` (and `doctor`) report the pool's state from one shared verdict:
@@ -225,6 +284,49 @@ phase, the heartbeat. A turn in flight is not a liveness fact (ADR 0039), so the
 `tickStartedAt` marker; planning is still decoupled from turns
 (ADR [0029](adr/0029-planning-is-decoupled-from-turns.md)) through the in-process registry,
 which decides card-in-flight and is never persisted.
+
+## Breakers are constitution: the limits inventory
+
+Every loop limit is one of two kinds, decided once and recorded here (TP-0595, from the
+benchmark lesson: "Fixed on purpose: they are backstops against members passing work around
+forever, **not tuning knobs**" — a breaker that can be loosened from configuration *is*
+loosened at the incident):
+
+- **Constitution** — a hard-coded constant. The workflow breaker bounds accept a stored
+  value that *tightens* them and clamp anything above the constant, at both readers: the
+  loop's resolver (`foundation/scheduling.mjs`) and the domain planners every transport
+  flows through (`core/domain/workflow.mjs`'s `breakerBound` — loop argv, a hand-run
+  `issue reconcile --workflow`, HTTP alike). Old deployments keep the keys; a value past
+  the constant is absorbed, never applied. The schema bands stay: a malformed evolution
+  value still refuses.
+- **Knob** — a deployment fact: host capacity, a clock cadence, an alerting threshold.
+  It stays configurable because loosening it thrashes the operator's own machine or delays
+  an alert — it never lets work loop forever.
+
+The values themselves are pinned by `test/contract/recovery-inventory.test.mjs` and the
+workflow suites; this table records the classification and its reason.
+
+| Limit | Value | Kind | Why |
+|---|---|---|---|
+| review-rejection breaker | `DEFAULT_REWORK_MAX_ROUNDS` = 4 | constitution (tighten-only) | the park decision; a human release starts a fresh epoch of the same size (`loop_hold_retry_base`), so configuration must not widen it |
+| one pass's write cap | `DEFAULT_WORKFLOW_MAX_ACTIONS` = 20 | constitution (tighten-only) | the blast radius of one workflow pass on the shared board; a large board digests by iterating passes, not by raising the gate |
+| evolution default cap | `EVOLUTION_MAX_ROUNDS_DEFAULT` = 12 (hard cap 64 needs an ADR) | constitution (tighten-only default fill) | the environment must not mint what only a person may freeze: 13..64 stays reachable only through a card's own `max_rounds`, which always wins |
+| verdict re-dispatch retries | `DEFAULT_REVIEW_REOPEN_MAX` = 2 | constitution | no transport plumbs an override; the planner-internal `config.reviewReopenMax` clamps the same way |
+| queue dispatch attempts / crash recoveries | `DEFAULT_CARD_MAX_ATTEMPTS` / `DEFAULT_RECOVERY_MAX` = 3 / 3 | constitution | `orchestrator/queue.mjs` constants; never configurable |
+| director-lane attempts | `DIRECTOR_MAX_ATTEMPTS` = 2 | constitution | `orchestrator/session.mjs` |
+| deferral ladder | alert 3 / hold 5 / dispatch-hold 3 | constitution | `orchestrator/deferrals.mjs` |
+| boot failures + backoff ladder | 3 then 5s/15s/60s/300s | constitution | `orchestrator/boot-health.mjs` |
+| `taskctl` child bound | `CLI_TIMEOUT_MS` 60 s, `CLI_MAX_OUTPUT_BYTES` 32 MiB | constitution | "no configuration key" is the recorded decision on each constant |
+| transcript prompt bounds | 12 turns / 8 000 chars | constitution | `orchestrator/worker-session.mjs` |
+| pool budgets (start, kill grace, stale, reattach, drain) | 5 min / 60 s / 90 s / 120 s / 10 s | constitution | `foundation/loop-state.mjs`; the time contract above owns the clock table |
+| claim windows | fresh 10 min / same-holder 30 min / takeover 6 h | constitution | `foundation/constants.mjs` |
+| fleet / project / pool session caps | `maxConcurrency` 8, `projectConcurrency`, `sessionPoolMax` 8 | knob | host capacity facts; loosening them thrashes the operator's own machine |
+| clocks | ping 60 s, continue 600 s, patrol 300 s, poll 1 s, idle 30 min, session age 24 h, event cadence | knob | cadence, not safety; each is a bound on another (§ The time contract) |
+| silent-review aging | `reviewAgingMinutes` 60 | knob | alerts only, never holds |
+| evolution checkpoint cadence | `evolutionSliceRounds` 1..12 | knob | a cadence, not a budget (ADR 0027) |
+| lane read caps | `--board-limit` 500, `--trail-limit` | knob | pagination; the workflow and SLA snapshots stay complete by design |
+| host CPU brake | `cpuPausePct` | knob | hardware-dependent; it pauses dispatch, never loops it |
+| policy switches | `claimUnassigned`, `recoverStale`, `recoverWedged`, `continue`, `eventContinue`, `workflow`, `patrolLlm`, `workspace`, `landing`, … | knob | on/off behaviour, not numeric limits; switching recovery off stalls visibly, never loops |
 
 ## The board's own health
 
@@ -339,7 +441,10 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
   the native session is gone, the pool replays a bounded, supervisor-owned transcript (the
   last 12 worker turns, ≤ 8 000 characters) and marks the record `resumed_by_replay`; if
   replay fails too, the row fails and the doctor raises it. The supervisor never silently
-  starts a second worker for a card whose session it could not restore.
+  starts a second worker for a card whose session it could not restore. Every transcript
+  row carries a `seq` allocated under the transcript's own file lock (TP-0580): a retry's
+  rows continue the previous attempt's numbering instead of restarting at 1, and the
+  replay renders the merged rows in seq order — the ordering key, not the row's timestamp.
 - **Rework continuity** — a rejection reuses the rejected round's worktree and branch and
   **rekeys the live worker process in place** (`r<n>` → `r<n+1>`): no spawn, no re-brief.
   If the process is gone, the bounded transcript is copied to the new key and replayed.
@@ -429,6 +534,22 @@ grace; a live card's or an unknown card's broken lane is kept and reported, exac
 usable one. `taskctl worktree sweep --dry-run` gives a session the lane report
 (`would_remove` / `kept` with a reason); a session's own sweep never removes a lane.
 
+### The runtime directories' GC (TP-0585)
+
+The same patrol pass gives the runtime directories their lifecycle. The judgment order is
+fixed — **lock → board → TTL** — and is the point: liveness is an OS advisory lock the
+kernel releases when its holder dies ([ADR 0045](adr/0045-runtime-dir-liveness-is-an-os-advisory-lock.md)),
+never an age guess about a directory something may be using. The loop holds the card dir's
+lock (`<project>/.meerkat/<id>/.gc_lock`) from dispatch until settle; a held dir is kept
+whatever else is true, a board-known in-flight card's dir is kept whatever its age, and
+only a terminal or absent card's dir — or a metadata-less orphan past the 7-day TTL — is
+reclaimed. Regeneratable artifacts go strictly by the writers' own temp basename patterns;
+`.git` and user files are never candidates, and a directory whose lock cannot be judged is
+never touched. The `loop/` half reclaims only what no owner cleans: unreferenced worker
+transcripts and crashed atomic-write temps. Every round logs one count line
+(`runtime_gc: dirs=… kept_locked=… kept_active=… reclaimed=… orphaned=… artifacts=…
+unreadable=…`); `MEERKAT_TASKPANEL_RUNTIME_GC=off` stops the sweeper entirely.
+
 ### Session worktrees: the human half
 
 A human working in a session worktree is not a card session. The supervisor never opens,
@@ -440,6 +561,25 @@ the board and in git.
 Without a pool the continue clock still runs patrol and workflow, but poll claims nothing,
 so no row ever reaches a lane. This is the one-shot (cron) shape: discovery and SLA still
 work; card dispatch is paused.
+
+### Pending delivery: the witness precedes the walk
+
+A card turn's terminal state — `completed` or `failed`, with its delivery report — is
+persisted to `loop/deliveries/<row id>.json` **inside the queue lock, before the queue row
+walks terminal** (TP-0576; ADR [0045](adr/0045-pending-delivery-store-is-files-not-sqlite.md),
+why files and not SQLite). The invariant: *a terminal row implies its record exists*. An
+`interrupted` turn needs no record here — its durable pre-walk witness is the interrupt
+request itself.
+
+The redelivery drain (补交付) consumes the records: once on the startup path, between the
+first interrupt drain and the reattach pass (so a finished handoff is never resumed as a new
+turn), then on the poll cadence for a record whose application failed transiently. Applying a
+record never advances a state twice: the queue walk skips terminal rows, the ledger upsert
+runs only when no terminal row exists for the session, a hold applies only while the card is
+still `in_progress`, and a record older than its row's round is dropped. Unlinking the record
+is the commit. Three walks carry a record — the completed settlement (with the report), the
+attempt-cap `failed` hold, and the unrestorable-session park; the directory is otherwise
+empty and self-cleaning.
 
 ### Failure modes
 
@@ -468,6 +608,7 @@ work; card dispatch is paused.
 | event subscriber | `orchestrator/subscribe.mjs` |
 | director/question/intake lanes | `orchestrator/questions.mjs`, `orchestrator/deferrals.mjs` |
 | state, locks, time bounds | `foundation/loop-state.mjs`, `foundation/daemon-state.mjs`, `foundation/scheduling.mjs` |
+| runtime directories' GC (`MEERKAT_TASKPANEL_RUNTIME_GC=off` stops it) | `orchestrator/runtime-gc.mjs`, `foundation/dir-lock.mjs`, `foundation/card-write.mjs` |
 | read-only reports | `orchestrator/status.mjs`, `orchestrator/doctor.mjs`, `orchestrator/console.mjs` |
 
 Dependencies point one way: `orchestrator → foundation`; the orchestrator never imports the
@@ -489,6 +630,7 @@ names are one frozen list in `foundation/loop-state.mjs#STATE_FILES`.
 | `deferrals.json` | poll | admission holds and the backoff streak |
 | `landing-holds.json` | workflow | acceptance merges held by a dirty checkout |
 | `interrupts/` | supervisor | the cross-process turn-interrupt channel |
+| `deliveries/` | pool | the 待交付 (pending delivery) records a crash left behind (TP-0576) |
 | `worker-transcripts/` | pool | the bounded replay source |
 | `supervisor.state.json`, `continue.state.json`, `subscribe.state.json` | clocks | each entry's own cursor/state |
 | `supervisor.health.json`, `board-health.json`, `pool-wedge.json` | long-lived entries | boot ledger, `/health` streak, last wedge action |
@@ -597,9 +739,11 @@ leaves the card `todo` for a person (console `evolution-stopped`, doctor `STOPPE
 `escalate` becomes the one crash-safe `hold_card(escalation)` path. A release or reopen writes
 the same slice baseline in the move's own transaction; the safety cap is absolute and never
 reset. The loop's `--evolution-slice-rounds` (1..12, default 12) and `--evolution-max-rounds`
-(1..64, default 12) are the defaults a frozen card value overrides, carried to the planner
-through `issue reconcile`; an out-of-range value is a `VALIDATION_FAILED` refusal at loop
-start. Status, gate and budget are [evolutions.md](evolutions.md)'s subject.
+(default 12) are the defaults a frozen card value overrides, carried to the planner through
+`issue reconcile`; an out-of-range value is a `VALIDATION_FAILED` refusal at loop start.
+The max-rounds default is a breaker bound: it may tighten 12, never relax it — 13..64 is
+reachable only through a person's freeze on the card (§ Breakers are constitution).
+Status, gate and budget are [evolutions.md](evolutions.md)'s subject.
 
 ## Role skills and platform routing
 
@@ -614,7 +758,10 @@ The role a card gets is selected from its lane and assignee at session open:
 
 Every kind loads the skill inside the adapter when the session opens, so no lane spends a
 model turn on a `/<role>` opener; the attribution the skill's writes need rides the envelope
-(or the card system prompt). The opener send path stays in the pool for a future kind with no
+(or the card system prompt), and the row's agent is pinned as `TASKCTL_AGENT` on the session
+process at spawn — the environment fact a write falls back to when the model omits `--agent`
+(TP-0567; codex serves each distinct agent with its own app-server, since `thread/start`
+carries no per-thread env). The opener send path stays in the pool for a future kind with no
 injection point.
 
 A reviewer never falls back to another role; a worker may fall back to the Worker role. The
@@ -632,6 +779,16 @@ board write, and a kind without subagents runs each lens in-turn (ADR 0036). It 
 kind that carries the director skill, keyed per project directory, and signs every write as
 `Director`. The ladder and the question/intake protocols are in the `meerkat-director` skill;
 the queue rows are `orchestrator/questions.mjs`.
+
+The lane's board surface is an allowlist (TP-0594, ADR 0049): the pool pins `TASKCTL_LANE=director`
+on the session environment at spawn — the same environment fact as `TASKCTL_AGENT` (TP-0567) —
+and the CLI front door refuses every command outside `LANE_BOARD_VERBS.director`
+(`src/foundation/role-tools.mjs`) with `LANE_VERB_FORBIDDEN` before any board contact. The
+whitelist is the decisions' reads and writes — issue get/list/create/update/meta/move/assign,
+comment add/list, relation add/list, intake get/list/complete/fail, `project dir`,
+`role list` — and none of the work verbs; a claim, a delivery or a heartbeat from the
+decision lane is a refusal, and the row's settled/unsettled check treats a turn that could
+not write as unsettled. A human terminal carries no lane pin and keeps the whole board.
 
 ## Continuity: the same worker, resumed by id
 
@@ -656,6 +813,41 @@ is what a card meets. `--workspace=shared` is the explicit opt-out.
 Admission failure is not a claim failure: the card is held unclaimed, recorded in
 `deferrals.json`, and retried with a bounded backoff (30 s → 1 h from the third failure).
 The doctor reports three consecutive failures even though no queue row exists.
+
+### Dispatch rejection codes
+
+Every refusal between "the scan saw the card" and "the worker is running" names one stable
+`DISPATCH_REJECT_REASON` (`src/foundation/loop-state.mjs`), decided **at the branch that
+refuses** — nothing downstream reverse-parses the prose to recover a reason (ADR 0046).
+The deferral ledger's `code`, the claim-identity plan, the authorize verdict and the dispatch
+refusals all carry a member; `ADMISSION_FAILED` is the deny-by-default fallback, and a card the
+loop finally parks takes the code onto `meta.loop_hold_code`, which `taskctl doctor`'s
+`looping.held` rows and the card wire read.
+
+| Code | The branch that names it |
+|---|---|
+| `ADMISSION_NO_PROJECT` | the card names no project |
+| `ADMISSION_CONCURRENCY_CAP` | the project is at its concurrency cap (backpressure, unaccounted) |
+| `ADMISSION_BRIEF_WATCH_FAILED` | the card brief watch could not be registered |
+| `ADMISSION_CARD_TERMINAL` | the card was written once and is already terminal |
+| `ADMISSION_PROJECT_DIR` | the project map refuses the card's project (the prose keeps which `PROJECT_DIR_*` cause) |
+| `ADMISSION_WORKSPACE` | the card's lane workspace is unusable (the prose keeps which `WORKSPACE_*` cause) |
+| `ADMISSION_FAILED` | an unmapped admission refusal — deny by default, never a new string |
+| `DISPATCH_FAILED` | the dispatch could not start a worker; the claim goes back (parked at the tighter bound, three) |
+| `REASSIGN_FAILED` | the audited Worker-fallback reassignment was refused |
+| `CLAIM_RELEASE_FAILED` | a claimed card could not be moved back to `todo` after a failed dispatch |
+| `WORKER_SESSION_UNRESTORABLE` | the card's worker session could not be restored; the recovery bound parked it |
+| `REVIEW_SESSION_UNRESTORABLE` | the card's reviewer session could not be restored |
+| `STALE_CLAIM_EXHAUSTED` | a dead row whose attempt bound ran out before a live owner appeared |
+| `CLAIM_IDENTITY_MISSING` | nobody can claim it: no scan/default identity, or an unreadable patrol age |
+| `REVIEW_UNASSIGNED` | an unassigned review card has no reviewer to run it |
+| `ASSIGNEE_HUMAN` | a person owns the card; the loop never claims or re-routes it |
+| `ASSIGNEE_WRONG_LANE` | the assignee names the other lane's role — a misroute for the director |
+| `HOLDER_ONLY_WINDOW` | inside the 10 min–6 h window only the live holder may re-claim (`stale_same`) |
+| `REVIEWER_ROLE_MISSING` | the review card's assignee is no installed reviewer-lane role |
+| `ROLE_NOT_INSTALLED` | the role that could run the card is not installed |
+| `ROLE_NO_PLATFORM` | the role is installed on no available kind (`actorKind === null`) |
+| `ASSIGNMENT_MISMATCH` | the dispatch would run as a role the card's assignee does not name (ADR 0015) |
 
 ## Where the supervisor runs
 
@@ -936,12 +1128,22 @@ the crontab **wrapped in a managed marker block**, so enabling is idempotent and
 # >>> meerkat-taskpanel (~/.claude) >>>
 PATH=/home/you/.claude/bin:/home/you/.nvm/versions/node/v24.20.0/bin:/usr/bin:/bin
 * * * * * /home/you/.nvm/versions/node/v24.20.0/bin/node /path/to/runtime/src/cli/index.mjs run --ping-once --actor-kind claude --log ~/.meerkat-taskpanel/logs/supervisor.log --state-dir ~/.meerkat-taskpanel/loop >/dev/null 2>&1
-*/10 * * * * /home/you/.nvm/versions/node/v24.20.0/bin/node /path/to/runtime/src/cli/index.mjs run --continue-once --actor-kind claude --log ~/.meerkat-taskpanel/logs/supervisor.log --state-dir ~/.meerkat-taskpanel/loop >/dev/null 2>&1
+*/10 * * * * /home/you/.nvm/versions/node/v24.20.0/bin/node /path/to/runtime/src/cli/index.mjs run --continue-once --actor-kind claude --log ~/.meerkat-taskpanel/logs/supervisor.log --state-dir ~/.meerkat-taskpanel/loop --notify ~/.meerkat-taskpanel/notify.mjs >/dev/null 2>&1
 # <<< meerkat-taskpanel (~/.claude) <<<
 ```
 
 The marker block *is* the idempotency key: enable replaces, disable strips, status prints.
 cron cannot host the subscriber, so discovery stays on the continue cadence.
+
+### Alerts
+
+The session and continue units carry `--notify <config root>/notify.mjs` — the installer
+renders the notifier beside the units, and every patrol/workflow alert the loop raises is
+piped to it as JSON: appended to `<config root>/logs/alerts.log` (the durable record) and
+raised as a best-effort desktop notification. The script always exits 0, so a machine with
+no notification permission still gets the log, and a failed notification never fails the
+loop pass. Deleting the flag from a unit is the whole opt-out; ping and subscribe carry no
+`--notify` because they emit no alerts.
 
 ### What an enabled supervisor runs
 

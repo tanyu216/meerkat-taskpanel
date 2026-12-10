@@ -13,6 +13,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import {
+  CAPABILITY_REASON,
+  RESUME_VERDICT,
+  invokeResumeRejected,
+  invokeSupplement,
+  invokeTerminalObserved,
+} from "../../src/orchestrator/adapter-capabilities.mjs";
 import { createClaudePool, sessionArgs, usageFromResult } from "../../src/orchestrator/actor-kinds/claude.mjs";
 
 const FAKE = `#!/usr/bin/env node
@@ -27,7 +34,7 @@ let sid = resume === -1 ? "sid-fake-1" : args[resume + 1];
 appendFileSync(join(base, "pids"), process.pid + "\\n");
 appendFileSync(join(base, "argv.jsonl"), JSON.stringify(args) + "\\n");
 appendFileSync(join(base, "cwd"), process.cwd() + "\\n");
-appendFileSync(join(base, "env.jsonl"), JSON.stringify({ kind: process.env.TASKCTL_ACTOR_KIND, path: process.env.PATH }) + "\\n");
+appendFileSync(join(base, "env.jsonl"), JSON.stringify({ kind: process.env.TASKCTL_ACTOR_KIND, agent: process.env.TASKCTL_AGENT, path: process.env.PATH }) + "\\n");
 
 process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: "deepseek-flash", claude_code_version: "2.1.292" }) + "\\n");
 const rl = createInterface({ input: process.stdin });
@@ -55,7 +62,7 @@ rl.on("line", (line) => {
     // Prose names a skill and the tool list carries the string: neither is a call.
     assistant([{ type: "text", text: "I will load \\"meerkat\\"; the tool list says \\"name\\":\\"Skill\\"." }]);
     assistant([
-      { type: "tool_use", id: "t1", name: "Skill", input: { skill: "meerkat" } },
+      { type: "tool_use", id: "t1", name: "Skill", input: { skill: "meerkat-cli" } },
       { type: "tool_use", id: "t2", name: "Read", input: { file_path: "/skills/pdf/SKILL.md", limit: 20 } },
       { type: "tool_use", id: "t3", name: "Read", input: { file_path: "/skills/failed/SKILL.md" } },
       { type: "tool_use", id: "t4", name: "Bash", input: { command: "cat /skills/tdd/SKILL.md" } },
@@ -75,8 +82,8 @@ rl.on("line", (line) => {
       { type: "tool_result", tool_use_id: "t8", is_error: false },
     ]);
     // One command, two markers: one slash event.
-    user([{ type: "text", text: "<command-name>/meerkat</command-name>" }], {
-      toolUseResult: { commandName: "/meerkat" },
+    user([{ type: "text", text: "<command-name>/meerkat-cli</command-name>" }], {
+      toolUseResult: { commandName: "/meerkat-cli" },
     });
     // A built-in command is emitted; the pool's catalog decides it is no skill.
     user([{ type: "text", text: "<command-name>/help</command-name>" }]);
@@ -87,6 +94,13 @@ rl.on("line", (line) => {
     user([{ type: "tool_result", tool_use_id: "s1", is_error: false }], {
       parent_tool_use_id: "sub-1",
     });
+  }
+  if (text.includes("TOOL_NO_ID")) {
+    process.stdout.write(JSON.stringify({
+      type: "assistant",
+      session_id: sid,
+      message: { content: [{ type: "tool_use", name: "Bash", input: { command: "echo hi" } }] },
+    }) + "\\n");
   }
   if (text.includes("HANG")) return;
   if (text.includes("ERR_SUCCESS_SUBTYPE")) {
@@ -193,6 +207,16 @@ function fixture(t) {
   };
 }
 
+/**
+ * A host shell may carry its own `TASKCTL_AGENT`; the pool env under test must
+ * not, so an assertion proves injection rather than inheritance.
+ */
+function withoutAmbientAgent(env) {
+  const copy = { ...env };
+  delete copy.TASKCTL_AGENT;
+  return copy;
+}
+
 describe("claude session environment", () => {
   it("spawns with the session's own kind environment, not the supervisor's", async (t) => {
     const f = fixture(t);
@@ -208,6 +232,46 @@ describe("claude session environment", () => {
     const env = JSON.parse(readFileSync(f.envFile, "utf8").trim());
     assert.equal(env.kind, "codex", "the session writes as its own kind");
     assert.match(env.path, /^\/role\/bin:/, "the kind's shim directory leads PATH");
+  });
+
+  // TP-0567 — the lane's agent identity rides the open options and lands in the
+  // spawned process's env, beside the pinned kind: the shim's `--agent` fallback
+  // then resolves to the row's agent even when the model omits the flag.
+  it("pins the row's agent beside the kind on the session process", async (t) => {
+    const f = fixture(t);
+    const pool = createClaudePool({
+      opts: {},
+      log: f.log,
+      bin: f.bin,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "claude" }),
+    });
+    const handle = pool.openSession({
+      cwd: f.project,
+      role: "reviewer",
+      agentEnv: { TASKCTL_AGENT: "Reviewer" },
+    });
+    await handle.send("hello");
+    await handle.close();
+    const env = JSON.parse(readFileSync(f.envFile, "utf8").trim());
+    assert.equal(env.agent, "Reviewer", "the lane writes as the row's agent");
+    assert.equal(env.kind, "claude", "the kind stays pinned beside the agent");
+  });
+
+  it("injects no agent when the open options carry none", async (t) => {
+    const f = fixture(t);
+    const pool = createClaudePool({
+      opts: {},
+      log: f.log,
+      bin: f.bin,
+      // Production pool env carries no TASKCTL_AGENT (kindEnvironment pins only
+      // the kind); the session env must not invent one.
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "claude" }),
+    });
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    await handle.send("hello");
+    await handle.close();
+    const env = JSON.parse(readFileSync(f.envFile, "utf8").trim());
+    assert.equal(env.agent, undefined, "no agentEnv, no TASKCTL_AGENT on the child");
   });
 });
 
@@ -637,10 +701,260 @@ describe("claude session telemetry — the skill evidence (TP-0419)", () => {
       "file-read:/skills/full/SKILL.md",
       "file-read:/skills/pdf/SKILL.md(partial)",
       "file-read:/skills/tdd/SKILL.md",
-      "skill-tool:meerkat",
+      "skill-tool:meerkat-cli",
       "skill-tool:superpowers@subagent",
       "slash:help",
-      "slash:meerkat",
+      "slash:meerkat-cli",
     ]);
+  });
+
+  it("counts tool_use blocks in toolsObserved even when block.id is missing (BM-09)", async (t) => {
+    const f = fixture(t);
+    const pool = createClaudePool({ opts: {}, log: f.log, bin: f.bin });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    const outcome = await handle.send("TOOL_NO_ID", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+    assert.equal(outcome.toolsObserved, 1, "tool_use without string id must still be counted");
+    await handle.close();
+  });
+});
+
+describe("claude session — BM-10 tool-aware semantic watchdog", () => {
+  it("suppresses idle budget while any tool_use is in flight and converges true idle hangs", async (t) => {
+    const f = fixture(t);
+    const bin = join(f.dir, "fake-claude-watchdog");
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+      import { createInterface } from "node:readline";
+      const rl = createInterface({ input: process.stdin });
+      process.on("SIGINT", () => {});
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        const prompt = String(msg?.message?.content ?? "");
+        if (prompt === "WARMUP") {
+          console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "c-wd-1" }));
+          console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: "c-wd-1", result: "ready" }));
+          return;
+        }
+        if (prompt === "LONG_TOOL") {
+          console.log(JSON.stringify({
+            type: "assistant",
+            session_id: "c-wd-1",
+            message: { role: "assistant", content: [{ type: "tool_use", id: "tu-edit-1", name: "Edit", input: { file_path: "a.js" } }] },
+          }));
+          setTimeout(() => {
+            console.log(JSON.stringify({
+              type: "user",
+              session_id: "c-wd-1",
+              message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-edit-1", content: "ok" }] },
+            }));
+            console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: "c-wd-1", result: "edited" }));
+          }, 260);
+          return;
+        }
+        // HANG emits nothing.
+      });
+      `,
+      "utf8",
+    );
+    chmodSync(bin, 0o755);
+
+    const pool = createClaudePool({ opts: {}, log: f.log, bin });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    assert.equal((await handle.send("WARMUP")).ok, true);
+
+    const toolRes = await handle.send("LONG_TOOL", {
+      idleTimeoutMs: 120,
+      toolTimeoutMs: 800,
+      watchdogTickMs: 20,
+    });
+    assert.equal(toolRes.ok, true, toolRes.error);
+    assert.equal(toolRes.result, "edited");
+
+    const hangRes = await handle.send("HANG", {
+      idleTimeoutMs: 120,
+      toolTimeoutMs: 800,
+      watchdogTickMs: 20,
+    });
+    assert.equal(hangRes.ok, false);
+    assert.equal(hangRes.timedOut, true);
+    assert.equal(hangRes.timeoutKind, "idle");
+  });
+
+  it("escalates to SIGTERM on idle watchdog timeout when the Claude child ignores SIGINT and marks TerminalObserved on result", async (t) => {
+    const f = fixture(t);
+    const bin = join(f.dir, "fake-claude-sigterm");
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+      import { createInterface } from "node:readline";
+      const rl = createInterface({ input: process.stdin });
+      process.on("SIGINT", () => {});
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        const prompt = String(msg?.message?.content ?? "");
+        if (prompt === "RESULT_OK") {
+          console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "c-sig-1" }));
+          console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: "c-sig-1", result: "terminal-ok" }));
+          return;
+        }
+        // HANG ignores SIGINT and never emits result.
+      });
+      `,
+      "utf8",
+    );
+    chmodSync(bin, 0o755);
+
+    const pool = createClaudePool({ opts: { interruptGraceMs: 120 }, log: f.log, bin });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+
+    const okRes = await handle.send("RESULT_OK");
+    assert.equal(okRes.ok, true, okRes.error);
+    assert.equal(okRes.terminalObserved, true, "real result frame sets TerminalObserved");
+    assert.equal(invokeTerminalObserved(handle).observed, true);
+
+    const pid = handle.pid;
+    assert.equal(typeof pid, "number");
+    const hangRes = await handle.send("HANG", {
+      idleTimeoutMs: 100,
+      toolTimeoutMs: 800,
+      watchdogTickMs: 20,
+    });
+    assert.equal(hangRes.ok, false);
+    assert.equal(hangRes.timedOut, true);
+    assert.equal(hangRes.timeoutKind, "idle");
+    assert.equal(hangRes.terminalObserved, false);
+
+    const deadline = Date.now() + 2000;
+    while (!handle.closed && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(handle.closed, true, "SIGINT-ignoring hung Claude process must be terminated via SIGTERM");
+    let alive = true;
+    try {
+      process.kill(pid, 0);
+    } catch {
+      alive = false;
+    }
+    assert.equal(alive, false, "hung Claude child pid must exit after SIGTERM escalation");
+  });
+});
+
+describe("claude session capabilities — BM-11 fail-closed contract and tri-state resumeRejected", () => {
+  it("distinguishes not_rejected (matching session_id), unknown (pre-init exit), and rejected (mismatched session_id)", async (t) => {
+    const f = fixture(t);
+
+    // 1. Checked & not rejected + terminalObserved
+    const poolOk = createClaudePool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => poolOk.close());
+    const resumedOk = poolOk.openSession({ cwd: f.project, sessionId: "sid-same", role: "worker" });
+    assert.equal(resumedOk.capabilities.supplement, null);
+    assert.equal((await invokeSupplement(resumedOk, { text: "steer" })).supported, false);
+
+    const okOutcome = await resumedOk.send("hello", { timeoutMs: 5000 });
+    assert.equal(okOutcome.ok, true, okOutcome.error);
+    assert.equal(okOutcome.terminalObserved, true);
+    assert.equal(invokeTerminalObserved(resumedOk).observed, true);
+    const vOk = invokeResumeRejected(resumedOk);
+    assert.equal(vOk.verdict, RESUME_VERDICT.NOT_REJECTED);
+    assert.equal(vOk.checked, true);
+    assert.equal(vOk.rejected, false);
+    assert.equal(vOk.optInUndetectable, false);
+
+    // Timeout before result => terminalObserved resets to false while resume stays not_rejected
+    const hung = await resumedOk.send("HANG", { timeoutMs: 120 });
+    assert.equal(hung.timedOut, true);
+    assert.equal(hung.terminalObserved, false);
+    assert.equal(invokeResumeRejected(resumedOk).verdict, RESUME_VERDICT.NOT_REJECTED);
+
+    // 2. Unable to determine (unknown): exits 1 before emitting any session_id (no prose guessing)
+    const exitBin = join(f.dir, "exit-no-init-claude.mjs");
+    writeFileSync(
+      exitBin,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", () => process.exit(1));
+`,
+      "utf8",
+    );
+    chmodSync(exitBin, 0o755);
+    const poolExit = createClaudePool({ opts: {}, bin: exitBin, log: () => {} });
+    t.after(() => poolExit.close());
+    const resumedUnknown = poolExit.openSession({ cwd: f.project, sessionId: "sid-same", role: "worker" });
+    const exitOutcome = await resumedUnknown.send("hello", { timeoutMs: 5000 });
+    assert.equal(exitOutcome.ok, false);
+    assert.equal(exitOutcome.terminalObserved, false);
+    const vUnknown = invokeResumeRejected(resumedUnknown);
+    assert.equal(vUnknown.verdict, RESUME_VERDICT.UNKNOWN);
+    assert.equal(vUnknown.checked, false);
+    assert.equal(vUnknown.rejected, false);
+    assert.equal(vUnknown.supported, true);
+    assert.notEqual(vUnknown.verdict, vOk.verdict);
+    assert.notEqual(vUnknown.checked, vOk.checked);
+
+    // 3. Positively rejected: runtime emits a different session_id
+    const mismatchBin = join(f.dir, "mismatch-claude.mjs");
+    writeFileSync(
+      mismatchBin,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", () => {
+  process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-other" }) + "\\n");
+  process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: "sid-other", result: "ok" }) + "\\n");
+});
+`,
+      "utf8",
+    );
+    chmodSync(mismatchBin, 0o755);
+    const poolMis = createClaudePool({ opts: {}, bin: mismatchBin, log: () => {} });
+    t.after(() => poolMis.close());
+    const resumedMis = poolMis.openSession({ cwd: f.project, sessionId: "sid-expected", role: "worker" });
+    const misOutcome = await resumedMis.send("hello", { timeoutMs: 5000 });
+    assert.equal(misOutcome.resumeFailed, true);
+    assert.equal(misOutcome.resumeVerdict, RESUME_VERDICT.REJECTED);
+    const vRej = invokeResumeRejected(resumedMis);
+    assert.equal(vRej.verdict, RESUME_VERDICT.REJECTED);
+    assert.equal(vRej.checked, true);
+    assert.equal(vRej.rejected, true);
+    assert.equal(vRej.reason, CAPABILITY_REASON.RESUME_SESSION_ID_MISMATCH);
+    assert.equal(misOutcome.resumeRejected, RESUME_VERDICT.REJECTED);
+
+    // 4. Confirmed resume (matching session_id) followed by non-zero crash ->
+    //    resumeRejected must stay consistent with resumeVerdict ("not_rejected"), not "unknown".
+    const crashAfterConfirmBin = join(f.dir, "crash-after-confirm-claude.mjs");
+    writeFileSync(
+      crashAfterConfirmBin,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", () => {
+  process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-confirmed" }) + "\\n");
+  setTimeout(() => process.exit(1), 20);
+});
+`,
+      "utf8",
+    );
+    chmodSync(crashAfterConfirmBin, 0o755);
+    const poolCrashConfirmed = createClaudePool({ opts: {}, bin: crashAfterConfirmBin, log: () => {} });
+    t.after(() => poolCrashConfirmed.close());
+    const resumedConfirmed = poolCrashConfirmed.openSession({
+      cwd: f.project,
+      sessionId: "sid-confirmed",
+      role: "worker",
+    });
+    const crashConfirmedOut = await resumedConfirmed.send("hello", { timeoutMs: 5000 });
+    assert.equal(crashConfirmedOut.ok, false);
+    assert.equal(crashConfirmedOut.resumeVerdict, RESUME_VERDICT.NOT_REJECTED);
+    assert.equal(
+      crashConfirmedOut.resumeRejected,
+      RESUME_VERDICT.NOT_REJECTED,
+      "confirmed resume crash must report resumeRejected === not_rejected consistently with resumeVerdict",
+    );
   });
 });

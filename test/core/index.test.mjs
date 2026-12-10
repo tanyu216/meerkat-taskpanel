@@ -45,6 +45,8 @@ const PLANNED = [
   "domain/evolution.mjs",
   // TP-0416 — the session telemetry vocabularies and normaliser.
   "domain/session-telemetry.mjs",
+  // TP-0581 / BM-08 — agent-session CAS state machine and dispatch generation rules (0016).
+  "domain/session-state.mjs",
   "domain/index.mjs",
   "storage/paths.mjs",
   "storage/driver.mjs",
