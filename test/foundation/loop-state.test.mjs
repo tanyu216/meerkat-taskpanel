@@ -337,17 +337,18 @@ describe("loop-state — the ping's one kill decision", () => {
     assert.match(afterKill.reason, /already killed/);
 
     // A restarted pool has a new start token: the old marker never applies.
+    // Use a PID above Linux's pid_max so /proc/<pid>/stat never collides with a live test worker.
     const restarted = wedgeKillAction({
-      poolPid: 5252,
+      poolPid: 999_995_252,
       poolPidStart: "token-2",
-      isAlive: (pid) => pid === 5252,
+      isAlive: (pid) => pid === 999_995_252,
       now: () => NOW,
       phase: "starting",
       startStartedAt,
       marker: later.marker,
     });
     assert.equal(restarted.action, "sigterm");
-    assert.equal(restarted.marker.poolPid, 5252);
+    assert.equal(restarted.marker.poolPid, 999_995_252);
   });
 });
 
