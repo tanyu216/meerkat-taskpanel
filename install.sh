@@ -84,7 +84,7 @@
 #   coding-init        project initialization        → the primary kind only
 #
 # The primary kind is the explicit --supervisor=enable actor kind when one was named,
-# else the first claude|codex|pi in normalized --target order (`--target all` → claude).
+# else the first claude|codex|pi|antigravity in normalized --target order (`--target all` → claude).
 # Move a role later with /meerkat-setup; the runtime finds director wherever its
 # skill is installed.
 
@@ -555,7 +555,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --supervisor-actor-kinds)
-      [ "$#" -ge 2 ] || die "--supervisor-actor-kinds requires a value (claude,codex,pi)"
+      [ "$#" -ge 2 ] || die "--supervisor-actor-kinds requires a value (claude,codex,pi,antigravity)"
       SUPERVISOR_ACTOR_KINDS_FLAG="$2"
       shift 2
       ;;
@@ -695,6 +695,7 @@ for raw in $TARGET; do
       add_target claude
       add_target codex
       add_target pi
+      add_target antigravity
       add_target server
       ;;
     claude | codex | pi | antigravity | server)

@@ -210,7 +210,7 @@ describe("install.sh: targets", () => {
     assert.equal(run.status, 0, run.stderr);
     const tree = join(home, ".meerkat-taskpanel");
     assert.ok(existsSync(join(tree, "src", "server", "main.mjs")), "all includes the server");
-    for (const agentDir of [".claude", ".codex", ".agents"]) {
+    for (const agentDir of [".claude", ".codex", ".agents", ".gemini/config"]) {
       assert.ok(
         existsSync(join(home, agentDir, "skills", "meerkat-cli", "SKILL.md")),
         `${agentDir} must be installed`,

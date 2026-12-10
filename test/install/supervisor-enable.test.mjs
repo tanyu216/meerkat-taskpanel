@@ -1254,11 +1254,11 @@ describe("install.sh: one loop supervisor per machine", () => {
 
     const run = runInstall(["--target", "all", "--prefix", home, "--supervisor=disable", "--scheduler=launchd"], env);
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /^install\.sh: supervisor: disable \(kinds:claude,codex,pi, scheduler: launchd\)$/m);
+    assert.match(run.stdout, /^install\.sh: supervisor: disable \(kinds:claude,codex,pi,antigravity, scheduler: launchd\)$/m);
     assert.match(run.stdout, /every loop kind in --target, so no stray is left/);
 
     const stopped = calls(manager).slice(before).filter((line) => line.startsWith("launchctl bootout"));
-    assert.equal(stopped.length, 12, "three kinds × four units");
+    assert.equal(stopped.length, 16, "four kinds × four units");
   });
 
   it("--supervisor=status covers every loop kind and prints the platform and the discovered scan set", () => {
@@ -1270,7 +1270,7 @@ describe("install.sh: one loop supervisor per machine", () => {
     const run = runInstall(["--target", "all", "--prefix", home, "--supervisor=status", "--scheduler=launchd"], env);
 
     assert.equal(run.status, 0, run.stderr);
-    for (const kind of ["claude", "codex", "pi"]) {
+    for (const kind of ["claude", "codex", "pi", "antigravity"]) {
       assert.match(run.stdout, new RegExp(`^supervisor: status \\(kind=${kind}\\)$`, "m"), kind);
     }
     assert.match(run.stdout, /^supervisor:   platform: claude \(~\/\.claude\)$/m);
@@ -1279,7 +1279,7 @@ describe("install.sh: one loop supervisor per machine", () => {
     const scanLines = run.stdout
       .split("\n")
       .filter((line) => line.startsWith("supervisor:   scan set: "));
-    assert.equal(scanLines.length, 3);
+    assert.equal(scanLines.length, 4);
     for (const line of scanLines) {
       for (const name of ["Developer", "Tester", "Worker", "Reviewer"]) {
         assert.match(line, new RegExp(`\\b${name}\\b`), `${name} in: ${line}`);

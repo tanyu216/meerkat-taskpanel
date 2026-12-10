@@ -457,6 +457,19 @@ function loginHomeRefusalLines(paths, action, verdict) {
 }
 
 /**
+ * Derive the install root (`<home>`) from an agent directory (`<home>/<agent-dir>`),
+ * accounting for multi-segment dirs such as `.gemini/config`.
+ */
+function installHomeFor(agentBase, actorKind) {
+  const rel = AGENT_DIRS[actorKind];
+  if (typeof rel !== "string" || rel === "") return dirname(agentBase);
+  const depth = rel.split("/").filter(Boolean).length;
+  let dir = agentBase;
+  for (let i = 0; i < depth; i += 1) dir = dirname(dir);
+  return dir;
+}
+
+/**
  * Every path and name the action needs, from the agent kind's own directory (`<home>/<agent-dir>`,
  * e.g. `~/.claude`). Pure arithmetic — nothing is created here.
  *
@@ -467,6 +480,8 @@ export function supervisorPaths(options) {
   const agentBase = resolve(options.agentBase);
   const env = options.env ?? process.env;
   const home = options.home ?? homedir();
+  const agentDir = AGENT_DIRS[options.actorKind] ?? basename(agentBase);
+  const installHome = installHomeFor(agentBase, options.actorKind);
 
   const config = options.config
     ? resolve(options.config)
@@ -480,7 +495,8 @@ export function supervisorPaths(options) {
 
   return {
     agentBase,
-    agentDir: basename(agentBase),
+    agentDir,
+    installHome,
     agent: options.agent,
     actorKind: options.actorKind,
     env,
@@ -527,7 +543,7 @@ export function supervisorPaths(options) {
     cronFile: join(agentBase, "scheduling", "cron", "meerkat-taskpanel.cron"),
     // The marker key the docs name — `~/.claude`, the agent *directory*, so each agent kind gets
     // its own block and the three never collide.
-    marker: `~/${basename(agentBase)}`,
+    marker: `~/${agentDir}`,
   };
 }
 
@@ -1293,7 +1309,7 @@ export function staleWarningLines(paths, mechanismName, platform) {
  */
 function relocateLegacyState(options) {
   const { paths, run, log, dryRun } = options;
-  const home = dirname(paths.agentBase);
+  const home = paths.installHome ?? dirname(paths.agentBase);
   const candidates = Object.keys(AGENT_DIRS).map((kind) => ({
     kind,
     dir: join(home, AGENT_DIRS[kind], "meerkat-taskpanel"),
@@ -1377,7 +1393,7 @@ export function runSupervisorAction(options) {
   // built or probed, and the status action (read-only) stays available.
   if (GUARDED_ACTIONS.has(action)) {
     const verdict = installRootVerdict({
-      installRoot: options.installRoot ?? dirname(paths.agentBase),
+      installRoot: options.installRoot ?? paths.installHome ?? dirname(paths.agentBase),
       realHome: options.realHome !== undefined ? options.realHome : realLoginHome({ platform, uid, run }),
       allowNonLogin: options.allowNonLoginHome === true,
     });
@@ -1434,7 +1450,7 @@ export function runSupervisorAction(options) {
     // The scan set is discovered from the target home (the same tree the loop scans),
     // never from the installer's process env.
     const scan = scanSetFromConfig(paths.config, {
-      home: dirname(paths.agentBase),
+      home: paths.installHome ?? dirname(paths.agentBase),
       actorKind: paths.actorKind,
     });
     log(`supervisor:   platform: ${paths.actorKind} (~/${paths.agentDir})`);

@@ -251,7 +251,7 @@ they get only `meerkat-cli` and `meerkat-chat`, with no team layer, shim or unit
 [Personal-assistant skill hosts](#personal-assistant-skill-hosts).
 
 **The primary kind** is the explicit `--supervisor=enable` actor kind when one is named,
-else the first `claude|codex|pi` in normalized `--target` order — `--target all` → `claude`;
+else the first `claude|codex|pi|antigravity` in normalized `--target` order — `--target all` → `claude`;
 `--target codex,pi` → `codex`. It is the same primary `--supervisor=enable` acts on. The
 director, the chat console, `meerkat-setup`, `coding-init` and a fresh install's role skills go
 there, and nowhere else. `--supervisor=disable`/`status` name no primary, so the first loop kind leads.
@@ -472,7 +472,7 @@ an explicit list still narrows the action, and both default to every loop kind i
 flag selects *which* kinds an action applies to, rather than naming the kind the installer
 itself runs as, which is why it is not called `--actor-kind` here: that name is the
 per-command identity flag (`taskctl run --actor-kind claude|codex|pi`). A kind outside
-`{claude,codex,pi}` is rejected (reason on stderr, exit 2).
+`{claude,codex,pi,antigravity}` is rejected (reason on stderr, exit 2).
 
 **One entry point, four actions.** `--supervisor=enable|disable|status|none` (aliases
 `--enable-supervisor`, `--disable-supervisor`, `--supervisor-status`), with
@@ -919,7 +919,7 @@ install.sh [--target claude|codex|pi|server|openclaw|workbuddy|doubao-gui|all]
 | `--continue-interval <sec>` | The judgment clock, rendered into the units; default `600` (10 minutes). It wakes the agent kind with a bounded `Continue` prompt; that turn runs poll, patrol and workflow. |
 | `--continue=yes\|no` | Enable the continue turn. Persisted to the per-kind config; default `yes`. `no` keeps the ping clock but discovers no work until a human runs the poll entry. |
 | `--supervisor=enable\|disable\|status\|none` | Control of the supervisor **daemon** (the units above): `enable` loads/enables it and is the **default**; `disable` unloads/removes it; `status` prints each agent kind's load state, platform and discovered scan set (worker roles + reviewer-lane roles), plus a machine-level view of every loaded loop kind, and changes nothing; `none` writes the units and prints the load command without loading anything (the old plain install). Aliases: `--enable-supervisor`, `--disable-supervisor`, `--supervisor-status`. See [The supervisor: enabled by default](#the-supervisor-enabled-by-default). |
-| `--supervisor-actor-kinds <list>` | Which loop agent kinds the `--supervisor` action applies to — a comma list ⊆ `{claude,codex,pi}`. For `enable` it must name exactly one kind (the primary kind); listing several is refused because one supervisor already holds every kind. `disable`/`status` default to every loop kind in `--target` and accept a narrowing list. A kind outside `--target` is named and dropped. Not `--actor-kind`: that is the loop's per-command identity flag. Any other kind is **rejected** (reason on stderr, exit 2). |
+| `--supervisor-actor-kinds <list>` | Which loop agent kinds the `--supervisor` action applies to — a comma list ⊆ `{claude,codex,pi,antigravity}`. For `enable` it must name exactly one kind (the primary kind); listing several is refused because one supervisor already holds every kind. `disable`/`status` default to every loop kind in `--target` and accept a narrowing list. A kind outside `--target` is named and dropped. Not `--actor-kind`: that is the loop's per-command identity flag. Any other kind is **rejected** (reason on stderr, exit 2). |
 | `--scheduler <auto\|launchd\|systemd\|cron>` | Which mechanism the `--supervisor` action acts on (default `auto`: launchd on macOS, systemd on Linux, cron elsewhere). Only one mechanism may be loaded per agent kind — see [`scheduling.md §The supervisor: enabled by default`](../scheduling.md#the-supervisor-enabled-by-default). |
 | `MEERKAT_TASKPANEL_SUPERVISOR=enable\|disable\|status\|none` | The non-interactive form of `--supervisor` (an explicit flag wins; default `enable`) — the same precedence style as `MEERKAT_TASKPANEL_CLAIM_UNASSIGNED`. |
 | `--link` | Symlink the **board** skill instead of copying it — edits to the repo take effect immediately. Recommended for a checkout. The director, chat console and role skills are always copied (standalone docs + decisions), and a personal-assistant skill host is always copied. For `--target server` it only warns: the runtime tree is always copied, because it must survive the checkout and the npx cache. |

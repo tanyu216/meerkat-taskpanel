@@ -120,21 +120,21 @@ describe("per-kind config — the install-time kind order", () => {
     }
   });
 
-  it("--target all writes claude,codex,pi", () => {
+  it("--target all writes claude,codex,pi,antigravity", () => {
     const home = makeTempDir();
     const bin = makeTempDir();
     const programRoot = makeTempDir();
-    for (const name of ["claude", "codex", "pi", "openclaw"]) makeFakeCli(bin, name);
+    for (const name of ["claude", "codex", "pi", "antigravity", "openclaw"]) makeFakeCli(bin, name);
 
     const run = runInstall(
       ["--target", "all", "--no-server", "--prefix", home],
       envFor(bin, { MEERKAT_TASKPANEL_REPO: programRoot }),
     );
     assert.equal(run.status, 0, run.stderr);
-    for (const kind of ["claude", "codex", "pi"]) {
+    for (const kind of ["claude", "codex", "pi", "antigravity"]) {
       assert.match(
         readFileSync(join(programRoot, `.env.${kind}`), "utf8"),
-        /^MEERKAT_TASKPANEL_AGENT_KIND_ORDER=claude,codex,pi$/m,
+        /^MEERKAT_TASKPANEL_AGENT_KIND_ORDER=claude,codex,pi,antigravity$/m,
         `${kind}: the normalized target order is persisted`,
       );
     }
@@ -142,13 +142,13 @@ describe("per-kind config — the install-time kind order", () => {
 
   it("--supervisor-actor-kinds moves the primary to the front", () => {
     const bin = makeTempDir();
-    for (const name of ["claude", "codex", "pi", "openclaw"]) makeFakeCli(bin, name);
+    for (const name of ["claude", "codex", "pi", "antigravity", "openclaw"]) makeFakeCli(bin, name);
     const run = runInstall(
       ["--target", "all", "--no-server", "--dry-run", "--supervisor=enable", "--supervisor-actor-kinds", "codex"],
       envFor(bin),
     );
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /^install\.sh: agent kind order: codex,claude,pi$/m);
+    assert.match(run.stdout, /^install\.sh: agent kind order: codex,claude,pi,antigravity$/m);
   });
 });
 
