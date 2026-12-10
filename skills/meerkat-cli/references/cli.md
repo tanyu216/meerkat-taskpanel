@@ -126,7 +126,7 @@
 
 | Command | Purpose |
 |---|---|
-| `session set <ref> --seg <seg> --owner-kind <name> [--owner] [--phase] [--pid] [--goal <text>] [--meta k=v]… [--session <id>] [telemetry: --model <name>… --role-skill <name> --role-skill-source <host-inject\|opener> --skills <json> --tokens-input <n> --tokens-output <n> --tokens-cache-read <n> --tokens-cache-write <n> --cost-usd <n> --started-at <iso> --active-ms <n> --last-turn-ms <n> --turns <n> --usage-session <native-id> --token-source <runtime-report\|host-measured\|mixed> --runtime-version <version>]` | See [cli/core.md](cli/core.md). |
+| `session set <ref> --seg <seg> --owner-kind <name> [--owner] [--phase] [--pid] [--goal <text>] [--requested-model <id>] [--routing-rule-id <id>] [--routing-reason <text>] [--meta k=v]… [--session <id>] [telemetry: --model <name>… --role-skill <name> --role-skill-source <host-inject\|opener> --skills <json> --tokens-input <n> --tokens-output <n> --tokens-cache-read <n> --tokens-cache-write <n> --cost-usd <n> --started-at <iso> --active-ms <n> --last-turn-ms <n> --turns <n> --usage-session <native-id> --token-source <runtime-report\|host-measured\|mixed> --runtime-version <version>]` | See [cli/core.md](cli/core.md). |
 | `session id <ref> --seg <seg> [--owner <name>] [--session <task-id>]` | See [cli/core.md](cli/core.md). |
 | `session close <ref> [<session-id>] [--seg <seg>] [--owner <name>] [--owner-kind <kind>] [--failed] [--meta k=v]… [telemetry: --model <name>… --role-skill <name> --role-skill-source <host-inject\|opener> --skills <json> --tokens-input <n> --tokens-output <n> --tokens-cache-read <n> --tokens-cache-write <n> --cost-usd <n> --started-at <iso> --active-ms <n> --last-turn-ms <n> --turns <n> --usage-session <native-id> --token-source <runtime-report\|host-measured\|mixed> --runtime-version <version>]` | See [cli/core.md](cli/core.md). |
 | `session list [<ref>] [--owner <name>] [--owner-kind <kind>] [--status running\|closed\|failed] [--limit <n>]` | See [cli/core.md](cli/core.md). |
@@ -266,5 +266,12 @@ local path answers offline).
 | `worktree leave <slug> [--keep\|--remove] [--project <id>] [--into <ref>]` | See [cli/ops.md](cli/ops.md). |
 | `worktree sweep [--older-than <hours>] [--project <id>] [--into <ref>] [--dry-run]` | See [cli/ops.md](cli/ops.md). |
 | `worktree guard --runtime claude\|codex\|pi` | See [cli/ops.md](cli/ops.md). |
+
+### `llm`
+
+| Command | Purpose |
+|---|---|
+| `llm models list [--kind <claude\|codex\|pi\|antigravity>]` / `llm models sync --file <path\|-> [--kind <claude\|codex\|pi\|antigravity>]` | List or idempotently sync per-platform available model catalogs (`POST /api/v1/llm-routing/models`, ADR 0055). |
+| `llm rules list` / `llm rules set --file <path\|->` | List or atomically replace ordered LLM routing rules (`GET\|PUT /api/v1/llm-routing`, ADR 0055). |
 
 The full prose for each group is in `cli/core.md`, `cli/issue.md` and `cli/ops.md`.

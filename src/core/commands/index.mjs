@@ -12,6 +12,7 @@ import * as comments from "./comments.mjs";
 import * as dictionary from "./dictionary.mjs";
 import * as intake from "./intake.mjs";
 import * as labels from "./labels.mjs";
+import * as llmRouting from "./llm-routing.mjs";
 import * as projects from "./projects.mjs";
 import * as relations from "./relations.mjs";
 import * as reports from "./reports.mjs";
@@ -114,6 +115,11 @@ export function createCommands(ctx) {
     addAttachment: (input) => attachments.addAttachment(ctx, input),
     storeAttachmentContent: (input) => attachments.storeAttachmentContent(ctx, input),
     removeAttachment: (input) => attachments.removeAttachment(ctx, input),
+
+    // LLM routing rules & model catalog (0017 / ADR 0055) --------------------
+    getLlmRouting: (input) => llmRouting.getLlmRouting(ctx, input),
+    setLlmRoutingRules: (input) => llmRouting.setLlmRoutingRules(ctx, input),
+    syncLlmKindModels: (input) => llmRouting.syncLlmKindModels(ctx, input),
   };
   return withCommandLogging(commands, ctx.logger);
 }

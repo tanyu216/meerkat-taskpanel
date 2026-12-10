@@ -13,7 +13,7 @@
  * keeps the projection usable (and testable) without a board.
  */
 
-import { ACCEPTANCE_MODE, ACTIVITY_EVENT, TASK_KIND } from "./board-vocabulary.mjs";
+import { ACCEPTANCE_MODE, ACTIVITY_EVENT, LLM_MODEL_ACTOR_KINDS, TASK_KIND } from "./board-vocabulary.mjs";
 import { EVOLUTION_MAX_ROUNDS_DEFAULT, EVOLUTION_SLICE_ROUNDS_DEFAULT } from "./constants.mjs";
 import { projectPrefix } from "./ids.mjs";
 import { reviewIdentityOf } from "./review-identity.mjs";
@@ -523,12 +523,71 @@ export function sessionToWire(session) {
     status: session.status,
     ts: session.ts,
     goal: session.goal ?? "",
+    // 0017 / ADR 0055 — dispatch-time routing provenance, strictly separate from
+    // runtime-reported `telemetry.model` / `telemetry.models`.
+    requested_model: session.requestedModel ?? null,
+    routing_rule_id: session.routingRuleId ?? null,
+    routing_reason: session.routingReason ?? null,
     // 0036 — opaque host observations (harness, thread id, log path). The board
     // stores and returns them verbatim; it does not interpret the keys.
     meta: session.meta ?? {},
     // TP-0416 — the runtime-reported snapshot (model set, durations, role skill,
     // tokens, evidence). `null` when the row carries none.
     telemetry: sessionTelemetryToWire(session),
+  };
+}
+
+/** @param {object} model a core agent_kind_models DTO (0017 / ADR 0055) */
+export function llmKindModelToWire(model) {
+  if (model === null || model === undefined) return null;
+  return {
+    actor_kind: model.actorKind,
+    model_id: model.modelId,
+    display_name: model.displayName ?? model.modelId,
+    is_default: model.isDefault === true || model.isDefault === 1,
+    source: model.source,
+    available: model.available === true || model.available === 1,
+    updated_at: model.updatedAt ?? null,
+  };
+}
+
+/** @param {object} rule a core llm_routing_rules DTO (0017 / ADR 0055) */
+export function llmRoutingRuleToWire(rule) {
+  if (rule === null || rule === undefined) return null;
+  return {
+    id: rule.id,
+    rank: Number(rule.rank),
+    enabled: rule.enabled === true || rule.enabled === 1,
+    name: rule.name ?? "",
+    match_roles: Array.isArray(rule.matchRoles) ? rule.matchRoles : [],
+    match_kinds: Array.isArray(rule.matchKinds) ? rule.matchKinds : [],
+    condition_prompt: rule.conditionPrompt ?? "",
+    target_actor_kind: rule.targetActorKind,
+    target_model: rule.targetModel,
+    created_at: rule.createdAt ?? null,
+    updated_at: rule.updatedAt ?? null,
+  };
+}
+
+/**
+ * Full `GET|PUT /api/v1/llm-routing` snapshot projection (0017 / ADR 0055).
+ *
+ * @param {{rules?: object[], modelsByKind?: Record<string, object[]>, limits?: {max_rules: number, max_condition_chars: number}}} snapshot
+ */
+export function llmRoutingToWire(snapshot) {
+  const rawByKind = snapshot?.modelsByKind ?? {};
+  /** @type {Record<string, object[]>} */
+  const modelsByKind = {};
+  for (const kind of LLM_MODEL_ACTOR_KINDS) {
+    modelsByKind[kind] = Array.isArray(rawByKind[kind]) ? rawByKind[kind].map(llmKindModelToWire) : [];
+  }
+  return {
+    rules: Array.isArray(snapshot?.rules) ? snapshot.rules.map(llmRoutingRuleToWire) : [],
+    models_by_kind: modelsByKind,
+    limits: {
+      max_rules: Number(snapshot?.limits?.max_rules ?? 64),
+      max_condition_chars: Number(snapshot?.limits?.max_condition_chars ?? 1000),
+    },
   };
 }
 

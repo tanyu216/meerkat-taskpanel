@@ -210,6 +210,7 @@ export const ACTIVITY_EVENT = Object.freeze({
   INTAKE_REQUESTED: "intake_requested",
   INTAKE_CONSUMED: "intake_consumed",
   INTAKE_FAILED: "intake_failed",
+  LLM_ROUTING_UPDATED: "llm_routing.updated",
 });
 
 export const ACTIVITY_EVENTS = Object.freeze(Object.values(ACTIVITY_EVENT));

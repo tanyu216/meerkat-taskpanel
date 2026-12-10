@@ -694,6 +694,168 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/llm-routing",
+      "request": {
+        "body": null,
+        "query": {
+          "additionalProperties": true,
+          "properties": {
+            "actor_kind": {
+              "enum": [
+                "antigravity",
+                "claude",
+                "codex",
+                "pi"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/llm-routing",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "rules": {
+              "items": {
+                "additionalProperties": true,
+                "properties": {
+                  "condition_prompt": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "match_kinds": {
+                    "items": {
+                      "enum": [
+                        "epic",
+                        "evolution",
+                        "review",
+                        "task"
+                      ],
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "match_roles": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "target_actor_kind": {
+                    "enum": [
+                      "antigravity",
+                      "auto",
+                      "claude",
+                      "codex",
+                      "pi"
+                    ],
+                    "type": "string"
+                  },
+                  "target_model": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "target_model"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "rules"
+          ],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/llm-routing/models",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "actor_kind": {
+              "enum": [
+                "antigravity",
+                "claude",
+                "codex",
+                "pi"
+              ],
+              "type": "string"
+            },
+            "models": {
+              "items": {
+                "additionalProperties": true,
+                "properties": {
+                  "actor_kind": {
+                    "enum": [
+                      "antigravity",
+                      "claude",
+                      "codex",
+                      "pi"
+                    ],
+                    "type": "string"
+                  },
+                  "available": {
+                    "type": "boolean"
+                  },
+                  "display_name": {
+                    "type": "string"
+                  },
+                  "is_default": {
+                    "type": "boolean"
+                  },
+                  "model_id": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "enum": [
+                      "builtin",
+                      "cli_probe",
+                      "config",
+                      "observed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "model_id",
+                  "source"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "models"
+          ],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/projects",
       "request": {
         "body": null,
@@ -1785,6 +1947,15 @@
             "pid": {
               "type": "integer"
             },
+            "requested_model": {
+              "type": "string"
+            },
+            "routing_reason": {
+              "type": "string"
+            },
+            "routing_rule_id": {
+              "type": "string"
+            },
             "seg": {
               "type": "string"
             },
@@ -2325,6 +2496,34 @@
     },
     {
       "fields": {
+        "actor_kind": "string",
+        "available": "boolean",
+        "display_name": "string",
+        "is_default": "boolean",
+        "model_id": "string",
+        "source": "string",
+        "updated_at": "string"
+      },
+      "shape": "llm_kind_model"
+    },
+    {
+      "fields": {
+        "condition_prompt": "string",
+        "created_at": "string",
+        "enabled": "boolean",
+        "id": "string",
+        "match_kinds": "array",
+        "match_roles": "array",
+        "name": "string",
+        "rank": "number",
+        "target_actor_kind": "string",
+        "target_model": "string",
+        "updated_at": "string"
+      },
+      "shape": "llm_routing_rule"
+    },
+    {
+      "fields": {
         "archived_at": "string",
         "created_at": "string",
         "id": "string",
@@ -2386,6 +2585,9 @@
         "owner_kind": "string",
         "phase": "string",
         "pid": "number",
+        "requested_model": "string",
+        "routing_reason": "string",
+        "routing_rule_id": "string",
         "seg": "string",
         "session_id": "string",
         "status": "string",

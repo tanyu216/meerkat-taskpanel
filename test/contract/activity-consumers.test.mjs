@@ -34,7 +34,7 @@ const CURRENT = ACTIVITY_EVENTS.filter((event) => !HISTORICAL.has(event));
 /** Event names the catalogue table in `docs/events.md` names, in order. */
 function documentedEvents() {
   const text = readFileSync(join(ROOT, "docs/events.md"), "utf8");
-  return [...text.matchAll(/^\|\s*`([a-z][a-z0-9_]*)`\s*\|/gm)].map((match) => match[1]);
+  return [...text.matchAll(/^\|\s*`([a-z][a-z0-9_.]*)`\s*\|/gm)].map((match) => match[1]);
 }
 
 describe("contract/activity-consumers — every reader names every event", () => {

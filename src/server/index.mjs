@@ -83,6 +83,7 @@ import { registerDictionaryRoutes } from "./routes/dictionary.mjs";
 import { registerExportRoutes } from "./routes/export.mjs";
 import { registerIntakeRoutes } from "./routes/intake.mjs";
 import { registerLabelRoutes } from "./routes/labels.mjs";
+import { registerLlmRoutingRoutes } from "./routes/llm-routing.mjs";
 import { registerProjectRoutes } from "./routes/projects.mjs";
 import { registerRelationRoutes } from "./routes/relations.mjs";
 import { registerSessionRoutes } from "./routes/sessions.mjs";
@@ -200,6 +201,7 @@ export function registerApiRoutes(router, surface) {
   registerDictionaryRoutes(router, surface);
   registerLabelRoutes(router, surface);
   registerIntakeRoutes(router, surface);
+  registerLlmRoutingRoutes(router, surface);
   registerExportRoutes(router, surface);
   // The attachment **metadata** routes are JSON like every other route; the byte
   // pair next to them is not, and is matched before dispatch (`handle` below).
