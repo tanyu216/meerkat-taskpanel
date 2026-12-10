@@ -309,6 +309,15 @@ export function createBoardSession(input = {}) {
     if (Number.isInteger(pid) && pid > 1) args.push("--pid", String(pid));
     // The goal is visible in the drawer without reading `meta`.
     args.push("--goal", `${seg} session for ${card} — round ${Number.isFinite(round) ? round : 1}`);
+    if (typeof input.requestedModel === "string" && input.requestedModel.trim() !== "") {
+      args.push("--requested-model", input.requestedModel.trim());
+    }
+    if (typeof input.routingRuleId === "string" && input.routingRuleId.trim() !== "") {
+      args.push("--routing-rule-id", input.routingRuleId.trim());
+    }
+    if (typeof input.routingReason === "string" && input.routingReason.trim() !== "") {
+      args.push("--routing-reason", input.routingReason.trim());
+    }
     args.push("--meta", `kind=${BOARD_SESSION_META_KIND}`);
     if (loopId !== null) args.push("--meta", `loop=${loopId}`);
     args.push("--meta", `round=${Number.isFinite(round) ? round : 1}`);

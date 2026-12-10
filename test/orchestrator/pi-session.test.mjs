@@ -574,4 +574,19 @@ describe("pi session capabilities — BM-11 opt-in undetectable resumeRejected a
     assert.equal(hung.terminalObserved, false);
     assert.equal(invokeTerminalObserved(handle).observed, false);
   });
+
+  it("injects --model on session open when a valid model id is requested and rejects flags (ADR 0055)", async (t) => {
+    const argsWithModel = sessionArgs({ role: "worker", model: "anthropic/claude-sonnet-4-6" });
+    assert.equal(argsWithModel[argsWithModel.indexOf("--model") + 1], "anthropic/claude-sonnet-4-6");
+    assert.equal(sessionArgs({ role: "worker", model: "-bad" }).includes("--model"), false);
+
+    const f = fixture(t);
+    const pool = createPiPool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker", model: "anthropic/claude-sonnet-4-6" });
+    const res = await handle.send("hello", { timeoutMs: 5000 });
+    assert.equal(res.ok, true);
+    const argv = JSON.parse(readFileSync(join(f.dir, "argv.jsonl"), "utf8").trim().split("\n")[0]);
+    assert.equal(argv[argv.indexOf("--model") + 1], "anthropic/claude-sonnet-4-6");
+  });
 });

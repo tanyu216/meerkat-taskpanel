@@ -10,6 +10,7 @@
  * Verified against codex-cli 0.161.0 (`app-server generate-json-schema`).
  */
 
+import { isValidModelId } from "../../foundation/llm-routing.mjs";
 import { CAPABILITY_REASON, RESUME_VERDICT } from "../adapter-capabilities.mjs";
 import { composeRoleSystemPrompt, createJsonRpcAdapter } from "../kind-session.mjs";
 
@@ -42,6 +43,9 @@ export function skillDeveloperInstructions(skillPath, systemPrompt) {
  */
 export function threadStartParams(input) {
   const params = { cwd: input.cwd, ...threadPolicy() };
+  if (typeof input.model === "string" && isValidModelId(input.model.trim())) {
+    params.model = input.model.trim();
+  }
   if (typeof input.developerInstructions === "string" && input.developerInstructions !== "") {
     params.developerInstructions = input.developerInstructions;
   }
@@ -51,11 +55,14 @@ export function threadStartParams(input) {
 /**
  * `thread/resume` params for one stored session.
  *
- * @param {{opts?: object, cwd?: string, threadId: string, developerInstructions?: string|null}} input
+ * @param {{opts?: object, cwd?: string, threadId: string, model?: string|null, developerInstructions?: string|null}} input
  */
 export function threadResumeParams(input) {
   const params = { threadId: input.threadId, ...threadPolicy() };
   if (typeof input.cwd === "string" && input.cwd !== "") params.cwd = input.cwd;
+  if (typeof input.model === "string" && isValidModelId(input.model.trim())) {
+    params.model = input.model.trim();
+  }
   if (typeof input.developerInstructions === "string" && input.developerInstructions !== "") {
     params.developerInstructions = input.developerInstructions;
   }
@@ -157,11 +164,11 @@ const codexPool = createJsonRpcAdapter({
   onServerRequest: serverReply,
   routeKey: (_method, params) => params?.threadId ?? params?.thread?.id,
 
-  async open({ opts, cwd, sessionId: resumeId, composedPrompt }, ctx) {
+  async open({ opts, cwd, sessionId: resumeId, composedPrompt, model }, ctx) {
     const params =
       resumeId === null
-        ? threadStartParams({ opts, cwd, developerInstructions: composedPrompt })
-        : threadResumeParams({ opts, cwd, threadId: resumeId, developerInstructions: composedPrompt });
+        ? threadStartParams({ opts, cwd, model, developerInstructions: composedPrompt })
+        : threadResumeParams({ opts, cwd, threadId: resumeId, model, developerInstructions: composedPrompt });
     const method = resumeId === null ? "thread/start" : "thread/resume";
     let result;
     try {

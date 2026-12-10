@@ -86,7 +86,7 @@ One owner per module, one reason to change:
   adds the per-platform model catalog (`agent_kind_models`), ordered LLM routing rules
   (`llm_routing_rules`, capped at 64 by `tr_llm_routing_rules_limit`), and dispatch-time session
   routing provenance columns (`requested_model`, `routing_rule_id`, `routing_reason`, ADR 0055)
-  exposed over `/api/v1/llm-routing`, SSE `llm_routing.updated`, and `taskctl llm models|rules`.
+  exposed over `/api/v1/llm-routing`, SSE `llm_routing.updated`, and `taskctl llm models|rules|match`.
   Its one outbound HTTP call is the ping's read-only `GET /health` liveness probe, with the runtime
   pointer as the fallback URL (`src/orchestrator/runtime.mjs#probeBoardHealth`); no board
   mutation goes through it ([`scheduling.md`](scheduling.md#the-boards-own-health)).

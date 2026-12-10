@@ -11,6 +11,7 @@
 
 import { ROLE_LANE } from "../../foundation/board-vocabulary.mjs";
 import { UNKNOWN_VALUE } from "../../foundation/constants.mjs";
+import { isValidModelId } from "../../foundation/llm-routing.mjs";
 import { readOnlyDeniedTools } from "../../foundation/role-tools.mjs";
 import { composeRoleSystemPrompt, createPerSessionAdapter } from "../kind-session.mjs";
 
@@ -23,6 +24,9 @@ import { composeRoleSystemPrompt, createPerSessionAdapter } from "../kind-sessio
  */
 export function sessionArgs(input = {}) {
   const args = ["--mode", "rpc"];
+  if (typeof input.model === "string" && isValidModelId(input.model.trim())) {
+    args.push("--model", input.model.trim());
+  }
   if (input.sessionId !== undefined && input.sessionId !== null && input.sessionId !== "") {
     args.push("--session-id", String(input.sessionId));
   }

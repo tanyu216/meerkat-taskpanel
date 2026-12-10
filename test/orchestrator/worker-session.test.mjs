@@ -472,6 +472,19 @@ describe("rework continuity", () => {
     assert.equal(planWorkerCarry(previous, { ...good, card: "TP-2" }).ok, false);
     assert.equal(planWorkerCarry(previous, { ...good, agent: "Turing" }).ok, false);
     assert.equal(planWorkerCarry(previous, { ...good, actorKind: "codex" }).ok, false);
+    assert.equal(planWorkerCarry(previous, { ...good, actorKind: "codex" }).replayTranscript, true);
+    assert.equal(
+      planWorkerCarry({ ...previous, requestedModel: "claude-sonnet-4-6" }, { ...good, requestedModel: "claude-opus-4-6" }).ok,
+      false,
+    );
+    assert.equal(
+      planWorkerCarry({ ...previous, requestedModel: "claude-sonnet-4-6" }, { ...good, requestedModel: "claude-opus-4-6" }).replayTranscript,
+      true,
+    );
+    assert.equal(
+      planWorkerCarry({ ...previous, requestedModel: "claude-opus-4-6" }, { ...good, requestedModel: "claude-opus-4-6" }).ok,
+      true,
+    );
     assert.equal(planWorkerCarry(previous, { ...good, worktree: "/work/other" }).ok, false);
     assert.equal(
       planWorkerCarry(previous, { ...good, workspaceCreatedAt: "2026-02-01T00:00:00.000Z" }).ok,

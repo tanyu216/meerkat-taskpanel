@@ -269,9 +269,10 @@ export function runCli(opts, agent, args, { input = null, actorKind = null } = {
  * @param {{actorKind?: string|null, timeoutMs?: number|null}} [options]
  * @returns {Promise<ReturnType<typeof parseCliResult>>}
  */
-export function runCliAsync(opts, agent, args, { actorKind = null, timeoutMs = null } = {}) {
+export function runCliAsync(opts, agent, args, { input = null, actorKind = null, timeoutMs = null } = {}) {
   const { argv, env } = cliInvocation(opts, agent, args, { actorKind });
   const bound = Number(timeoutMs ?? opts.cliTimeoutMs ?? CLI_TIMEOUT_MS);
+  const hasInput = input !== null && input !== undefined;
   return new Promise((resolveRun) => {
     let settled = false;
     let timer = null;
@@ -285,10 +286,14 @@ export function runCliAsync(opts, agent, args, { actorKind = null, timeoutMs = n
     };
     let child;
     try {
-      child = spawn(process.execPath, argv, { stdio: ["ignore", "pipe", "pipe"], env });
+      child = spawn(process.execPath, argv, { stdio: [hasInput ? "pipe" : "ignore", "pipe", "pipe"], env });
     } catch (err) {
       finish({ ok: false, error: err.message });
       return;
+    }
+    if (hasInput && child.stdin) {
+      child.stdin.on("error", () => {});
+      child.stdin.end(String(input));
     }
     child.stdout?.setEncoding("utf8");
     child.stderr?.setEncoding("utf8");

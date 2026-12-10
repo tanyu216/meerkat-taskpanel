@@ -28,6 +28,7 @@ import {
   BLOCKED_REASON,
   COMMENT_KIND,
   LANDING_TIER,
+  LLM_MODEL_ACTOR_KINDS,
   ROLE_LANE,
 } from "../foundation/board-vocabulary.mjs";
 import {
@@ -143,6 +144,8 @@ export async function runPollTick(deps) {
     // The formal re-route a Worker fallback needs before its claim. Absent ⇒
     // the fallback defers instead of claiming under the wrong identity.
     reassign = null,
+    // ADR 0055 — optional post-admission batched LLM router (`(batch) => Promise<Map<id, routing>>`).
+    routeBatch = null,
     now,
     log,
   } = deps;
@@ -246,56 +249,11 @@ export async function runPollTick(deps) {
     }
   };
 
-  for (const action of actions) {
-    if (action.type === "skip") {
-      log(`skip ${action.identifier} (${action.why})`);
-      continue;
-    }
-    if (claimed >= limit) {
-      deferred += 1;
-      log(`defer ${action.identifier} (claim budget exhausted)`);
-      continue;
-    }
-
-    const card = cardById.get(action.identifier);
-    let claimActorKind;
-    if (authorize !== null) {
-      const verdict = authorize(action, card);
-      if (verdict?.ok === false) {
-        deferred += 1;
-        log(
-          `defer ${action.identifier}${verdict.code ? ` [${verdict.code}]` : ""} (${verdict.why ?? "no platform carries the role"})`,
-        );
-        continue;
-      }
-      if (typeof verdict?.actorKind === "string" && verdict.actorKind !== "") {
-        claimActorKind = verdict.actorKind;
-      }
-    }
-    // The claim budget is checked **before** the claim: a card with no place to
-    // run must stay `todo`, where the next turn can offer it again. Admission
-    // registers the brief watch first; a terminal card is written once and
-    // skipped, never claimed.
-    const admitted = admit === null ? { ok: true } : await admit(action, card);
-    if (admitted?.ok !== true) {
-      deferred += 1;
-      // Card-scoped failures are the ones that can loop forever. Budget and
-      // concurrency backpressure are not counted (`accounted: false`).
-      if (admitted?.accounted === true) {
-        const entry = recordDefer?.(action.identifier, {
-          code: admitted.code ?? DISPATCH_REJECT_REASON.ADMISSION_FAILED,
-          reason: admitted.why ?? "not admitted",
-          round: Number(card?.delivery_round ?? 1),
-          version: card?.version ?? null,
-        });
-        await holdIfExhausted(action.identifier, entry);
-      }
-      log(`defer ${action.identifier} (${admitted?.why ?? "not admitted"})`);
-      continue;
-    }
-    // Admission succeeded: whatever was wrong last pass is gone. A later
-    // dispatch failure is a different, tracked gap.
-    clearDeferral?.(action.identifier);
+  const claimAndDispatchOne = async ({ action, card, claimActorKind, routing = null }) => {
+    const effectiveActorKind =
+      typeof routing?.actorKind === "string" && routing.actorKind !== ""
+        ? routing.actorKind
+        : claimActorKind;
 
     // A Worker fallback is a **formal reassignment first**: the board decides
     // the claim from the route, so the route must name the executor before the
@@ -307,7 +265,7 @@ export async function runPollTick(deps) {
         deferred += 1;
         log(`defer ${action.identifier} (Worker fallback needs the reassign dependency)`);
         if (release !== null) await release(action.identifier);
-        continue;
+        return;
       }
       const moved = await reassign(action.identifier, card.reassign.to, {
         reason: card.reassign.reason,
@@ -325,17 +283,17 @@ export async function runPollTick(deps) {
         await holdIfExhausted(action.identifier, entry);
         log(`defer ${action.identifier} (${reason})`, { level: "warn" });
         if (release !== null) await release(action.identifier);
-        continue;
+        return;
       }
       claimVersion = moved.version;
     }
 
     // Atomic claim first: the board (not the supervisor) decides the winner.
     // Carry the dispatch-resolved target actorKind so `tasks.claimed_kind` and
-    // the board's platform-lock gate match the actual executing platform (ADR 0052).
+    // the board's platform-lock gate match the actual executing platform (ADR 0052 / 0055).
     const claimOptions = {
       ifVersion: claimVersion,
-      ...(claimActorKind === undefined ? {} : { actorKind: claimActorKind }),
+      ...(effectiveActorKind === undefined ? {} : { actorKind: effectiveActorKind }),
     };
     const verdict = await claim(action.identifier, action.agent, claimOptions);
     if (!verdict?.ok) {
@@ -352,11 +310,12 @@ export async function runPollTick(deps) {
       // would ever move that card through this loop, so the watch would wait
       // forever for a terminal state.
       if (release !== null) await release(action.identifier);
-      continue;
+      return;
     }
     claimed += 1;
 
-    const outcome = await dispatch(action, card);
+    const routedCard = routing === null ? card : { ...(card ?? {}), routing };
+    const outcome = await dispatch(action, routedCard);
     if (!outcome?.ok) {
       // Honest failure: a card we could not dispatch is not "running".
       failed += 1;
@@ -370,7 +329,7 @@ export async function runPollTick(deps) {
         const moved = await moveBack(
           action.identifier,
           action.agent,
-          claimActorKind === undefined ? undefined : { actorKind: claimActorKind },
+          effectiveActorKind === undefined ? undefined : { actorKind: effectiveActorKind },
         );
         if (moved?.ok !== true) {
           const reason = moved?.error ?? "move back failed";
@@ -408,7 +367,7 @@ export async function runPollTick(deps) {
         `${verb} failed ${action.identifier}${outcome?.code ? ` [${outcome.code}]` : ""}: ${outcome?.error ?? "unknown error"}`,
         { level: "error" },
       );
-      continue;
+      return;
     }
     spawned += 1;
     if (outcome.pid !== undefined && outcome.pid !== null) {
@@ -419,6 +378,127 @@ export async function runPollTick(deps) {
         `${outcome.pid ? ` pid ${outcome.pid}` : ""}` +
         `${outcome.queued === true ? " [queued]" : ""}${outcome.dryRun === true ? " [dry-run]" : ""}`,
     );
+  };
+
+  if (typeof routeBatch !== "function") {
+    for (const action of actions) {
+      if (action.type === "skip") {
+        log(`skip ${action.identifier} (${action.why})`);
+        continue;
+      }
+      if (claimed >= limit) {
+        deferred += 1;
+        log(`defer ${action.identifier} (claim budget exhausted)`);
+        continue;
+      }
+
+      const card = cardById.get(action.identifier);
+      let claimActorKind;
+      if (authorize !== null) {
+        const verdict = authorize(action, card);
+        if (verdict?.ok === false) {
+          deferred += 1;
+          log(
+            `defer ${action.identifier}${verdict.code ? ` [${verdict.code}]` : ""} (${verdict.why ?? "no platform carries the role"})`,
+          );
+          continue;
+        }
+        if (typeof verdict?.actorKind === "string" && verdict.actorKind !== "") {
+          claimActorKind = verdict.actorKind;
+        }
+      }
+      // The claim budget is checked **before** the claim: a card with no place to
+      // run must stay `todo`, where the next turn can offer it again. Admission
+      // registers the brief watch first; a terminal card is written once and
+      // skipped, never claimed.
+      const admitted = admit === null ? { ok: true } : await admit(action, card);
+      if (admitted?.ok !== true) {
+        deferred += 1;
+        // Card-scoped failures are the ones that can loop forever. Budget and
+        // concurrency backpressure are not counted (`accounted: false`).
+        if (admitted?.accounted === true) {
+          const entry = recordDefer?.(action.identifier, {
+            code: admitted.code ?? DISPATCH_REJECT_REASON.ADMISSION_FAILED,
+            reason: admitted.why ?? "not admitted",
+            round: Number(card?.delivery_round ?? 1),
+            version: card?.version ?? null,
+          });
+          await holdIfExhausted(action.identifier, entry);
+        }
+        log(`defer ${action.identifier} (${admitted?.why ?? "not admitted"})`);
+        continue;
+      }
+      // Admission succeeded: whatever was wrong last pass is gone. A later
+      // dispatch failure is a different, tracked gap.
+      clearDeferral?.(action.identifier);
+      await claimAndDispatchOne({ action, card, claimActorKind });
+    }
+  } else {
+    // ADR 0055 Gate 2 + Gate 5: admit ready cards up to the remaining claim budget
+    // first, batch-route the admitted set in one primary-agent turn, then claim
+    // with the jointly resolved `actorKind` and dispatch.
+    let cursor = 0;
+    while (cursor < actions.length) {
+      const batch = [];
+      while (cursor < actions.length) {
+        const action = actions[cursor];
+        if (action.type === "skip") {
+          log(`skip ${action.identifier} (${action.why})`);
+          cursor += 1;
+          continue;
+        }
+        if (claimed >= limit) {
+          deferred += 1;
+          log(`defer ${action.identifier} (claim budget exhausted)`);
+          cursor += 1;
+          continue;
+        }
+        if (claimed + batch.length >= limit) break;
+        cursor += 1;
+
+        const card = cardById.get(action.identifier);
+        let claimActorKind;
+        if (authorize !== null) {
+          const verdict = authorize(action, card);
+          if (verdict?.ok === false) {
+            deferred += 1;
+            log(
+              `defer ${action.identifier}${verdict.code ? ` [${verdict.code}]` : ""} (${verdict.why ?? "no platform carries the role"})`,
+            );
+            continue;
+          }
+          if (typeof verdict?.actorKind === "string" && verdict.actorKind !== "") {
+            claimActorKind = verdict.actorKind;
+          }
+        }
+        const admitted = admit === null ? { ok: true } : await admit(action, card);
+        if (admitted?.ok !== true) {
+          deferred += 1;
+          if (admitted?.accounted === true) {
+            const entry = recordDefer?.(action.identifier, {
+              code: admitted.code ?? DISPATCH_REJECT_REASON.ADMISSION_FAILED,
+              reason: admitted.why ?? "not admitted",
+              round: Number(card?.delivery_round ?? 1),
+              version: card?.version ?? null,
+            });
+            await holdIfExhausted(action.identifier, entry);
+          }
+          log(`defer ${action.identifier} (${admitted?.why ?? "not admitted"})`);
+          continue;
+        }
+        clearDeferral?.(action.identifier);
+        batch.push({ action, card, claimActorKind });
+      }
+      if (batch.length === 0) break;
+      const routedMap = await routeBatch(batch);
+      for (const item of batch) {
+        const routing =
+          routedMap instanceof Map
+            ? (routedMap.get(item.action.identifier) ?? null)
+            : (routedMap?.[item.action.identifier] ?? null);
+        await claimAndDispatchOne({ ...item, routing });
+      }
+    }
   }
 
   return { actions, spawned, claimed, conflicts, failed, deferred, skippedNonLocal: offHost.size };
@@ -1834,7 +1914,7 @@ function describeWorkflowAction(action) {
  * @param {{projectDir?: string|null}} [context]
  * @returns {{isReview: boolean, role: "worker"|"reviewer", agentRole: string|null, roleWarnings: string[], handoff: string}}
  */
-export function resolveRoleTarget(opts, config, action, card) {
+export function resolveRoleTarget(opts, config, action, card, routingOverride = null) {
   // The card data states the lane a review needs; the assignee selects the role
   // within it. A review card whose assignee names no installed reviewer-lane
   // role is not dispatched (the caller reports it); it is never swapped to a
@@ -1885,10 +1965,76 @@ export function resolveRoleTarget(opts, config, action, card) {
       platformFallback: null,
       files: role === null ? null : roleVariant(role, platform.effective),
       assignmentMismatch: mismatch,
+      requestedModel: null,
+      routingRuleId: null,
+      routingReason: null,
     };
   }
 
-  const actorKind = platform.effective;
+  // ADR 0055 — joint (actor_kind, requested_model) dispatch: honor the routing
+  // decision's chosen platform iff it is feasible for this role, available on
+  // this host, and compatible with a concrete `card.assignee_kind` lock.
+  // When `routedKind` is infeasible, fall back to `platform.effective` and clear
+  // `requestedModel` / `routingRuleId` so a foreign model id never leaks into
+  // the fallback platform's CLI.
+  const rawAssigneeKind =
+    typeof card?.assignee_kind === "string" && card.assignee_kind.trim() !== ""
+      ? card.assignee_kind.trim()
+      : typeof card?.assignee?.kind === "string" && card.assignee.kind.trim() !== ""
+        ? card.assignee.kind.trim()
+        : "";
+  const pinnedAssigneeKind = LLM_MODEL_ACTOR_KINDS.includes(rawAssigneeKind)
+    ? rawAssigneeKind
+    : null;
+  const routing = routingOverride ?? card?.routing ?? null;
+  let actorKind = platform.effective;
+  let requestedModel = null;
+  let routingRuleId = null;
+  let routingReason = null;
+  if (routing !== null && typeof routing === "object") {
+    const routedKind =
+      typeof routing.actorKind === "string" && routing.actorKind.trim() !== ""
+        ? routing.actorKind.trim()
+        : null;
+    const isInstalled =
+      routedKind !== null &&
+      (role === null ||
+        (Array.isArray(role.installedOn) && role.installedOn.includes(routedKind)) ||
+        role.platform === routedKind);
+    const isAvail =
+      routedKind !== null &&
+      (typeof opts.kindAvailable !== "function" || opts.kindAvailable(routedKind));
+    const matchesPinned =
+      routedKind !== null &&
+      (pinnedAssigneeKind === null || routedKind === pinnedAssigneeKind);
+    const routedFeasible = routedKind !== null && isInstalled && isAvail && matchesPinned;
+
+    if (routedKind !== null && !routedFeasible) {
+      requestedModel = null;
+      routingRuleId = null;
+      routingReason =
+        typeof routing.routingReason === "string" && routing.routingReason.trim() !== ""
+          ? `${routing.routingReason.trim()}; fallback to default (${actorKind ?? "none"}): routed kind ${routedKind} infeasible`
+          : `fallback to default (${actorKind ?? "none"}): routed kind ${routedKind} infeasible`;
+    } else {
+      if (routedFeasible) {
+        actorKind = routedKind;
+      }
+      const targetMatchesPinned =
+        pinnedAssigneeKind === null || actorKind === pinnedAssigneeKind;
+      if (actorKind !== null && targetMatchesPinned) {
+        if (typeof routing.requestedModel === "string" && routing.requestedModel.trim() !== "") {
+          requestedModel = routing.requestedModel.trim();
+        }
+        if (typeof routing.routingRuleId === "string" && routing.routingRuleId.trim() !== "") {
+          routingRuleId = routing.routingRuleId.trim();
+        }
+        if (typeof routing.routingReason === "string" && routing.routingReason.trim() !== "") {
+          routingReason = routing.routingReason.trim();
+        }
+      }
+    }
+  }
   return {
     isReview: review,
     executorReady: !review || role !== null,
@@ -1896,9 +2042,12 @@ export function resolveRoleTarget(opts, config, action, card) {
     role,
     primaryKind,
     actorKind,
-    platformFallback: platform.fallback ?? null,
+    platformFallback: actorKind === platform.effective ? (platform.fallback ?? null) : null,
     files: role === null ? null : roleVariant(role, actorKind),
     assignmentMismatch: null,
+    requestedModel,
+    routingRuleId,
+    routingReason,
   };
 }
 
@@ -1966,9 +2115,20 @@ function cardAssignee(card) {
   return { name, kind };
 }
 
-export function wakeHandoff(opts, config, action, card, resident = false) {
-  const target = resolveRoleTarget(opts, config, action, card);
-  const { isReview, executorReady, roleSet, role, actorKind, files, assignmentMismatch = null } = target;
+export function wakeHandoff(opts, config, action, card, resident = false, routingOverride = null) {
+  const target = resolveRoleTarget(opts, config, action, card, routingOverride);
+  const {
+    isReview,
+    executorReady,
+    roleSet,
+    role,
+    actorKind,
+    files,
+    assignmentMismatch = null,
+    requestedModel = null,
+    routingRuleId = null,
+    routingReason = null,
+  } = target;
   // The director skill is discovered by its entry point; its references stay
   // inside the skill. Only the entry path (a fallback pointer) and the round
   // protocol path (a convenience for the worker) cross this boundary.
@@ -2040,6 +2200,9 @@ export function wakeHandoff(opts, config, action, card, resident = false) {
     // `null` means "no kind that carries this role can start": the caller must
     // report and refuse the dispatch instead of spawning on a wrong platform.
     actorKind,
+    requestedModel,
+    routingRuleId,
+    routingReason,
     platformFallback: target.platformFallback,
     assignmentMismatch,
     roleWarnings: roleSet?.warnings ?? [],
@@ -2051,16 +2214,28 @@ export function wakeHandoff(opts, config, action, card, resident = false) {
  * The queue row's handoff fields, shared by poll and patrol. Every row names
  * its own card session; a review card is no different from a worker card.
  *
- * @param {{opts: object, config: object, action: object, card?: object, projectDir?: string|null, round?: number, resident?: boolean}} input
+ * @param {{opts: object, config: object, action: object, card?: object, projectDir?: string|null, round?: number, resident?: boolean, routing?: object|null}} input
  */
 export function buildHandoffRow(input = {}) {
-  const { opts, config, action, card, projectDir = null, round = 1, resident = false } = input;
-  const result = wakeHandoff(opts, config, action, card, resident === true);
+  const {
+    opts,
+    config,
+    action,
+    card,
+    projectDir = null,
+    round = 1,
+    resident = false,
+    routing = null,
+  } = input;
+  const result = wakeHandoff(opts, config, action, card, resident === true, routing);
   return {
     ...result,
     // The queue row carries the kind so the pool keys the session by
     // (actor_kind, worker_key) and never resumes a session across kinds.
     actor_kind: result.actorKind,
+    requested_model: result.requestedModel ?? null,
+    routing_rule_id: result.routingRuleId ?? null,
+    routing_reason: result.routingReason ?? null,
     worker_key: workerKey(action.identifier, round),
   };
 }

@@ -311,7 +311,9 @@ export async function main(argv, env = process.env, io = {}) {
         const abort = () => controller.abort();
         process.once("SIGTERM", abort);
         process.once("SIGINT", abort);
-        return await finish(await runSession(opts, { log, signal: controller.signal, onFirstTick }));
+        return await finish(
+          await runSession(opts, { log, signal: controller.signal, onFirstTick, syncModels: true }),
+        );
       }
       default:
         return await finish(await runDaemon(opts, env, log, { onFirstTick }));
