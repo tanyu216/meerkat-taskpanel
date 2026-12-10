@@ -124,6 +124,34 @@ import {
   transcriptFile,
   workerKey,
 } from "./worker-session.mjs";
+import {
+  claimCards,
+  completeCards,
+  DEFAULT_CARD_MAX_ATTEMPTS,
+  dispatchFenceOf,
+  ensureStateDir,
+  isQuestionRow,
+  isTerminalCardRow,
+  pinCardSession,
+  pruneCards,
+  readCards,
+  readJsonFile,
+  recoverDeadRows,
+  recoverStaleCards,
+  requeueCards,
+  resumeCards,
+  retireLegacyDispatched,
+  startCardDispatch,
+  writeJsonFile,
+} from "./queue.mjs";
+import {
+  liveSubagents,
+  prune,
+  readLedger,
+  upsertSubagent,
+  writeLedger,
+  isLive,
+} from "./ledger.mjs";
 
 /** Role warnings are configuration noise; say each one once per process. */
 const loggedRoleWarnings = new Set();
@@ -170,34 +198,6 @@ export function isUsableTargetDir(dir, options = {}) {
   const exists = typeof options.exists === "function" ? options.exists : existsSync;
   return text !== "" && isAbsoluteForPlatform(text, platform) && exists(text);
 }
-import {
-  claimCards,
-  completeCards,
-  DEFAULT_CARD_MAX_ATTEMPTS,
-  dispatchFenceOf,
-  ensureStateDir,
-  isQuestionRow,
-  isTerminalCardRow,
-  pinCardSession,
-  pruneCards,
-  readCards,
-  readJsonFile,
-  recoverDeadRows,
-  recoverStaleCards,
-  requeueCards,
-  resumeCards,
-  retireLegacyDispatched,
-  startCardDispatch,
-  writeJsonFile,
-} from "./queue.mjs";
-import {
-  liveSubagents,
-  prune,
-  readLedger,
-  upsertSubagent,
-  writeLedger,
-  isLive,
-} from "./ledger.mjs";
 
 // The pool's timing and lock vocabulary is shared with the installer and the
 // status probe; re-exported because this module was its first home.

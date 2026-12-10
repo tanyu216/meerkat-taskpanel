@@ -26,6 +26,7 @@ import { describe, it } from "node:test";
 
 import { DIRECTOR_SKILL_NAME } from "../../src/foundation/constants.mjs";
 import {
+  isPathInsideRoot,
   loadRoles,
   renderRoutingTable,
   roleVariant,
@@ -668,5 +669,34 @@ describe("skill fingerprint", () => {
     } finally {
       f.cleanup();
     }
+  });
+
+  it("compares resolved role paths case-insensitively on win32/darwin and rejects sibling escapes", () => {
+    assert.equal(
+      isPathInsideRoot("C:\\Users\\tester\\Skills\\dev", "c:\\users\\tester\\skills\\dev\\SKILL.md", {
+        platform: "win32",
+      }),
+      true,
+    );
+    assert.equal(
+      isPathInsideRoot("C:\\Users\\tester\\Skills\\dev", "C:\\Users\\tester\\Skills\\dev2\\SKILL.md", {
+        platform: "win32",
+      }),
+      false,
+    );
+    assert.equal(
+      isPathInsideRoot("/tmp/Skills/dev", "/tmp/skills/dev/SKILL.md", {
+        platform: "darwin",
+        sep: "/",
+      }),
+      true,
+    );
+    assert.equal(
+      isPathInsideRoot("/tmp/Skills/dev", "/tmp/skills/dev/SKILL.md", {
+        platform: "linux",
+        sep: "/",
+      }),
+      false,
+    );
   });
 });

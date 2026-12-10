@@ -140,11 +140,22 @@ export function isWindowsBatchCommand(command) {
   return typeof command === "string" && /\.(cmd|bat)$/i.test(command.trim());
 }
 
+const WIN32_CMD_META_RE = /[()%!^"<>&|]/g;
+
 /**
- * Quote and caret-escape one argument for `cmd.exe /d /s /c`.
+ * Quote and double-caret-escape one argument for a Windows `.cmd`/`.bat`
+ * invoked via `cmd.exe /d /s /c`.
  *
- * Neutralizes `cmd.exe` metacharacters (`( ) % ! ^ " < > & |`) after applying
- * MSVC CRT double-quote escaping, so spaces and shell operators stay literal.
+ * Applies MSVC CRT double-quote escaping followed by two passes of `cmd.exe`
+ * metacharacter `^`-escaping (`( ) % ! ^ " < > & |`):
+ *
+ *   1. Pass 1 (`ComSpec /d /s /c`) strips the outer `^` layer without entering
+ *      quote mode or executing shell operators, passing a still-escaped tail
+ *      into the batch script's `%*`.
+ *   2. Pass 2 (batch expansion of `%*`) strips the inner `^` layer without
+ *      letting `\"` prematurely close a quote and expose `&`/`|`/`<`/`>`
+ *      (prevents BatBadBut / CVE-2024-24576), delivering the CRT-quoted literal
+ *      to the child executable.
  *
  * @param {string} arg
  * @returns {string}
@@ -155,7 +166,7 @@ export function quoteWin32CmdArg(arg) {
     throw new TypeError("Windows batch arguments cannot contain NUL, CR, or LF characters");
   }
   const crtQuoted = `"${text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1")}"`;
-  return crtQuoted.replace(/[()%!^"<>&|]/g, "^$&");
+  return crtQuoted.replace(WIN32_CMD_META_RE, "^$&").replace(WIN32_CMD_META_RE, "^$&");
 }
 
 /**
@@ -173,8 +184,8 @@ export function quoteWin32CmdArg(arg) {
 export function prepareWin32BatchSpawn(command, args = [], options = {}) {
   const env = options.env ?? process.env;
   const cmdText = String(command);
-  if (/[\0\r\n"]/.test(cmdText)) {
-    throw new TypeError("Windows batch command path cannot contain quotes or control characters");
+  if (/[\0\r\n"%]/.test(cmdText)) {
+    throw new TypeError("Windows batch command path cannot contain quotes, percent signs, or control characters");
   }
   const comspec = env.ComSpec || env.COMSPEC || "cmd.exe";
   const escapedArgs = args.map((arg) => quoteWin32CmdArg(arg));

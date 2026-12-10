@@ -201,13 +201,33 @@ describe("server/access — the HTTP surface", () => {
     assert.equal(statSync(dataDir).mode & 0o777, before, "the parent directory keeps its mode");
   });
 
-  it("skips chmodSync on win32 when writing access config", () => {
+  it("skips chmodSync on win32 and calls chmodSync on POSIX when writing access config", () => {
     const dir = tempDir();
     const envFile = join(dir, ".env");
-    writeAccessConfig({ envFile, enabled: true, cidrs: ["10.0.0.0/8"], platform: "win32" });
+
+    // On win32, an injected chmod that throws EPERM must never be called.
+    const winCalls = [];
+    const failChmod = (target, mode) => {
+      winCalls.push({ target, mode });
+      throw Object.assign(new Error("chmod unsupported on win32"), { code: "EPERM" });
+    };
+    writeAccessConfig({ envFile, enabled: true, cidrs: ["10.0.0.0/8"], platform: "win32", chmod: failChmod });
     assert.match(readFileSync(envFile, "utf8"), /TASKD_ALLOW_LIST_ENABLED=true/);
-    writeEnvKeys(envFile, { TASKD_ALLOW_LIST_ENABLED: "false" }, { platform: "win32" });
+    writeEnvKeys(envFile, { TASKD_ALLOW_LIST_ENABLED: "false" }, { platform: "win32", chmod: failChmod });
     assert.match(readFileSync(envFile, "utf8"), /TASKD_ALLOW_LIST_ENABLED=false/);
+    assert.deepEqual(winCalls, [], "win32 must not call chmodSync");
+
+    // On POSIX, the injected chmod seam must be invoked with 0o600.
+    const posixCalls = [];
+    const spyChmod = (target, mode) => {
+      posixCalls.push({ target, mode });
+    };
+    writeAccessConfig({ envFile, enabled: true, cidrs: ["10.0.0.0/8"], platform: "linux", chmod: spyChmod });
+    assert.equal(posixCalls.length >= 1, true, "POSIX writeAccessConfig must invoke chmodSync");
+    assert.equal(posixCalls[0].mode, 0o600);
+    const beforeKeys = posixCalls.length;
+    writeEnvKeys(envFile, { TASKD_ALLOW_LIST_ENABLED: "false" }, { platform: "linux", chmod: spyChmod });
+    assert.equal(posixCalls.length > beforeKeys, true, "POSIX writeEnvKeys must invoke chmodSync");
   });
 
   it("refuses an invalid range and leaves the saved policy untouched", async () => {

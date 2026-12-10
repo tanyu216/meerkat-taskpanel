@@ -624,7 +624,7 @@ export function parseReviewVerdict(reports, round) {
   // The last report wins: a reviewer that delivered twice has said something new.
   const report = matching[matching.length - 1];
   const conclusion = String(report.conclusion ?? "");
-  const lines = conclusion.split(/\r?\n/);
+  const lines = conclusion.replace(/\r\n?/g, "\n").split("\n");
   const first = lines[0].trim();
   const match = VERDICT_LINE.exec(first);
   if (match === null) return { ok: false, reason: "no_verdict" };
@@ -633,7 +633,8 @@ export function parseReviewVerdict(reports, round) {
   // is what the must-fix parser reads: cutting a numbered line at the display
   // bound would freeze a fragment as an acceptance criterion with no marker.
   // The per-item bound (`mustFixItems`) keeps the frozen list small.
-  const findingsFull = [lines.slice(1).join("\n").trim(), String(report.leftovers ?? "").trim()]
+  const leftovers = String(report.leftovers ?? "").replace(/\r\n?/g, "\n").trim();
+  const findingsFull = [lines.slice(1).join("\n").trim(), leftovers]
     .filter((part) => part !== "")
     .join("\n\n");
   return {

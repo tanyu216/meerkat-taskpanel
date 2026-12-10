@@ -164,7 +164,7 @@ describe("path platform helpers", () => {
     assert.equal(isCaseInsensitivePlatform("linux"), false);
 
     assert.equal(normalizePathForCompare("C:\\Users\\Tester", "win32"), "c:\\users\\tester");
-    assert.equal(normalizePathForCompare("/Users/Tester", "linux"), "/Users/Tester");
+    assert.equal(normalizePathForCompare("/tmp/MixedCase", "linux"), "/tmp/MixedCase");
     assert.equal(pathsEqual("C:\\Repo\\File.mjs", "c:\\repo\\file.mjs", "win32"), true);
     assert.equal(pathsEqual("/Repo/File.mjs", "/repo/file.mjs", "linux"), false);
   });
@@ -180,22 +180,76 @@ describe("Windows batch & npm launch helpers", () => {
     assert.equal(isWindowsBatchCommand("claude.exe"), false);
   });
 
-  it("escapes cmd.exe metacharacters and rejects control chars in quoteWin32CmdArg", () => {
-    assert.equal(quoteWin32CmdArg("plain"), '^"plain^"');
-    assert.equal(quoteWin32CmdArg("a & calc | %PATH%"), '^"a ^& calc ^| ^%PATH^%^"');
+  it("double-escapes cmd.exe metacharacters against BatBadBut (CVE-2024-24576) and rejects control chars", () => {
+    assert.equal(quoteWin32CmdArg("plain"), '^^^"plain^^^"');
+    assert.equal(quoteWin32CmdArg("a & calc | %PATH%"), '^^^"a ^^^& calc ^^^| ^^^%PATH^^^%^^^"');
+    assert.equal(quoteWin32CmdArg('a"&calc.exe"'), '^^^"a\\^^^"^^^&calc.exe\\^^^"^^^"');
     assert.throws(() => quoteWin32CmdArg("line1\nline2"), TypeError);
     assert.throws(() => quoteWin32CmdArg("a\rb"), TypeError);
     assert.throws(() => quoteWin32CmdArg("a\0b"), TypeError);
+
+    // Simulate cmd.exe Pass 1 (/d /s /c) and Pass 2 (.bat %* forwarding):
+    // neither pass may observe an unescaped metacharacter outside quotes, and
+    // the resulting string must survive both passes intact.
+    const simCmdPass = (line) => {
+      let inQuotes = false;
+      let out = "";
+      for (let i = 0; i < line.length; i += 1) {
+        const ch = line[i];
+        if (!inQuotes && ch === "^") {
+          assert.ok(i + 1 < line.length, "trailing bare caret");
+          out += line[i + 1];
+          i += 1;
+          continue;
+        }
+        if (ch === '"') {
+          inQuotes = !inQuotes;
+          out += ch;
+          continue;
+        }
+        if (!inQuotes && /[&|<>()]/.test(ch)) {
+          assert.fail(`unescaped cmd.exe metacharacter ${JSON.stringify(ch)} in ${line}`);
+        }
+        out += ch;
+      }
+      assert.equal(inQuotes, false, `unbalanced quotes in ${line}`);
+      return out;
+    };
+
+    for (const payload of [
+      'a"&calc.exe"',
+      'a\\"&calc.exe',
+      "a & calc | %PATH% > out.txt (1)",
+      "caret^&pipe|gt>lt<bang!paren()",
+      "trailing\\",
+    ]) {
+      const escaped = quoteWin32CmdArg(payload);
+      const afterPass1 = simCmdPass(escaped);
+      const afterPass2 = simCmdPass(afterPass1);
+      // After Pass 2, the CRT-quoted string has the exact expected shape.
+      assert.equal(
+        afterPass2,
+        `"${payload.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1")}"`,
+      );
+    }
   });
 
-  it("wraps .cmd execution via ComSpec /d /s /c with windowsVerbatimArguments and windowsHide", () => {
+  it("wraps .cmd execution via ComSpec /d /s /c with windowsVerbatimArguments, windowsHide and % guard", () => {
     const spec = prepareWin32BatchSpawn("C:\\Program Files\\nodejs\\npm.cmd", ["run", "build & test"], {
       env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
     });
     assert.equal(spec.command, "C:\\Windows\\System32\\cmd.exe");
     assert.deepEqual(spec.args.slice(0, 3), ["/d", "/s", "/c"]);
-    assert.match(spec.args[3], /^""C:\\Program Files\\nodejs\\npm\.cmd" \^"run\^" \^"build \^& test\^""$/);
+    assert.match(
+      spec.args[3],
+      /^""C:\\Program Files\\nodejs\\npm\.cmd" \^\^\^"run\^\^\^" \^\^\^"build \^\^\^& test\^\^\^""$/,
+    );
     assert.deepEqual(spec.options, { windowsVerbatimArguments: true, windowsHide: true });
+
+    // Reject quotes, control chars and percent signs (env expansion) in command path.
+    assert.throws(() => prepareWin32BatchSpawn("C:\\tools\\%EVIL%\\run.bat", []), TypeError);
+    assert.throws(() => prepareWin32BatchSpawn('C:\\tools\\bad"cmd.bat', []), TypeError);
+    assert.throws(() => prepareWin32BatchSpawn("C:\\tools\\bad\ncmd.bat", []), TypeError);
 
     const posixNpm = npmSpawnSpec(["run", "build"], { platform: "linux" });
     assert.deepEqual(posixNpm, { command: "npm", args: ["run", "build"], options: {} });

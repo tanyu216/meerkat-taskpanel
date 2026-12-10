@@ -916,8 +916,8 @@ describe("cross-platform spawn preparation (Windows .cmd/.bat)", () => {
     assert.deepEqual(spec.options, { windowsHide: true });
   });
 
-  it("falls back to safe ComSpec /d /s /c for generic .bat/.cmd wrappers on win32", () => {
-    const spec = prepareSpawn("custom", ["--flag", "a & b"], {
+  it("falls back to safe ComSpec /d /s /c with BatBadBut double-escaping for generic .bat/.cmd wrappers on win32", () => {
+    const spec = prepareSpawn("custom", ["--flag", "a & b", 'a"&calc.exe"'], {
       platform: "win32",
       env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
       resolveBin: () => "C:\\tools\\custom.bat",
@@ -927,7 +927,8 @@ describe("cross-platform spawn preparation (Windows .cmd/.bat)", () => {
     assert.equal(spec.command, "C:\\Windows\\System32\\cmd.exe");
     assert.deepEqual(spec.args.slice(0, 3), ["/d", "/s", "/c"]);
     assert.match(spec.args[3], /"C:\\tools\\custom\.bat"/);
-    assert.match(spec.args[3], /\^"a \^& b\^"/);
+    assert.match(spec.args[3], /\^\^\^"a \^\^\^& b\^\^\^"/);
+    assert.match(spec.args[3], /\^\^\^"a\\\^\^\^"\^\^\^&calc\.exe\\\^\^\^"\^\^\^"/);
     assert.deepEqual(spec.options, { windowsVerbatimArguments: true, windowsHide: true });
   });
 

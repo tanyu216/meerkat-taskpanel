@@ -8,6 +8,7 @@
 
 import assert from "node:assert/strict";
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -45,10 +46,17 @@ after(() => {
 });
 
 describe("daemon-state — files", () => {
-  it("creates an owner-only directory", () => {
+  it("creates an owner-only directory and skips chmodSync on win32", () => {
     const dir = join(tempDir(), "nested", "private");
     ensurePrivateDir(dir);
     assert.equal(statSync(dir).mode & 0o777, 0o700);
+
+    chmodSync(dir, 0o755);
+    ensurePrivateDir(dir, { platform: "win32" });
+    assert.equal(statSync(dir).mode & 0o777, 0o755, "win32 skips chmodSync on existing dir");
+
+    ensurePrivateDir(dir, { platform: "linux" });
+    assert.equal(statSync(dir).mode & 0o777, 0o700, "POSIX tightens dir to 0o700");
   });
 
   it("writes JSON atomically and reads it back", () => {

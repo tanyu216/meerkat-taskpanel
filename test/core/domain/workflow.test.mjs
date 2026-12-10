@@ -3249,7 +3249,7 @@ describe("workflow — an evolution REJECT is a replan", () => {
         {
           round: 1,
           conclusion: "VERDICT: REJECT\r\n1. Fix path separator\r\n- [ ] Add CRLF test\r\n",
-          leftovers: "2. Guard chmodSync on win32\r\n",
+          leftovers: "2. Guard chmodSync on win32\r\n3. Add multi-line leftover test\r\n",
         },
       ],
       1,
@@ -3261,6 +3261,7 @@ describe("workflow — an evolution REJECT is a replan", () => {
       "Fix path separator",
       "Add CRLF test",
       "Guard chmodSync on win32",
+      "Add multi-line leftover test",
     ]);
     assert.deepEqual(mustFixItems("1. Alpha\r\n2. Beta\r\n"), ["Alpha", "Beta"]);
   });

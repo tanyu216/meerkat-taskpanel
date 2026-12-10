@@ -200,8 +200,8 @@ describe("md/frontmatter — serialisation", () => {
     assert.equal(parsed.data.rules, "first line\nsecond line\n");
     assert.equal(parsed.body, "## Background\nBody line");
 
-    const serialized = serializeFrontmatter({ rules: "a\r\nb\r\n" });
+    const serialized = serializeFrontmatter({ rules: "a\r\nb\rc\r\n" });
     assert.equal(serialized.includes("\r"), false);
-    assert.equal(parseFrontmatter(`${serialized}body\n`).data.rules, "a\nb\n");
+    assert.equal(parseFrontmatter(`${serialized}body\n`).data.rules, "a\nb\nc\n");
   });
 });

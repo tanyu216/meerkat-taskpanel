@@ -224,7 +224,7 @@ export function allowListFrom(config) {
  * @returns {{enabled: boolean, cidrs: string[], source: "file", file: string}}
  */
 export function writeAccessConfig(input) {
-  const { envFile, enabled, cidrs, platform } = input;
+  const { envFile, enabled, cidrs, platform, chmod } = input;
   if (typeof envFile !== "string" || envFile === "") {
     throw new DomainError(ERROR_CODE.ACCESS_CONFIG_INVALID, {
       message: "no config file is configured for this board",
@@ -244,7 +244,7 @@ export function writeAccessConfig(input) {
       [ALLOW_LIST_ENABLED_ENV]: enabled ? "true" : "false",
       [ALLOW_CIDRS_ENV]: ranges.join(","),
     },
-    { platform },
+    { platform, chmod },
   );
   return { enabled, cidrs: ranges, source: "file", file };
 }
@@ -311,12 +311,18 @@ export function writeEnvKeys(envFile, patch, options = {}) {
       ? "# Meerkat TaskPanel configuration — written by the Access panel and install.sh.\n" +
         "# Read by taskd and taskctl; the process environment wins key by key.\n"
       : "";
-  writeAtomic(envFile, header + mergeEnvText(existing, patch), options.platform);
+  writeAtomic(envFile, header + mergeEnvText(existing, patch), options);
   return envFile;
 }
 
-/** @param {string} file @param {string} text @param {string} [platform] */
-function writeAtomic(file, text, platform = process.platform) {
+/**
+ * @param {string} file
+ * @param {string} text
+ * @param {{platform?: string, chmod?: typeof chmodSync}} [options]
+ */
+function writeAtomic(file, text, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const chmod = typeof options.chmod === "function" ? options.chmod : chmodSync;
   const tmp = join(dirname(file), `.${basename(file)}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`);
   try {
     const fd = openSync(tmp, "w", SECRET_FILE_MODE);
@@ -326,10 +332,10 @@ function writeAtomic(file, text, platform = process.platform) {
     } finally {
       closeSync(fd);
     }
-    if (platform !== "win32") chmodSync(tmp, SECRET_FILE_MODE);
+    if (platform !== "win32") chmod(tmp, SECRET_FILE_MODE);
     renameSyncWithRetry(tmp, file, { platform });
     if (platform !== "win32" && (statSync(file).mode & 0o777) !== SECRET_FILE_MODE) {
-      chmodSync(file, SECRET_FILE_MODE);
+      chmod(file, SECRET_FILE_MODE);
     }
   } catch (err) {
     try {

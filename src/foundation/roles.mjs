@@ -201,6 +201,25 @@ function safeRelative(rel, extensions = [".md"]) {
 }
 
 /**
+ * Whether `realTarget` sits inside `realRoot` (or equals it), applying
+ * case-insensitive comparison on `win32`/`darwin` while blocking sibling
+ * prefix escapes (`/root2` vs `/root`).
+ *
+ * @param {string} realRoot
+ * @param {string} realTarget
+ * @param {{platform?: string, sep?: string}} [options]
+ * @returns {boolean}
+ */
+export function isPathInsideRoot(realRoot, realTarget, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const pathSep = options.sep ?? (platform === "win32" ? "\\" : sep);
+  const targetKey = normalizePathForCompare(realTarget, platform);
+  const rootKey = normalizePathForCompare(realRoot, platform);
+  const prefix = rootKey.endsWith(pathSep) ? rootKey : rootKey + pathSep;
+  return targetKey === rootKey || targetKey.startsWith(prefix);
+}
+
+/**
  * Resolve a file inside `root`, refusing absolute paths, traversal and symlink
  * escapes. Returns the canonical absolute path, or `null`.
  */
@@ -216,10 +235,7 @@ function resolveInside(root, rel, extensions) {
   } catch {
     return null;
   }
-  const targetKey = normalizePathForCompare(realTarget);
-  const rootKey = normalizePathForCompare(realRoot);
-  const prefix = rootKey.endsWith(sep) ? rootKey : rootKey + sep;
-  if (targetKey !== rootKey && !targetKey.startsWith(prefix)) return null;
+  if (!isPathInsideRoot(realRoot, realTarget)) return null;
   return realTarget;
 }
 
