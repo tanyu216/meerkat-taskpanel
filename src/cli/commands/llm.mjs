@@ -11,7 +11,11 @@
  * the target platform independently of the calling actor's identity.
  */
 
-import { LLM_MODEL_ACTOR_KINDS } from "../../foundation/board-vocabulary.mjs";
+import { homedir } from "node:os";
+
+import { LLM_MODEL_ACTOR_KINDS, ROLE_LANE, TASK_KIND } from "../../foundation/board-vocabulary.mjs";
+import { effectiveKindOrder, loadRoles, selectRole, selectWorkerRole } from "../../foundation/roles.mjs";
+import { resolveLoopState } from "../../foundation/state-dir.mjs";
 import { usageError } from "../../foundation/transport/errors.mjs";
 import { table } from "../output/human.mjs";
 import { readTextSourceNamed } from "./text-source.mjs";
@@ -215,6 +219,164 @@ export const COMMANDS = [
         data: { rules: data.rules, limits: data.limits },
         human: `saved ${data.rules.length} routing rule(s)`,
       };
+    },
+  },
+
+  {
+    name: "match",
+    summary: "Diagnose which routing rule and (actor_kind, model) a card resolves to.",
+    usage: `llm match <id|identifier> [--kind <${KIND_LIST}>] [--home <dir>] [--roles-dir <dir>] [--state-dir <dir>] [--no-cache]`,
+    positionals: [{ name: "ref", summary: "Task id or identifier." }],
+    flags: [
+      {
+        flag: "kind",
+        key: "kind",
+        as: "string",
+        value: `<${KIND_LIST}>`,
+        summary: "Override the primary platform kind used for semantic routing.",
+      },
+      {
+        flag: "home",
+        key: "home",
+        as: "string",
+        value: "<dir>",
+        summary: "Home directory for local role discovery.",
+      },
+      {
+        flag: "roles-dir",
+        key: "rolesDir",
+        as: "string",
+        value: "<dir>",
+        summary: "Explicit team-roles directory for local role discovery.",
+      },
+      {
+        flag: "state-dir",
+        key: "stateDir",
+        as: "string",
+        value: "<dir>",
+        summary: "Loop state directory (for reading llm-routes.cache.json).",
+      },
+      {
+        flag: "no-cache",
+        key: "noCache",
+        as: "boolean",
+        summary: "Bypass llm-routes.cache.json and evaluate fresh.",
+      },
+    ],
+    async run(ctx) {
+      if (ctx.flags.kind !== undefined && !LLM_MODEL_ACTOR_KINDS.includes(ctx.flags.kind)) {
+        throw usageError(`llm match: --kind must be one of ${LLM_MODEL_ACTOR_KINDS.join(", ")}`, {
+          fix: `pass --kind <${KIND_LIST}>`,
+        });
+      }
+      const env = ctx.env ?? process.env;
+      const primaryKind =
+        ctx.flags.kind ??
+        (LLM_MODEL_ACTOR_KINDS.includes(ctx.actor?.kind) ? ctx.actor.kind : "claude");
+      const home = ctx.flags.home ?? env.HOME ?? homedir();
+      const stateDir =
+        ctx.flags.stateDir ??
+        resolveLoopState({ home, actorKind: primaryKind, env }).dir;
+
+      const [{ task }, routing] = await Promise.all([
+        ctx.client.get(`/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}`),
+        ctx.client.get("/api/v1/llm-routing"),
+      ]);
+
+      const [{ availableKinds }, { routeCardsBatch }] = await Promise.all([
+        import("../../orchestrator/platforms.mjs"),
+        import("../../orchestrator/semantic-router.mjs"),
+      ]);
+
+      const roleSet = loadRoles({
+        home,
+        primaryKind,
+        explicitDir: ctx.flags.rolesDir ?? null,
+      });
+      const availSet = availableKinds({ env });
+      const orderedAvailable = effectiveKindOrder(primaryKind).filter((kind) => availSet.has(kind));
+      const effectiveAvailable = orderedAvailable.length > 0 ? orderedAvailable : [primaryKind];
+
+      const isReview = Boolean(task.review_of_id) || task.kind === TASK_KIND.REVIEW;
+      const assigneeName = task.assignee?.display_name ?? task.assignee_id ?? "";
+      const assigneeKind = task.assignee?.kind ?? task.assignee_kind ?? null;
+      const roleObj = isReview
+        ? selectRole(roleSet, assigneeName, "reviewer")
+        : (selectRole(roleSet, assigneeName, ROLE_LANE.WORKER) ?? selectWorkerRole(roleSet));
+      const roleName = roleObj ? roleObj.agent : (assigneeName || null);
+      const installedOn = roleObj
+        ? roleObj.installedOn
+        : roleSet.roles.length === 0
+          ? effectiveAvailable
+          : [];
+
+      const decisions = await routeCardsBatch({
+        items: [
+          {
+            card: task,
+            role: roleName,
+            installedOn,
+            availableKinds: effectiveAvailable,
+            assigneeKind,
+          },
+        ],
+        rules: routing.rules,
+        modelsByKind: routing.models_by_kind,
+        primaryKind,
+        stateDir,
+        useCache: ctx.flags.noCache !== true,
+        writeCache: false,
+        env,
+      });
+      const decision = decisions.get(String(task.identifier));
+      const pf = decision.prefilter;
+      const data = {
+        card: {
+          id: task.id,
+          identifier: task.identifier,
+          title: task.title,
+          kind: task.kind,
+          project: task.project_id,
+          version: task.version,
+          role: roleName,
+          assignee_kind: assigneeKind,
+        },
+        primary_kind: primaryKind,
+        carriers: pf.carriers,
+        prefilter: {
+          outcome: pf.outcome,
+          reason: pf.reason,
+          candidates: pf.candidates.map((r) => ({
+            id: r.id,
+            rank: r.rank,
+            name: r.name,
+            condition_prompt: r.condition_prompt,
+            target_actor_kind: r.target_actor_kind,
+            target_model: r.target_model,
+          })),
+          matched_rule: pf.matchedRule ? pf.matchedRule.id : null,
+          fallback_rule: pf.fallbackRule ? pf.fallbackRule.id : null,
+          truncated_count: pf.truncatedCount,
+        },
+        decision: {
+          gate: decision.gate,
+          cache_hit: decision.cacheHit === true,
+          fallback: decision.fallback === true,
+          actor_kind: decision.actorKind,
+          requested_model: decision.requestedModel,
+          routing_rule_id: decision.routingRuleId,
+          routing_reason: decision.routingReason,
+        },
+      };
+
+      const lines = [
+        `card: ${task.identifier} (${task.kind}, role=${roleName ?? "-"})`,
+        `carriers: ${data.carriers.length > 0 ? data.carriers.join(", ") : "none"} (primary=${primaryKind})`,
+        `prefilter: ${data.prefilter.outcome} (${data.prefilter.reason}, candidates=${data.prefilter.candidates.length}, truncated=${data.prefilter.truncated_count})`,
+        `decision: gate=${data.decision.gate} target=${data.decision.actor_kind ?? "-"}:${data.decision.requested_model ?? "<cli-default>"} rule=${data.decision.routing_rule_id ?? "-"}`,
+        ...(data.decision.routing_reason ? [`reason: ${data.decision.routing_reason}`] : []),
+      ];
+      return { data, human: lines.join("\n") };
     },
   },
 ];

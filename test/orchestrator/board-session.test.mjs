@@ -861,4 +861,23 @@ describe("board session row — the workspace branch (TP-0500)", () => {
     assert.equal(setOf("T-2").branch, undefined, "a card in the shared tree records no branch");
     await pool.stop();
   });
+
+  it("forwards --requested-model, --routing-rule-id and --routing-reason on register (ADR 0055)", () => {
+    const { run, calls } = recorder();
+    const board = createBoardSession({ opts: { state }, run });
+    const res = board.register({
+      card: "TP-749",
+      seg: "worker",
+      owner: "Linus",
+      ownerKind: "codex",
+      requestedModel: "o3",
+      routingRuleId: "r-arch",
+      routingReason: "Matched SQLite locking rule",
+    });
+    assert.equal(res.ok, true);
+    const args = calls[0].args;
+    assert.equal(args[args.indexOf("--requested-model") + 1], "o3");
+    assert.equal(args[args.indexOf("--routing-rule-id") + 1], "r-arch");
+    assert.equal(args[args.indexOf("--routing-reason") + 1], "Matched SQLite locking rule");
+  });
 });

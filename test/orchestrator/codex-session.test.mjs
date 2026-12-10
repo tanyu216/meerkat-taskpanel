@@ -767,4 +767,27 @@ rl.on("line", (line) => {
     assert.equal(vRej.rejected, true);
     assert.equal(vRej.reason, CAPABILITY_REASON.RESUME_RPC_REJECTED);
   });
+
+  it("injects model into thread/start and thread/resume params and drops invalid ids (ADR 0055)", async (t) => {
+    assert.equal(threadStartParams({ cwd: "/app", model: "o3" }).model, "o3");
+    assert.equal(threadResumeParams({ cwd: "/app", threadId: "th-1", model: "gpt-5.3-codex" }).model, "gpt-5.3-codex");
+    assert.equal(Object.hasOwn(threadStartParams({ cwd: "/app", model: "--bad" }), "model"), false);
+
+    const f = fixture(t);
+    const pool = createCodexPool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => pool.close());
+    const fresh = pool.openSession({ cwd: f.app, role: "worker", model: "o3" });
+    assert.equal((await fresh.send("hello", { timeoutMs: 5000 })).ok, true);
+    const resumed = pool.openSession({ cwd: f.app, sessionId: fresh.sessionId, role: "worker", model: "gpt-5.3-codex" });
+    assert.equal((await resumed.send("again", { timeoutMs: 5000 })).ok, true);
+
+    const calls = readFileSync(f.threads, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const startCall = calls.find((c) => c.method === "thread/start");
+    const resumeCall = calls.find((c) => c.method === "thread/resume");
+    assert.equal(startCall?.params?.model, "o3");
+    assert.equal(resumeCall?.params?.model, "gpt-5.3-codex");
+  });
 });

@@ -95,6 +95,10 @@ export const STATE_FILES = Object.freeze({
   // row, written before the row walks terminal, consumed by the
   // 补交付 (redelivery) drain.
   deliveries: "deliveries",
+  // TP-0749 / ADR 0055 · Gate 4 bounded LRU semantic-routing decision cache.
+  llmRoutesCache: "llm-routes.cache.json",
+  // TP-0749 / ADR 0055 · per-platform CLI model discovery hash/snapshot cache.
+  modelCatalogCache: "model-catalog.cache.json",
 });
 
 /**

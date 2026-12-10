@@ -6025,6 +6025,57 @@
       "default_command": null,
       "commands": [
         {
+          "name": "match",
+          "positionals": [
+            {
+              "name": "ref",
+              "summary": "Task id or identifier."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "home",
+              "as": "string",
+              "value": "<dir>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "kind",
+              "as": "string",
+              "value": "<claude|codex|pi|antigravity>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "no-cache",
+              "as": "boolean",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "roles-dir",
+              "as": "string",
+              "value": "<dir>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "state-dir",
+              "as": "string",
+              "value": "<dir>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
           "name": "models",
           "positionals": [
             {

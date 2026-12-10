@@ -82,14 +82,21 @@ import {
 } from "./landing-holds.mjs";
 import { announceStalls, pruneStallLedger, readStallLedger, writeStallLedger } from "./stall-notify.mjs";
 import { isKindAvailable } from "./platforms.mjs";
-import { defaultReviewerAgent, loadRoles, selectWorkerRole } from "../foundation/roles.mjs";
+import {
+  defaultReviewerAgent,
+  effectiveKindOrder,
+  loadRoles,
+  selectWorkerRole,
+} from "../foundation/roles.mjs";
 import { planPatrolClaim } from "../foundation/scheduling.mjs";
 import { enqueueCard, questionDispatches, readCards } from "./queue.mjs";
+import { loadBoardRoutingConfig, routeCardsBatch } from "./semantic-router.mjs";
 import {
   isReworkDispatch,
   parseWorkerKey,
   readWorkerSessions,
   sessionResetRequested,
+  workerKey,
   workerRecordIsRunning,
 } from "./worker-session.mjs";
 import {
@@ -747,6 +754,9 @@ export function createQueueDispatch(input) {
       agent: action.agent,
       agent_role: agentRole,
       actor_kind: actorKind,
+      requested_model: handoffRow.requested_model ?? null,
+      routing_rule_id: handoffRow.routing_rule_id ?? null,
+      routing_reason: handoffRow.routing_reason ?? null,
       project: card?.project ?? null,
       project_dir: projectDir,
       target_dir: dir,
@@ -1174,6 +1184,112 @@ export async function runPollOnce(opts, env = process.env) {
     if (parsed !== null) runningCards.add(String(parsed.card));
   }
 
+  // ADR 0055 — lazily load routing rules once per poll tick (only when at least
+  // one ready card has passed Gate 2 admission). Same-round resumes lock the
+  // `(actorKind, requestedModel)` recorded in `sessions.state.json` without
+  // re-running the semantic router.
+  let cachedRoutingConfig = null;
+  const getRoutingConfig = () => {
+    if (cachedRoutingConfig !== null) return cachedRoutingConfig;
+    if (opts.routingConfig !== undefined && opts.routingConfig !== null) {
+      cachedRoutingConfig = opts.routingConfig;
+      return cachedRoutingConfig;
+    }
+    cachedRoutingConfig = loadBoardRoutingConfig({ opts, log });
+    return cachedRoutingConfig;
+  };
+  const orderedAvailableKinds = effectiveKindOrder(opts.actorKind, opts.kindOrder).filter((kind) =>
+    kindAvailable(kind),
+  );
+  const lockedSameRound = (identifier, card, round, role) => {
+    if (sessionResetRequested(card)) return null;
+    const stored = workers[workerKey(identifier, round)];
+    if (stored === undefined || stored === null || stored.blocked === true) return null;
+    const pinnedKind =
+      typeof stored.actorKind === "string" && stored.actorKind.trim() !== ""
+        ? stored.actorKind.trim()
+        : null;
+    if (pinnedKind === null) return null;
+    const installed =
+      role === null ||
+      (Array.isArray(role.installedOn) && role.installedOn.includes(pinnedKind)) ||
+      role.platform === pinnedKind;
+    if (!installed || !kindAvailable(pinnedKind)) return null;
+    return {
+      actorKind: pinnedKind,
+      requestedModel:
+        typeof stored.requestedModel === "string" && stored.requestedModel.trim() !== ""
+          ? stored.requestedModel.trim()
+          : null,
+      routingRuleId:
+        typeof stored.routingRuleId === "string" && stored.routingRuleId.trim() !== ""
+          ? stored.routingRuleId.trim()
+          : null,
+      routingReason:
+        typeof stored.routingReason === "string" && stored.routingReason.trim() !== ""
+          ? stored.routingReason.trim()
+          : null,
+      lockedSameRound: true,
+    };
+  };
+  const routeAdmittedBatch = async (admittedBatch) => {
+    const out = new Map();
+    const toRoute = [];
+    for (const item of admittedBatch) {
+      const target = resolveRoleTarget(pollOpts, config, item.action, item.card);
+      const round = Number(item.card?.delivery_round ?? item.card?.review_round ?? 1) || 1;
+      const locked = lockedSameRound(item.action.identifier, item.card, round, target.role);
+      if (locked !== null) {
+        out.set(item.action.identifier, locked);
+        continue;
+      }
+      toRoute.push({ item, target });
+    }
+    if (toRoute.length === 0) return out;
+    const routingCfg = getRoutingConfig();
+    if (!routingCfg || routingCfg.enabledCount === 0 || (routingCfg.rules ?? []).length === 0) {
+      for (const { item, target } of toRoute) {
+        out.set(item.action.identifier, {
+          actorKind: target.actorKind,
+          requestedModel: null,
+          routingRuleId: null,
+          routingReason: null,
+        });
+      }
+      return out;
+    }
+    const decisions = await routeCardsBatch({
+      items: toRoute.map(({ item, target }) => ({
+        card: item.card ?? { identifier: item.action.identifier },
+        role: target.role?.agent ?? item.action.agent ?? null,
+        installedOn: target.role?.installedOn ?? orderedAvailableKinds,
+        availableKinds: orderedAvailableKinds,
+        assigneeKind: item.card?.assignee_kind ?? null,
+      })),
+      rules: routingCfg.rules,
+      modelsByKind: routingCfg.modelsByKind ?? null,
+      primaryKind: opts.actorKind ?? "claude",
+      stateDir,
+      invokeRouter: opts.invokeRouter,
+      env,
+      log,
+    });
+    for (const { item, target } of toRoute) {
+      const dec = decisions.get(item.action.identifier);
+      if (dec !== undefined && dec !== null) {
+        out.set(item.action.identifier, dec);
+      } else {
+        out.set(item.action.identifier, {
+          actorKind: target.actorKind,
+          requestedModel: null,
+          routingRuleId: null,
+          routingReason: null,
+        });
+      }
+    }
+    return out;
+  };
+
   // The event subscriber wakes only for this host's projects; the poll must
   // scan by the same rule or a foreign card would still be claimed and could be
   // commented on and parked by this machine. Read once per tick (the file is
@@ -1277,6 +1393,7 @@ export async function runPollOnce(opts, env = process.env) {
     },
     admit: admission.admit,
     release: admission.release,
+    routeBatch: routeAdmittedBatch,
     recordDefer: (identifier, failure) => deferrals.record(identifier, failure),
     recordClaimRefusal: (identifier, failure) =>
       deferrals.recordClaimRefusal(identifier, failure),
@@ -1729,14 +1846,71 @@ export async function runPatrolOnce(opts, env = process.env) {
         }
       }
 
-      // Resolve the executing platform before claiming so `tasks.claimed_kind`
-      // matches the worker session platform that will run the card (ADR 0052).
+      // Resolve the executing platform (and routing model, ADR 0055) before claiming
+      // so `tasks.claimed_kind` matches the worker session platform that will run the card (ADR 0052).
       const patrolOpts = { ...opts, roles: patrolRoleSet, kindAvailable: patrolKindAvailable };
       const patrolCard =
         claimPlan.reassign === undefined
           ? (task ?? { identifier: alert.identifier })
           : { ...task, reassign: claimPlan.reassign };
-      const roleTarget = resolveRoleTarget(patrolOpts, config, action, patrolCard);
+      const baseTarget = resolveRoleTarget(patrolOpts, config, action, patrolCard);
+      const patrolRound = Number(task?.delivery_round ?? 1) || 1;
+      const patrolWorkers = readWorkerSessions(stateDir).workers;
+      const storedPatrol = patrolWorkers[workerKey(alert.identifier, patrolRound)];
+      let patrolRouting = null;
+      if (
+        !sessionResetRequested(patrolCard) &&
+        storedPatrol !== undefined &&
+        storedPatrol !== null &&
+        storedPatrol.blocked !== true &&
+        typeof storedPatrol.actorKind === "string" &&
+        storedPatrol.actorKind.trim() !== "" &&
+        patrolKindAvailable(storedPatrol.actorKind.trim())
+      ) {
+        patrolRouting = {
+          actorKind: storedPatrol.actorKind.trim(),
+          requestedModel:
+            typeof storedPatrol.requestedModel === "string" && storedPatrol.requestedModel.trim() !== ""
+              ? storedPatrol.requestedModel.trim()
+              : null,
+          routingRuleId:
+            typeof storedPatrol.routingRuleId === "string" && storedPatrol.routingRuleId.trim() !== ""
+              ? storedPatrol.routingRuleId.trim()
+              : null,
+          routingReason:
+            typeof storedPatrol.routingReason === "string" && storedPatrol.routingReason.trim() !== ""
+              ? storedPatrol.routingReason.trim()
+              : null,
+        };
+      } else {
+        const patrolRoutingCfg =
+          opts.routingConfig ?? loadBoardRoutingConfig({ opts: patrolOpts, log });
+        if (patrolRoutingCfg && patrolRoutingCfg.enabledCount > 0 && (patrolRoutingCfg.rules ?? []).length > 0) {
+          const patrolAvailable = effectiveKindOrder(opts.actorKind, opts.kindOrder).filter((k) =>
+            patrolKindAvailable(k),
+          );
+          const patrolDecisions = await routeCardsBatch({
+            items: [
+              {
+                card: patrolCard,
+                role: baseTarget.role?.agent ?? action.agent ?? null,
+                installedOn: baseTarget.role?.installedOn ?? patrolAvailable,
+                availableKinds: patrolAvailable,
+                assigneeKind: patrolCard?.assignee_kind ?? null,
+              },
+            ],
+            rules: patrolRoutingCfg.rules,
+            modelsByKind: patrolRoutingCfg.modelsByKind ?? null,
+            primaryKind: opts.actorKind ?? "claude",
+            stateDir,
+            invokeRouter: opts.invokeRouter,
+            env,
+            log,
+          });
+          patrolRouting = patrolDecisions.get(alert.identifier) ?? null;
+        }
+      }
+      const roleTarget = resolveRoleTarget(patrolOpts, config, action, patrolCard, patrolRouting);
 
       // A Worker fallback is a **formal reassignment first**, exactly as the
       // poll does it (ADR 0015); a plain claim runs as the planned assignee.
@@ -1761,7 +1935,17 @@ export async function runPatrolOnce(opts, env = process.env) {
       // post-claim dispatch failure to one on every pass (the early returns
       // below re-record), so the card would retry forever instead of parking.
       const round = task?.delivery_round ?? 1;
-      const { role, agentRole, handoff, worker_key, actorKind, executorReady } = buildHandoffRow({
+      const {
+        role,
+        agentRole,
+        handoff,
+        worker_key,
+        actorKind,
+        requested_model,
+        routing_rule_id,
+        routing_reason,
+        executorReady,
+      } = buildHandoffRow({
         opts: patrolOpts,
         config,
         action,
@@ -1771,6 +1955,7 @@ export async function runPatrolOnce(opts, env = process.env) {
         card: patrolCard,
         projectDir,
         round,
+        routing: patrolRouting,
       });
       if (!executorReady) {
         log(
@@ -1807,6 +1992,9 @@ export async function runPatrolOnce(opts, env = process.env) {
         agent: action.agent,
         agent_role: agentRole,
         actor_kind: actorKind,
+        requested_model: requested_model ?? null,
+        routing_rule_id: routing_rule_id ?? null,
+        routing_reason: routing_reason ?? null,
         project,
         project_dir: projectDir,
         target_dir: targetDir,

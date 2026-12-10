@@ -3,8 +3,8 @@
  */
 
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import test, { after, describe, it } from "node:test";
 
 import { ERROR_CODE } from "../../src/foundation/errors.mjs";
@@ -130,6 +130,101 @@ describe("cli/llm — models list|sync and rules list|set", () => {
       assert.equal(errorOf(run(["llm", "rules", "list", "--file", rulesFile, "--json"])).code, ERROR_CODE.CLI_USAGE);
       assert.equal(
         errorOf(run(["llm", "rules", "set", "--file", "-", "--json"], { input: "{not-json" })).code,
+        ERROR_CODE.CLI_USAGE,
+      );
+    });
+  });
+
+  it("diagnoses pure-tag and semantic routing via `taskctl llm match <identifier>`", async () => {
+    await withCli(async ({ run, dataDir }) => {
+      const proj = dataOf(run(["project", "create", "--id", "M", "--name", "MatchProj", "--prefix", "MT", "--json"])).project;
+      const taskCard = dataOf(
+        run(["issue", "create", "--project", proj.id, "--title", "Refactor lock state machine", "--kind", "task", "--assignee", "Linus", "--force-create", "--json"]),
+      ).task;
+      const pureCard = dataOf(
+        run([
+          "issue",
+          "create",
+          "--project",
+          proj.id,
+          "--title",
+          "Run regression verification suite",
+          "--kind",
+          "task",
+          "--assignee",
+          "Turing",
+          "--force-create",
+          "--json",
+        ]),
+      ).task;
+
+      // Sync codex model catalog so auto/concrete carrier lookup sees o3
+      dataOf(
+        run(["llm", "models", "sync", "--kind", "codex", "--file", "-", "--json"], {
+          input: JSON.stringify([{ model_id: "o3", source: "cli_probe", is_default: true }]),
+        }),
+      );
+
+      // Save one pure-tag role rule and one semantic task rule
+      dataOf(
+        run(["llm", "rules", "set", "--file", "-", "--json"], {
+          input: JSON.stringify([
+            { id: "r-turing", name: "Turing on codex", match_roles: ["Turing"], target_actor_kind: "codex", target_model: "o3" },
+            { id: "r-arch", name: "Arch on opus", match_kinds: ["task"], condition_prompt: "state machine or locks", target_actor_kind: "claude", target_model: "claude-opus-4-6" },
+          ]),
+        }),
+      );
+
+      // Fake bins on PATH so availableKinds sees claude + codex and primary router returns deterministic JSON
+      const binDir = join(dataDir, "fake-bin");
+      const homeDir = join(dataDir, "fake-home");
+      mkdirSync(binDir, { recursive: true });
+      mkdirSync(homeDir, { recursive: true });
+      const fakeClaude = join(binDir, "claude");
+      writeFileSync(
+        fakeClaude,
+        `#!/usr/bin/env node
+process.stdout.write(JSON.stringify({
+  type: "result",
+  result: JSON.stringify({ decisions: [{ card: ${JSON.stringify(taskCard.identifier)}, rule_id: "r-arch", reason: "Involves lock state machine" }] }),
+}) + "\\n");
+`,
+        "utf8",
+      );
+      chmodSync(fakeClaude, 0o755);
+      const fakeCodex = join(binDir, "codex");
+      writeFileSync(fakeCodex, "#!/usr/bin/env node\n", "utf8");
+      chmodSync(fakeCodex, 0o755);
+      const env = { PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` };
+
+      // 1. Pure-tag 0 ms match on Turing's card (no LLM needed)
+      const pure = dataOf(
+        run(["llm", "match", pureCard.identifier, "--kind", "claude", "--home", homeDir, "--no-cache", "--json"], { env }),
+      );
+      assert.equal(pure.prefilter.outcome, "direct_match");
+      assert.equal(pure.decision.gate, "gate3_pure_tag");
+      assert.equal(pure.decision.actor_kind, "codex");
+      assert.equal(pure.decision.requested_model, "o3");
+      assert.equal(pure.decision.routing_rule_id, "r-turing");
+
+      // 2. Semantic match on Linus's task card via primary zero-tool router
+      const sem = dataOf(
+        run(["llm", "match", taskCard.identifier, "--kind", "claude", "--home", homeDir, "--no-cache", "--json"], { env }),
+      );
+      assert.equal(sem.prefilter.outcome, "semantic_candidates");
+      assert.equal(sem.decision.gate, "gate5_semantic_match");
+      assert.equal(sem.decision.actor_kind, "claude");
+      assert.equal(sem.decision.requested_model, "claude-opus-4-6");
+      assert.equal(sem.decision.routing_rule_id, "r-arch");
+      assert.match(sem.decision.routing_reason, /lock state machine/i);
+
+      // 3. Human output & invalid --kind refusal
+      const human = run(["llm", "match", pureCard.identifier, "--kind", "claude", "--home", homeDir, "--no-cache"], { env });
+      assert.equal(human.status, 0);
+      assert.match(human.stdout, /codex:o3/);
+
+      assert.equal(
+        errorOf(run(["llm", "match", pureCard.identifier, "--kind", "bogus", "--json"])).code,
         ERROR_CODE.CLI_USAGE,
       );
     });

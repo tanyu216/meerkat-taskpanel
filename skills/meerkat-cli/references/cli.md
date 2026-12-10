@@ -273,5 +273,6 @@ local path answers offline).
 |---|---|
 | `llm models list [--kind <claude\|codex\|pi\|antigravity>]` / `llm models sync --file <path\|-> [--kind <claude\|codex\|pi\|antigravity>]` | List or idempotently sync per-platform available model catalogs (`POST /api/v1/llm-routing/models`, ADR 0055). |
 | `llm rules list` / `llm rules set --file <path\|->` | List or atomically replace ordered LLM routing rules (`GET\|PUT /api/v1/llm-routing`, ADR 0055). |
+| `llm match <id\|identifier> [--kind <claude\|codex\|pi\|antigravity>] [--home <dir>] [--roles-dir <dir>] [--state-dir <dir>] [--no-cache]` | Locally diagnose five-gate routing resolution, pre-filter candidates, semantic match rule, and final `(actor_kind, requested_model)` (ADR 0055). |
 
 The full prose for each group is in `cli/core.md`, `cli/issue.md` and `cli/ops.md`.

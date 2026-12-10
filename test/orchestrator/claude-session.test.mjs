@@ -957,4 +957,19 @@ rl.on("line", () => {
       "confirmed resume crash must report resumeRejected === not_rejected consistently with resumeVerdict",
     );
   });
+
+  it("injects --model on session open when a valid model id is requested and rejects flag-like values (ADR 0055)", async (t) => {
+    const argsWithModel = sessionArgs({ role: "worker", model: "claude-opus-4-6" });
+    assert.equal(argsWithModel[argsWithModel.indexOf("--model") + 1], "claude-opus-4-6");
+    assert.equal(sessionArgs({ role: "worker", model: "--inject" }).includes("--model"), false);
+
+    const f = fixture(t);
+    const pool = createClaudePool({ opts: {}, bin: f.bin, log: () => {} });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker", model: "claude-opus-4-6" });
+    const res = await handle.send("hello", { timeoutMs: 5000 });
+    assert.equal(res.ok, true);
+    const argv = JSON.parse(readFileSync(join(f.dir, "argv.jsonl"), "utf8").trim().split("\n")[0]);
+    assert.equal(argv[argv.indexOf("--model") + 1], "claude-opus-4-6");
+  });
 });
