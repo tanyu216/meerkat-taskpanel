@@ -47,7 +47,7 @@
  */
 import { kindLabel } from "./actor-kind.js";
 import { feedTime } from "./activity-feed.js";
-import { ACCEPTANCE_MODE, AWAITING, AWAITING_CATEGORIES, BLOCKED_REASON, COMMENT_KIND, HUMAN_KIND, STATUS } from "./board-enums.js";
+import { ACCEPTANCE_MODE, AWAITING, AWAITING_CATEGORIES, BLOCKED_REASON, COMMENT_KIND, HUMAN_KIND, STATUS, TASK_KIND } from "./board-enums.js";
 import { identifierText } from "./identifier.js";
 
 /**
@@ -290,7 +290,7 @@ export function waitingRow(task, payload = null) {
     // (`annotateProject` resolves the badge's prefix + name off the project list).
     projectId: task.project_id ?? null,
     priority: task.priority ?? "none",
-    cardKind: task.role ?? task.kind ?? "task",
+    cardKind: task.role ?? task.kind ?? TASK_KIND.TASK,
     awaitingCategory: awaitingCategoryOf(task),
     blockedReason: task.status === STATUS.BLOCKED ? (task.blocked_reason ?? null) : null,
     deliveryRound: Number.isInteger(task.delivery_round) && task.delivery_round > 0 ? task.delivery_round : null,
@@ -372,7 +372,7 @@ export function acceptanceRow(task) {
     actorKind: kindLabel(task.assignee?.kind),
     projectId: task.project_id ?? null,
     priority: task.priority ?? "none",
-    cardKind: task.role ?? task.kind ?? "task",
+    cardKind: task.role ?? task.kind ?? TASK_KIND.TASK,
     awaitingCategory: null,
     blockedReason: null,
     deliveryRound: round,
@@ -617,7 +617,7 @@ export function waitingSummaryOf(rows, inboxTasks) {
   let warn = 0;
   let stale = 0;
   for (const row of queue) {
-    if (row?.reasonKind === "blocked") blocked += 1;
+    if (row?.reasonKind === WAITING_REASON_KINDS[1]) blocked += 1;
     else if (row?.reasonKind === "acceptance") acceptance += 1;
     else question += 1;
     if (row?.age === "warn") warn += 1;
@@ -699,7 +699,7 @@ function watchRowOf(task, byProject, now) {
     title: task.title ?? "",
     status: task.status ?? STATUS.TODO,
     priority: task.priority ?? "none",
-    cardKind: task.role ?? task.kind ?? "task",
+    cardKind: task.role ?? task.kind ?? TASK_KIND.TASK,
     actor: task.assignee?.display_name ?? "",
     actorKind: kindLabel(task.assignee?.kind),
     live: task.live_session === true,

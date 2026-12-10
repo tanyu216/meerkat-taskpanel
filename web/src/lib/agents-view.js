@@ -410,7 +410,7 @@ export function buildAgentsPulse(roster, summaryEntries, inboxTasks = [], meta =
     if (task?.live_session === true) liveSessions += 1;
     if (task?.status === STATUS.IN_PROGRESS) inProgress += 1;
     else if (task?.status === STATUS.IN_REVIEW) inReview += 1;
-    else if (task?.status === "awaiting" || task?.status === STATUS.BLOCKED) waiting += 1;
+    else if (task?.status === STATUS.AWAITING || task?.status === STATUS.BLOCKED) waiting += 1;
     else if (task?.status === STATUS.TODO || task?.status === STATUS.BACKLOG) queued += 1;
   }
 

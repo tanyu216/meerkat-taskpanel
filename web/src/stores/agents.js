@@ -15,6 +15,7 @@
  */
 import { reactive } from "vue";
 
+import { SESSION_STATUS } from "../lib/board-enums.js";
 import { invalidatesAgentsSummary } from "../lib/events.js";
 import { agentsQuery, readAgentsRole } from "../lib/route.js";
 import { api } from "../services/api.js";
@@ -25,7 +26,11 @@ import { view } from "./ui.js";
 const SUMMARY_WINDOW = "7d";
 const RUNS_LIMIT = 50;
 const SSE_DEBOUNCE_MS = 400;
-const ALL_RUN_STATUSES = Object.freeze(["running", "closed", "failed"]);
+const ALL_RUN_STATUSES = Object.freeze([
+  SESSION_STATUS.RUNNING,
+  SESSION_STATUS.CLOSED,
+  SESSION_STATUS.FAILED,
+]);
 
 /** @type {{selectedRole: string|null, window: string, since: string|null, until: string|null, entries: object[], loading: boolean, loaded: boolean, stale: boolean, error: unknown, allRuns: object[], allRunsLoaded: boolean, allRunsLoading: boolean, allRunsError: unknown, runsByRole: Record<string, object[]>, runsLoaded: Record<string, boolean>, runsLoading: boolean, runsError: unknown}} */
 export const agents = reactive({
