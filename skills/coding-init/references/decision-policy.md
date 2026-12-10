@@ -50,7 +50,7 @@ decider.
 If `docs/agents/decision-policy.md` already exists, merge rather than replace. Equivalent
 content is `unchanged`; different content is shown to the user, backed up as
 `<file>.bak-<timestamp>`, and merged only with consent. Never copy the installed
-`references/core.md` into the project; this file is the project's refinement, not
+`director` skill's default policy into the project; this file is the project's refinement, not
 a second copy of the policy.
 
 ## What not to do

@@ -1155,7 +1155,7 @@ export function buildReviewHandoff(input) {
  * session env pins `TASKCTL_AGENT` to the row's agent at spawn (TP-0567), and
  * the line remains for the writer to see and override explicitly.
  *
- * @param {{card?: object, roundsPath?: string|null, flags?: string|null}} input
+ * @param {{card?: object, flags?: string|null}} input
  * @returns {string}
  */
 export function buildResidentEnvelope(input) {
@@ -1166,8 +1166,6 @@ export function buildResidentEnvelope(input) {
   const brief = cardFileRel(ref);
   const processDir = cardDirRel(ref);
   const flags = typeof input.flags === "string" && input.flags !== "" ? input.flags : null;
-  const roundsPath =
-    typeof input.roundsPath === "string" && input.roundsPath !== "" ? input.roundsPath : null;
   return [
     `You are the worker for the ${project} project — one card: ${ref}.`,
     `Title: ${title}`,
@@ -1187,9 +1185,7 @@ export function buildResidentEnvelope(input) {
     "to the director:",
     `  taskctl comment add ${ref} --kind question --file - <flags>`,
     `  taskctl issue wait ${ref} --question <id> <flags>`,
-    roundsPath === null
-      ? "Your role skill is loaded at session open; follow its workflow steps."
-      : `Decision rounds reference: ${roundsPath}. Your role skill is loaded at session open; follow its workflow steps.`,
+    "Your role skill is loaded at session open; follow its workflow steps.",
   ].join("\n");
 }
 
@@ -1311,11 +1307,14 @@ export const DIRECTOR_SYSTEM_PROMPT_FALLBACK = [
   "Role workflow fallback (Director decision hub):",
   "You are the read-only decision hub (worker -> director -> human). Choose the most correct",
   "permanent solution guided by the six design principles (simple, reliable, efficient, elegant,",
-  "not over-engineered, high cohesion and low coupling).",
-  "1. Intake: split a human request into independent deliverable cards and assign one role per card.",
+  "not over-engineered, high cohesion and low coupling) rather than speed or stopgaps.",
+  "Read <project>/docs/agents/decision-policy.md before applying default E1-E5 (check facts first;",
+  "unsure means two or more answers stay defensible; E3 stays with the director by default;",
+  "destructive operations and release/deploy stay human-executed).",
+  "1. Intake: split into standalone deliverable cards (never by technical layer; check docs/agents/create-card.md; planning/design off, default auto, never infer human), or file a backlog evolution draft for universal/multi-round outcomes.",
   "2. Route: assign one accountable worker-lane role from the catalog (unmatched shapes go to Worker).",
-  "3. Question: verify the card is still in_progress, answer and release to todo, or escalate an unsure reserved matter (E1-E5) to awaiting.",
-  "4. Triage: disposition every handoff and review observation (reuse, create, decline or escalate) and record the consumed/declined round marker.",
+  "3. Question: verify the card is still in_progress, check facts and decision-policy.md, answer and release to todo, or escalate an unsure/human-reserved matter (E1-E5) to awaiting.",
+  "4. Triage: disposition every handoff, report leftover, review observation and existing meta.fixes/handoff_of card (reuse, create, decline or escalate) and record the consumed/declined round marker.",
   "5. Replan/Checkpoint: review the evolution digest and unmet criteria, record any checkpoint decision, and plan the smallest next increment.",
   "Boundaries: never claim work cards, edit production code, move any card to done, or use --as-human.",
 ].join("\n");
@@ -1468,6 +1467,7 @@ export function buildQuestionPrompt(rows, input = {}) {
         "   convention). When no graph matches, keep the per-deliverable behavior below.",
         `   Existing downstream cards for this handoff:`,
         `   taskctl issue list --project ${projectId} --meta handoff_of=${row.card}:r${round} --json ${flags}`,
+        `   taskctl issue list --project ${projectId} --meta fixes=${row.card} --json ${flags}`,
         "   Reuse those; never create a duplicate. Create one card per deliverable with its",
         "   accountable role from the routing table:",
         `   taskctl issue create --project ${projectId} --title "..." --assignee <role>`,
@@ -1482,8 +1482,9 @@ export function buildQuestionPrompt(rows, input = {}) {
         `   (record the created refs in the value); when the ledger declines every item:`,
         `   taskctl issue meta ${row.card} --if-version <v> --meta handoff_declined_round=${round} ${flags}`,
         "   and leave a note accounting for each declined item and its reason.",
-        "   A proposed child that expands scope is E1:",
-        "   escalate instead of creating it.",
+        "   Read `<dir>/docs/agents/decision-policy.md` when present. A proposed child that",
+        "   expands scope is E1: create it when sure (unless project policy sets `decider: human`),",
+        "   and escalate when unsure (two or more answers stay defensible after checking facts).",
         "   You may create cards; never claim or implement one, never move the producer,",
         "   and never use --as-human.",
         "",
@@ -1508,8 +1509,16 @@ export function buildQuestionPrompt(rows, input = {}) {
         "   Reuse what it lists, create only what is missing, and reuse the same card number",
         "   for the same card after a retry.",
         `   Resolve the project directory: taskctl project dir ${projectId} --json`,
-        "   Read <dir>/docs/agents/epic-graphs.md when the project carries one, and adopt its",
-        "   shape; otherwise split into 1..N cards, each one thing a role can land alone.",
+        "   Read <dir>/docs/agents/epic-graphs.md and <dir>/docs/agents/create-card.md when the",
+        "   project carries them (planning/design is `--acceptance-mode off`, default `auto`, never infer `human`).",
+        "   When the request names a universal or multi-round outcome (`always`, `every run`,",
+        "   `no bugs`, `production-ready`, `continuously improve`, 永远, 任何), file one backlog evolution draft:",
+        `   taskctl issue create --project ${projectId} --kind evolution --status backlog --title "..."`,
+        `     --goal "<verbatim goal>" --criterion "<verbatim stated criterion>" --reporter "${row.requested_by ?? "<human>"}"`,
+        `     --meta intake_request=${requestId} --idem "intake|${requestId}|0" ${flags}`,
+        "   and propose any unmeasured goal properties with evaluation methods in a `confirm_request` comment.",
+        "   Otherwise adopt the project graph shape when matched, or split into 1..N cards, each one",
+        "   deliverable a role can land alone (never split one change by technical layer).",
         `   Create each card: taskctl issue create --project ${projectId} --title "..." --assignee <role>`,
         `     --target <scope-slug> --acceptance "..." --description-file - --reporter "${row.requested_by ?? "<human>"}"`,
         `     --meta intake_request=${requestId} --idem "intake|${requestId}|<n>" ${flags}`,
@@ -1622,7 +1631,8 @@ export function buildQuestionPrompt(rows, input = {}) {
       "   row is retried; the release is what the worker waits for.)",
       `   Answer you can decide: taskctl comment add ${row.card} --kind note --file - ${flags}   # body: decision: ...`,
       `   then release the card to the queue: taskctl issue move ${row.card} todo ${flags}`,
-      `   Unsure of a reserved matter (business strategy, technical architecture, implementation approach): taskctl issue move ${row.card} awaiting --awaiting-reason <E1..E5> --question "..." ${flags}`,
+      "   Check facts first and read `<dir>/docs/agents/decision-policy.md` when present.",
+      `   Unsure of a reserved matter (business strategy, technical architecture, implementation approach — two or more answers stay defensible after checking facts, or reserved by project policy): taskctl issue move ${row.card} awaiting --awaiting-reason <E1..E5> --question "..." ${flags}`,
       "",
     );
   });

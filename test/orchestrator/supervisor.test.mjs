@@ -1007,6 +1007,8 @@ describe("buildQuestionPrompt (pure)", () => {
     assert.match(text, /--kind note/);
     assert.match(text, /issue move T-1 todo/);
     assert.match(text, /awaiting --awaiting-reason/);
+    assert.match(text, /docs\/agents\/decision-policy\.md/, "checks project decision policy before E1-E5 escalation");
+    assert.match(text, /two or more answers stay defensible/i, "names the facts-first unsure criterion");
     assert.match(text, /never use --as-human/);
     assert.match(text, /Never move a card to done/);
     assert.match(text, /Director skill: \/roles\/meerkat-director\/SKILL\.md/);
@@ -1064,6 +1066,8 @@ describe("buildQuestionPrompt (pure)", () => {
     assert.match(intake, /taskctl issue list --meta intake_request=r-1 --json/);
     assert.match(intake, /--meta intake_request=r-1 --idem "intake\|r-1\|<n>"/);
     assert.match(intake, /--reporter "Terry"/);
+    assert.match(intake, /docs\/agents\/create-card\.md/, "checks project create-card rules for acceptance_mode");
+    assert.match(intake, /--kind evolution --status backlog/, "routes universal/multi-round outcomes to a backlog evolution draft");
     assert.match(intake, /taskctl intake complete r-1 --created <refs>/);
     assert.match(intake, /taskctl intake fail r-1 --reason/);
     assert.match(intake, /--agent Director --actor-kind claude/);
