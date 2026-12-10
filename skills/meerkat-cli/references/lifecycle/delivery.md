@@ -82,7 +82,7 @@ description replacement, human prune) is [`../scenarios/edit.md`](../scenarios/e
   refuses with `ACCEPTANCE_INCOMPLETE` (`details.unsupported`). This is structural — it forces
   the pointer, not the truth of the pointer. The judgement behind it is the reviewer's: a
   claim that cannot be reproduced is `not_met`, never `met`, and `partial` does not soften a
-  requirement that was not implemented. An `off` or `human` card keeps the lighter contract
+  requirement that was not implemented. Only an `off` card keeps the lighter contract
   (matching items, statuses and notes). `deliver` applies the same rule before it writes the
   row (`details.source = "delivery"`): a report is bound to its round and cannot be amended, so
   an anchorless `met` is cheaper to refuse at the writer than to discover after a review.

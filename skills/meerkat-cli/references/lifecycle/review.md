@@ -1,8 +1,8 @@
 # Review cards: flow B, identity and the board's response
 
 > The review card is the object of flow B. The delivery gate is `delivery.md`; the acceptance
-> modes are `acceptance.md`; the reviewer's own procedure is the `reviewer` role skill's
-> the `reviewer` role skill (`skills/reviewer/SKILL.md`).
+> modes are `acceptance.md`; the reviewer's own procedure is the `reviewer` role skill
+> (`SKILL.md`).
 
 ## Two flows
 
@@ -137,25 +137,14 @@ An `APPROVE` on an epic additionally needs the epic's current-round rollup (`is_
 to still match its children; a missing rollup is `rollup_unverified` and a stale one is
 `rollup_stale` — both log-only alerts, and the loop plans no approval on either. The repair
 is a rework of the epic, which starts a new round and a fresh rollup. The checks the rollup
-must pass are the `reviewer` role's `references/scenarios/epic-rollup.md`; its shape is in
+must pass are the `reviewer` role skill's epic-rollup checks; its shape is in
 [`containers.md` §6](containers.md#6-containers).
 
 ## Acceptance mode
 
-The card's own `acceptance_mode` is the whole rule; there is no policy, no project default
-and no scope. It selects the closer, not the review: `auto` and `human` both produce a review
-card, and only `off` does not. A dispatched card's reviewer is the role its review card is
-assigned to — the role catalog's `default_reviewer` unless the loop's reconcile says otherwise;
-there is no project-level or deployment-level reviewer configuration.
-
-**The defaults are two.** A product planning or design card — brief, PRD, product glossary/ADR,
-prototype, visual or interaction direction — is `off`, and the loop closes it without a review;
-every other card is `auto`. `human` appears only where a declaration names it (the human's
-instruction, the project's `docs/agents/create-card.md`, or an epic graph's mode column); an
-agent never infers it, and a declared word wins over the defaults. That document is guidance
-for the creator, not board data, and is never inherited.
-
-`done` is the board's acceptance act, and the mode decides who may perform it:
+The card's own `acceptance_mode` selects the closer (`off` skips review; `auto` and `human` are
+both reviewed). Defaults and declaration rules live in
+[`acceptance.md` §7](acceptance.md#7-acceptance-one-mode-per-card):
 
 <!-- acceptance-matrix:begin -->
 | Card mode | Review card | Who may move it to `done` |
@@ -166,18 +155,8 @@ for the creator, not board data, and is never inherited.
 | a review card | — | a human, or any actor but its reviewer — never the one who wrote the verdict |
 <!-- acceptance-matrix:end -->
 
-In agent terms: on an `auto` card the reviewer's current-round `APPROVE` is what makes the
-card closable — the loop applies it, and so may any actor except the one who wrote the
-verdict; a human may close either card. The authority is the evidence, not who is asking,
-so the board's own `system` writes carry no extra right. On an `off` card nobody has to
-review it — the deliverer may close it, or deliver straight to `done`. A `human` card is
-reviewed like an `auto` one: the reviewer records the round-scoped verdict and another
-actor closes the review card, and only a person closes the original — after that review is
-finished. A reviewer never closes the card it reviewed.
-
-The board enforces the mode; `ACCEPTANCE_FORBIDDEN` carries `mode` and `reviewCard` in its
-`details`. What the matrix means for the loop is in
-[`acceptance.md` §7](acceptance.md#7-acceptance-one-mode-per-card).
+A reviewer never closes the card it reviewed; `ACCEPTANCE_FORBIDDEN` carries `mode` and
+`reviewCard` in `details`.
 
 ## The human's side
 

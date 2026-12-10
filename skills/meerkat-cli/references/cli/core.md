@@ -113,7 +113,7 @@ Read-only; it moves no card.
 | Command | Purpose |
 |---|---|
 | `events hub` | Run the local event hub: one shared board SSE stream, plus one per `--project`. |
-| `events hub …` | Stop the running local event hub for this board and exit. |
+| `events hub --stop` | Stop the running local event hub for this board and exit. |
 | `events follow …` | Follow the hub as **newline-delimited JSON**; the same line types as `events tail`. |
 | `events tail …` | Direct board SSE (diagnostic/fallback), the same NDJSON shape. |
 

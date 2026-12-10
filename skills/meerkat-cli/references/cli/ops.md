@@ -55,7 +55,7 @@ The retired single-purpose flags are gone: `--once`, `--poll-interval`, `--ping-
 ## reconcile --workflow — the board's workflow plan
 
 ```bash
-taskctl issue reconcile --workflow --assignee jobs \
+taskctl issue reconcile --workflow --assignee reviewer \
   --review-aging-ms 3600000 --rework-max-rounds 4 --max-actions 20 --json
 ```
 
@@ -76,7 +76,7 @@ no board, token or `--actor-kind`.
 
 | Command | What it does |
 |---|---|
-| `role list …` | Print `data.roles[]` (`agent`, `id`, `title`, `lanes`, `installed_on`, `recorded_on`, `drift`) — the valid `--assignee` range for `issue create`/`issue assign` — plus `data.record` (the record metadata, orphans and drift). JSON is the routing projection only (`docs/roles.md`); the prose stays in `skills/<id>/role.json`. An absent or malformed file reads as no roles (warned), never partial. |
+| `role list …` | Print `data.roles[]` (`agent`, `id`, `title`, `lanes`, `installed_on`, `recorded_on`, `drift`) — the valid `--assignee` range for `issue create`/`issue assign` — plus `data.record` (the record metadata, orphans and drift). JSON is the routing projection only; role prose stays in `skills/<id>/role.json`. An absent or malformed file reads as no roles (warned), never partial. |
 | `role sync …` | **Supervisor-only.** Replace the discovered set with a discovery result (stdin `-`). Preserves the record (`recorded_on`, `record.orphans`) and moves a vanished recorded role to orphans. Identical content is a no-op; a legacy file is not rewritten while unchanged. |
 | `role record …` | Patch the record from a `{schema:"meerkat-role-record/1", roles:[{id, recorded_on}], forget:[…]}` payload. Only listed roles change; `installed_on` is recomputed from the disk scan. An unknown role is `CLI_USAGE`; `--dry-run` writes nothing. |
 | `role migrate …` | Move one role skill to another kind. With more than one carrier, `--from` is required. `--confirm-remove` deletes the source skill and its **generated** native definition after the copy; the target's native definition is the installer's job (`install.sh --target <kind>`). Updates the record; prints the follow-up. |
@@ -123,7 +123,7 @@ Wire names are `snake_case`. A task looks like:
       "status": "in_review", "awaiting_reason": null, "priority": "high", "labels": [],
       "version": 4, "delivery_round": 1, "report_latest_id": 3, "report_waiver": null,
       "status_changed_at": "2026-10-09T…Z",
-      "assignee": { "id": "…", "display_name": "linus", "kind": "agent" },
+      "assignee": { "id": "…", "display_name": "developer", "kind": "agent" },
       "reporter": { "id": "…", "display_name": "elon", "kind": "human" }
     },
     "report_waivers": [],
@@ -155,13 +155,13 @@ Everything is local (loopback only); data lives in `<dataDir>/board.sqlite` (def
 
 `data` is one object; these are its keys. **Every board-backed command also carries
 `token_source`** (`flag` · `env` · `file` · `none`, never the value). The local commands —
-`status`, `project map …`, and `project dir --require-dir` — do not, and the streamed ones
-(`events …`, a foreground `export watch`, every runtime command) write their own output rather than
-this envelope.
+`board`, `project map …`, `project dir --require-dir`, `role …`, `skill …`, and `worktree …` —
+do not, and the streamed ones (`events …`, a foreground `export watch`, every runtime command)
+write their own output rather than this envelope.
 
 | Command | `data` keys |
 |---|---|
-| `status` | `runtime{pointer,data_dir,pid,url,running,note}`, `version`, `schema_version` |
+| `board` | `runtime{pointer,data_dir,pid,url,running,note}`, `version`, `schema_version` |
 | `project create` / `project update` | `project` |
 | `project ensure` | `project`, `created` |
 | `project list` | `projects[]` |
@@ -174,7 +174,7 @@ this envelope.
 | `issue get` | `task`, `report_waivers[]`, `attachments[]`, `comments[]`, `reports[]`, `relations{…}`, `sessions[]` (one read) |
 | `issue list` | `tasks[]` (the summary shape; `--order-debug` adds `order_debug[]`) |
 | `issue candidates` | `candidates[]`; `--order-debug` adds `order_debug[]` |
-| `issue move` / `reopen` | `task`, `report_waivers[]`, `status` |
+| `issue move` / `reopen` / `hold` / `release` / `settle` | `task`, `report_waivers[]`, `status` |
 | `issue claim` | `task`, `report_waivers[]`, `status`, `reused`, `stole` |
 | `issue wait` | `outcome` (`answered\|escalated\|moved\|timeout\|error`), `status`, `claimed_by`, `question_id`, `answer`, `waited_ms` |
 | `issue deliver` | `task`, `report_waivers[]`, `report`, `report_id`, `round`, `status`, `waived` |
@@ -196,8 +196,12 @@ this envelope.
 | `report list` | `ref`, `reports[]` |
 | `report template` | `report`, `acceptance_source`, `evidence_source`, `ref` |
 | `export md` | `cards`, `out`, `identifiers[]`; `--check` adds `missing[]`, `differing[]`, `up_to_date` |
-| `export watch …` | `running`, `registration_id`, `reused`, `reason`, `cards`, `expires_at`, `dir`, `out` |
-| `export watch …` | `running`, `registration_id`, `cards`, `expires_at`, `last_refresh`, `dir`, `out` (or `running:false`, `reason:"no-hub"`, `ref`, `dir`, `out`) |
+| `export watch --detach` | `running`, `registration_id`, `reused`, `reason`, `cards`, `expires_at`, `dir`, `out` |
+| `export watch --watch-status` | `running`, `registration_id`, `cards`, `expires_at`, `last_refresh`, `dir`, `out` (or `running:false`, `reason:"no-hub"`, `ref`, `dir`, `out`) |
+| `intake create` / `get` / `complete` / `fail` | `request` (`intake list`: `requests[]`) |
+| `role list` / `sync` / `record` / `migrate` | `roles[]`, `record` (`sync`/`record`: `changed`; `migrate`: `removed`, `follow_up`) |
+| `skill list` / `record` / `verify` / `refresh` / `forget` | `skills[]` or `skill`, `file`, `present` |
+| `worktree create` / `status` / `leave` / `sweep` | `path`, `branch`, `worktrees[]` / `lanes[]`, `guard` |
 | `token rotate` | `token_file`, `rotated`, `token` (`null` without `--show`) |
 | `sla list` / `sla get` | `generated_at`, `board_truncated`, `trails_truncated`, `config`, `alerts[]`, `warnings[]` |
 | `events hub …` | `stopped`, `pid`, `reason` (`no-pointer` · `not-running` · `owner-mismatch` is an error · `stopped`) |

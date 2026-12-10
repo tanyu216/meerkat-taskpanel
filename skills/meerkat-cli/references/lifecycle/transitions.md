@@ -23,8 +23,8 @@ An agent question the **director** can decide never enters `awaiting`: the card 
 **release** (`in_progress → todo`) **interrupts that turn** — a `note` alone is not a settle.
 The release leaves the claim cycle, so the next claim is a **fresh session** (ADR 0017); there
 is no same-round resume across it. `answered` continues the turn; `escalated` / `moved` /
-`error` park the session, as does `timeout` after one re-invoke, and it resumes by id while the
-card keeps its claim.
+`error` and `timeout` (after one re-invoke) end the turn, and only a re-dispatch that stays
+inside the same claim resumes by id.
 
 `awaiting` is the **eighth literal but not an eighth column**: an *attention overlay* on an
 in-progress card that has stopped to ask a human a question, displayed under `in_progress`.

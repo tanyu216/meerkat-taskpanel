@@ -5,8 +5,7 @@
 ## 6. Containers
 
 Two container kinds exist: `epic` and `evolution` (ADR 0027); `isContainerKind` is both. The
-bullets below are the container rule; the evolution's differences are at the end; its full
-behaviour is `docs/evolutions.md`.
+bullets below are the container rule; the evolution's differences are at the end.
 
 - **Sizing is not schema-enforced.** The board enforces children and depth, not whether a
   child is a deliverable. A child must land on the base branch alone and leave the tree

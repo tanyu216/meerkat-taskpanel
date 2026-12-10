@@ -3,6 +3,26 @@
 Operation 6. Every write here is shown first, verbatim, and confirmed — the entry's write
 discipline, one write per card.
 
+## Create a card or submit intake
+
+When the human asks to file a new card or split work, follow the board skill's creation flow
+([`../../meerkat-cli/references/scenarios/create.md`](../../meerkat-cli/references/scenarios/create.md))
+under this skill's show-then-write discipline and `--as-human`: check `taskctl project dir <id>
+--json` first (use `taskctl intake create` when the project is not local), show the exact
+command, title, kind, assignee and acceptance items, and run only after confirmation.
+
+## Confirm an evolution draft
+
+For a `backlog` evolution (`kind: "evolution-confirm"` in `console`), show the goal and **every
+criterion verbatim** (they freeze as written), then — after explicit confirmation — record the
+confirmation, freeze the brief, and release the card to `todo`:
+
+```bash
+taskctl --as-human comment add <ref> --kind confirm --file -
+taskctl --as-human issue update <ref> --evolution-freeze
+taskctl --as-human issue move <ref> todo
+```
+
 ## Release backlog
 
 `backlog → todo` is the only forward edge; `in_progress` belongs to a claim. Move only on request,

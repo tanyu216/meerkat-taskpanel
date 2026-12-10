@@ -128,11 +128,18 @@ from that read. Do not claim a resolution you did not observe, and never add a s
 ```text
 awaiting:<ref>:<awaiting_reason ?? "-">:<asked_at ?? sha1(question)>
 agent-question:<ref>:<asked_at ?? sha1(question)>:<sha1(question)>
+blocked-decision:<ref>:<asked_at ?? sha1(question)>
+blocked-external:<ref>:<code ?? "external">:<asked_at ?? "-">
+evolution-confirm:<ref>:<asked_at ?? "-">
+evolution-stopped:<ref>:<evolution.checkpoint.round ?? "-">
 acceptance:<ref>:<delivery_round>
 stall:<ref>:<reason>:<since ?? "-">
 ```
 
 When `asked_at` is absent, key on the question text itself; do not compute a hash by hand.
+`blocked-decision`, `blocked-external`, `evolution-confirm` and `evolution-stopped` may not match
+the four live `--event` filters and are picked up by the ten-minute safety console read; announce
+each once per key like every other queue item.
 A stall notice has no `question` to hash: key it on `(stall.reason, stall.since)`, announce it
 once, and say nothing again while both stay the same.
 

@@ -63,7 +63,7 @@ Open the page before answering; read it once.
 | answer a question for the human | [`references/answer.md`](references/answer.md) |
 | accept a delivered card (`in_review → done`) | [`references/accept.md`](references/accept.md) |
 | health, abnormal or stuck cards | [`references/health.md`](references/health.md) · [`references/console.md`](references/console.md) |
-| release backlog, reassign, relabel, start an epic (on request) | [`references/edit.md`](references/edit.md) |
+| create a card, submit intake, confirm evolution, release backlog, small edits (on request) | [`references/edit.md`](references/edit.md) |
 
 ## Write discipline
 
@@ -79,6 +79,6 @@ Open the page before answering; read it once.
 
 Deep references: [`references/console.md`](references/console.md) (payloads, abnormal-card
 playbook), [`references/watch.md`](references/watch.md) (event clock, dedupe),
-[`../meerkat-cli/SKILL.md`](../meerkat-cli/SKILL.md) (every command and flag),
-[`../director/SKILL.md`](../director/SKILL.md) (routing,
-worker questions, E1–E5; the director skill is supervisor-only — humans never invoke it).
+[`../meerkat-cli/SKILL.md`](../meerkat-cli/SKILL.md) (every command and flag). Routing, worker
+questions and E1–E5 belong to the `director` skill (supervisor-only, installed only on the
+primary agent kind — never invoked by a human and absent on skill hosts).
