@@ -1295,6 +1295,16 @@ turn), `partial` (the present fields render, each missing one renders `—` with
 prose mention and a path-only reference are never shown as a load; a partial read
 counts as a read, and its `title` says so. The strip is read-only.
 
+#### LLM routing provenance (`TP-0747` · P0 design round, ADR 0055)
+
+When a session carries `requested_model` or `routing_rule_id`, the existing four-row
+`dl[data-session-telemetry]` structure stays unchanged and `dd[data-session-model]`
+appends a secondary mono badge `[data-session-routing][data-routing-rule-id]` (using
+`drawer.session.routedVia`, e.g. `routed #2` / `命中规则 #2`) whose `title` names
+`requested_model`, matched rule rank/id and `routing_reason`. Runtime-reported `model`
+chips remain strictly distinct from routing request provenance. Held in B16's `manual`
+contract until P3 (`TP-0750`) ships the Web implementation (`design/fidelity-llm-routing.md`).
+
 Hooks declared by this round. TP-0416 · P1 moved the six the shipped strip
 rendered then into B16's `required`: `[data-session-telemetry]`,
 `[data-session-model]`, `[data-session-duration]`, `[data-session-skills]`,
@@ -1874,6 +1884,21 @@ a press on a sidebar roster name arrives with the name as the role parameter
 too, a repeat select is idempotent, and the demo's `linus` holds no runs in the window, so the
 empty state is reachable by press alone. `main.td-main`'s fifth child; with the script off the
 page is whole and merely `hidden`.
+
+### B28.3 · Routing rules sub-tab (`TP-0747` · P0 design round, ADR 0055)
+
+Extends B28 without adding a sidebar navigation item (B03 stays 5) or widening the top bar's
+view toggle (B02 stays `board | list`). `design/fidelity-llm-routing.md` is the full fidelity
+contract; hooks below are registered in B28's `manual` contract until P3 (`TP-0750`) lands the
+Web editor (keeping `blocks.bundle.test.mjs` green before P3).
+
+| Region | Hooks |
+|---|---|
+| Header sub-switch | `[data-agents-tabs]` inside `[data-agents-head]` → `[data-agents-tab="overview \| routing"]` (`aria-pressed`); single source of truth `data-agents-active-tab="overview \| routing"` on `[data-agents-view]` (default `overview`; URL `?tab=routing` opens directly on `routing`); panels `[data-agents-panel="overview"]` and `[data-agents-panel="routing"]` |
+| Platform model bar | `[data-routing-platforms]` → `[data-routing-platform="claude \| codex \| pi \| antigravity"]` (`data-routing-available="true \| false"`, reusing `.td-presence` + `.td-agent-badge[data-agent-platform]`) and `[data-routing-platform-count]` (missing/unavailable renders `—` + `title`, never `0`) |
+| Rule ledger | `[data-routing-rules]` → `[data-routing-rule]` × N (capped at 64, top-to-bottom priority), `[data-routing-count]`, `[data-routing-add]`, `[data-routing-empty]`, and fixed read-only fallback tail row `[data-routing-default]` |
+| Rule row controls | `[data-routing-rank]` (`#1..#N`, mono) · `.td-toggle[data-routing-enabled]` (`data-routing-rule-enabled`) · optional pre-filter multi-select capsules `[data-routing-roles]` (`data-routing-values`, `data-routing-scoped`, `[data-routing-role-opt]`) and `[data-routing-kinds]` (`[data-routing-kind-opt]`, `task \| review \| evolution`) · natural-language `[data-routing-prompt]` (optional placeholder when any pre-filter is active, required when both are `all`) · `[data-routing-target-kind]` (`auto \| claude \| codex \| pi \| antigravity`) · model combobox `[data-routing-target-model]` + `[data-routing-model-menu]` (`[data-routing-model-opt]`, filters reported models by platform and accepts validated custom IDs rejecting leading `-`) · `[data-routing-move-up]` / `[data-routing-move-down]` / `[data-routing-delete]` |
+| Atomic save bar | `[data-routing-bar]` → `[data-routing-draft-state]` (`data-routing-dirty="true \| false"`), `[data-routing-error]` (`role="alert"`), `[data-routing-discard]`, and single primary action `[data-routing-save]` |
 
 ---
 
