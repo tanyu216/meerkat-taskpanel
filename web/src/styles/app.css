@@ -2714,15 +2714,41 @@ button.td-prop-value:hover {
   gap: var(--space-2);
   min-width: 0;
 }
+.td-rel-category {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.td-rel-category + .td-rel-category {
+  margin-top: var(--space-1);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--brand-border);
+}
 .td-rel-group {
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
 }
+.td-rel-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
 .td-rel-group-title {
   font-size: var(--text-12);
   color: var(--brand-text-3);
+}
+.td-rel-group-count {
+  font-size: var(--text-11);
+  color: var(--brand-text-3);
+  font-variant-numeric: tabular-nums;
+}
+.td-rel-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 /* One gloss line under a group title (the 后置 group states its direction).
    One step quieter than the title it explains; the group's own 4px gap is the

@@ -25,14 +25,16 @@ import {
   parentRowOf,
   relatedRowsOf,
   relationsEmptyOf,
+  sortRelationRows,
+  sortReviewedByRows,
 } from "../../web/src/lib/detail-relations.js";
 import { EXTRA } from "../../web/src/i18n/extra.mjs";
 
 const roster = new Map([
-  ["td_TD_1", { identifier: "TD-1", title: "Draft the onboarding copy" }],
+  ["td_TD_1", { identifier: "TD-1", title: "Draft the onboarding copy", status: "in_progress" }],
   ["td_TD_3", { identifier: "TD-3", title: "Wire the board", status: "todo" }],
-  ["td_TD_5", { identifier: "TD-5", title: "Fix the renderer" }],
-  ["td_PROJ_0007", { identifier: "PROJ-0007", title: "Collect the install survey" }],
+  ["td_TD_5", { identifier: "TD-5", title: "Fix the renderer", status: "blocked" }],
+  ["td_PROJ_0007", { identifier: "PROJ-0007", title: "Collect the install survey", status: "in_progress" }],
 ]);
 const lookup = (id) => roster.get(id);
 
@@ -49,33 +51,96 @@ describe("web/detail-relations — the card's kind badge", () => {
   });
 });
 
+describe("web/detail-relations — action-priority row sorting", () => {
+  it("orders active statuses before terminal ones and breaks ties by natural identifier", () => {
+    const input = [
+      { id: "td_done", identifier: "TD-1", status: "done" },
+      { id: "td_canceled", identifier: "TD-2", status: "canceled" },
+      { id: "td_unknown", identifier: "TD-3", status: "" },
+      { id: "td_backlog", identifier: "TD-4", status: "backlog" },
+      { id: "td_todo_10", identifier: "TD-10", status: "todo" },
+      { id: "td_todo_2", identifier: "TD-2", status: "todo" },
+      { id: "td_progress", identifier: "TD-5", status: "in_progress" },
+      { id: "td_review", identifier: "TD-6", status: "in_review" },
+      { id: "td_awaiting", identifier: "TD-7", status: "awaiting" },
+      { id: "td_blocked", identifier: "TD-8", status: "blocked" },
+    ];
+    const snapshot = input.map((row) => row.id);
+    const sorted = sortRelationRows(input);
+    assert.deepEqual(
+      sorted.map((row) => [row.identifier, row.status]),
+      [
+        ["TD-8", "blocked"],
+        ["TD-7", "awaiting"],
+        ["TD-6", "in_review"],
+        ["TD-5", "in_progress"],
+        ["TD-2", "todo"],
+        ["TD-10", "todo"],
+        ["TD-4", "backlog"],
+        ["TD-1", "done"],
+        ["TD-2", "canceled"],
+        ["TD-3", ""],
+      ],
+    );
+    assert.deepEqual(
+      input.map((row) => row.id),
+      snapshot,
+      "sorting never mutates the caller's array",
+    );
+    assert.deepEqual(sortRelationRows(undefined), []);
+  });
+
+  it("orders Reviewed-by rows newest round first, keeping unnumbered rounds last", () => {
+    const input = [
+      { id: "td_r1", identifier: "TD-10", round: 1 },
+      { id: "td_none", identifier: "TD-1", round: null },
+      { id: "td_r3", identifier: "TD-12", round: 3 },
+      { id: "td_r2b", identifier: "TD-11", round: 2 },
+      { id: "td_r2a", identifier: "TD-2", round: 2 },
+    ];
+    assert.deepEqual(
+      sortReviewedByRows(input).map((row) => [row.round, row.identifier]),
+      [
+        [3, "TD-12"],
+        [2, "TD-2"],
+        [2, "TD-11"],
+        [1, "TD-10"],
+        [null, "TD-1"],
+      ],
+    );
+    assert.deepEqual(sortReviewedByRows(undefined), []);
+  });
+});
+
 describe("web/detail-relations — the card's descendants", () => {
-  it("keeps the server's breadth-first order and projects id, title and status", () => {
+  it("projects id, title and status and orders by action priority then identifier", () => {
     const rows = descendantRows([
-      { id: "td_15", identifier: "TD-15", title: "Child one", status: "todo", kind: "task" },
       { id: "td_16", identifier: "TD-16", title: "Child two", status: "done", kind: "task" },
       { id: "td_17", identifier: "TD-17", title: "Grandchild", status: "todo", kind: "task" },
+      { id: "td_15", identifier: "TD-15", title: "Child one", status: "in_progress", kind: "task" },
     ]);
     assert.deepEqual(
       rows.map((row) => [row.id, row.identifier, row.title, row.status]),
       [
-        ["td_15", "TD-15", "Child one", "todo"],
-        ["td_16", "TD-16", "Child two", "done"],
+        ["td_15", "TD-15", "Child one", "in_progress"],
         ["td_17", "TD-17", "Grandchild", "todo"],
+        ["td_16", "TD-16", "Child two", "done"],
       ],
     );
   });
 
-  it("prefers the live roster row's status and keeps the server's when the roster is silent", () => {
-    const [live, fallback] = descendantRows(
+  it("prefers the live roster row's status and sorts by that live status", () => {
+    const [first, second] = descendantRows(
       [
         { id: "td_15", identifier: "TD-15", title: "Child one", status: "todo" },
         { id: "td_17", identifier: "TD-17", title: "Grandchild", status: "blocked" },
       ],
       (id) => (id === "td_15" ? { status: "done" } : undefined),
     );
-    assert.equal(live.status, "done", "a card the board already patched shows its live status");
-    assert.equal(fallback.status, "blocked", "an off-page descendant keeps the server's row");
+    assert.equal(first.id, "td_17", "the still-blocked descendant leads over a done one");
+    assert.equal(first.status, "blocked", "an off-page descendant keeps the server's row");
+    assert.equal(second.id, "td_15");
+    assert.equal(second.status, "done", "a card the board already patched shows its live status");
   });
 
   it("falls back to the id, an empty title and no status for a partial row, and tolerates no rows", () => {
@@ -92,31 +157,37 @@ describe("web/detail-relations — Parent and Related", () => {
     // The reverse parent edge (this card is the parent) is the Children
     // direction, never the Parent row.
     { id: "rel-child", type: "parent", source: "td_TD_1", target: "td_TD_2" },
-    { id: "rel-related", type: "related", source: "td_TD_1", target: "td_TD_5" },
+    { id: "rel-related-5", type: "related", source: "td_TD_1", target: "td_TD_5" },
+    { id: "rel-related-3", type: "related", source: "td_TD_3", target: "td_TD_1" },
     { id: "rel-blocks", type: "blocks", source: "td_TD_5", target: "td_TD_1" },
   ];
 
-  it("finds the one parent edge pointing at the card, resolved from the roster", () => {
+  it("finds the one parent edge pointing at the card, resolved from the roster with its status", () => {
     assert.deepEqual(parentRowOf(relations, "td_TD_1", lookup), {
       id: "td_PROJ_0007",
       identifier: "PROJ-0007",
       title: "Collect the install survey",
+      status: "in_progress",
     });
     assert.equal(parentRowOf(relations, "td_NO_PARENT", lookup), null, "a card with no parent has no row");
   });
 
-  it("keeps the identifier when the roster does not know the card, with an empty title", () => {
+  it("keeps the identifier when the roster does not know the card, with an empty title and status", () => {
     assert.deepEqual(parentRowOf([{ id: "r", type: "parent", source: "td_off_roster", target: "td_TD_1" }], "td_TD_1", lookup), {
       id: "td_off_roster",
       identifier: "td_off_roster",
       title: "",
+      status: "",
     });
   });
 
-  it("lists Related edges only, from either end", () => {
+  it("lists Related edges only, from either end, sorted by natural identifier", () => {
     assert.deepEqual(
       relatedRowsOf(relations, "td_TD_1", lookup).map((row) => [row.key, row.identifier, row.title]),
-      [["rel-related", "TD-5", "Fix the renderer"]],
+      [
+        ["rel-related-3", "TD-3", "Wire the board"],
+        ["rel-related-5", "TD-5", "Fix the renderer"],
+      ],
     );
     assert.deepEqual(relatedRowsOf(relations, "td_TD_5", lookup).map((row) => row.identifier), ["TD-1"]);
   });
@@ -127,13 +198,15 @@ describe("web/detail-relations — the downstream Blocks list (TP-0388)", () => 
   // cards it holds up. The reverse edge (this card waiting on TD-5) is the
   // Depends group's, never this one's.
   const blocks = [
-    { id: "rel-blocks-out", type: "blocks", source: "td_TD_1", target: "td_TD_3" },
+    { id: "rel-blocks-out-todo", type: "blocks", source: "td_TD_1", target: "td_TD_3" },
+    { id: "rel-blocks-out-blocked", type: "blocks", source: "td_TD_1", target: "td_TD_5" },
     { id: "rel-blocks-in", type: "blocks", source: "td_TD_5", target: "td_TD_1" },
   ];
 
-  it("lists only the edges pointing away from the card, resolved with the roster's status", () => {
+  it("lists only the edges pointing away from the card, sorted by action priority then identifier", () => {
     assert.deepEqual(blocksRowsOf(blocks, "td_TD_1", lookup), [
-      { key: "rel-blocks-out", id: "td_TD_3", identifier: "TD-3", title: "Wire the board", status: "todo" },
+      { key: "rel-blocks-out-blocked", id: "td_TD_5", identifier: "TD-5", title: "Fix the renderer", status: "blocked" },
+      { key: "rel-blocks-out-todo", id: "td_TD_3", identifier: "TD-3", title: "Wire the board", status: "todo" },
     ]);
   });
 

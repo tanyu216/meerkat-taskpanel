@@ -3476,10 +3476,10 @@ export async function run() {
     await page.click('[data-detail-tab="relations"]');
     await page.waitForTimeout(120);
     const R14_RELATION_ROWS = [
-      "Reviewed by · TD-REV Review the onboarding copy",
       "Parent · PROJ-0007 Collect the install survey",
       "Depends on · TD-5 Fix the renderer",
       "Blocks · TD-3 Wire the board",
+      "Reviewed by · TD-REV Review the onboarding copy",
       "Related · TD-4",
     ];
     const r14Relations = await page.evaluate(() =>
@@ -4000,11 +4000,11 @@ export async function run() {
     r14Check(
       JSON.stringify(r14Epic.rows) ===
         JSON.stringify([
-          ["TD-15", "Child: kind badge", "todo", "To Do"],
           ["TD-16", "Child: relations rows", "in_progress", "In Progress"],
+          ["TD-15", "Child: kind badge", "todo", "To Do"],
           ["TD-17", "Grandchild: descendant walk", "backlog", "Backlog"],
         ]),
-      `the epic's Children group reads ${JSON.stringify(r14Epic.rows)}, expected its children breadth-first (with their stage in the head's chip), including the grandchild`,
+      `the epic's Children group reads ${JSON.stringify(r14Epic.rows)}, expected its children sorted by action priority (in_progress -> todo -> backlog), including the grandchild`,
     );
     r14Check(
       JSON.stringify(r14Epic.dividers) === JSON.stringify(["0px", "1px", "1px"]),

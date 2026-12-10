@@ -59,6 +59,8 @@ import {
   parentRowOf,
   relatedRowsOf,
   relationsEmptyOf,
+  sortRelationRows,
+  sortReviewedByRows,
 } from "../lib/detail-relations.js";
 import {
   evolutionAcceptanceRowsOf,
@@ -369,12 +371,22 @@ export function createDetailStore() {
   const childRows = computed(() => descendantRows(detail.value?.relations?.descendants, rosterLookup));
   const evolutionReading = computed(() => mergeById(board.tasks, detail.value?.evolutionHistory ?? []));
   const childGroups = computed(() => {
-    if (isEvolution.value) return evolutionChildGroupsOf(task.value, childRows.value, evolutionReading.value);
+    if (isEvolution.value) {
+      return evolutionChildGroupsOf(task.value, childRows.value, evolutionReading.value).map((group) => ({
+        ...group,
+        cards: sortRelationRows(group.cards),
+      }));
+    }
     return childRows.value.length > 0 ? [{ round: null, cards: childRows.value }] : [];
   });
+  const childCount = computed(() => childGroups.value.reduce((sum, group) => sum + group.cards.length, 0));
   const relatedRows = computed(() => relatedRowsOf(relationEdges.value, task.value?.id, rosterLookup));
   const blocksRows = computed(() => blocksRowsOf(detail.value?.relations?.blocks, task.value?.id, rosterLookup));
-  const dependsRows = computed(() => detailDepends.value);
+  const dependsRows = computed(() => sortRelationRows(detailDepends.value));
+  const reviewedByRows = computed(() => sortReviewedByRows(reviewRounds.value));
+  const hasHierarchyRelations = computed(() =>
+    Boolean(reviewOfRow.value || parentRow.value || childGroups.value.length > 0),
+  );
   const relationsEmpty = computed(() =>
     relationsEmptyOf({
       parent: parentRow.value,
@@ -383,7 +395,7 @@ export function createDetailStore() {
       blocks: blocksRows.value,
       related: relatedRows.value,
       reviewOf: reviewOfRow.value,
-      reviewedBy: reviewRounds.value,
+      reviewedBy: reviewedByRows.value,
     }),
   );
   const dependsAddOptions = computed(() => {
@@ -731,9 +743,12 @@ export function createDetailStore() {
     childRows,
     evolutionReading,
     childGroups,
+    childCount,
     relatedRows,
     blocksRows,
     dependsRows,
+    reviewedByRows,
+    hasHierarchyRelations,
     relationsEmpty,
     dependsAddOptions,
     // auto-save & actions

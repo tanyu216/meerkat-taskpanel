@@ -17,7 +17,79 @@
  * answered and never re-walks a graph the client cannot see.
  */
 
-import { RELATION_TYPE, TASK_KIND } from "./board-enums.js";
+import { RELATION_TYPE, STATUS, TASK_KIND } from "./board-enums.js";
+
+/**
+ * Action-priority rank for relation card rows: attention-needed and active
+ * stages lead, terminal stages sink to the bottom, and an unknown / absent
+ * status follows after known stages so live cards always sort ahead of
+ * off-page fallbacks.
+ */
+const RELATION_STATUS_RANK = Object.freeze({
+  [STATUS.BLOCKED]: 0,
+  [STATUS.AWAITING]: 1,
+  [STATUS.IN_REVIEW]: 2,
+  [STATUS.IN_PROGRESS]: 3,
+  [STATUS.TODO]: 4,
+  [STATUS.BACKLOG]: 5,
+  [STATUS.DONE]: 6,
+  [STATUS.CANCELED]: 7,
+});
+const UNKNOWN_STATUS_RANK = Object.keys(RELATION_STATUS_RANK).length;
+
+function statusRank(status) {
+  return Object.prototype.hasOwnProperty.call(RELATION_STATUS_RANK, status)
+    ? RELATION_STATUS_RANK[status]
+    : UNKNOWN_STATUS_RANK;
+}
+
+/** Natural numeric-aware identifier comparison (so TD-2 sorts before TD-10). */
+function compareIdentifier(left, right) {
+  return String(left ?? "").localeCompare(String(right ?? ""), undefined, {
+    numeric: true,
+    sensitivity: "base",
+  });
+}
+
+/**
+ * Sort relation card rows by action priority (active/blocked before terminal),
+ * breaking ties by natural identifier and then raw id. Returns a new array.
+ *
+ * @template {{id?: string, identifier?: string, status?: string}} T
+ * @param {T[]|unknown} rows
+ * @returns {T[]}
+ */
+export function sortRelationRows(rows) {
+  if (!Array.isArray(rows)) return [];
+  return [...rows].sort((a, b) => {
+    const rankDiff = statusRank(a?.status) - statusRank(b?.status);
+    if (rankDiff !== 0) return rankDiff;
+    const idDiff = compareIdentifier(a?.identifier, b?.identifier);
+    if (idDiff !== 0) return idDiff;
+    return String(a?.id ?? "").localeCompare(String(b?.id ?? ""));
+  });
+}
+
+/**
+ * Sort Reviewed-by rows newest round first, keeping unnumbered rounds at the
+ * end and breaking ties by natural identifier. Matches evolution increments'
+ * newest-first reading while leaving the Acceptance tab's ascending list intact.
+ *
+ * @template {{id?: string, identifier?: string, round?: number|null}} T
+ * @param {T[]|unknown} rows
+ * @returns {T[]}
+ */
+export function sortReviewedByRows(rows) {
+  if (!Array.isArray(rows)) return [];
+  return [...rows].sort((a, b) => {
+    const aRound = typeof a?.round === "number" && Number.isFinite(a.round) ? a.round : -Infinity;
+    const bRound = typeof b?.round === "number" && Number.isFinite(b.round) ? b.round : -Infinity;
+    if (aRound !== bRound) return bRound - aRound;
+    const idDiff = compareIdentifier(a?.identifier, b?.identifier);
+    if (idDiff !== 0) return idDiff;
+    return String(a?.id ?? "").localeCompare(String(b?.id ?? ""));
+  });
+}
 
 /**
  * The card's kind as the badge's vocabulary: the stored `kind` itself — `task`,
@@ -39,37 +111,32 @@ function cardRow(id, lookup) {
     id: String(id ?? ""),
     identifier: String(card?.identifier ?? id ?? ""),
     title: String(card?.title ?? ""),
+    status: String(card?.status ?? ""),
   };
 }
 
 /**
- * A card's descendant rows, in the server's breadth-first order (both children
- * before a grandchild). A row the server sent without an identifier falls back
- * to its id; a missing title is `""` — the identifier still names the card,
- * which is the half that never disappears.
- *
- * **The status is read from the live roster when it knows the card.** The
- * relations read is the drawer's snapshot, refetched only for relation events;
- * a child's own `task_moved` patches `board.tasks` instead, so the roster's row
- * is the fresh half and the server's row the fallback for an off-page
- * descendant. Identity and title stay the server's — the status is the one
- * field the board keeps current.
+ * A card's descendant rows, projected with live roster status when available
+ * and sorted by action priority (active/blocked before terminal) then natural
+ * identifier.
  *
  * @param {unknown} rows the `descendants` half of the relations read
  * @param {(id: string) => {status?: string}|undefined} [lookup] the board roster
  * @returns {{id: string, identifier: string, title: string, status: string}[]}
  */
 export function descendantRows(rows, lookup) {
-  return (Array.isArray(rows) ? rows : []).map((row) => {
-    const id = String(row?.id ?? "");
-    const card = typeof lookup === "function" ? lookup(id) : null;
-    return {
-      id,
-      identifier: String(row?.identifier ?? row?.id ?? ""),
-      title: String(row?.title ?? ""),
-      status: String(card?.status ?? row?.status ?? ""),
-    };
-  });
+  return sortRelationRows(
+    (Array.isArray(rows) ? rows : []).map((row) => {
+      const id = String(row?.id ?? "");
+      const card = typeof lookup === "function" ? lookup(id) : null;
+      return {
+        id,
+        identifier: String(row?.identifier ?? row?.id ?? ""),
+        title: String(row?.title ?? ""),
+        status: String(card?.status ?? row?.status ?? ""),
+      };
+    }),
+  );
 }
 
 /**
@@ -79,8 +146,8 @@ export function descendantRows(rows, lookup) {
  *
  * @param {unknown} relations the `relations` half of the read
  * @param {string} taskId
- * @param {(id: string) => {identifier?: string, title?: string}|undefined} lookup
- * @returns {{id: string, identifier: string, title: string}|null}
+ * @param {(id: string) => {identifier?: string, title?: string, status?: string}|undefined} lookup
+ * @returns {{id: string, identifier: string, title: string, status: string}|null}
  */
 export function parentRowOf(relations, taskId, lookup) {
   const edge = (Array.isArray(relations) ? relations : []).find(
@@ -90,33 +157,30 @@ export function parentRowOf(relations, taskId, lookup) {
 }
 
 /**
- * The card's `related` edges, either end, as id + title rows. `key` is the
- * relation id, so the renderer has a stable key for a label that is not unique.
+ * The card's `related` edges, either end, as id + title rows sorted by natural
+ * identifier. `key` is the relation id, so the renderer has a stable key for a
+ * label that is not unique.
  *
  * @param {unknown} relations
  * @param {string} taskId
- * @param {(id: string) => {identifier?: string, title?: string}|undefined} lookup
- * @returns {{key: unknown, id: string, identifier: string, title: string}[]}
+ * @param {(id: string) => {identifier?: string, title?: string, status?: string}|undefined} lookup
+ * @returns {{key: unknown, id: string, identifier: string, title: string, status: string}[]}
  */
 export function relatedRowsOf(relations, taskId, lookup) {
   return (Array.isArray(relations) ? relations : [])
-    .filter((row) => row?.type === RELATION_TYPE.RELATED)
+    .filter((row) => row?.type === RELATION_TYPE.RELATED && (row.source === taskId || row.target === taskId))
     .map((row) => ({
       key: row.id,
       ...cardRow(row.source === taskId ? row.target : row.source, lookup),
-    }));
+    }))
+    .sort((a, b) => compareIdentifier(a.identifier, b.identifier));
 }
 
 /**
  * The cards this one holds up — the `blocks` half of the read (source = this
- * card, target = the card waiting). The other direction is the Depends group's,
- * so the filter keeps the two lists from ever sharing an edge.
- *
- * The relation id is the row key for the same reason `relatedRowsOf` uses it: a
- * label is not unique. Identity and title come from the roster, the raw id
- * standing in when the loaded page does not hold the card; the status is the
- * roster's alone — a relation row crosses the wire without one, and inventing
- * `""` as a status would draw an empty pill, so a missing card renders none.
+ * card, target = the card waiting), sorted by action priority then natural
+ * identifier. The other direction is the Depends group's, so the filter keeps
+ * the two lists from ever sharing an edge.
  *
  * @param {unknown} rows the `blocks` half of the relations read
  * @param {string} taskId
@@ -124,18 +188,20 @@ export function relatedRowsOf(relations, taskId, lookup) {
  * @returns {{key: unknown, id: string, identifier: string, title: string, status: string}[]}
  */
 export function blocksRowsOf(rows, taskId, lookup) {
-  return (Array.isArray(rows) ? rows : [])
-    .filter((row) => row?.type === RELATION_TYPE.BLOCKS && row.source === taskId && row.target)
-    .map((row) => {
-      const card = typeof lookup === "function" ? lookup(row.target) : null;
-      return {
-        key: row.id,
-        id: String(row.target),
-        identifier: String(card?.identifier ?? row.target),
-        title: String(card?.title ?? ""),
-        status: String(card?.status ?? ""),
-      };
-    });
+  return sortRelationRows(
+    (Array.isArray(rows) ? rows : [])
+      .filter((row) => row?.type === RELATION_TYPE.BLOCKS && row.source === taskId && row.target)
+      .map((row) => {
+        const card = typeof lookup === "function" ? lookup(row.target) : null;
+        return {
+          key: row.id,
+          id: String(row.target),
+          identifier: String(card?.identifier ?? row.target),
+          title: String(card?.title ?? ""),
+          status: String(card?.status ?? ""),
+        };
+      }),
+  );
 }
 
 /**

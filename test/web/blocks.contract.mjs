@@ -1761,10 +1761,14 @@ const BLOCKS = [
       // identifier (`-value`) and the title (`-title`); a child row also states
       // its stage in the head's own status chip (`-status` → `-status-label`),
       // so an epic's list is readable without opening every child.
+      "[data-rel-category]",
       "[data-rel-group]",
+      "[data-rel-group-count]",
       "[data-detail-parent-row]",
       "[data-detail-parent-value]",
       "[data-detail-parent-title]",
+      "[data-detail-parent-status]",
+      "[data-detail-parent-status-label]",
       "[data-detail-children]",
       "[data-detail-child]",
       "[data-detail-child-value]",

@@ -828,31 +828,32 @@ the existing head and Details panel, never a new panel or a new node family).
    the default word makes an ordinary card read as if its kind were unknown.
    This reverses TP-0234's hidden-task rule; the prototype baseline keeps it
    hidden and is not rewritten.
-2. **Relations is seven groups.** `[data-detail-relations]` now holds
-   `[data-rel-group="review-of"]` (a review card's audited card, TP-0339),
-   `[data-rel-group="reviewed-by"]` (the reverse direction — the review cards
-   auditing this card, `relations.reviewedBy` — `Reviewed by` / 「审核卡」,
-   TP-0390: the same `reviewRoundsFor` projection the Acceptance tab lists, so
-   one order, round ascending, and no second read; read-only, the loop owns a
-   review card's lifecycle),
-   `[data-rel-group="parent"]`, `"children"`, `"depends"`, `"blocks"` (后置 /
-   Blocks, the cards this card holds up, TP-0388) and `"related"`. Parent
-   and Related read the card's edges; **Children is the whole recursive
-   descendant list** served by `GET /api/v1/tasks/:ref/relations` →
-   `descendants` (card rows `{id, identifier, title, status, kind}`,
-   breadth-first), rendered `[data-detail-children]` →
-   `[data-detail-child]` / `-value` / `-title` / `-status` →
-   `[data-detail-child-status-label]`, **whenever `descendants` is non-empty** —
-   the group is data-driven, never kind-gated, so an evolution's current
-   increment renders here exactly like an epic's children. Each child is one
-   `td-dv-item` in a `td-dv-list`, the Acceptance tab's review-card list: the
-   `+` rule draws the hairline between two cards, and the row is the shared
-   `td-dv-card-row` (identifier, then title, then the stage at the inline end
-   with `ms-auto`). The stage wears the head's own chip (`badge badge-sm
-   td-chip td-chip-status`), dot **and** word, so the list is readable
-   without opening every child; `[data-detail-child-status]` carries the raw
-   status and the label is the catalogue's `status.*` word. Parent is
-   `[data-detail-parent-row]` / `-value` / `-title`.
+2. **Relations is seven groups across four semantic categories.** `[data-detail-relations]`
+   orders its groups by category (`[data-rel-category]`, separated by a hairline
+   between adjacent rendered categories):
+   - **Hierarchy (`hierarchy`)**: `[data-rel-group="review-of"]` (a review card's
+     audited card, TP-0339), `[data-rel-group="parent"]` (the card's parent,
+     rendered in the shared `td-dv-card-row` shape with `[data-detail-parent-row]` /
+     `-value` / `-title` / `-status` → `-status-label`), and
+     `[data-rel-group="children"]` (the card's recursive descendant tree served by
+     `GET /api/v1/tasks/:ref/relations` → `descendants`, rendered whenever non-empty).
+   - **Dependencies (`dependencies`)**: `[data-rel-group="depends"]` (prerequisites,
+     always rendered because it owns the add box) and `[data-rel-group="blocks"]`
+     (后置 / Blocks, the cards this card holds up, TP-0388).
+   - **Review (`review`)**: `[data-rel-group="reviewed-by"]` (`relations.reviewedBy`
+     — `Reviewed by` / 「审核卡」, TP-0390, read from `reviewRoundsFor` and sorted
+     newest round first in Relations while Acceptance keeps round ascending;
+     read-only, the loop owns a review card's lifecycle).
+   - **Related (`related`)**: `[data-rel-group="related"]` (loose links sorted by
+     natural identifier).
+   Multi-item groups (`children`, `depends` when non-empty, `blocks`, `reviewed-by`,
+   `related`) show a quiet tabular count (`[data-rel-group-count]`) beside
+   `.td-rel-group-title`. Within `children` (and each evolution round), `depends`
+   and `blocks`, rows sort by action priority (`blocked` → `awaiting` →
+   `in_review` → `in_progress` → `todo` → `backlog` → `done` → `canceled`,
+   unknown last) with natural identifier tie-breaking. Each card row is one
+   `td-dv-item` in a `td-dv-list`, wearing the shared `td-dv-card-row` (identifier,
+   title, and stage chip pinned to the inline end with `ms-auto`).
 3. **Depends is add-only.** The multi-chip control became a row list
    `[data-detail-depends-list]` → `[data-detail-depends-row]` / `-value` /
    `-title` / `-status` → `[data-detail-depends-status-label]` plus one add
