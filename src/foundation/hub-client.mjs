@@ -645,6 +645,7 @@ export async function ensureHub(input) {
     logFd = openSync(paths.log, "a", 0o600);
     const child = spawn(process.execPath, args, {
       detached: true,
+      windowsHide: true,
       stdio: ["ignore", logFd, logFd],
       env: childEnv,
       cwd: process.cwd(),

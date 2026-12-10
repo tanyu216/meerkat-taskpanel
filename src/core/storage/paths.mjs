@@ -43,15 +43,17 @@ export function isMemoryPath(path) {
  * Create `dir` (and parents) with `mode`, defeating a permissive umask.
  *
  * @param {string} dir
- * @param {{mode?: number}} [options]
+ * @param {{mode?: number, platform?: string}} [options]
  * @returns {string} `dir`
  */
 export function ensureDir(dir, options = {}) {
-  const { mode = SECRET_DIR_MODE } = options;
+  const { mode = SECRET_DIR_MODE, platform = process.platform } = options;
   mkdirSync(dir, { recursive: true, mode });
-  // mkdir honours umask, so an explicit chmod is what actually guarantees 0700.
-  const current = statSync(dir).mode & 0o777;
-  if (current !== mode) chmodSync(dir, mode);
+  if (platform !== "win32") {
+    // mkdir honours umask, so an explicit chmod is what actually guarantees 0700.
+    const current = statSync(dir).mode & 0o777;
+    if (current !== mode) chmodSync(dir, mode);
+  }
   return dir;
 }
 

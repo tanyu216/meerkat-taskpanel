@@ -26,6 +26,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { sleepSync } from "../../src/foundation/fs-atomic.mjs";
 import { preflightBaseImages, resolvePullFlag } from "./lib/base-image.mjs";
 import {
   buildArgs,
@@ -197,7 +198,7 @@ try {
         if (res.error) return { ok: false, status: 1, detail: res.error.message };
 
         // Wait synchronously; this phase is not on the hot path.
-        spawnSync("sleep", [String(HEALTH_POLL_MS / 1000)]);
+        sleepSync(HEALTH_POLL_MS);
       }
 
       const logs = run("docker", ["logs", "--tail", "20", container]);

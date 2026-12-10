@@ -31,7 +31,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import { mergeEnvText, parseEnvBool } from "../foundation/env-file.mjs";
@@ -42,6 +42,7 @@ import {
   SECRET_FILE_MODE,
 } from "../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
+import { renameSyncWithRetry } from "../foundation/fs-atomic.mjs";
 import { redactText } from "../foundation/redact.mjs";
 import { parseAllowList, parseCidr } from "./cidr.mjs";
 
@@ -223,7 +224,7 @@ export function allowListFrom(config) {
  * @returns {{enabled: boolean, cidrs: string[], source: "file", file: string}}
  */
 export function writeAccessConfig(input) {
-  const { envFile, enabled, cidrs } = input;
+  const { envFile, enabled, cidrs, platform } = input;
   if (typeof envFile !== "string" || envFile === "") {
     throw new DomainError(ERROR_CODE.ACCESS_CONFIG_INVALID, {
       message: "no config file is configured for this board",
@@ -237,10 +238,14 @@ export function writeAccessConfig(input) {
     });
   }
   const ranges = validateCidrs(cidrs);
-  const file = writeEnvKeys(envFile, {
-    [ALLOW_LIST_ENABLED_ENV]: enabled ? "true" : "false",
-    [ALLOW_CIDRS_ENV]: ranges.join(","),
-  });
+  const file = writeEnvKeys(
+    envFile,
+    {
+      [ALLOW_LIST_ENABLED_ENV]: enabled ? "true" : "false",
+      [ALLOW_CIDRS_ENV]: ranges.join(","),
+    },
+    { platform },
+  );
   return { enabled, cidrs: ranges, source: "file", file };
 }
 
@@ -262,7 +267,7 @@ export function writeAccessConfig(input) {
  * @param {Record<string, string>} patch
  * @returns {string} the file written
  */
-export function writeEnvKeys(envFile, patch) {
+export function writeEnvKeys(envFile, patch, options = {}) {
   if (typeof envFile !== "string" || envFile === "") {
     throw new DomainError(ERROR_CODE.ACCESS_CONFIG_INVALID, {
       message: "no config file is configured for this board",
@@ -306,12 +311,12 @@ export function writeEnvKeys(envFile, patch) {
       ? "# Meerkat TaskPanel configuration — written by the Access panel and install.sh.\n" +
         "# Read by taskd and taskctl; the process environment wins key by key.\n"
       : "";
-  writeAtomic(envFile, header + mergeEnvText(existing, patch));
+  writeAtomic(envFile, header + mergeEnvText(existing, patch), options.platform);
   return envFile;
 }
 
-/** @param {string} file @param {string} text */
-function writeAtomic(file, text) {
+/** @param {string} file @param {string} text @param {string} [platform] */
+function writeAtomic(file, text, platform = process.platform) {
   const tmp = join(dirname(file), `.${basename(file)}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`);
   try {
     const fd = openSync(tmp, "w", SECRET_FILE_MODE);
@@ -321,9 +326,11 @@ function writeAtomic(file, text) {
     } finally {
       closeSync(fd);
     }
-    chmodSync(tmp, SECRET_FILE_MODE);
-    renameSync(tmp, file);
-    if ((statSync(file).mode & 0o777) !== SECRET_FILE_MODE) chmodSync(file, SECRET_FILE_MODE);
+    if (platform !== "win32") chmodSync(tmp, SECRET_FILE_MODE);
+    renameSyncWithRetry(tmp, file, { platform });
+    if (platform !== "win32" && (statSync(file).mode & 0o777) !== SECRET_FILE_MODE) {
+      chmodSync(file, SECRET_FILE_MODE);
+    }
   } catch (err) {
     try {
       rmSync(tmp, { force: true });

@@ -45,6 +45,7 @@ import {
 import { AGENT_DIRS } from "./agent-paths.mjs";
 import { ROLE_LANE } from "./board-vocabulary.mjs";
 import { DIRECTOR_SKILL_NAME } from "./constants.mjs";
+import { normalizePathForCompare } from "./fs-atomic.mjs";
 
 /** The marker every role skill carries; anything else is not a role. */
 const ROLE_SCHEMA = "meerkat-role";
@@ -215,7 +216,10 @@ function resolveInside(root, rel, extensions) {
   } catch {
     return null;
   }
-  if (realTarget !== realRoot && !realTarget.startsWith(realRoot + sep)) return null;
+  const targetKey = normalizePathForCompare(realTarget);
+  const rootKey = normalizePathForCompare(realRoot);
+  const prefix = rootKey.endsWith(sep) ? rootKey : rootKey + sep;
+  if (targetKey !== rootKey && !targetKey.startsWith(prefix)) return null;
   return realTarget;
 }
 
@@ -636,7 +640,7 @@ export function skillFingerprint(skillDir) {
     }
   };
   walk(skillDir, "");
-  files.sort((a, b) => a.rel.localeCompare(b.rel));
+  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
   const hash = createHash("sha256");
   for (const file of files) {
     hash.update(file.rel);

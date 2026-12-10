@@ -624,7 +624,7 @@ export function parseReviewVerdict(reports, round) {
   // The last report wins: a reviewer that delivered twice has said something new.
   const report = matching[matching.length - 1];
   const conclusion = String(report.conclusion ?? "");
-  const lines = conclusion.split("\n");
+  const lines = conclusion.split(/\r?\n/);
   const first = lines[0].trim();
   const match = VERDICT_LINE.exec(first);
   if (match === null) return { ok: false, reason: "no_verdict" };
@@ -698,7 +698,7 @@ const MUST_FIX_NUMBERED = /^\s*\d+[.)]\s+(\S.*)$/;
  */
 export function mustFixItems(findings) {
   const items = [];
-  for (const line of String(findings ?? "").split("\n")) {
+  for (const line of String(findings ?? "").split(/\r?\n/)) {
     const match = MUST_FIX_CHECKBOX.exec(line) ?? MUST_FIX_NUMBERED.exec(line);
     if (match === null) continue;
     const text = match[1].trim();

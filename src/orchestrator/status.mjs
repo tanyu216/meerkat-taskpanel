@@ -341,6 +341,7 @@ export async function takeOver(opts, deps = {}) {
 
   const child = spawnFn(process.execPath, args, {
     detached: true,
+    windowsHide: true,
     stdio: "ignore",
     cwd: opts.repo ?? process.cwd(),
     env: process.env,

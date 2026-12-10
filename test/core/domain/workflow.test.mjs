@@ -3242,4 +3242,26 @@ describe("workflow — an evolution REJECT is a replan", () => {
     });
     assert.deepEqual(types(result), ["replan_evolution"]);
   });
+
+  it("parses review verdicts and must-fix items cleanly with CRLF line endings", () => {
+    const verdict = parseReviewVerdict(
+      [
+        {
+          round: 1,
+          conclusion: "VERDICT: REJECT\r\n1. Fix path separator\r\n- [ ] Add CRLF test\r\n",
+          leftovers: "2. Guard chmodSync on win32\r\n",
+        },
+      ],
+      1,
+    );
+    assert.equal(verdict.ok, true);
+    assert.equal(verdict.verdict, "REJECT");
+    assert.equal(verdict.findingsFull.includes("\r"), false);
+    assert.deepEqual(mustFixItems(verdict.findingsFull), [
+      "Fix path separator",
+      "Add CRLF test",
+      "Guard chmodSync on win32",
+    ]);
+    assert.deepEqual(mustFixItems("1. Alpha\r\n2. Beta\r\n"), ["Alpha", "Beta"]);
+  });
 });

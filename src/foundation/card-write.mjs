@@ -35,13 +35,13 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { TASK_GC_META_FILE, taskDirName } from "./card-brief.mjs";
+import { renameSyncWithRetry } from "./fs-atomic.mjs";
 
 /**
  * The unique temp path beside `finalPath`.
@@ -92,7 +92,7 @@ export function commitCardTemp({ temp, final }) {
     removeCardTemp(temp);
     return { ok: true, path: final, changed: false };
   }
-  renameSync(temp, final);
+  renameSyncWithRetry(temp, final);
   return { ok: true, path: final, changed: true };
 }
 

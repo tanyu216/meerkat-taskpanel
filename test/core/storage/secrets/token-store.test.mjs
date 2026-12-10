@@ -27,6 +27,7 @@ import {
   serializePointer,
   writeRuntimePointer,
 } from "../../../../src/core/storage/secrets/runtime-pointer.mjs";
+import { ensureDir } from "../../../../src/core/storage/paths.mjs";
 import { cleanupTempDirs, makeTempDir, TS } from "../../../helpers/sqlite-fixture.mjs";
 
 after(cleanupTempDirs);
@@ -208,5 +209,28 @@ describe("secrets/runtime-pointer", () => {
     assert.deepEqual(Object.keys(parsed), ["url", "host", "port", "dataDir", "tokenFile"]);
     assert.equal(text.includes("secret"), false);
     assert.equal(/td_\*{4}/.test(serializePointer({ url: "http://x/?token=td_****" })), true, "a redacted placeholder is allowed");
+  });
+
+  it("skips chmodSync when platform is win32 across ensureDir, token-store and runtime-pointer", () => {
+    const dir = makeTempDir("win32-chmod-");
+    chmodSync(dir, 0o755);
+    ensureDir(dir, { mode: 0o700, platform: "win32" });
+    assert.equal(mode(dir), 0o755, "ensureDir does not chmod on win32");
+
+    const tok = ensureToken(dir, { platform: "win32" });
+    chmodSync(tok.file, 0o644);
+    ensureToken(dir, { platform: "win32" });
+    assert.equal(mode(tok.file), 0o644, "ensureToken does not chmod existing token on win32");
+    assert.equal(mode(dir), 0o755, "ensureToken does not chmod dir on win32");
+
+    const rotated = rotateToken(dir, { platform: "win32" });
+    assert.notEqual(rotated.token, tok.token);
+    assert.equal(mode(dir), 0o755, "rotateToken does not chmod dir on win32");
+
+    const ptrDir = join(makeTempDir("win32-ptr-"), "state");
+    mkdirSync(ptrDir, { recursive: true });
+    chmodSync(ptrDir, 0o755);
+    writeRuntimePointer(pointer, { path: join(ptrDir, "runtime.json"), platform: "win32" });
+    assert.equal(mode(ptrDir), 0o755, "writeRuntimePointer does not chmod dir on win32");
   });
 });

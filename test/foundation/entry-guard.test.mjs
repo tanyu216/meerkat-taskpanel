@@ -93,4 +93,13 @@ describe("isEntryPoint", () => {
   it("is false for a different file", () => {
     assert.equal(isEntryPoint(SELF_URL, join(ROOT, "package.json")), false);
   });
+
+  it("normalizes path casing on case-insensitive platforms (win32/darwin) and preserves it on linux", () => {
+    const fakePath = join(makeTempDir(), "MixedCase.mjs");
+    const upperPath = fakePath.toUpperCase();
+    const url = pathToFileURL(fakePath).href;
+    assert.equal(isEntryPoint(url, upperPath, { platform: "win32" }), true);
+    assert.equal(isEntryPoint(url, upperPath, { platform: "darwin" }), true);
+    assert.equal(isEntryPoint(url, upperPath, { platform: "linux" }), false);
+  });
 });

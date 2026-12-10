@@ -498,6 +498,7 @@ describe("session takeover", () => {
   it("starts only the pool, in external-control mode, and records its pid", async () => {
     const dir = tempDir();
     let argv = null;
+    let spawnOpts = null;
     const child = {
       pid: 4242,
       unref() {},
@@ -506,14 +507,17 @@ describe("session takeover", () => {
       isAlive: (pid) => pid === 4242,
       now: () => NOW,
       run: noUnits(),
-      spawn: (command, args) => {
+      spawn: (command, args, options) => {
         argv = [command, ...args];
+        spawnOpts = options;
         writePool(dir, { controlMode: "external" });
         return child;
       },
     });
     assert.equal(result.ok, true);
     assert.equal(result.poolPid, 4242);
+    assert.equal(spawnOpts.detached, true);
+    assert.equal(spawnOpts.windowsHide, true);
     assert.ok(argv.includes("--session"));
     assert.ok(argv.includes("--control=external"));
     assert.equal(argv.includes("--once"), false);

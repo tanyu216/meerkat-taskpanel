@@ -154,6 +154,28 @@ describe("daemon-state — durable publish", () => {
     );
     assert.deepEqual(readJsonFile(file), { round: 1 }, "the published value was never replaced");
   });
+
+  it("retries transient EBUSY rename failures on win32 and succeeds", () => {
+    const file = join(tempDir(), "retry.json");
+    let attempts = 0;
+    const sleeps = [];
+    writeJsonFile(file, { ok: true }, {
+      platform: "win32",
+      sleepSync: (ms) => sleeps.push(ms),
+      renameSync: (from, to) => {
+        attempts += 1;
+        if (attempts < 3) {
+          const err = new Error("locked");
+          err.code = "EBUSY";
+          throw err;
+        }
+        renameSync(from, to);
+      },
+    });
+    assert.equal(attempts, 3);
+    assert.equal(sleeps.length, 2);
+    assert.deepEqual(readJsonFile(file), { ok: true });
+  });
 });
 
 describe("daemon-state — process start tokens", () => {

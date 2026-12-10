@@ -24,6 +24,7 @@ import {
   readAccessConfig,
   validateCidrs,
   writeAccessConfig,
+  writeEnvKeys,
 } from "../../src/server/access-config.mjs";
 import { createTaskd } from "../../src/server/index.mjs";
 import { loadEnvFile } from "../../src/foundation/env-config.mjs";
@@ -198,6 +199,15 @@ describe("server/access — the HTTP surface", () => {
       allow_list: { enabled: false, cidrs: ["10.0.0.0/8"] },
     });
     assert.equal(statSync(dataDir).mode & 0o777, before, "the parent directory keeps its mode");
+  });
+
+  it("skips chmodSync on win32 when writing access config", () => {
+    const dir = tempDir();
+    const envFile = join(dir, ".env");
+    writeAccessConfig({ envFile, enabled: true, cidrs: ["10.0.0.0/8"], platform: "win32" });
+    assert.match(readFileSync(envFile, "utf8"), /TASKD_ALLOW_LIST_ENABLED=true/);
+    writeEnvKeys(envFile, { TASKD_ALLOW_LIST_ENABLED: "false" }, { platform: "win32" });
+    assert.match(readFileSync(envFile, "utf8"), /TASKD_ALLOW_LIST_ENABLED=false/);
   });
 
   it("refuses an invalid range and leaves the saved policy untouched", async () => {

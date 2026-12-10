@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
-import { writeNativeAgents } from "../../scripts/install/lib/native-agents.mjs";
+import { defaultHomeDir, writeNativeAgents } from "../../scripts/install/lib/native-agents.mjs";
 
 const dirs = [];
 function fixture() {
@@ -234,5 +234,11 @@ describe("native agent definitions", () => {
     assert.deepEqual(result.removed, [generatedLinus]);
     assert.equal(existsSync(generatedLinus), false, "generated retired agent is removed");
     assert.equal(existsSync(customJobs), true, "user-authored file without marker is preserved");
+  });
+
+  it("defaultHomeDir falls back from HOME to USERPROFILE and os.homedir()", () => {
+    assert.equal(defaultHomeDir({ HOME: "/home/tester", USERPROFILE: "C:\\Users\\tester" }), "/home/tester");
+    assert.equal(defaultHomeDir({ USERPROFILE: "C:\\Users\\tester" }), "C:\\Users\\tester");
+    assert.equal(defaultHomeDir({}, () => "C:\\Users\\fallback"), "C:\\Users\\fallback");
   });
 });

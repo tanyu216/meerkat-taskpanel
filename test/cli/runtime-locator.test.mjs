@@ -58,6 +58,30 @@ describe("shared/runtime-locator", () => {
       resolveRuntimePointerPath({ platform: "linux", home: "/home/tester", env: {} }),
       "/home/tester/.local/state/meerkat-taskpanel/runtime.json",
     );
+    assert.equal(
+      resolveRuntimePointerPath({
+        platform: "win32",
+        home: "C:\\Users\\tester",
+        env: { LOCALAPPDATA: "C:\\Users\\tester\\AppData\\Local" },
+      }),
+      "C:\\Users\\tester\\AppData\\Local\\meerkat-taskpanel\\runtime.json",
+    );
+    assert.equal(
+      resolveRuntimePointerPath({
+        platform: "win32",
+        home: "C:\\Users\\tester",
+        env: {},
+      }),
+      "C:\\Users\\tester\\AppData\\Local\\meerkat-taskpanel\\runtime.json",
+    );
+    assert.equal(
+      resolveRuntimePointerPath({
+        platform: "win32",
+        home: "C:\\Users\\tester",
+        env: { TASKD_RUNTIME_POINTER: "D:\\boards\\rt.json" },
+      }),
+      "D:\\boards\\rt.json",
+    );
   });
 });
 

@@ -500,4 +500,51 @@ describe("md/sections — report", () => {
     assert.deepEqual(parseReportBlock(""), []);
     assert.deepEqual(parseReportBlock("\n\n"), []);
   });
+
+  it("parses sections, acceptance, comments, sessions and reports with CRLF line endings", () => {
+    const body = [
+      "## Background",
+      "Intro",
+      "",
+      "## Acceptance",
+      "- [x] first item",
+      "- [ ] second item",
+      "",
+      "## Comments",
+      "- 2026-10-08T00:00:00.000Z · note · tester — hello",
+      "",
+      "## Sessions",
+      "- seg:s1 · owner:dev · owner_kind:claude · id:id-1 · goal:work · phase:impl · status:running · pid:42 · 2026-10-08T00:00:00.000Z",
+      "",
+      "## Report",
+      "### R1 · 2026-10-08T00:00:00.000Z · dev",
+      "",
+      "Done.",
+      "",
+      "acceptance:",
+      "- [met] first item — evidence[1]",
+      "",
+      "evidence:",
+      "- commit abc1234",
+    ].join("\r\n");
+
+    const { sections } = splitSections(body);
+    assert.equal(sections.get("Background"), "Intro");
+    assert.deepEqual(parseAcceptanceBlock(sections.get("Acceptance").replace(/\n/g, "\r\n")), [
+      { text: "first item", checked: true },
+      { text: "second item", checked: false },
+    ]);
+    const comments = parseCommentsBlock(sections.get("Comments").replace(/\n/g, "\r\n"));
+    assert.equal(comments.length, 1);
+    assert.equal(comments[0].body, "hello");
+    const sessions = parseSessionsBlock(sections.get("Sessions").replace(/\n/g, "\r\n"));
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0].seg, "s1");
+    const reports = parseReportBlock(sections.get("Report").replace(/\n/g, "\r\n"));
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].conclusion, "Done.");
+    assert.deepEqual(reports[0].acceptance, [{ status: "met", text: "first item", note: "evidence[1]" }]);
+    assert.deepEqual(reports[0].evidence, [{ kind: "commit", sha: "abc1234" }]);
+    assert.equal(escapeInline("a\r\nb"), "a\\nb");
+  });
 });

@@ -44,6 +44,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { isEntryPoint } from "../../src/foundation/entry-guard.mjs";
+import {
+  isWindowsBatchCommand,
+  npmCommand,
+  prepareWin32BatchSpawn,
+} from "../../src/foundation/fs-atomic.mjs";
 
 /** Repository root, resolved from this file (`scripts/verify/`). */
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -66,7 +71,10 @@ const SOURCE_FILES = ["web/index.html", "web/vite.config.js", "web/package.json"
 const TOOLCHAIN_DIRS = ["node_modules", "web/node_modules"];
 
 /** The build this script repairs with, unless `--build-cmd` says otherwise. */
-const DEFAULT_BUILD_CMD = ["npm", "-w", "web", "run", "build"];
+export function defaultBuildCmd(platform = process.platform) {
+  return [npmCommand(platform), "-w", "web", "run", "build"];
+}
+const DEFAULT_BUILD_CMD = defaultBuildCmd();
 
 /* -------------------------------------------------------------- dist state */
 
@@ -211,7 +219,16 @@ export function hasToolchain(root) {
 export function runBuild(root, cmd = DEFAULT_BUILD_CMD, guardMode = "auto") {
   const guard = guardMode === "off" ? null : resolveBuildGuard(root);
   const argv = guard ? [process.execPath, guard, "run", "--name", "web-dist", "--", ...cmd] : cmd;
-  const result = spawnSync(argv[0], argv.slice(1), { cwd: root, encoding: "utf8", timeout: 600_000 });
+  const spec =
+    process.platform === "win32" && isWindowsBatchCommand(argv[0])
+      ? prepareWin32BatchSpawn(argv[0], argv.slice(1))
+      : { command: argv[0], args: argv.slice(1), options: {} };
+  const result = spawnSync(spec.command, spec.args, {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 600_000,
+    ...spec.options,
+  });
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   const lines = output.trim().split("\n");
   const tail = lines.slice(-6).join("\n");

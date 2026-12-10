@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { isEntryPoint } from "../../src/foundation/entry-guard.mjs";
+import { npmSpawnSpec } from "../../src/foundation/fs-atomic.mjs";
 import { scrubEnv } from "./lib/scrub-env.mjs";
 import { smokeInstalledBoard } from "./lib/installed-board.mjs";
 
@@ -49,10 +50,12 @@ export async function verifyTarballInstall({ tarball, expectedVersion, keep = fa
 
   let file = tarball === undefined ? null : resolve(tarball);
   if (file === null) {
-    const packed = spawnSync("npm", ["pack", "--silent", "--ignore-scripts"], {
+    const packSpec = npmSpawnSpec(["pack", "--silent", "--ignore-scripts"]);
+    const packed = spawnSync(packSpec.command, packSpec.args, {
       cwd: ROOT,
       encoding: "utf8",
       env: scrubEnv(),
+      ...packSpec.options,
     });
     check(packed.status === 0, `npm pack exits 0 (${(packed.stderr ?? "").trim()})`);
     const name = (packed.stdout ?? "").trim().split("\n").pop();
@@ -82,10 +85,22 @@ export async function verifyTarballInstall({ tarball, expectedVersion, keep = fa
     npm_config_fund: "false",
   };
   const installArgs = ["install", "--prefix", prefix, "--no-save", "--ignore-scripts", "--no-audit", "--no-fund", file];
-  let install = spawnSync("npm", [...installArgs, "--offline"], { cwd: prefix, encoding: "utf8", env: installEnv });
+  const offlineSpec = npmSpawnSpec([...installArgs, "--offline"], { env: installEnv });
+  let install = spawnSync(offlineSpec.command, offlineSpec.args, {
+    cwd: prefix,
+    encoding: "utf8",
+    env: installEnv,
+    ...offlineSpec.options,
+  });
   if (install.status !== 0) {
     log(`the offline install failed; retrying without --offline against a dead registry`);
-    install = spawnSync("npm", installArgs, { cwd: prefix, encoding: "utf8", env: installEnv });
+    const retrySpec = npmSpawnSpec(installArgs, { env: installEnv });
+    install = spawnSync(retrySpec.command, retrySpec.args, {
+      cwd: prefix,
+      encoding: "utf8",
+      env: installEnv,
+      ...retrySpec.options,
+    });
   }
   check(install.status === 0, `npm install from the tarball exits 0 (${(install.stderr ?? "").trim().slice(0, 800)})`);
 

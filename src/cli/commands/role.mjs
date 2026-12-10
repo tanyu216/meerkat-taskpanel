@@ -78,10 +78,12 @@ function readWarnings(read) {
 }
 
 /** The target home a local role operation reads and writes. */
-function homeOf(ctx) {
-  return typeof ctx.flags.home === "string" && ctx.flags.home.trim() !== ""
-    ? ctx.flags.home.trim()
-    : (ctx.env?.HOME ?? homedir());
+export function homeOf(ctx) {
+  if (typeof ctx.flags?.home === "string" && ctx.flags.home.trim() !== "") {
+    return ctx.flags.home.trim();
+  }
+  const envHome = ctx.env?.HOME?.trim() || ctx.env?.USERPROFILE?.trim();
+  return envHome || homedir();
 }
 
 /** The current disk discovery, in the shape `applyRoleRecord` expects. */

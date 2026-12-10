@@ -23,6 +23,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -46,8 +47,15 @@ function selectedRoles(raw) {
   return [...new Set(String(raw).split(/[\s,]+/).filter(Boolean))];
 }
 
+export function defaultHomeDir(env = process.env, fallback = homedir) {
+  const fromEnv = env?.HOME?.trim() || env?.USERPROFILE?.trim();
+  if (fromEnv) return fromEnv;
+  const resolved = typeof fallback === "function" ? fallback() : null;
+  return typeof resolved === "string" && resolved.trim() !== "" ? resolved : null;
+}
+
 function parse(argv) {
-  const opts = { kind: null, home: process.env.HOME ?? null, roles: null, dryRun: false, force: false, help: false };
+  const opts = { kind: null, home: defaultHomeDir(), roles: null, dryRun: false, force: false, help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const take = () => {
