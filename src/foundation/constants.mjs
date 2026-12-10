@@ -18,7 +18,7 @@ import { ACTIVITY_EVENT } from "./board-vocabulary.mjs";
 
 export const CLI_NAME = "taskctl";
 export const SKILL_NAME = "meerkat-cli";
-export const VERSION = "0.4.1";
+export const VERSION = "0.4.2";
 
 /**
  * The board's **contract schema generation** — which generation of the API/wire
