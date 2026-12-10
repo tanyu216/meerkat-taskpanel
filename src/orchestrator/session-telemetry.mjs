@@ -654,6 +654,9 @@ export function createSessionTelemetry(deps) {
       generation: entry.worker?.generation ?? 1,
       planMode: entry.worker?.planMode ?? "fresh",
       carry: entry.worker?.resumeState ?? null,
+      requestedModel: entry.worker?.requestedModel ?? row?.requested_model ?? null,
+      routingRuleId: entry.worker?.routingRuleId ?? row?.routing_rule_id ?? null,
+      routingReason: entry.worker?.routingReason ?? row?.routing_reason ?? null,
       meta: nativeSessionMeta(entry, nativeSessionId),
       telemetry: telemetryForBoard(telemetry),
     });

@@ -12,6 +12,7 @@
 
 import { ROLE_LANE } from "../../foundation/board-vocabulary.mjs";
 import { UNKNOWN_VALUE } from "../../foundation/constants.mjs";
+import { isValidModelId } from "../../foundation/llm-routing.mjs";
 import { readOnlyDeniedTools } from "../../foundation/role-tools.mjs";
 import { CAPABILITY_REASON, RESUME_VERDICT } from "../adapter-capabilities.mjs";
 import {
@@ -43,6 +44,9 @@ export function sessionArgs(input = {}) {
   ];
   const denied = readOnlyDeniedTools(String(input.role ?? ROLE_LANE.WORKER), "claude");
   if (denied !== null) args.push("--disallowedTools", denied);
+  if (typeof input.model === "string" && isValidModelId(input.model.trim())) {
+    args.push("--model", input.model.trim());
+  }
   if (input.sessionId !== undefined && input.sessionId !== null && input.sessionId !== "") {
     args.push("--resume", String(input.sessionId));
   }

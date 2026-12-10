@@ -317,6 +317,7 @@ workflow suites; this table records the classification and its reason.
 | deferral ladder | alert 3 / hold 5 / dispatch-hold 3 | constitution | `orchestrator/deferrals.mjs` |
 | boot failures + backoff ladder | 3 then 5s/15s/60s/300s | constitution | `orchestrator/boot-health.mjs` |
 | `taskctl` child bound | `CLI_TIMEOUT_MS` 60 s, `CLI_MAX_OUTPUT_BYTES` 32 MiB | constitution | "no configuration key" is the recorded decision on each constant |
+| CLI model probe / semantic router / route cache | `MODEL_PROBE_TIMEOUT_MS` 5 s, `SEMANTIC_ROUTER_TIMEOUT_MS` 20 s, `ROUTE_CACHE_MAX_ENTRIES` 512 | constitution | `foundation/llm-routing.mjs`, `orchestrator/model-catalog.mjs`, `orchestrator/semantic-router.mjs` (ADR 0055) |
 | transcript prompt bounds | 12 turns / 8 000 chars | constitution | `orchestrator/worker-session.mjs` |
 | pool budgets (start, kill grace, stale, reattach, drain) | 5 min / 60 s / 90 s / 120 s / 10 s | constitution | `foundation/loop-state.mjs`; the time contract above owns the clock table |
 | claim windows | fresh 10 min / same-holder 30 min / takeover 6 h | constitution | `foundation/constants.mjs` |
@@ -446,8 +447,14 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
   rows continue the previous attempt's numbering instead of restarting at 1, and the
   replay renders the merged rows in seq order — the ordering key, not the row's timestamp.
 - **Rework continuity** — a rejection reuses the rejected round's worktree and branch and
-  **rekeys the live worker process in place** (`r<n>` → `r<n+1>`): no spawn, no re-brief.
-  If the process is gone, the bounded transcript is copied to the new key and replayed.
+  **rekeys the live worker process in place** (`r<n>` → `r<n+1>`) when `(actor_kind,
+  requested_model)` is unchanged: no spawn, no re-brief. When routing resolves a different
+  platform or requested model on the new round (ADR [0055](adr/0055-llm-routing-rules.md)),
+  `planWorkerCarry` refuses in-place rekey (`ok: false, replayTranscript: true`), closes the old
+  process, opens a fresh native session with the new `(actor_kind, requested_model)`, and
+  replays the previous round's bounded transcript. Same-round resumes (`awaiting` answer or
+  crash recovery) always lock the first resolved `(actor_kind, requested_model)` from
+  `sessions.state.json` without re-running semantic routing.
   `meta.session_reset=yes` is the one-shot escape hatch that forces a fresh conversation.
 - **Board session rows** — the pool is the writer of the drawer's Sessions trail. Through
   `taskctl session set|close|list` it keeps one stable row per card per segment, mirrored
@@ -1181,6 +1188,46 @@ An unassigned `todo` card is unowned, not handed off: `--claim-unassigned=yes` l
 offer it, and the card is claimed by the first eligible role (the Worker role when nothing
 else fits). A `--assignee-only` run narrows the scan to the named roles. The candidate read
 is weight-ordered; a card with an unfinished blocker is never offered.
+
+## LLM routing, CLI model discovery and adapter injection (ADR 0055)
+
+When routing rules are configured on the board (`taskctl llm rules list`), dispatch jointly
+resolves `(actor_kind, requested_model)` before the atomic claim so `tasks.claimed_kind` and the
+opened worker session match even when a rule targets a secondary platform:
+
+- **Asynchronous CLI model catalog sync (`src/orchestrator/model-catalog.mjs`)** — the resident
+  pool probes installed loop CLIs asynchronously in the background (`codex` JSON-RPC
+  `model/list` + `~/.codex/config.toml` fallback, `antigravity` ACP `availableModels` + previous
+  snapshot `available=0` fallback, `pi --list-models` + local config fallback, `claude`
+  `settings.json` + official aliases + board-observed `claude-*` models). Each probe is bounded
+  by a `5 s` hard timeout (`MODEL_PROBE_TIMEOUT_MS`) and publishes changes idempotently by
+  SHA-256 content hash (`<stateDir>/model-catalog.cache.json`) via `taskctl llm models sync
+  --file -`, never blocking `poll`.
+- **Five-gate semantic router (`src/orchestrator/semantic-router.mjs`)** — runs lazily inside
+  `poll` / `patrol` only for cards that have already passed local-project filtering, role
+  authorization, and project/concurrency admission (**Gate 2**):
+  1. **Gate 1 (0 rules):** zero enabled rules returns default `(carriers[0], null)` with 0 LLM
+     calls and skips reading the model catalog.
+  2. **Gate 3 (0 ms pre-filter & ceiling truncation):** `foundation/llm-routing.mjs`
+     (`prefilterRoutingRules`) intersects `availableKinds ∩ role.installedOn (∩ assignee_kind)`,
+     drops infeasible rules, short-circuits on 0 survivors or a top pure `Role`/`Kind` tag rule
+     (0 LLM calls), and truncates unreachable rules after the first pure-tag ceiling rule.
+  3. **Gate 4 (bounded LRU cache):** surviving semantic evaluations memoize in
+     `<stateDir>/llm-routes.cache.json` (512 entries) keyed by card identity, version, carriers,
+     and surviving-rules digest.
+  4. **Gate 5 (batched zero-tool closed-set classifier):** remaining cache-missed ready cards in
+     the tick batch into one read-only, tool-disabled turn on `opts.actorKind`'s default model
+     running in an isolated empty temp directory (`20 s` hard timeout,
+     `SEMANTIC_ROUTER_TIMEOUT_MS`). The model outputs closed-set `rule_id`s only — never raw
+     model names. Any out-of-set `rule_id`, malformed JSON, transport error, or timeout fails
+     soft to `(carriers[0], null)` with a recorded `routing_reason` and is never cached.
+  5. Operators can inspect any card locally with `taskctl llm match <identifier>`.
+- **Adapter model injection and provenance** — the resolved `requested_model`,
+  `routing_rule_id`, and `routing_reason` flow from the queue row into `sessions.state.json` and
+  `taskctl session set` (separate from runtime-reported `model`/`models_json`). All four
+  resident adapters validate `requested_model` with `isValidModelId` before injecting it:
+  `claude` (`--model`), `codex` (`thread/start` & `thread/resume` `model`), `pi` (`--model`),
+  and `antigravity` (`session/set_model` after open when `currentModelId !== requestedModel`).
 
 ## The end-to-end path
 

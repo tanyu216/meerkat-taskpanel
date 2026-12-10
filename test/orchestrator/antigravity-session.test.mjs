@@ -137,6 +137,16 @@ rl.on("line", (line) => {
     return;
   }
 
+  if (msg.method === "session/set_model") {
+    appendFileSync(join(base, "set-model.jsonl"), JSON.stringify(msg.params) + "\\n");
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { models: { currentModelId: msg.params?.modelId ?? "gemini-3-pro" } },
+    });
+    return;
+  }
+
   if (msg.method === "session/close") {
     appendFileSync(join(base, "closed.jsonl"), JSON.stringify(msg.params) + "\\n");
     sessions.delete(msg.params?.sessionId);
@@ -1061,6 +1071,39 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.equal(vMis.reason, CAPABILITY_REASON.RESUME_SESSION_ID_MISMATCH);
     } finally {
       await Promise.all([poolOk.close(), poolMissing.close(), poolFail.close(), poolMismatch.close()]);
+      rmSync(fake.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("calls session/set_model after open only when requested model differs from currentModelId (ADR 0055)", async () => {
+    const fake = makeFake();
+    const events = [];
+    const pool = createAntigravityPool({
+      bin: fake.bin,
+      log: () => {},
+      onEvent: (ev) => events.push(ev),
+    });
+    try {
+      // 1. Different model requested -> invokes session/set_model
+      const s1 = pool.openSession({ cwd: fake.dir, model: "gemini-3-flash" });
+      assert.equal((await s1.send("hello")).ok, true);
+      const setModelCalls = readFileSync(join(fake.dir, "set-model.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.equal(setModelCalls.length, 1);
+      assert.equal(setModelCalls[0].modelId, "gemini-3-flash");
+      assert.equal(events.find((e) => e.type === "init" && e.sessionId === s1.sessionId)?.model, "gemini-3-flash");
+
+      // 2. Same model as currentModelId ("gemini-3-pro") -> skips session/set_model
+      const s2 = pool.openSession({ cwd: fake.dir, model: "gemini-3-pro" });
+      assert.equal((await s2.send("hello")).ok, true);
+      const afterSecond = readFileSync(join(fake.dir, "set-model.jsonl"), "utf8")
+        .trim()
+        .split("\n");
+      assert.equal(afterSecond.length, 1, "must not call session/set_model when currentModelId already matches");
+    } finally {
+      await pool.close();
       rmSync(fake.dir, { recursive: true, force: true });
     }
   });

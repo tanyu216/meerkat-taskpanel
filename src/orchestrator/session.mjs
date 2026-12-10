@@ -69,6 +69,7 @@ import {
   removeInterruptRequest,
 } from "./interrupts.mjs";
 import { createKindPool, invokeResumeRejected } from "./kind-session.mjs";
+import { syncModelCatalog } from "./model-catalog.mjs";
 import { agentPaths } from "./options.mjs";
 import { createQuestionLane } from "./question-lane.mjs";
 import { createSessionDrains } from "./session-drains.mjs";
@@ -777,6 +778,19 @@ export function createSessionPool(input = {}) {
       agent: worker.agent ?? previous.agent ?? null,
       agentRole: worker.agentRole ?? previous.agentRole ?? null,
       queueId: worker.queueId ?? previous.queueId ?? null,
+      // ADR 0055 — dispatch-time routing provenance locked for this delivery round.
+      requestedModel:
+        worker.requestedModel !== undefined
+          ? worker.requestedModel
+          : (previous.requestedModel ?? null),
+      routingRuleId:
+        worker.routingRuleId !== undefined
+          ? worker.routingRuleId
+          : (previous.routingRuleId ?? null),
+      routingReason:
+        worker.routingReason !== undefined
+          ? worker.routingReason
+          : (previous.routingReason ?? null),
       sessionId,
       poisonedSessions,
       pid,
@@ -1048,6 +1062,32 @@ export function createSessionPool(input = {}) {
     // A role migrated to another platform is a new generation: never resume a
     // native session id on a CLI that did not create it.
     const sameKind = typeof stored?.actorKind !== "string" || stored.actorKind === actorKind;
+    const forceFresh = row?.force_fresh === true;
+    // ADR 0055 §4.2 — same-round resume locks the first resolved (actorKind, requestedModel)
+    // so a mid-round rule edit never drifts the native conversation's model.
+    // `meta.session_reset=yes` (`row.force_fresh === true`) explicitly unlocks the
+    // stored session and honors the newly routed model/rule on `row`.
+    const lockFromStored = !forceFresh && stored !== null && sameKind;
+    const rowRequestedModel =
+      typeof row?.requested_model === "string" && row.requested_model.trim() !== ""
+        ? row.requested_model.trim()
+        : null;
+    const requestedModel =
+      lockFromStored && stored.requestedModel !== undefined
+        ? stored.requestedModel
+        : rowRequestedModel;
+    const routingRuleId =
+      lockFromStored && stored.routingRuleId !== undefined
+        ? stored.routingRuleId
+        : (typeof row?.routing_rule_id === "string" && row.routing_rule_id.trim() !== ""
+            ? row.routing_rule_id.trim()
+            : null);
+    const routingReason =
+      lockFromStored && stored.routingReason !== undefined
+        ? stored.routingReason
+        : (typeof row?.routing_reason === "string" && row.routing_reason.trim() !== ""
+            ? row.routing_reason.trim()
+            : null);
     const poisonedSessions = mergePoisonedSessions(
       stored?.poisonedSessions,
       row?.poisoned_sessions,
@@ -1059,6 +1099,13 @@ export function createSessionPool(input = {}) {
             generation: Number(stored?.generation ?? 1),
             reason: "native resume failed",
           }
+        : forceFresh
+          ? {
+              mode: "fresh",
+              generation: stored !== null ? Number(stored.generation ?? 1) + 1 : 1,
+              reason: "session_reset requested",
+              transcriptReset: true,
+            }
         : !sameKind
           ? {
               mode: "fresh",
@@ -1108,10 +1155,11 @@ export function createSessionPool(input = {}) {
         card,
         agent: row?.agent,
         actorKind,
+        requestedModel,
         worktree: options.cwd,
         workspaceCreatedAt: worker.workspace?.created_at ?? null,
       });
-      if (verdict.ok) {
+      if (verdict.ok || verdict.replayTranscript === true) {
         carry = { source, sourceKey, reason: verdict.reason };
         plan = {
           mode: "replay",
@@ -1157,6 +1205,7 @@ export function createSessionPool(input = {}) {
       cwd: options.cwd,
       sessionId: resumeId,
       role: laneRole,
+      model: requestedModel,
       skillPath: options.skillPath ?? null,
       systemPrompt,
       ...(agentEnv === null ? {} : { agentEnv }),
@@ -1199,6 +1248,9 @@ export function createSessionPool(input = {}) {
         agent: row?.agent ?? stored?.agent ?? null,
         agentRole: row?.agent_role ?? stored?.agentRole ?? null,
         queueId: row?.id ?? stored?.queueId ?? null,
+        requestedModel,
+        routingRuleId,
+        routingReason,
         generation: plan.generation,
         planMode: plan.mode,
         reason: plan.reason,
@@ -1523,6 +1575,10 @@ export function createSessionPool(input = {}) {
         card: entry.worker?.card ?? stored.card,
         agent: entry.worker?.agent ?? stored.agent,
         actorKind: entry.actorKind ?? stored.actorKind,
+        requestedModel:
+          entry.worker?.requestedModel !== undefined
+            ? entry.worker.requestedModel
+            : (stored.requestedModel ?? null),
         worktree: entry.worker?.worktree ?? entry.cwd,
         workspace_created_at:
           entry.worker?.workspace_created_at ?? stored.workspace_created_at ?? null,
@@ -1533,6 +1589,7 @@ export function createSessionPool(input = {}) {
         card: row.card,
         agent: row.agent,
         actorKind: row.actor_kind ?? entry.actorKind,
+        requestedModel: row.requested_model ?? null,
         worktree: options.cwd,
         workspaceCreatedAt: options.workspaceCreatedAt ?? null,
       },
@@ -1549,6 +1606,8 @@ export function createSessionPool(input = {}) {
     entry.worker.projectDir = row.project_dir ?? entry.worker.projectDir;
     entry.worker.agentRole = row.agent_role ?? entry.worker.agentRole;
     entry.worker.agent = row.agent ?? entry.worker.agent;
+    if (row.routing_rule_id !== undefined) entry.worker.routingRuleId = row.routing_rule_id;
+    if (row.routing_reason !== undefined) entry.worker.routingReason = row.routing_reason;
     entry.worker.generation = Number(entry.worker.generation ?? 1) + 1;
     entry.worker.planMode = "resume";
     entry.worker.resumeState = "rekeyed_rework";
@@ -1964,6 +2023,12 @@ export function createSessionPool(input = {}) {
         if (existing?.busy === true) {
           log(`session: card ${cards[0].card} is still running — leaving its handoff pending`);
           continue;
+        }
+        // `meta.session_reset=yes` (`force_fresh === true`) must drop an idle live
+        // session for the same key so `openWorkerSession` opens a fresh session
+        // with the newly routed `(actor_kind, requested_model)`.
+        if (existing !== undefined && cards[0].force_fresh === true) {
+          await closeEntry(existing, { dropSession: true });
         }
       }
       // A rework continues the rejected round's live conversation in place: the
@@ -4209,6 +4274,22 @@ export async function runSession(opts, deps = {}) {
       ? deps.deliveryScanMs
       : Math.max(50, Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs));
   const deliveryInterval = setInterval(deliveryTick, deliveryScanMs);
+  // ADR 0055 §4.1 — low-frequency background CLI model catalog probe & sync.
+  // Never blocks poll or turns; enabled by supervisor entry (`deps.syncModels === true`).
+  let modelCatalogInterval = null;
+  if (deps.syncModels === true && opts.dryRun !== true) {
+    const modelSyncMs = Math.max(60_000, Number(deps.modelCatalogSyncMs ?? 10 * 60_000));
+    const stateDir = dirname(String(opts.state));
+    const runModelSync = () => {
+      if (stopping) return;
+      void syncModelCatalog({ opts, stateDir, home, minIntervalMs: modelSyncMs, log }).catch((err) =>
+        log(`model catalog: background sync failed: ${err?.message ?? String(err)}`, { level: "warn" }),
+      );
+    };
+    runModelSync();
+    modelCatalogInterval = setInterval(runModelSync, modelSyncMs);
+    modelCatalogInterval.unref?.();
+  }
   // TP-0277 — the dead-row clock. It is armed only after the startup reattach
   // and post-drain pass have finished (inside the startup IIFE below), so it
   // never races the pass that owns the same rows. The pass is synchronous and
@@ -4280,6 +4361,7 @@ export async function runSession(opts, deps = {}) {
       clearInterval(interruptInterval);
       clearInterval(deliveryInterval);
       clearInterval(heartbeat);
+      if (modelCatalogInterval !== null) clearInterval(modelCatalogInterval);
       // The dead-row clock is armed asynchronously after reattach; it may still
       // be null here, and `stopping` keeps the startup IIFE from arming it late.
       clearInterval(deadRowInterval);

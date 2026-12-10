@@ -963,6 +963,7 @@ export function createPerSessionAdapter(spec) {
           cwd,
           role,
           sessionId: resumeId,
+          model: options.model ?? null,
           skillPath: options.skillPath ?? null,
           systemPrompt: options.systemPrompt ?? null,
           composedPrompt: composed.inlineText,
@@ -1241,6 +1242,7 @@ export function createJsonRpcAdapter(spec) {
                   cwd,
                   role,
                   sessionId: id,
+                  model: options.model ?? null,
                   skillPath: options.skillPath ?? null,
                   systemPrompt: options.systemPrompt ?? null,
                   composedPrompt: composed.inlineText,
@@ -1357,6 +1359,7 @@ export function createJsonRpcAdapter(spec) {
           cwd: options.cwd,
           sessionId: options.sessionId ?? null,
           role: options.role,
+          model: options.model ?? null,
           skillPath: options.skillPath ?? null,
           systemPrompt: options.systemPrompt ?? null,
         });

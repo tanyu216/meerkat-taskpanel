@@ -89,45 +89,67 @@ export function sessionResetRequested(card) {
 /**
  * Whether a previous round's worker record may be carried into this rework.
  *
- * One card, one agent, one actor kind, one worktree: a conversation is only
- * meaningful for the tree and platform that produced it. A blocked or gone
- * record is not a source — it is a failure the next round must not inherit.
+ * One card, one agent, one worktree: a conversation is only meaningful for the
+ * card, role and workspace that produced it. When both `actorKind` and
+ * `requestedModel` match, the native session can be reused in place (`ok: true`).
+ * When only `actorKind` or `requestedModel` changed (ADR 0055 §4.2), the native
+ * session is NOT reused (`ok: false`) so the new platform/model opens a fresh
+ * session, while `replayTranscript: true` instructs `openWorkerSession` to copy
+ * and replay the previous round's bounded transcript.
  *
  * @param {object|null|undefined} previous the earlier round's record
- * @param {{card: string, agent?: string|null, actorKind?: string|null, worktree?: string|null, workspaceCreatedAt?: string|null}} input
- * @returns {{ok: true, reason: string} | {ok: false, reason: string}}
+ * @param {{card: string, agent?: string|null, actorKind?: string|null, requestedModel?: string|null, requested_model?: string|null, worktree?: string|null, workspaceCreatedAt?: string|null}} input
+ * @returns {{ok: true, replayTranscript: true, reason: string} | {ok: false, replayTranscript: boolean, reason: string}}
  */
 export function planWorkerCarry(previous, input = {}) {
   if (previous === null || previous === undefined || typeof previous !== "object") {
-    return { ok: false, reason: "no previous worker record" };
+    return { ok: false, replayTranscript: false, reason: "no previous worker record" };
   }
   const card = String(input.card ?? "");
-  if (String(previous.card ?? "") !== card) return { ok: false, reason: "another card" };
-  if (previous.blocked === true) return { ok: false, reason: "the previous session is blocked" };
+  if (String(previous.card ?? "") !== card) {
+    return { ok: false, replayTranscript: false, reason: "another card" };
+  }
+  if (previous.blocked === true) {
+    return { ok: false, replayTranscript: false, reason: "the previous session is blocked" };
+  }
   if (previous.worktree_gone === true) {
-    return { ok: false, reason: "the previous worktree is gone" };
+    return { ok: false, replayTranscript: false, reason: "the previous worktree is gone" };
   }
   if (isPoisonedSession(previous.poisonedSessions, previous.sessionId)) {
-    return { ok: false, reason: "the previous session is poisoned" };
+    return { ok: false, replayTranscript: false, reason: "the previous session is poisoned" };
   }
   const agent = String(input.agent ?? "").trim();
-  if (agent === "") return { ok: false, reason: "no agent to carry" };
-  if (String(previous.agent ?? "").trim().toLowerCase() !== agent.toLowerCase()) {
-    return { ok: false, reason: "a different agent" };
+  if (agent === "") {
+    return { ok: false, replayTranscript: false, reason: "no agent to carry" };
   }
-  const actorKind = String(input.actorKind ?? "");
-  if (actorKind !== "" && String(previous.actorKind ?? "") !== actorKind) {
-    return { ok: false, reason: "a different actor kind" };
+  if (String(previous.agent ?? "").trim().toLowerCase() !== agent.toLowerCase()) {
+    return { ok: false, replayTranscript: false, reason: "a different agent" };
   }
   const worktree = String(input.worktree ?? "");
   if (worktree !== "" && String(previous.worktree ?? "") !== worktree) {
-    return { ok: false, reason: "a different worktree" };
+    return { ok: false, replayTranscript: false, reason: "a different worktree" };
   }
   const createdAt = String(input.workspaceCreatedAt ?? "");
   if (String(previous.workspace_created_at ?? "") !== createdAt) {
-    return { ok: false, reason: "a different workspace" };
+    return { ok: false, replayTranscript: false, reason: "a different workspace" };
   }
-  return { ok: true, reason: "review rework — same conversation and workspace" };
+  const actorKind = String(input.actorKind ?? "");
+  if (actorKind !== "" && String(previous.actorKind ?? "") !== actorKind) {
+    return { ok: false, replayTranscript: true, reason: "a different actor kind" };
+  }
+  const prevModel =
+    typeof previous.requestedModel === "string" && previous.requestedModel.trim() !== ""
+      ? previous.requestedModel.trim()
+      : typeof previous.requested_model === "string" && previous.requested_model.trim() !== ""
+        ? previous.requested_model.trim()
+        : null;
+  const rawNextModel = input.requestedModel ?? input.requested_model ?? null;
+  const nextModel =
+    typeof rawNextModel === "string" && rawNextModel.trim() !== "" ? rawNextModel.trim() : null;
+  if (prevModel !== nextModel) {
+    return { ok: false, replayTranscript: true, reason: "a different requested model" };
+  }
+  return { ok: true, replayTranscript: true, reason: "review rework — same conversation and workspace" };
 }
 
 /** A handoff row that runs a card, not a review. */

@@ -10,6 +10,7 @@
  * Verified against Antigravity CLI (`agy`) 1.5.23 (`agy acp --stdio`).
  */
 
+import { isValidModelId } from "../../foundation/llm-routing.mjs";
 import { CAPABILITY_REASON, RESUME_VERDICT } from "../adapter-capabilities.mjs";
 import { composeRoleSystemPrompt, createJsonRpcAdapter } from "../kind-session.mjs";
 
@@ -79,6 +80,18 @@ export function promptParams(input) {
   return {
     sessionId: String(input.sessionId),
     prompt: [{ type: "text", text: String(input.prompt) }],
+  };
+}
+
+/**
+ * `session/set_model` params for switching an ACP session's active model (ADR 0055 §4.1).
+ *
+ * @param {{sessionId: string, modelId: string}} input
+ */
+export function setModelParams(input) {
+  return {
+    sessionId: String(input.sessionId),
+    modelId: String(input.modelId),
   };
 }
 
@@ -259,7 +272,7 @@ const antigravityPool = createJsonRpcAdapter({
   routeKey: (method, params) =>
     method === "session/update" ? (params?.sessionId ?? params?.session_id) : null,
 
-  async open({ cwd, sessionId: resumeId, composedPrompt }, ctx) {
+  async open({ cwd, sessionId: resumeId, composedPrompt, model }, ctx) {
     let result;
     if (resumeId === null) {
       result = await ctx.rpc.request("session/new", sessionNewParams({ cwd, systemPrompt: composedPrompt }));
@@ -313,6 +326,23 @@ const antigravityPool = createJsonRpcAdapter({
       ctx.recordResumeVerdict(RESUME_VERDICT.NOT_REJECTED, CAPABILITY_REASON.RESUME_CONFIRMED);
     }
     ctx.state.model = modelFromPayload(result);
+    const requestedModel =
+      typeof model === "string" && isValidModelId(model.trim()) ? model.trim() : null;
+    if (requestedModel !== null && ctx.state.model !== requestedModel) {
+      try {
+        const setResult = await ctx.rpc.request(
+          "session/set_model",
+          setModelParams({ sessionId: id, modelId: requestedModel }),
+        );
+        ctx.state.model = modelFromPayload(setResult) ?? requestedModel;
+      } catch (err) {
+        ctx.log(
+          `antigravity[${cwd}] session/set_model(${requestedModel}) failed: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
     const runtimeVersion = ctx.serverMeta.runtimeVersion;
     ctx.emit({
       type: "init",

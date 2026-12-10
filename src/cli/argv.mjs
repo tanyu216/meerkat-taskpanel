@@ -70,6 +70,7 @@ export const BOOLEAN_FLAGS = Object.freeze(
     "patrol-llm",
     "ping-once",
     "continue-once",
+    "no-cache",
   ]),
 );
 
