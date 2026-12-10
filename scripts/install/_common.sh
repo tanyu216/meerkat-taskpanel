@@ -1584,6 +1584,15 @@ install_team_skills() {
     install_skill "$team_agent_dir" "$team_label" "$(chat_skill_name)" copy
     install_skill "$team_agent_dir" "$team_label" "$(setup_skill_name)" copy
     install_skill "$team_agent_dir" "$team_label" "$(coding_init_skill_name)" copy
+  else
+    # Refresh interactive team skills already present on a non-primary kind so
+    # switching primary kind does not strand stale copies (`--force` overwrites,
+    # non-force stays idempotent). `director` belongs to the primary kind only.
+    for interactive_skill in "$(chat_skill_name)" "$(setup_skill_name)" "$(coding_init_skill_name)"; do
+      if [ -d "$(target_home)/$team_agent_dir/skills/$interactive_skill" ]; then
+        install_skill "$team_agent_dir" "$team_label" "$interactive_skill" copy
+      fi
+    done
   fi
   for team_role in $team_roles; do
     install_skill "$team_agent_dir" "$team_label" "$team_role" copy

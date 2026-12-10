@@ -1092,8 +1092,11 @@ EOF
       pi) legacy_dir=".agents" ;;
       antigravity) legacy_dir=".gemini/config" ;;
     esac
+    # Interactive team skills (`meerkat-chat`, `meerkat-setup`, `coding-init`) are
+    # refreshed in place on non-primary kinds when already present; only `director`
+    # stays primary-only and is surfaced when an older sibling copy remains.
     legacy=""
-    for team_skill in "$(director_skill_name)" "$(chat_skill_name)" "$(setup_skill_name)" "$(coding_init_skill_name)"; do
+    for team_skill in "$(director_skill_name)"; do
       [ -d "$TARGET_HOME/$legacy_dir/skills/$team_skill" ] || continue
       legacy="${legacy:+$legacy, }$team_skill"
     done

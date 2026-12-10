@@ -545,6 +545,34 @@ describe("install.sh: the team skills' distribution", () => {
     );
   });
 
+  it("refreshes existing interactive team skills on a non-primary kind, while keeping director primary-only", () => {
+    const home = makeTempDir();
+    const env = allKindsEnv(home);
+    assert.equal(runInstall(["--target", "codex", "--no-server", "--prefix", home], env).status, 0);
+
+    // Plant stale content in codex's copies before switching primary kind to claude.
+    for (const skill of ["director", "meerkat-chat", "meerkat-setup", "coding-init"]) {
+      writeFileSync(join(home, ".codex", "skills", skill, "SKILL.md"), "# stale\n", "utf8");
+    }
+
+    const run = runInstall(["--target", "all", "--no-server", "--force", "--prefix", home], env);
+    assert.equal(run.status, 0, run.stderr);
+    for (const skill of ["meerkat-chat", "meerkat-setup", "coding-init"]) {
+      assert.notEqual(
+        readFileSync(join(home, ".codex", "skills", skill, "SKILL.md"), "utf8"),
+        "# stale\n",
+        `codex's existing ${skill} copy must be refreshed on --force`,
+      );
+    }
+    assert.equal(
+      readFileSync(join(home, ".codex", "skills", "director", "SKILL.md"), "utf8"),
+      "# stale\n",
+      "non-primary director copy is left untouched",
+    );
+    assert.match(run.stderr, /install\.sh: note: director also exists on codex/);
+    assert.doesNotMatch(run.stderr, /meerkat-chat.*also exists on codex/);
+  });
+
   it("a newly added role defaults to the primary kind", () => {
     const home = makeTempDir();
     const env = allKindsEnv(home);
