@@ -2749,6 +2749,17 @@ const BLOCKS = [
           "that records neither shows no block at all — no placeholder. The browser " +
           "never runs git; both values are the loop's own observations.",
       },
+      {
+        kind: "manual",
+        note:
+          "TP-0747 · P0 — LLM routing provenance inside `dd[data-session-model]`. " +
+          "Keeps the four-row `[data-session-telemetry]` structure unchanged; when a " +
+          "session carries `requested_model` or `routing_rule_id`, `dd[data-session-model]` " +
+          "renders a secondary mono tag `[data-session-routing][data-routing-rule-id]` " +
+          "whose `title` states `requested_model`, matched rule rank/id and `routing_reason`. " +
+          "Held out of `required` until P3 (TP-0750) lands Web product code so " +
+          "`blocks.bundle.test.mjs` stays green (`design/fidelity-llm-routing.md`).",
+      },
     ],
   },
 
@@ -3474,6 +3485,22 @@ const BLOCKS = [
         kind: "manual",
         note: "The run rows reuse the drawer session segment's materials (platform badge, session id, outcome, duration, cost, started) in row form with a shared head grid; the empty state is press-reachable (the demo's linus holds no runs in the window).",
       },
+      {
+        kind: "manual",
+        note:
+          "TP-0747 · P0 — B28.3 Routing rules sub-tab (`design/fidelity-llm-routing.md`, ADR 0055). " +
+          "Adds `[data-agents-tabs]` / `[data-agents-tab=\"overview|routing\"]` inside `[data-agents-head]` " +
+          "(root attribute `data-agents-active-tab=\"overview|routing\"`, panels `[data-agents-panel=\"overview|routing\"]`; " +
+          "B02 `[data-view-toggle]` stays two values and B03 `[data-nav-item]` stays five). " +
+          "The routing panel declares `[data-routing-platforms]` (`[data-routing-platform]`, `[data-routing-platform-count]` " +
+          "with em dash + `title` when unavailable, never 0), ordered ledger `[data-routing-rules]` (`[data-routing-rule]`, " +
+          "`[data-routing-rank]`, `[data-routing-enabled]`, optional pre-filter capsules `[data-routing-roles]` and " +
+          "`[data-routing-kinds]`, natural-language `[data-routing-prompt]`, `[data-routing-target-kind]`, model combobox " +
+          "`[data-routing-target-model]` + `[data-routing-model-menu]`, `[data-routing-move-up]`, `[data-routing-move-down]`, " +
+          "`[data-routing-delete]`, `[data-routing-add]`, `[data-routing-empty]`, read-only fallback `[data-routing-default]`), " +
+          "and draft bar (`[data-routing-draft-state]`, `[data-routing-error]`, `[data-routing-discard]`, `[data-routing-save]`). " +
+          "Held out of `required`/`states` until P3 (TP-0750) lands Web product code so `blocks.bundle.test.mjs` stays green.",
+      },
     ],
   },
 ];
@@ -3704,14 +3731,14 @@ const CONSISTENCY_ITEMS = [
 export const STALE_PROSE_COUNTS = Object.freeze([
   Object.freeze({
     claim: "252 `data-i18n*` hooks",
-    measured: 1027,
-    detail: "668 `data-i18n` + 221 `-arg` + 97 `-aria-label` + 32 `-title` + 9 `-placeholder` (re-pinned by TP-0661 global waiting desk)",
+    measured: 1118,
+    detail: "704 `data-i18n` + 227 `-arg` + 130 `-aria-label` + 42 `-title` + 15 `-placeholder` (re-pinned by TP-0747 B28 Routing rules & B16 provenance)",
     verdict: "stale",
   }),
   Object.freeze({
     claim: "198 catalogue keys",
-    measured: 372,
-    detail: "en = 372 and zh = 372, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
+    measured: 410,
+    detail: "en = 410 and zh = 410, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
     verdict: "stale",
   }),
   Object.freeze({
