@@ -18,6 +18,7 @@ import { register } from "node:module";
 import { afterEach, describe, it } from "node:test";
 
 import {
+  buildAgentsPulse,
   buildRosterRows,
   buildRunRows,
   deriveAgentRoster,
@@ -195,15 +196,18 @@ describe("web/agents-view — recent runs projection", () => {
     assert.deepEqual(runs.map((r) => r.id), ["s1", "s2", "s3"]);
 
     assert.equal(runs[0].outcome, "running");
+    assert.equal(runs[0].owner, "jobs");
     assert.equal(runs[0].durationText, "active 12m");
     assert.equal(runs[0].costText, "$0.41");
     assert.equal(runs[0].started.key, "time.minutesAgo");
 
     assert.equal(runs[1].outcome, "completed");
+    assert.equal(runs[1].owner, "jobs");
     assert.equal(runs[1].durationText, "18m");
     assert.equal(runs[1].costText, "$0.86");
 
     assert.equal(runs[2].outcome, "failed");
+    assert.equal(runs[2].owner, "jobs");
     assert.equal(runs[2].durationText, "9m");
     assert.equal(runs[2].costText, null, "non-claude run cost must stay null");
   });
@@ -289,5 +293,149 @@ describe("web/stores/agents — fetch & SSE debounced refresh", () => {
     store.handleAgentsActivity({ event: "comment_added" }, timerOpts);
     assert.equal(pendingFn, null);
     assert.equal(calls.length, 0);
+  });
+
+  it("fetches and deduplicates board-wide runs across all statuses when no role is selected", async () => {
+    const calls = [];
+    const byStatus = {
+      running: [{ id: "r1", owner: "jobs", owner_kind: "claude", session_id: "sess_1", status: "running", ts: "2026-12-08T03:50:00Z" }],
+      closed: [
+        { id: "r2", owner: "elon", owner_kind: "openclaw", session_id: "sess_2", status: "closed", ts: "2026-12-08T03:00:00Z" },
+        { id: "r1", owner: "jobs", owner_kind: "claude", session_id: "sess_1", status: "running", ts: "2026-12-08T03:50:00Z" },
+      ],
+      failed: [{ id: "r3", owner: "turing", owner_kind: "codex", session_id: "sess_3", status: "failed", ts: "2026-12-08T02:00:00Z" }],
+    };
+    globalThis.fetch = async (url) => {
+      calls.push(url);
+      if (url.includes("/tasks/sessions/summary")) {
+        return {
+          status: 200,
+          json: async () => ({
+            ok: true,
+            data: { window: "7d", since: "2026-12-01T00:00:00Z", until: "2026-12-08T00:00:00Z", entries: [] },
+          }),
+        };
+      }
+      const m = /status=([a-z]+)/.exec(url);
+      const list = m ? (byStatus[m[1]] ?? []) : [];
+      return { status: 200, json: async () => ({ ok: true, data: { sessions: list } }) };
+    };
+
+    const ui = await import("../../web/src/stores/ui.js");
+    const store = await import("../../web/src/stores/agents.js");
+
+    store.resetAgentsStore();
+    ui.mirrorView("agents");
+    store.setSelectedRole(null);
+
+    const rows = await store.loadAllRuns();
+    assert.deepEqual(rows.map((r) => r.id), ["r1", "r2", "r3"]);
+    assert.equal(store.agents.allRunsLoaded, true);
+    assert.deepEqual(calls, [
+      "/api/v1/sessions?status=running&limit=50",
+      "/api/v1/sessions?status=closed&limit=50",
+      "/api/v1/sessions?status=failed&limit=50",
+    ]);
+
+    // SSE refresh while unselected refreshes summary + allRuns
+    calls.length = 0;
+    let pendingFn = null;
+    store.handleAgentsActivity(
+      { event: "session_closed" },
+      { schedule: (fn) => { pendingFn = fn; return 1; }, cancel: () => {} },
+    );
+    await pendingFn();
+    assert.deepEqual(calls, [
+      "/api/v1/tasks/sessions/summary?window=7d",
+      "/api/v1/sessions?status=running&limit=50",
+      "/api/v1/sessions?status=closed&limit=50",
+      "/api/v1/sessions?status=failed&limit=50",
+    ]);
+  });
+});
+
+describe("web/agents-view — 7d fleet pulse strip projection", () => {
+  it("aggregates active roles, 7d turns/outcomes completion rate, agent workload, and claude-only cost", () => {
+    const roster = [
+      { name: "jobs", platform: "claude", presence: "running", activeTask: { identifier: "TD-125", title: "Spec" } },
+      { name: "linus", platform: "claude", presence: "idle", activeTask: null },
+      { name: "elon", platform: "openclaw", presence: "running", activeTask: { identifier: "TD-124", title: "Review" } },
+      { name: "turing", platform: "codex", presence: "idle", activeTask: null },
+    ];
+    const entries = [
+      {
+        role: "jobs",
+        owner_kind: "claude",
+        turns: 40,
+        outcomes: { completed: 36, failed: 4, interrupted: 2 },
+        cost_usd: 2.5,
+      },
+      {
+        role: "elon",
+        owner_kind: "openclaw",
+        turns: 10,
+        outcomes: { completed: 9, failed: 1, interrupted: 0 },
+        cost_usd: 9.99, // non-claude cost must never enter reported cost total (R4)
+      },
+    ];
+    const inboxTasks = [
+      { id: "1", status: "in_progress", live_session: true, assignee: { display_name: "jobs", kind: "claude" } },
+      { id: "2", status: "in_review", live_session: false, assignee: { display_name: "elon", kind: "openclaw" } },
+      { id: "3", status: "awaiting", live_session: false, assignee: { display_name: "jobs", kind: "claude" } },
+      { id: "4", status: "blocked", live_session: false, assignee: { display_name: "linus", kind: "claude" } },
+      { id: "5", status: "todo", live_session: false, assignee: { display_name: "turing", kind: "codex" } },
+      { id: "6", status: "backlog", live_session: false, assignee: { display_name: "turing", kind: "codex" } },
+      { id: "7", status: "in_progress", live_session: false, assignee: { display_name: "Terry", kind: "human" } },
+    ];
+
+    const pulse = buildAgentsPulse(roster, entries, inboxTasks, {
+      window: "7d",
+      since: "2026-12-01T04:00:00Z",
+      until: "2026-12-08T04:00:00Z",
+    });
+
+    assert.equal(pulse.roles.total, 4);
+    assert.equal(pulse.roles.running, 2);
+    assert.equal(pulse.roles.idle, 2);
+    assert.deepEqual(
+      pulse.roles.platforms.map((p) => [p.platform, p.count, p.running]),
+      [
+        ["claude", 2, 1],
+        ["openclaw", 1, 1],
+        ["codex", 1, 0],
+      ],
+    );
+
+    assert.equal(pulse.turns.total, 50);
+    assert.equal(pulse.turns.completed, 45);
+    assert.equal(pulse.turns.failed, 5);
+    assert.equal(pulse.turns.interrupted, 2);
+    assert.equal(pulse.turns.successRatePct, 90);
+    assert.ok(pulse.turns.bar.completedPct > 80);
+
+    // Human-assigned task #7 is excluded from agent workload
+    assert.deepEqual(pulse.workload, {
+      total: 6,
+      inProgress: 1,
+      inReview: 1,
+      waiting: 2,
+      queued: 2,
+      liveSessions: 1,
+    });
+
+    // Only claude cost ($2.50) counts
+    assert.equal(pulse.cost.value, "$2.50");
+    assert.equal(pulse.cost.claudeRolesReporting, 1);
+    assert.equal(pulse.cost.window, "7d");
+    assert.equal(pulse.cost.rangeText, "12-01 → 12-08");
+  });
+
+  it("keeps turns and cost null (never 0) when the 7d window has zero runs", () => {
+    const roster = [{ name: "linus", platform: "claude", presence: "idle", activeTask: null }];
+    const pulse = buildAgentsPulse(roster, [], [], { window: "7d", since: null, until: null });
+    assert.equal(pulse.turns.total, null);
+    assert.equal(pulse.turns.successRatePct, null);
+    assert.equal(pulse.cost.value, null);
+    assert.equal(pulse.cost.rangeText, null);
   });
 });

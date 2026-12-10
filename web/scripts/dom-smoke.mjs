@@ -1495,9 +1495,10 @@ export function startServer() {
     }
     if (req.method === "GET" && path === "/api/v1/sessions") {
       const owner = url.searchParams.get("owner");
-      const list = owner
-        ? data.boardSessions.filter((row) => row.owner === owner)
-        : data.boardSessions;
+      const status = url.searchParams.get("status");
+      const list = data.boardSessions.filter(
+        (row) => (!owner || row.owner === owner) && (!status || row.status === status),
+      );
       return ok({ sessions: list });
     }
     // v4 — the drawer's session trail and report family. Both are scoped to the
@@ -7687,6 +7688,12 @@ export async function run() {
         filtersPainted: (document.querySelector("[data-filters]")?.getClientRects().length ?? 0) > 0,
         // TP-0661 — topbar switcher displays "All projects" while on `/waiting`.
         topbarCurrent: document.querySelector("[data-project-current]")?.textContent?.trim() ?? null,
+        summaryStats: document.querySelectorAll("[data-waiting-summary] .td-waiting-stat").length,
+        watchVisible: document.querySelector("[data-waiting-watch]")?.hasAttribute("hidden") === false,
+        watchRows: document.querySelectorAll("[data-waiting-watch] .td-waiting-watch-row").length,
+        railBars: document.querySelectorAll("[data-waiting-rail] .td-waiting-rail-bar").length,
+        railLegendItems: document.querySelectorAll("[data-waiting-rail] .td-waiting-legend-item").length,
+        td13GateText: document.querySelector('[data-waiting-item][data-task="TD-13"] .td-waiting-gate-chip')?.textContent?.trim() ?? null,
       };
     });
     // The contract's own B27 rules, read while the queue is on screen.
@@ -7906,6 +7913,10 @@ export async function run() {
       waitingView.topbarCurrent === "All projects",
       `topbar project switcher on /waiting reads ${JSON.stringify(waitingView.topbarCurrent)}, expected "All projects"`,
     );
+    check(waitingView.summaryStats === 4, `waiting summary stat cards ${waitingView.summaryStats} !== 4`);
+    check(waitingView.watchVisible === true && waitingView.watchRows > 0, `waiting pipeline watch visible=${waitingView.watchVisible} rows=${waitingView.watchRows}`);
+    check(waitingView.railBars > 0 && waitingView.railLegendItems === 3, `waiting rail stage bars=${waitingView.railBars} legend=${waitingView.railLegendItems}`);
+    check(/E1/.test(waitingView.td13GateText ?? ""), `TD-13 gate chip ${JSON.stringify(waitingView.td13GateText)}`);
     check(
       zeroDuty !== null &&
         zeroDuty.emptyHidden === false &&
@@ -10351,6 +10362,7 @@ export async function run() {
           emptyText: document.querySelector("[data-agents-runs-empty] .td-empty-title")?.textContent?.trim() ?? "",
           tableHidden: hidden("[data-agents-runs-body]"),
           runCount: document.querySelectorAll("[data-agents-run]").length,
+          runOwners: [...document.querySelectorAll("[data-agents-run-owner]")].map((el) => el.textContent?.trim() ?? ""),
           runOutcomes: [...document.querySelectorAll("[data-agents-run]")].map((el) => attr(el, "data-run-outcome")),
           runCosts: [...document.querySelectorAll("[data-agents-run-cost]")].map((el) => ({
             text: el.textContent?.trim() ?? "",
@@ -10358,14 +10370,19 @@ export async function run() {
           })),
           headTracks: trackCount(headCols),
           runTracks: trackCount(firstRun),
+          pulseCards: [...document.querySelectorAll("[data-agents-pulse] [data-agents-pulse-card]")].map((el) => attr(el, "data-agents-pulse-card")),
           overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         };
       });
 
-      // C1: Nav press → overview face (`/agents`, no role, unselected hint visible, filters hidden)
+      // C1: Nav press → overview face (`/agents`, no role, all-agents runs table shown by default, filters hidden)
       await page.evaluate(() => document.querySelector('[data-nav-item="agents"]')?.click());
       await page.waitForTimeout(250);
       const b28Overview = await readB28();
+      b28Check(
+        JSON.stringify(b28Overview.pulseCards) === JSON.stringify(["roles", "turns", "workload", "cost"]),
+        `B28 pulse cards ${JSON.stringify(b28Overview.pulseCards)}`,
+      );
       b28Check(b28Overview.navCount === 5, `B28 C1: nav count ${b28Overview.navCount} !== 5`);
       b28Check(b28Overview.navCurrent === "agents", `B28 C1: navCurrent ${b28Overview.navCurrent} !== agents`);
       b28Check(b28Overview.pathname === "/agents" && b28Overview.search === "", `B28 C1: URL ${b28Overview.pathname}${b28Overview.search}`);
@@ -10374,7 +10391,15 @@ export async function run() {
       b28Check(b28Overview.viewTogglePressed === 0, `B28 C1: topbar view toggle pressed count ${b28Overview.viewTogglePressed} !== 0`);
       b28Check(b28Overview.role === null, `B28 C1: overview role must be absent, got ${b28Overview.role}`);
       b28Check(b28Overview.selectedButtons.length === 0, `B28 C1: overview must have 0 aria-current rows`);
-      b28Check(b28Overview.unselectedHidden === false && b28Overview.emptyHidden === true && b28Overview.tableHidden === true, "B28 C1: overview must show unselected hint only");
+      b28Check(
+        b28Overview.tableHidden === false && b28Overview.emptyHidden === true && b28Overview.unselectedHidden === true,
+        `B28 C1: overview must display all-agents runs table (tableHidden=${b28Overview.tableHidden}, emptyHidden=${b28Overview.emptyHidden})`,
+      );
+      b28Check(b28Overview.runCount === 6, `B28 C1: overview all-agents run count ${b28Overview.runCount} !== 6`);
+      b28Check(
+        ["jobs", "elon", "assistant"].every((name) => b28Overview.runOwners.includes(name)),
+        `B28 C1: overview run owners ${JSON.stringify(b28Overview.runOwners)}`,
+      );
       b28Check(b28Overview.chipHidden === true, "B28 C1: scope chip must stay hidden on overview");
       b28Check(b28Overview.rowCount >= 4, `B28 C1: roster row count ${b28Overview.rowCount}`);
       b28Check(
@@ -10429,12 +10454,26 @@ export async function run() {
       b28Check(b28Elon.rowData.elon?.metrics.cost.missing === true && b28Elon.rowData.elon?.metrics.cost.text === "—", "B28 R4: non-claude summary cost must render em dash");
       b28Check(b28Elon.runCount === 2 && b28Elon.runCosts.every((c) => c.missing && c.text === "—"), "B28 R4: non-claude run cost must render em dash");
 
-      // C4: Nav re-press clears role back to overview
-      await page.evaluate(() => document.querySelector('[data-nav-item="agents"]')?.click());
+      // In-header "Show all roles" reset button returns directly to all-agents runs
+      await page.evaluate(() => document.querySelector("[data-agents-runs-reset]")?.click());
+      await page.waitForTimeout(200);
+      const b28ResetBtn = await readB28();
+      b28Check(
+        b28ResetBtn.role === null && b28ResetBtn.search === "" && b28ResetBtn.tableHidden === false && b28ResetBtn.runCount === 6,
+        `B28 reset button failed: role=${b28ResetBtn.role} search=${b28ResetBtn.search} runs=${b28ResetBtn.runCount}`,
+      );
+      await page.evaluate(() => document.querySelector('[data-agents-row][data-agents-name="elon"] [data-agents-select]')?.click());
       await page.waitForTimeout(150);
+
+      // C4: Nav re-press clears role back to overview (all-agents runs table)
+      await page.evaluate(() => document.querySelector('[data-nav-item="agents"]')?.click());
+      await page.waitForTimeout(200);
       const b28Cleared = await readB28();
       b28Check(b28Cleared.role === null && b28Cleared.search === "", `B28 C4: nav re-press must clear role (${b28Cleared.role}/${b28Cleared.search})`);
-      b28Check(b28Cleared.unselectedHidden === false && b28Cleared.selectedButtons.length === 0, "B28 C4: overview restored on nav re-press");
+      b28Check(
+        b28Cleared.tableHidden === false && b28Cleared.runCount === 6 && b28Cleared.selectedButtons.length === 0,
+        `B28 C4: overview all-agents runs restored on nav re-press (tableHidden=${b28Cleared.tableHidden}, runs=${b28Cleared.runCount})`,
+      );
 
       // C6: zh language check
       await page.evaluate(() => document.querySelector("[data-lang-switch]")?.click());

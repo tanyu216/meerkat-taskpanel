@@ -42,6 +42,8 @@ import {
   pulseTotalsOf,
   waitAgeOf,
   waitingRows,
+  waitingSummaryOf,
+  waitingWatchlistOf,
 } from "../../lib/waiting-queue.js";
 import {
   acceptanceTasks,
@@ -147,6 +149,26 @@ const pulse = computed(() =>
 /** Board-wide totals for the rail's foot. */
 const totals = computed(() => pulseTotalsOf(board.inboxTasks));
 
+/** Four-card global desk summary strip (waiting, running, review, holds & pool). */
+const summary = computed(() => waitingSummaryOf(rows.value, board.inboxTasks));
+
+/** Always-on lower desk watchlist: active work advancing or queued across projects. */
+const watchlist = computed(() => waitingWatchlistOf(board.inboxTasks, board.projects));
+
+const BLOCKED_LABEL_KEYS = Object.freeze({
+  decision: "waiting.blocked.decision",
+  dependency: "waiting.blocked.dependency",
+  clarify: "waiting.blocked.clarify",
+  defect: "waiting.blocked.defect",
+  resource: "waiting.blocked.resource",
+  external: "waiting.blocked.external",
+  out_of_bounds: "waiting.blocked.out_of_bounds",
+});
+
+function blockedLabelKey(reason) {
+  return BLOCKED_LABEL_KEYS[reason] ?? null;
+}
+
 /**
  * The row body is the pointer's affordance and `[data-waiting-open]` its
  * keyboard twin. Presses inside buttons or the inline reply composer stay
@@ -217,6 +239,74 @@ function openProjectBoard(projectId) {
         >{{ $t("waiting.count", rows.length) }}</span>
       </div>
     </header>
+
+    <!-- B27.0 · Four-card global desk summary strip (board-wide, always visible
+         once loaded so the desk conveys full situational context even at 0–2 waits). -->
+    <section
+      class="td-waiting-summary"
+      data-waiting-summary
+      :aria-label="$t('waiting.summary.label')"
+      data-i18n-aria-label="waiting.summary.label"
+      :hidden="loadingNow"
+    >
+      <div class="td-waiting-stat" :data-waiting-stat-active="summary.waiting.total > 0 ? 'true' : 'false'">
+        <div class="td-waiting-stat-top">
+          <span class="td-waiting-stat-label" data-i18n="waiting.summary.waiting.label">{{ $t("waiting.summary.waiting.label") }}</span>
+          <span class="td-waiting-stat-badges">
+            <span v-if="summary.waiting.stale > 0" class="td-waiting-age-pill td-waiting-age-stale td-mono">
+              {{ $t("waiting.summary.waiting.stale", summary.waiting.stale) }}
+            </span>
+            <span v-if="summary.waiting.warn > 0" class="td-waiting-age-pill td-waiting-age-warn td-mono">
+              {{ $t("waiting.summary.waiting.warn", summary.waiting.warn) }}
+            </span>
+          </span>
+        </div>
+        <div class="td-waiting-stat-value td-mono">{{ summary.waiting.total }}</div>
+        <div class="td-waiting-stat-sub td-mono">
+          <template v-if="summary.waiting.total > 0">
+            {{ $t("waiting.summary.waiting.sub", summary.waiting.question, summary.waiting.blocked, summary.waiting.acceptance) }}
+          </template>
+          <span v-else data-i18n="waiting.summary.waiting.clear">{{ $t("waiting.summary.waiting.clear") }}</span>
+        </div>
+      </div>
+
+      <div class="td-waiting-stat">
+        <div class="td-waiting-stat-top">
+          <span class="td-waiting-stat-label" data-i18n="waiting.summary.running.label">{{ $t("waiting.summary.running.label") }}</span>
+          <span v-if="summary.running.live > 0" class="td-waiting-live-pill td-mono">
+            <span class="td-waiting-live-dot" aria-hidden="true"></span>
+            {{ $t("waiting.summary.running.live", summary.running.live) }}
+          </span>
+        </div>
+        <div class="td-waiting-stat-value td-mono">{{ summary.running.inProgress }}</div>
+        <div class="td-waiting-stat-sub td-mono">
+          {{ $t("waiting.summary.running.sub", summary.running.activeAgents) }}
+        </div>
+      </div>
+
+      <div class="td-waiting-stat">
+        <div class="td-waiting-stat-top">
+          <span class="td-waiting-stat-label" data-i18n="waiting.summary.review.label">{{ $t("waiting.summary.review.label") }}</span>
+        </div>
+        <div class="td-waiting-stat-value td-mono">{{ summary.review.inReview }}</div>
+        <div class="td-waiting-stat-sub td-mono">
+          {{ $t("waiting.summary.review.sub", summary.review.auditing, summary.review.readyForHuman) }}
+        </div>
+      </div>
+
+      <div class="td-waiting-stat">
+        <div class="td-waiting-stat-top">
+          <span class="td-waiting-stat-label" data-i18n="waiting.summary.pool.label">{{ $t("waiting.summary.pool.label") }}</span>
+          <span v-if="summary.pool.stalled > 0" class="td-waiting-age-pill td-waiting-age-stale td-mono">
+            {{ $t("waiting.summary.pool.stalled", summary.pool.stalled) }}
+          </span>
+        </div>
+        <div class="td-waiting-stat-value td-mono">{{ summary.pool.otherBlocked + summary.pool.todo }}</div>
+        <div class="td-waiting-stat-sub td-mono">
+          {{ $t("waiting.summary.pool.sub", summary.pool.otherBlocked, summary.pool.todo) }}
+        </div>
+      </div>
+    </section>
 
     <!-- Pure appearance filter over the three domain reason kinds (`all` /
          `question` / `blocked` / `acceptance`), hidden while loading or empty. -->
@@ -314,6 +404,51 @@ function openProjectBoard(projectId) {
                   <span class="td-waiting-open-label">{{ $t(row.actionKey) }}</span>
                 </button>
                 <span class="td-waiting-preview" data-waiting-preview>{{ row.previewKey ? $t(row.previewKey, row.previewRound, row.previewCount) : row.preview }}</span>
+                <div
+                  v-if="
+                    (row.priority && row.priority !== 'none') ||
+                    (row.cardKind && row.cardKind !== 'task') ||
+                    row.awaitingCategory ||
+                    blockedLabelKey(row.blockedReason) ||
+                    (row.deliveryRound && row.reasonKind !== 'acceptance') ||
+                    row.subtaskTotal > 0 ||
+                    (row.labels && row.labels.length > 0)
+                  "
+                  class="td-waiting-context"
+                >
+                  <span
+                    v-if="row.priority && row.priority !== 'none'"
+                    class="td-waiting-meta-chip"
+                    :data-priority="row.priority"
+                  >
+                    <span class="td-waiting-pri-dot" aria-hidden="true"></span>
+                    <span>{{ $t(`priority.${row.priority}`) }}</span>
+                  </span>
+                  <span v-if="row.cardKind && row.cardKind !== 'task'" class="td-waiting-meta-chip td-mono">
+                    {{ $t(`kind.${row.cardKind}`) }}
+                  </span>
+                  <span v-if="row.awaitingCategory" class="td-waiting-meta-chip td-waiting-gate-chip">
+                    <span class="td-mono">{{ row.awaitingCategory }}</span>
+                    <span>· {{ $t(`waiting.reason.${row.awaitingCategory}`) }}</span>
+                  </span>
+                  <span
+                    v-else-if="blockedLabelKey(row.blockedReason)"
+                    class="td-waiting-meta-chip td-waiting-gate-chip"
+                  >
+                    {{ $t(blockedLabelKey(row.blockedReason)) }}
+                  </span>
+                  <span v-if="row.deliveryRound && row.reasonKind !== 'acceptance'" class="td-waiting-meta-chip td-mono">
+                    {{ $t("waiting.item.round", row.deliveryRound) }}
+                  </span>
+                  <span v-if="row.subtaskTotal > 0" class="td-waiting-meta-chip td-mono">
+                    {{ $t("waiting.item.subtasks", row.subtaskDone, row.subtaskTotal) }}
+                  </span>
+                  <span v-for="lbl in row.labels" :key="lbl" class="td-waiting-tag">{{ lbl }}</span>
+                </div>
+                <div v-if="row.hasExtraBody" class="td-waiting-fullbody">
+                  <span class="td-waiting-fullbody-label" data-i18n="waiting.item.fullAsk">{{ $t("waiting.item.fullAsk") }}</span>
+                  <p class="td-waiting-fullbody-text">{{ row.bodyRest }}</p>
+                </div>
                 <form
                   v-if="row.reasonKind === 'question'"
                   class="td-waiting-reply"
@@ -423,6 +558,124 @@ function openProjectBoard(projectId) {
             </span>
           </button>
         </div>
+
+        <!-- B27.4 · Always-on pipeline watch: active work advancing, under
+             independent review, or held/queued across all projects, so the desk
+             remains informative even when 0–2 items wait on the human. -->
+        <section
+          class="td-waiting-watch"
+          data-waiting-watch
+          :aria-label="$t('waiting.watch.label')"
+          data-i18n-aria-label="waiting.watch.label"
+          :hidden="loadingNow"
+        >
+          <header class="td-waiting-watch-head">
+            <h2 class="td-waiting-watch-title" data-i18n="waiting.watch.title">{{ $t("waiting.watch.title") }}</h2>
+            <p class="td-waiting-watch-sub" data-i18n="waiting.watch.subtitle">{{ $t("waiting.watch.subtitle") }}</p>
+          </header>
+
+          <div class="td-waiting-watch-grid">
+            <div class="td-waiting-watch-panel">
+              <div class="td-waiting-watch-panel-head">
+                <span data-i18n="waiting.watch.inflight.title">{{ $t("waiting.watch.inflight.title") }}</span>
+                <span class="td-waiting-watch-count td-mono">
+                  <template v-if="watchlist.inFlightTotal > watchlist.inFlight.length">
+                    {{ $t("waiting.watch.showing", watchlist.inFlight.length, watchlist.inFlightTotal) }}
+                  </template>
+                  <template v-else>{{ watchlist.inFlightTotal }}</template>
+                </span>
+              </div>
+              <ul v-if="watchlist.inFlight.length > 0" class="td-waiting-watch-rows">
+                <li v-for="item in watchlist.inFlight" :key="item.id" class="td-waiting-watch-li">
+                  <button
+                    type="button"
+                    class="td-waiting-watch-row"
+                    @click="openDetail(item.identifier)"
+                  >
+                    <span class="status td-status-dot" :data-status="item.status" aria-hidden="true"></span>
+                    <span v-if="item.project.prefix || item.project.name" class="td-waiting-project-code td-mono">
+                      {{ item.project.prefix || item.project.name }}
+                    </span>
+                    <span class="td-waiting-watch-id td-mono" :title="item.identifier">{{ item.display }}</span>
+                    <span class="td-waiting-watch-row-title">{{ item.title }}</span>
+                    <span v-if="item.live" class="td-waiting-live-pill td-mono">
+                      <span class="td-waiting-live-dot" aria-hidden="true"></span>
+                      Live
+                    </span>
+                    <span v-else-if="item.reviewOf" class="td-waiting-meta-chip td-mono">
+                      {{ $t("waiting.watch.auditing", item.reviewOf) }}
+                    </span>
+                    <span v-else-if="item.deliveryRound" class="td-waiting-meta-chip td-mono">
+                      {{ $t("waiting.item.round", item.deliveryRound) }}
+                    </span>
+                    <span v-if="item.actor" class="td-waiting-watch-actor td-mono">{{ item.actor }}</span>
+                    <time
+                      v-if="item.stamp !== null"
+                      class="td-waiting-watch-time td-mono"
+                      :datetime="item.instant"
+                      :title="item.stamp.absolute"
+                    >{{ $t(item.stamp.key, item.stamp.arg) }}</time>
+                  </button>
+                </li>
+              </ul>
+              <p v-else class="td-waiting-watch-empty" data-i18n="waiting.watch.inflight.empty">
+                {{ $t("waiting.watch.inflight.empty") }}
+              </p>
+            </div>
+
+            <div class="td-waiting-watch-panel">
+              <div class="td-waiting-watch-panel-head">
+                <span data-i18n="waiting.watch.holds.title">{{ $t("waiting.watch.holds.title") }}</span>
+                <span class="td-waiting-watch-count td-mono">
+                  <template v-if="watchlist.holdsAndNextTotal > watchlist.holdsAndNext.length">
+                    {{ $t("waiting.watch.showing", watchlist.holdsAndNext.length, watchlist.holdsAndNextTotal) }}
+                  </template>
+                  <template v-else>{{ watchlist.holdsAndNextTotal }}</template>
+                </span>
+              </div>
+              <ul v-if="watchlist.holdsAndNext.length > 0" class="td-waiting-watch-rows">
+                <li v-for="item in watchlist.holdsAndNext" :key="item.id" class="td-waiting-watch-li">
+                  <button
+                    type="button"
+                    class="td-waiting-watch-row"
+                    @click="openDetail(item.identifier)"
+                  >
+                    <span class="status td-status-dot" :data-status="item.status" aria-hidden="true"></span>
+                    <span v-if="item.project.prefix || item.project.name" class="td-waiting-project-code td-mono">
+                      {{ item.project.prefix || item.project.name }}
+                    </span>
+                    <span class="td-waiting-watch-id td-mono" :title="item.identifier">{{ item.display }}</span>
+                    <span class="td-waiting-watch-row-title">{{ item.title }}</span>
+                    <span v-if="item.stallReason" class="td-waiting-age-pill td-waiting-age-warn">
+                      {{ $t(`drawer.stall.reason.${item.stallReason}`) }}
+                    </span>
+                    <span v-else-if="blockedLabelKey(item.blockedReason)" class="td-waiting-meta-chip">
+                      {{ $t(blockedLabelKey(item.blockedReason)) }}
+                    </span>
+                    <span
+                      v-else-if="item.priority && item.priority !== 'none'"
+                      class="td-waiting-meta-chip"
+                      :data-priority="item.priority"
+                    >
+                      <span class="td-waiting-pri-dot" aria-hidden="true"></span>
+                      <span>{{ $t(`priority.${item.priority}`) }}</span>
+                    </span>
+                    <span v-if="item.actor" class="td-waiting-watch-actor td-mono">{{ item.actor }}</span>
+                    <time
+                      v-if="item.stamp !== null"
+                      class="td-waiting-watch-time td-mono"
+                      :datetime="item.instant"
+                      :title="item.stamp.absolute"
+                    >{{ $t(item.stamp.key, item.stamp.arg) }}</time>
+                  </button>
+                </li>
+              </ul>
+              <p v-else class="td-waiting-watch-empty" data-i18n="waiting.watch.holds.empty">
+                {{ $t("waiting.watch.holds.empty") }}
+              </p>
+            </div>
+          </div>
+        </section>
       </div>
 
       <!-- Board pulse rail: per-project active/in-review counts, waiting badge
@@ -443,19 +696,49 @@ function openProjectBoard(projectId) {
             :data-waiting-rail-project="entry.project.id"
           >
             <button type="button" class="td-waiting-rail-link" @click="openProjectBoard(entry.project.id)">
-              <span v-if="entry.project.prefix" class="td-waiting-project-code td-mono">{{ entry.project.prefix }}</span>
-              <span class="td-waiting-rail-name">{{ entry.project.name }}</span>
-              <span class="td-waiting-rail-stats td-mono" data-waiting-rail-stats>{{ $t("waiting.rail.counts", entry.running, entry.review) }}</span>
-              <span
-                class="td-waiting-rail-badge td-mono"
-                :data-waiting-rail-count="entry.waiting"
-                :data-waiting-rail-zero="entry.waiting === 0 ? 'true' : 'false'"
-              >{{ entry.waiting > 0 ? entry.waiting : "·" }}</span>
+              <span class="td-waiting-rail-top">
+                <span v-if="entry.project.prefix" class="td-waiting-project-code td-mono">{{ entry.project.prefix }}</span>
+                <span class="td-waiting-rail-name">{{ entry.project.name }}</span>
+                <span class="td-waiting-rail-stats td-mono" data-waiting-rail-stats>{{ $t("waiting.rail.counts", entry.running, entry.review) }}</span>
+                <span
+                  class="td-waiting-rail-badge td-mono"
+                  :data-waiting-rail-count="entry.waiting"
+                  :data-waiting-rail-zero="entry.waiting === 0 ? 'true' : 'false'"
+                >{{ entry.waiting > 0 ? entry.waiting : "·" }}</span>
+              </span>
+              <span v-if="entry.activeTotal > 0" class="td-waiting-rail-bar" aria-hidden="true">
+                <span class="td-waiting-rail-seg td-waiting-rail-seg-run" :style="{ width: `${entry.segments.runningPct}%` }"></span>
+                <span class="td-waiting-rail-seg td-waiting-rail-seg-rev" :style="{ width: `${entry.segments.reviewPct}%` }"></span>
+                <span class="td-waiting-rail-seg td-waiting-rail-seg-blk" :style="{ width: `${entry.segments.blockedPct}%` }"></span>
+                <span class="td-waiting-rail-seg td-waiting-rail-seg-todo" :style="{ width: `${entry.segments.todoPct}%` }"></span>
+              </span>
+              <span v-if="entry.agents.length > 0 || entry.liveCount > 0" class="td-waiting-rail-agents">
+                <span v-for="agentName in entry.agents.slice(0, 3)" :key="agentName" class="td-waiting-rail-agent td-mono">{{ agentName }}</span>
+                <span v-if="entry.agents.length > 3" class="td-waiting-rail-agent td-mono">+{{ entry.agents.length - 3 }}</span>
+                <span v-if="entry.liveCount > 0" class="td-waiting-rail-live td-mono">
+                  <span class="td-waiting-live-dot" aria-hidden="true"></span>
+                  {{ $t("waiting.rail.live", entry.liveCount) }}
+                </span>
+              </span>
             </button>
           </li>
         </ul>
         <div class="td-waiting-rail-foot" data-waiting-rail-foot>
           <span class="td-waiting-rail-totals td-mono">{{ $t("waiting.rail.foot", totals.running, totals.review, totals.todo, totals.blocked) }}</span>
+          <span class="td-waiting-rail-legend" aria-hidden="true">
+            <span class="td-waiting-legend-item">
+              <span class="td-waiting-legend-dot td-waiting-legend-fresh"></span>
+              <span data-i18n="waiting.rail.legend.fresh">{{ $t("waiting.rail.legend.fresh") }}</span>
+            </span>
+            <span class="td-waiting-legend-item">
+              <span class="td-waiting-legend-dot td-waiting-legend-warn"></span>
+              <span data-i18n="waiting.rail.legend.warn">{{ $t("waiting.rail.legend.warn") }}</span>
+            </span>
+            <span class="td-waiting-legend-item">
+              <span class="td-waiting-legend-dot td-waiting-legend-stale"></span>
+              <span data-i18n="waiting.rail.legend.stale">{{ $t("waiting.rail.legend.stale") }}</span>
+            </span>
+          </span>
           <span class="td-waiting-rail-hint" data-i18n="waiting.rail.ageHint">{{ $t("waiting.rail.ageHint") }}</span>
         </div>
       </aside>

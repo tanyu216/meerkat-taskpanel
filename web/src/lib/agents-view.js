@@ -245,12 +245,13 @@ function runOutcomeOf(session) {
  * ordered newest-first.
  *
  * @param {object[]} sessions wire session rows from `GET /api/v1/sessions`
- * @param {{since?: string|null, now?: number}} [options]
+ * @param {{since?: string|null, now?: number, limit?: number}} [options]
  */
 export function buildRunRows(sessions, options = {}) {
   const now = options.now ?? Date.now();
   const sinceMs = typeof options.since === "string" && options.since !== "" ? Date.parse(options.since) : NaN;
   const hasSince = Number.isFinite(sinceMs);
+  const cap = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : null;
 
   const inWindow = (sessions ?? []).filter((session) => {
     if (!session || typeof session !== "object") return false;
@@ -269,10 +270,18 @@ export function buildRunRows(sessions, options = {}) {
     "ts",
   );
 
-  return [...running, ...settled].map((session) => {
+  const ordered = cap !== null ? [...running, ...settled].slice(0, cap) : [...running, ...settled];
+
+  return ordered.map((session) => {
+    const owner =
+      typeof session.owner === "string" && session.owner !== ""
+        ? session.owner
+        : typeof session.meta?.role === "string"
+          ? session.meta.role
+          : "";
     const platform =
       platformOfKind(session.owner_kind) ??
-      platformForActor(session.owner, session.owner_kind) ??
+      platformForActor(owner, session.owner_kind) ??
       "claude";
     const outcome = runOutcomeOf(session);
     const metaDuration = parseNonNegativeNumber(session.meta?.duration_ms);
@@ -304,6 +313,7 @@ export function buildRunRows(sessions, options = {}) {
     return {
       id: session.id ?? session.session_id,
       sessionId: session.session_id ?? session.id ?? "",
+      owner,
       platform,
       outcome,
       durationText,
@@ -313,4 +323,129 @@ export function buildRunRows(sessions, options = {}) {
       started,
     };
   });
+}
+
+/**
+ * Format an ISO window boundary pair (`since`, `until`) as `MM-DD → MM-DD`.
+ *
+ * @param {string|null|undefined} since
+ * @param {string|null|undefined} until
+ * @returns {string|null}
+ */
+function formatWindowRange(since, until) {
+  const s = /^(\d{4})-(\d{2}-\d{2})/.exec(String(since ?? ""));
+  const u = /^(\d{4})-(\d{2}-\d{2})/.exec(String(until ?? ""));
+  if (!s || !u) return null;
+  return `${s[2]} → ${u[2]}`;
+}
+
+/**
+ * Project the 4-card 7d Fleet Pulse strip at the top of B28 (`AgentsView.vue`).
+ *
+ * Pure additive accounting over existing reads (`deriveAgentRoster`, P2's 7d
+ * summary entries, and `board.inboxTasks`):
+ *   * Missing 7d window data stays `null` (never `0` — Redline R3);
+ *   * Cost sums only reported `claude` entries (never non-claude — Redline R4).
+ *
+ * @param {ReturnType<typeof deriveAgentRoster>} roster
+ * @param {object[]} summaryEntries
+ * @param {object[]} inboxTasks
+ * @param {{window?: string, since?: string|null, until?: string|null}} [meta]
+ */
+export function buildAgentsPulse(roster, summaryEntries, inboxTasks = [], meta = {}) {
+  const roles = Array.isArray(roster) ? roster : [];
+  const entries = Array.isArray(summaryEntries) ? summaryEntries : [];
+  const tasks = Array.isArray(inboxTasks) ? inboxTasks : [];
+
+  const totalRoles = roles.length;
+  const runningRoles = roles.filter((r) => r?.presence === SESSION_STATUS.RUNNING).length;
+  const platformMap = new Map();
+  for (const r of roles) {
+    const p = r?.platform ?? "claude";
+    const slot = platformMap.get(p) ?? { platform: p, count: 0, running: 0 };
+    slot.count += 1;
+    if (r?.presence === SESSION_STATUS.RUNNING) slot.running += 1;
+    platformMap.set(p, slot);
+  }
+
+  let sumTurns = 0;
+  let completed = 0;
+  let failed = 0;
+  let interrupted = 0;
+  let claudeCostSum = 0;
+  let claudeRolesReporting = 0;
+
+  for (const entry of entries) {
+    if (Number.isInteger(entry?.turns) && entry.turns > 0) sumTurns += entry.turns;
+    if (Number.isInteger(entry?.outcomes?.completed) && entry.outcomes.completed > 0) {
+      completed += entry.outcomes.completed;
+    }
+    if (Number.isInteger(entry?.outcomes?.failed) && entry.outcomes.failed > 0) {
+      failed += entry.outcomes.failed;
+    }
+    if (Number.isInteger(entry?.outcomes?.interrupted) && entry.outcomes.interrupted > 0) {
+      interrupted += entry.outcomes.interrupted;
+    }
+    if (entry?.owner_kind === COST_REPORTING_PLATFORM) {
+      const c = parseNonNegativeNumber(entry?.cost_usd);
+      if (c !== null) {
+        claudeCostSum += c;
+        claudeRolesReporting += 1;
+      }
+    }
+  }
+
+  const hasTurns = sumTurns > 0;
+  const settled = completed + failed;
+  const outcomeAll = completed + failed + interrupted;
+  const successRatePct = hasTurns && settled > 0 ? Math.round((completed / settled) * 100) : null;
+
+  let inProgress = 0;
+  let inReview = 0;
+  let waiting = 0;
+  let queued = 0;
+  let liveSessions = 0;
+  for (const task of tasks) {
+    if (!isAgentKind(task?.assignee?.kind)) continue;
+    if (task?.live_session === true) liveSessions += 1;
+    if (task?.status === STATUS.IN_PROGRESS) inProgress += 1;
+    else if (task?.status === STATUS.IN_REVIEW) inReview += 1;
+    else if (task?.status === "awaiting" || task?.status === STATUS.BLOCKED) waiting += 1;
+    else if (task?.status === STATUS.TODO || task?.status === STATUS.BACKLOG) queued += 1;
+  }
+
+  return {
+    roles: {
+      total: totalRoles,
+      running: runningRoles,
+      idle: Math.max(0, totalRoles - runningRoles),
+      platforms: [...platformMap.values()],
+    },
+    turns: {
+      total: hasTurns ? sumTurns : null,
+      completed,
+      failed,
+      interrupted,
+      successRatePct,
+      bar: {
+        completedPct: outcomeAll > 0 ? Math.round((completed / outcomeAll) * 100) : 0,
+        failedPct: outcomeAll > 0 ? Math.round((failed / outcomeAll) * 100) : 0,
+        interruptedPct: outcomeAll > 0 ? Math.max(0, 100 - Math.round((completed / outcomeAll) * 100) - Math.round((failed / outcomeAll) * 100)) : 0,
+      },
+    },
+    workload: {
+      total: inProgress + inReview + waiting + queued,
+      inProgress,
+      inReview,
+      waiting,
+      queued,
+      liveSessions,
+    },
+    cost: {
+      value: claudeRolesReporting > 0 ? formatUsd(claudeCostSum) : null,
+      claudeRolesReporting,
+      window: meta?.window ?? "7d",
+      rangeText: formatWindowRange(meta?.since, meta?.until),
+    },
+  };
 }

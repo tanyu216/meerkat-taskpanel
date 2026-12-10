@@ -20,10 +20,11 @@
  */
 import { computed, watch } from "vue";
 
-import { buildRosterRows, buildRunRows, deriveAgentRoster } from "../../lib/agents-view.js";
+import { buildAgentsPulse, buildRosterRows, buildRunRows, deriveAgentRoster } from "../../lib/agents-view.js";
 import {
   agents,
   loadAgentsSummary,
+  loadAllRuns,
   loadRoleRuns,
   replaceAgentsQuery,
   setSelectedRole,
@@ -34,57 +35,84 @@ import { view } from "../../stores/ui.js";
 const shown = computed(() => view.value === "agents");
 const selectedRole = computed(() => agents.selectedRole);
 
+const roster = computed(() => deriveAgentRoster(board));
+
 const rosterRows = computed(() =>
-  buildRosterRows(deriveAgentRoster(board), agents.entries),
+  buildRosterRows(roster.value, agents.entries),
+);
+
+const workloadSource = computed(() => {
+  if (board.inboxLoaded) return board.inboxTasks;
+  if (board.activeLoaded) return board.activeTasks;
+  return board.tasks;
+});
+
+const pulse = computed(() =>
+  buildAgentsPulse(roster.value, agents.entries, workloadSource.value, {
+    window: agents.window,
+    since: agents.since,
+    until: agents.until,
+  }),
 );
 
 const selectedRuns = computed(() => {
   const role = selectedRole.value;
-  if (role === null) return [];
-  return buildRunRows(agents.runsByRole[role] ?? [], { since: agents.since });
+  const source = role !== null ? (agents.runsByRole[role] ?? []) : agents.allRuns;
+  return buildRunRows(source, { since: agents.since, limit: 50 });
 });
 
 const selectedRunsLoaded = computed(() => {
   const role = selectedRole.value;
-  return role !== null && Boolean(agents.runsLoaded[role]);
+  return role !== null ? Boolean(agents.runsLoaded[role]) : agents.allRunsLoaded;
 });
+
+const runsLoadingNow = computed(() =>
+  selectedRole.value !== null ? agents.runsLoading : agents.allRunsLoading,
+);
 
 const loadingNow = computed(
   () =>
     (agents.loading && !agents.loaded) ||
-    (selectedRole.value !== null && agents.runsLoading && !selectedRunsLoaded.value),
+    (runsLoadingNow.value && !selectedRunsLoaded.value),
 );
 
-const showUnselected = computed(() => shown.value && selectedRole.value === null);
-const showTable = computed(() => shown.value && selectedRole.value !== null && selectedRuns.value.length > 0);
+const showTable = computed(() => shown.value && selectedRuns.value.length > 0);
 const showEmpty = computed(
   () =>
     shown.value &&
-    selectedRole.value !== null &&
-    !agents.runsLoading &&
+    !runsLoadingNow.value &&
+    selectedRunsLoaded.value &&
     selectedRuns.value.length === 0,
 );
 
-/** Fetch the 7d summary (and selected role runs if already scoped) whenever the view opens. */
+/** Fetch the 7d summary and runs (scoped role or all roles) whenever the view opens. */
 watch(
   shown,
   (isShown) => {
     if (!isShown) return;
     void loadAgentsSummary();
     if (selectedRole.value !== null) void loadRoleRuns(selectedRole.value);
+    else void loadAllRuns();
   },
   { immediate: true },
 );
 
-/** Fetch recent runs whenever a role is selected while on the Agents view. */
+/** Fetch recent runs whenever role selection changes while on the Agents view. */
 watch(selectedRole, (role) => {
-  if (!shown.value || role === null) return;
-  void loadRoleRuns(role);
+  if (!shown.value) return;
+  if (role !== null) void loadRoleRuns(role);
+  else void loadAllRuns();
 });
 
 /** Select a role inside the view (idempotent on repeat press; updates `?role=`). */
 function onSelectRole(name) {
   setSelectedRole(name);
+  replaceAgentsQuery();
+}
+
+/** Clear role scoping back to all-agents overview runs. */
+function onClearRole() {
+  setSelectedRole(null);
   replaceAgentsQuery();
 }
 </script>
@@ -104,6 +132,104 @@ function onSelectRole(name) {
         <p class="td-agents-sub" data-i18n="agents.subtitle">{{ $t("agents.subtitle") }}</p>
       </div>
     </header>
+
+    <!-- B28.0 · 7-day Fleet Pulse strip: active roles, turns & completion bar,
+         board-wide agent workload, and Claude-reported cost & window. -->
+    <section
+      class="td-agents-pulse"
+      data-agents-pulse
+      :aria-label="$t('agents.pulse.label')"
+      data-i18n-aria-label="agents.pulse.label"
+    >
+      <div class="td-agents-pulse-card" data-agents-pulse-card="roles">
+        <div class="td-agents-pulse-top">
+          <span class="td-agents-pulse-label" data-i18n="agents.pulse.roles.label">{{ $t("agents.pulse.roles.label") }}</span>
+          <span class="td-agents-pulse-sub td-mono">{{ $t("agents.pulse.roles.sub", pulse.roles.running, pulse.roles.idle) }}</span>
+        </div>
+        <div class="td-agents-pulse-value td-mono">
+          <span>{{ pulse.roles.running }}</span>
+          <span class="td-agents-pulse-denom">/ {{ pulse.roles.total }}</span>
+        </div>
+        <div v-if="pulse.roles.platforms.length > 0" class="td-agents-pulse-chips">
+          <span
+            v-for="item in pulse.roles.platforms"
+            :key="item.platform"
+            class="td-agents-pulse-platform"
+          >
+            <span class="badge badge-xs td-agent-badge" :data-agent-platform="item.platform">{{ item.platform }}</span>
+            <span class="td-agents-pulse-pcount td-mono">{{ item.count }}</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="td-agents-pulse-card" data-agents-pulse-card="turns">
+        <div class="td-agents-pulse-top">
+          <span class="td-agents-pulse-label" data-i18n="agents.pulse.turns.label">{{ $t("agents.pulse.turns.label") }}</span>
+          <span v-if="pulse.turns.successRatePct !== null" class="td-agents-pulse-pill td-mono">
+            {{ $t("agents.pulse.turns.rate", pulse.turns.successRatePct) }}
+          </span>
+        </div>
+        <div class="td-agents-pulse-value td-mono">
+          <template v-if="pulse.turns.total !== null">{{ pulse.turns.total }}</template>
+          <span
+            v-else
+            class="td-st-missing"
+            data-i18n-title="agents.pulse.turns.empty"
+            :title="$t('agents.pulse.turns.empty')"
+          >—</span>
+        </div>
+        <div v-if="pulse.turns.total !== null" class="td-agents-pulse-meter" aria-hidden="true">
+          <span class="td-agents-pulse-seg td-agents-pulse-seg-ok" :style="{ width: `${pulse.turns.bar.completedPct}%` }"></span>
+          <span class="td-agents-pulse-seg td-agents-pulse-seg-fail" :style="{ width: `${pulse.turns.bar.failedPct}%` }"></span>
+          <span class="td-agents-pulse-seg td-agents-pulse-seg-int" :style="{ width: `${pulse.turns.bar.interruptedPct}%` }"></span>
+        </div>
+        <div class="td-agents-pulse-foot td-mono">
+          <template v-if="pulse.turns.total !== null">
+            {{ $t("agents.pulse.turns.sub", pulse.turns.completed, pulse.turns.failed, pulse.turns.interrupted) }}
+          </template>
+          <span v-else data-i18n="agents.pulse.turns.empty">{{ $t("agents.pulse.turns.empty") }}</span>
+        </div>
+      </div>
+
+      <div class="td-agents-pulse-card" data-agents-pulse-card="workload">
+        <div class="td-agents-pulse-top">
+          <span class="td-agents-pulse-label" data-i18n="agents.pulse.workload.label">{{ $t("agents.pulse.workload.label") }}</span>
+          <span v-if="pulse.workload.liveSessions > 0" class="td-agents-pulse-live td-mono">
+            <span class="td-agents-pulse-livedot" aria-hidden="true"></span>
+            {{ $t("agents.pulse.workload.live", pulse.workload.liveSessions) }}
+          </span>
+        </div>
+        <div class="td-agents-pulse-value td-mono">{{ pulse.workload.total }}</div>
+        <div class="td-agents-pulse-foot td-mono">
+          {{ $t("agents.pulse.workload.sub", pulse.workload.inProgress, pulse.workload.inReview, pulse.workload.waiting, pulse.workload.queued) }}
+        </div>
+      </div>
+
+      <div class="td-agents-pulse-card" data-agents-pulse-card="cost">
+        <div class="td-agents-pulse-top">
+          <span class="td-agents-pulse-label" data-i18n="agents.pulse.cost.label">{{ $t("agents.pulse.cost.label") }}</span>
+          <span class="td-agents-pulse-window td-mono">{{ $t("agents.pulse.cost.window", pulse.cost.window) }}</span>
+        </div>
+        <div class="td-agents-pulse-value td-mono">
+          <template v-if="pulse.cost.value !== null">{{ pulse.cost.value }}</template>
+          <span
+            v-else
+            class="td-st-missing"
+            data-i18n-title="drawer.session.notReported"
+            :title="$t('drawer.session.notReported')"
+          >—</span>
+        </div>
+        <div class="td-agents-pulse-foot td-mono">
+          <template v-if="pulse.cost.value !== null && pulse.cost.rangeText">
+            {{ $t("agents.pulse.cost.sub", pulse.cost.claudeRolesReporting, pulse.cost.rangeText) }}
+          </template>
+          <template v-else-if="pulse.cost.value !== null">
+            {{ $t("agents.pulse.cost.subNoRange", pulse.cost.claudeRolesReporting) }}
+          </template>
+          <span v-else data-i18n="agents.pulse.cost.none">{{ $t("agents.pulse.cost.none") }}</span>
+        </div>
+      </div>
+    </section>
 
     <!-- B28.1 · the roster: one row per role; identity half is a real button,
          5-metric strip is display-only. -->
@@ -223,28 +349,43 @@ function onSelectRole(name) {
       </div>
     </div>
 
-    <!-- B28.2 · recent runs scoped to the selected role. -->
+    <!-- B28.2 · recent runs: defaults to all agents on overview, or narrows to the selected role. -->
     <section class="td-agents-runs" data-agents-runs>
       <header class="td-agents-runs-head" data-agents-runs-header>
         <h2 class="td-agents-runs-title" data-agents-runs-title>
           <span data-i18n="agents.runs.title">{{ $t("agents.runs.title") }}</span>
           <span class="td-agents-runs-role td-mono" data-agents-runs-role :hidden="!selectedRole">{{ selectedRole ?? "" }}</span>
+          <span v-if="!selectedRole" class="td-agents-runs-all" data-i18n="agents.runs.allRoles">{{ $t("agents.runs.allRoles") }}</span>
         </h2>
+        <button
+          v-if="selectedRole"
+          type="button"
+          class="td-agents-runs-reset"
+          data-agents-runs-reset
+          data-i18n="agents.runs.showAll"
+          @click="onClearRole"
+        >{{ $t("agents.runs.showAll") }}</button>
       </header>
 
       <p
         class="td-agents-runs-hint"
         data-agents-runs-unselected
         data-i18n="agents.runs.unselected"
-        :hidden="!showUnselected"
+        hidden
       >{{ $t("agents.runs.unselected") }}</p>
 
       <div class="td-agents-runs-empty td-empty" data-agents-runs-empty :hidden="!showEmpty">
         <span
+          v-if="selectedRole"
           class="td-empty-title"
           data-i18n="agents.runs.empty"
-          :data-i18n-arg="selectedRole ?? ''"
-        >{{ selectedRole ? $t("agents.runs.empty", selectedRole) : "" }}</span>
+          :data-i18n-arg="selectedRole"
+        >{{ $t("agents.runs.empty", selectedRole) }}</span>
+        <span
+          v-else
+          class="td-empty-title"
+          data-i18n="agents.runs.emptyAll"
+        >{{ $t("agents.runs.emptyAll") }}</span>
       </div>
 
       <div class="td-agents-runs-table" data-agents-runs-body :hidden="!showTable">
@@ -256,7 +397,7 @@ function onSelectRole(name) {
           <span data-i18n="agents.runs.col.started">{{ $t("agents.runs.col.started") }}</span>
         </div>
 
-        <div class="td-agents-run-group" :data-agents-run-group="selectedRole ?? ''" :hidden="!showTable">
+        <div class="td-agents-run-group" :data-agents-run-group="selectedRole ?? 'all'" :hidden="!showTable">
           <div
             v-for="run in selectedRuns"
             :key="run.id"
@@ -267,6 +408,7 @@ function onSelectRole(name) {
           >
             <span class="td-agents-run-id">
               <span class="badge badge-xs td-agent-badge" :data-agent-platform="run.platform">{{ run.platform }}</span>
+              <span v-if="run.owner" class="td-agents-run-owner td-mono" data-agents-run-owner>{{ run.owner }}</span>
               <span class="td-copy td-mono" data-agents-run-id :title="run.sessionId">{{ run.sessionId }}</span>
             </span>
 

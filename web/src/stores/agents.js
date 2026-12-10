@@ -25,8 +25,9 @@ import { view } from "./ui.js";
 const SUMMARY_WINDOW = "7d";
 const RUNS_LIMIT = 50;
 const SSE_DEBOUNCE_MS = 400;
+const ALL_RUN_STATUSES = Object.freeze(["running", "closed", "failed"]);
 
-/** @type {{selectedRole: string|null, window: string, since: string|null, until: string|null, entries: object[], loading: boolean, loaded: boolean, stale: boolean, error: unknown, runsByRole: Record<string, object[]>, runsLoaded: Record<string, boolean>, runsLoading: boolean, runsError: unknown}} */
+/** @type {{selectedRole: string|null, window: string, since: string|null, until: string|null, entries: object[], loading: boolean, loaded: boolean, stale: boolean, error: unknown, allRuns: object[], allRunsLoaded: boolean, allRunsLoading: boolean, allRunsError: unknown, runsByRole: Record<string, object[]>, runsLoaded: Record<string, boolean>, runsLoading: boolean, runsError: unknown}} */
 export const agents = reactive({
   selectedRole: null,
   window: SUMMARY_WINDOW,
@@ -37,6 +38,10 @@ export const agents = reactive({
   loaded: false,
   stale: false,
   error: null,
+  allRuns: [],
+  allRunsLoaded: false,
+  allRunsLoading: false,
+  allRunsError: null,
   runsByRole: {},
   runsLoaded: {},
   runsLoading: false,
@@ -45,6 +50,7 @@ export const agents = reactive({
 
 let summaryToken = 0;
 let runsToken = 0;
+let allRunsToken = 0;
 let refreshTimer = null;
 
 /** Normalize a role parameter (`null` when empty/absent). */
@@ -130,6 +136,42 @@ export async function loadRoleRuns(role, options = {}) {
 }
 
 /**
+ * Fetch board-wide recent runs across all agents (`running` / `closed` / `failed`),
+ * satisfying the server's required-filter contract on `GET /api/v1/sessions`
+ * without altering any API route or schema, and deduplicating by session id.
+ *
+ * @param {{silent?: boolean}} [options]
+ */
+export async function loadAllRuns(options = {}) {
+  const token = ++allRunsToken;
+  if (!options.silent) agents.allRunsLoading = true;
+  agents.allRunsError = null;
+  try {
+    const responses = await Promise.all(
+      ALL_RUN_STATUSES.map((status) => api.sessions({ status, limit: RUNS_LIMIT })),
+    );
+    if (token !== allRunsToken) return agents.allRuns;
+    const seen = new Set();
+    const merged = [];
+    for (const data of responses) {
+      for (const row of Array.isArray(data?.sessions) ? data.sessions : []) {
+        const key = row?.id ?? row?.session_id;
+        if (key && seen.has(key)) continue;
+        if (key) seen.add(key);
+        merged.push(row);
+      }
+    }
+    agents.allRuns = merged;
+    agents.allRunsLoaded = true;
+  } catch (err) {
+    if (token === allRunsToken) agents.allRunsError = err;
+  } finally {
+    if (token === allRunsToken && !options.silent) agents.allRunsLoading = false;
+  }
+  return agents.allRuns;
+}
+
+/**
  * React to an incoming SSE activity frame:
  *   * non-session events are ignored;
  *   * off-view session events mark `stale` (zero background traffic);
@@ -162,6 +204,8 @@ export function handleAgentsActivity(activity, options = {}) {
     await loadAgentsSummary({ silent: true });
     if (agents.selectedRole !== null) {
       await loadRoleRuns(agents.selectedRole, { silent: true });
+    } else {
+      await loadAllRuns({ silent: true });
     }
   }, delayMs);
 }
@@ -173,6 +217,7 @@ onActivityStream((activity) => handleAgentsActivity(activity));
 export function resetAgentsStore() {
   summaryToken += 1;
   runsToken += 1;
+  allRunsToken += 1;
   if (refreshTimer !== null) {
     clearTimeout(refreshTimer);
     refreshTimer = null;
@@ -186,6 +231,10 @@ export function resetAgentsStore() {
   agents.loaded = false;
   agents.stale = false;
   agents.error = null;
+  agents.allRuns = [];
+  agents.allRunsLoaded = false;
+  agents.allRunsLoading = false;
+  agents.allRunsError = null;
   agents.runsByRole = {};
   agents.runsLoaded = {};
   agents.runsLoading = false;

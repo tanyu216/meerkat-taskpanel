@@ -47,7 +47,7 @@
  */
 import { kindLabel } from "./actor-kind.js";
 import { feedTime } from "./activity-feed.js";
-import { ACCEPTANCE_MODE, BLOCKED_REASON, COMMENT_KIND, HUMAN_KIND, STATUS } from "./board-enums.js";
+import { ACCEPTANCE_MODE, AWAITING, AWAITING_CATEGORIES, BLOCKED_REASON, COMMENT_KIND, HUMAN_KIND, STATUS } from "./board-enums.js";
 import { identifierText } from "./identifier.js";
 
 /**
@@ -123,7 +123,34 @@ export function payloadCommentOf(comments) {
 }
 
 /** The awaiting categories the core writes — declared once in `board-enums.js`. */
-export { AWAITING_CATEGORIES } from "./board-enums.js";
+export { AWAITING_CATEGORIES };
+
+/**
+ * Extract the E1–E5 escalation gate when a waiting task records one.
+ *
+ * @param {{awaiting_reason?: string|null}} [task]
+ * @returns {string|null}
+ */
+function awaitingCategoryOf(task) {
+  const raw = String(task?.awaiting_reason ?? "").trim();
+  return AWAITING_CATEGORIES.includes(raw) ? raw : null;
+}
+
+/**
+ * Remainder of a comment body past the first-sentence preview, so multi-line
+ * options and rationale can render inline without altering `[data-waiting-preview]`.
+ *
+ * @param {unknown} body
+ * @param {string} preview
+ */
+function bodyRestOf(body, preview) {
+  const fullBody = String(body ?? "").trim();
+  if (!fullBody || !preview || fullBody === preview) {
+    return { fullBody, bodyRest: "", hasExtraBody: false };
+  }
+  const rest = fullBody.startsWith(preview) ? fullBody.slice(preview.length).trim() : fullBody;
+  return { fullBody, bodyRest: rest, hasExtraBody: rest.length > 0 };
+}
 
 /**
  * A card the loop parked on a decision: `blocked` + `blocked_reason=decision`.
@@ -245,6 +272,8 @@ export function sinceOf(task, payload) {
  */
 export function waitingRow(task, payload = null) {
   const reasonKind = reasonKindOf(task);
+  const preview = firstSentence(payload?.body);
+  const { fullBody, bodyRest, hasExtraBody } = bodyRestOf(payload?.body, preview);
   return {
     id: task.id,
     identifier: task.identifier,
@@ -260,6 +289,14 @@ export function waitingRow(task, payload = null) {
     // TP-0661 — the row is board-wide now, so it names the project it waits in
     // (`annotateProject` resolves the badge's prefix + name off the project list).
     projectId: task.project_id ?? null,
+    priority: task.priority ?? "none",
+    cardKind: task.role ?? task.kind ?? "task",
+    awaitingCategory: awaitingCategoryOf(task),
+    blockedReason: task.status === STATUS.BLOCKED ? (task.blocked_reason ?? null) : null,
+    deliveryRound: Number.isInteger(task.delivery_round) && task.delivery_round > 0 ? task.delivery_round : null,
+    subtaskTotal: Number(task.subtask_total) || 0,
+    subtaskDone: Number(task.subtask_done) || 0,
+    labels: Array.isArray(task.labels) ? task.labels.slice(0, 3) : [],
     reasonKind,
     reasonKey: reasonKeyOf(reasonKind),
     // A question (or a block) is answered on Activity, where the composer is.
@@ -268,7 +305,10 @@ export function waitingRow(task, payload = null) {
     openKey: openKeyOf(reasonKind),
     // The ask: the triggering comment's first sentence. The comment is already
     // read for `since`, so the preview costs no second request.
-    preview: firstSentence(payload?.body),
+    preview,
+    fullBody,
+    bodyRest,
+    hasExtraBody,
     previewKey: null,
     previewRound: null,
     previewCount: null,
@@ -321,6 +361,7 @@ function acceptanceCountOf(task) {
  * @param {object} task a wire card whose `in_review` delivery is the human's
  */
 export function acceptanceRow(task) {
+  const round = deliveryRoundOf(task);
   return {
     id: task.id,
     identifier: task.identifier,
@@ -330,6 +371,14 @@ export function acceptanceRow(task) {
     actor: task.assignee?.display_name ?? "",
     actorKind: kindLabel(task.assignee?.kind),
     projectId: task.project_id ?? null,
+    priority: task.priority ?? "none",
+    cardKind: task.role ?? task.kind ?? "task",
+    awaitingCategory: null,
+    blockedReason: null,
+    deliveryRound: round,
+    subtaskTotal: Number(task.subtask_total) || 0,
+    subtaskDone: Number(task.subtask_done) || 0,
+    labels: Array.isArray(task.labels) ? task.labels.slice(0, 3) : [],
     reasonKind: "acceptance",
     reasonKey: reasonKeyOf("acceptance"),
     // The delivery the human must judge is on the drawer's Acceptance panel.
@@ -340,8 +389,11 @@ export function acceptanceRow(task) {
     // Both are already on the list wire (`delivery_round`, `acceptance_count`);
     // no report read is added for the conclusion.
     preview: "",
+    fullBody: "",
+    bodyRest: "",
+    hasExtraBody: false,
     previewKey: "waiting.preview.acceptance",
-    previewRound: deliveryRoundOf(task),
+    previewRound: round,
     previewCount: acceptanceCountOf(task),
     since: acceptanceSinceOf(task),
     payload: null,
@@ -482,11 +534,44 @@ export function projectPulse(tasks, projects) {
   return (Array.isArray(projects) ? projects : []).map((project) => {
     const cards = reading.filter((task) => task?.project_id === project.id);
     const next = cards.find((task) => task?.status === STATUS.BACKLOG || task?.status === STATUS.TODO) ?? null;
+    const running = cards.filter((task) => task?.status === STATUS.IN_PROGRESS).length;
+    const review = cards.filter((task) => task?.status === STATUS.IN_REVIEW).length;
+    const todo = cards.filter((task) => task?.status === STATUS.BACKLOG || task?.status === STATUS.TODO).length;
+    const blocked = cards.filter((task) => task?.status === STATUS.BLOCKED).length;
+    const awaiting = cards.filter((task) => task?.status === AWAITING).length;
+    const activeTotal = running + awaiting + review + todo + blocked;
+    const pct = (n) => (activeTotal > 0 ? Math.round((n / activeTotal) * 100) : 0);
+
+    const agentSet = new Set();
+    let liveCount = 0;
+    for (const card of cards) {
+      if (card?.live_session === true) liveCount += 1;
+      if (
+        (card?.status === STATUS.IN_PROGRESS || card?.status === STATUS.IN_REVIEW || card?.status === AWAITING) &&
+        kindLabel(card?.assignee?.kind) === "agent" &&
+        typeof card?.assignee?.display_name === "string" &&
+        card.assignee.display_name !== ""
+      ) {
+        agentSet.add(card.assignee.display_name);
+      }
+    }
+
     return {
       project,
-      running: cards.filter((task) => task?.status === STATUS.IN_PROGRESS).length,
-      review: cards.filter((task) => task?.status === STATUS.IN_REVIEW).length,
-      todo: cards.filter((task) => task?.status === STATUS.BACKLOG || task?.status === STATUS.TODO).length,
+      running,
+      review,
+      todo,
+      blocked,
+      awaiting,
+      activeTotal,
+      segments: {
+        runningPct: pct(running + awaiting),
+        reviewPct: pct(review),
+        todoPct: pct(todo),
+        blockedPct: pct(blocked),
+      },
+      agents: [...agentSet].sort(),
+      liveCount,
       next: next
         ? { identifier: next.identifier, title: next.title ?? "", actor: next.assignee?.display_name ?? "" }
         : null,
@@ -510,5 +595,169 @@ export function pulseTotalsOf(tasks) {
     review: by([STATUS.IN_REVIEW]),
     todo: by([STATUS.BACKLOG, STATUS.TODO]),
     blocked: by([STATUS.BLOCKED]),
+  };
+}
+
+/**
+ * Four-card global inbox desk summary strip (`WaitingView.vue`).
+ *
+ * Derived purely from the merged waiting queue (`rows`) and `board.inboxTasks`
+ * — zero extra HTTP requests.
+ *
+ * @param {object[]} rows merged waiting rows with `reasonKind` and `age`
+ * @param {object[]} inboxTasks board-wide non-terminal tasks
+ */
+export function waitingSummaryOf(rows, inboxTasks) {
+  const queue = Array.isArray(rows) ? rows : [];
+  const tasks = Array.isArray(inboxTasks) ? inboxTasks : [];
+
+  let question = 0;
+  let blocked = 0;
+  let acceptance = 0;
+  let warn = 0;
+  let stale = 0;
+  for (const row of queue) {
+    if (row?.reasonKind === "blocked") blocked += 1;
+    else if (row?.reasonKind === "acceptance") acceptance += 1;
+    else question += 1;
+    if (row?.age === "warn") warn += 1;
+    else if (row?.age === "stale") stale += 1;
+  }
+
+  let inProgress = 0;
+  let live = 0;
+  const activeAgentNames = new Set();
+  let inReview = 0;
+  let readyForHuman = 0;
+  let otherBlocked = 0;
+  let stalled = 0;
+  let todo = 0;
+  let backlog = 0;
+
+  for (const task of tasks) {
+    const status = task?.status;
+    if (task?.live_session === true) live += 1;
+    if (task?.stall !== null && task?.stall !== undefined) stalled += 1;
+
+    if (
+      (status === STATUS.IN_PROGRESS || status === STATUS.IN_REVIEW || status === AWAITING) &&
+      kindLabel(task?.assignee?.kind) === "agent" &&
+      typeof task?.assignee?.display_name === "string" &&
+      task.assignee.display_name !== ""
+    ) {
+      activeAgentNames.add(task.assignee.display_name);
+    }
+
+    if (status === STATUS.IN_PROGRESS) inProgress += 1;
+    else if (status === STATUS.IN_REVIEW) {
+      inReview += 1;
+      if (isAcceptanceWaiting(task)) readyForHuman += 1;
+    } else if (status === STATUS.BLOCKED) {
+      if (!isBlockedDecision(task)) otherBlocked += 1;
+    } else if (status === STATUS.TODO) todo += 1;
+    else if (status === STATUS.BACKLOG) backlog += 1;
+  }
+
+  return {
+    waiting: {
+      total: queue.length,
+      question,
+      blocked,
+      acceptance,
+      warn,
+      stale,
+    },
+    running: {
+      inProgress,
+      live,
+      activeAgents: activeAgentNames.size,
+    },
+    review: {
+      inReview,
+      auditing: Math.max(0, inReview - readyForHuman),
+      readyForHuman,
+    },
+    pool: {
+      otherBlocked,
+      stalled,
+      todo,
+      backlog,
+    },
+  };
+}
+
+/**
+ * Project one active board task onto a compact watchlist row for the lower desk.
+ */
+function watchRowOf(task, byProject, now) {
+  const proj = byProject.get(task?.project_id);
+  const instant = task?.status_changed_at ?? task?.updated_at ?? "";
+  return {
+    id: task.id,
+    identifier: task.identifier ?? "",
+    display: identifierText(task.identifier ?? ""),
+    title: task.title ?? "",
+    status: task.status ?? STATUS.TODO,
+    priority: task.priority ?? "none",
+    cardKind: task.role ?? task.kind ?? "task",
+    actor: task.assignee?.display_name ?? "",
+    actorKind: kindLabel(task.assignee?.kind),
+    live: task.live_session === true,
+    deliveryRound: Number.isInteger(task.delivery_round) && task.delivery_round > 0 ? task.delivery_round : null,
+    reviewOf: task.review_target?.identifier ?? task.review_of ?? null,
+    reviewRound: Number.isInteger(task.review_round) && task.review_round > 0 ? task.review_round : null,
+    blockedReason: task.status === STATUS.BLOCKED ? (task.blocked_reason ?? null) : null,
+    stallReason: typeof task.stall?.reason === "string" ? task.stall.reason : null,
+    stallNext: typeof task.stall?.next_step === "string" ? task.stall.next_step : "",
+    project: {
+      id: task.project_id ?? null,
+      prefix: proj?.prefix ?? "",
+      name: proj?.name ?? "",
+    },
+    instant,
+    stamp: feedTime(instant, now),
+  };
+}
+
+/**
+ * Always-on lower desk watchlist (`WaitingView.vue`): active work moving across
+ * all projects that is NOT already sitting in the human waiting queue above.
+ *
+ *   * `inFlight` — `in_progress` and non-human-ready `in_review` cards (live
+ *     sessions first, then most recently updated);
+ *   * `holdsAndNext` — non-decision `blocked` holds first, followed by the
+ *     next claimable `todo` cards in board weight order.
+ *
+ * @param {object[]} inboxTasks
+ * @param {object[]} projects
+ * @param {number} [now]
+ * @param {number} [limit]
+ */
+export function waitingWatchlistOf(inboxTasks, projects, now = Date.now(), limit = 8) {
+  const reading = Array.isArray(inboxTasks) ? inboxTasks : [];
+  const byProject = new Map((Array.isArray(projects) ? projects : []).map((p) => [p.id, p]));
+
+  const notInQueue = reading.filter(
+    (task) => task && task.status !== AWAITING && !isBlockedDecision(task) && !isAcceptanceWaiting(task),
+  );
+
+  const inFlightRaw = notInQueue
+    .filter((task) => task.status === STATUS.IN_PROGRESS || task.status === STATUS.IN_REVIEW)
+    .sort((a, b) => {
+      if ((a.live_session === true) !== (b.live_session === true)) return a.live_session === true ? -1 : 1;
+      const ta = a.updated_at ?? a.status_changed_at ?? "";
+      const tb = b.updated_at ?? b.status_changed_at ?? "";
+      return ta === tb ? 0 : ta > tb ? -1 : 1;
+    });
+
+  const nonDecisionBlocked = notInQueue.filter((task) => task.status === STATUS.BLOCKED);
+  const readyTodo = notInQueue.filter((task) => task.status === STATUS.TODO);
+  const holdsAndNextRaw = [...nonDecisionBlocked, ...readyTodo];
+
+  return {
+    inFlight: inFlightRaw.slice(0, limit).map((task) => watchRowOf(task, byProject, now)),
+    inFlightTotal: inFlightRaw.length,
+    holdsAndNext: holdsAndNextRaw.slice(0, limit).map((task) => watchRowOf(task, byProject, now)),
+    holdsAndNextTotal: holdsAndNextRaw.length,
   };
 }
