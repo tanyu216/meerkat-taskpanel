@@ -926,15 +926,21 @@ async function readObservedClaudeModels(opts, runAsync, timeoutMs) {
   if (res?.ok !== true) return [];
   const sessions = Array.isArray(res.data?.sessions) ? res.data.sessions : [];
   const found = new Set();
+  const collect = (raw) => {
+    if (typeof raw !== "string") return;
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("claude-")) found.add(trimmed);
+  };
   for (const session of sessions) {
-    if (typeof session?.model === "string" && session.model.trim().startsWith("claude-")) {
-      found.add(session.model.trim());
+    // Wire shape (`sessionToWire`): runtime-observed models live under `session.telemetry`.
+    collect(session?.telemetry?.model);
+    if (Array.isArray(session?.telemetry?.models)) {
+      for (const model of session.telemetry.models) collect(model);
     }
-    const list = Array.isArray(session?.models) ? session.models : [];
-    for (const model of list) {
-      if (typeof model === "string" && model.trim().startsWith("claude-")) {
-        found.add(model.trim());
-      }
+    // Keep top-level fallback for compatibility with flat session fixtures.
+    collect(session?.model);
+    if (Array.isArray(session?.models)) {
+      for (const model of session.models) collect(model);
     }
   }
   return [...found];

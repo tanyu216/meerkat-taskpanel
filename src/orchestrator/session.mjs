@@ -1062,24 +1062,28 @@ export function createSessionPool(input = {}) {
     // A role migrated to another platform is a new generation: never resume a
     // native session id on a CLI that did not create it.
     const sameKind = typeof stored?.actorKind !== "string" || stored.actorKind === actorKind;
+    const forceFresh = row?.force_fresh === true;
     // ADR 0055 §4.2 — same-round resume locks the first resolved (actorKind, requestedModel)
     // so a mid-round rule edit never drifts the native conversation's model.
+    // `meta.session_reset=yes` (`row.force_fresh === true`) explicitly unlocks the
+    // stored session and honors the newly routed model/rule on `row`.
+    const lockFromStored = !forceFresh && stored !== null && sameKind;
     const rowRequestedModel =
       typeof row?.requested_model === "string" && row.requested_model.trim() !== ""
         ? row.requested_model.trim()
         : null;
     const requestedModel =
-      stored !== null && sameKind && stored.requestedModel !== undefined
+      lockFromStored && stored.requestedModel !== undefined
         ? stored.requestedModel
         : rowRequestedModel;
     const routingRuleId =
-      stored !== null && sameKind && stored.routingRuleId !== undefined
+      lockFromStored && stored.routingRuleId !== undefined
         ? stored.routingRuleId
         : (typeof row?.routing_rule_id === "string" && row.routing_rule_id.trim() !== ""
             ? row.routing_rule_id.trim()
             : null);
     const routingReason =
-      stored !== null && sameKind && stored.routingReason !== undefined
+      lockFromStored && stored.routingReason !== undefined
         ? stored.routingReason
         : (typeof row?.routing_reason === "string" && row.routing_reason.trim() !== ""
             ? row.routing_reason.trim()
@@ -1095,6 +1099,13 @@ export function createSessionPool(input = {}) {
             generation: Number(stored?.generation ?? 1),
             reason: "native resume failed",
           }
+        : forceFresh
+          ? {
+              mode: "fresh",
+              generation: stored !== null ? Number(stored.generation ?? 1) + 1 : 1,
+              reason: "session_reset requested",
+              transcriptReset: true,
+            }
         : !sameKind
           ? {
               mode: "fresh",
@@ -2012,6 +2023,12 @@ export function createSessionPool(input = {}) {
         if (existing?.busy === true) {
           log(`session: card ${cards[0].card} is still running — leaving its handoff pending`);
           continue;
+        }
+        // `meta.session_reset=yes` (`force_fresh === true`) must drop an idle live
+        // session for the same key so `openWorkerSession` opens a fresh session
+        // with the newly routed `(actor_kind, requested_model)`.
+        if (existing !== undefined && cards[0].force_fresh === true) {
+          await closeEntry(existing, { dropSession: true });
         }
       }
       // A rework continues the rejected round's live conversation in place: the

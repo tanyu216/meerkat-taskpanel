@@ -28,6 +28,7 @@ import {
   BLOCKED_REASON,
   COMMENT_KIND,
   LANDING_TIER,
+  LLM_MODEL_ACTOR_KINDS,
   ROLE_LANE,
 } from "../foundation/board-vocabulary.mjs";
 import {
@@ -1971,7 +1972,20 @@ export function resolveRoleTarget(opts, config, action, card, routingOverride = 
   }
 
   // ADR 0055 — joint (actor_kind, requested_model) dispatch: honor the routing
-  // decision's chosen platform iff it is feasible for this role and available.
+  // decision's chosen platform iff it is feasible for this role, available on
+  // this host, and compatible with a concrete `card.assignee_kind` lock.
+  // When `routedKind` is infeasible, fall back to `platform.effective` and clear
+  // `requestedModel` / `routingRuleId` so a foreign model id never leaks into
+  // the fallback platform's CLI.
+  const rawAssigneeKind =
+    typeof card?.assignee_kind === "string" && card.assignee_kind.trim() !== ""
+      ? card.assignee_kind.trim()
+      : typeof card?.assignee?.kind === "string" && card.assignee.kind.trim() !== ""
+        ? card.assignee.kind.trim()
+        : "";
+  const pinnedAssigneeKind = LLM_MODEL_ACTOR_KINDS.includes(rawAssigneeKind)
+    ? rawAssigneeKind
+    : null;
   const routing = routingOverride ?? card?.routing ?? null;
   let actorKind = platform.effective;
   let requestedModel = null;
@@ -1990,17 +2004,35 @@ export function resolveRoleTarget(opts, config, action, card, routingOverride = 
     const isAvail =
       routedKind !== null &&
       (typeof opts.kindAvailable !== "function" || opts.kindAvailable(routedKind));
-    if (routedKind !== null && isInstalled && isAvail) {
-      actorKind = routedKind;
-    }
-    if (typeof routing.requestedModel === "string" && routing.requestedModel.trim() !== "") {
-      requestedModel = routing.requestedModel.trim();
-    }
-    if (typeof routing.routingRuleId === "string" && routing.routingRuleId.trim() !== "") {
-      routingRuleId = routing.routingRuleId.trim();
-    }
-    if (typeof routing.routingReason === "string" && routing.routingReason.trim() !== "") {
-      routingReason = routing.routingReason.trim();
+    const matchesPinned =
+      routedKind !== null &&
+      (pinnedAssigneeKind === null || routedKind === pinnedAssigneeKind);
+    const routedFeasible = routedKind !== null && isInstalled && isAvail && matchesPinned;
+
+    if (routedKind !== null && !routedFeasible) {
+      requestedModel = null;
+      routingRuleId = null;
+      routingReason =
+        typeof routing.routingReason === "string" && routing.routingReason.trim() !== ""
+          ? `${routing.routingReason.trim()}; fallback to default (${actorKind ?? "none"}): routed kind ${routedKind} infeasible`
+          : `fallback to default (${actorKind ?? "none"}): routed kind ${routedKind} infeasible`;
+    } else {
+      if (routedFeasible) {
+        actorKind = routedKind;
+      }
+      const targetMatchesPinned =
+        pinnedAssigneeKind === null || actorKind === pinnedAssigneeKind;
+      if (actorKind !== null && targetMatchesPinned) {
+        if (typeof routing.requestedModel === "string" && routing.requestedModel.trim() !== "") {
+          requestedModel = routing.requestedModel.trim();
+        }
+        if (typeof routing.routingRuleId === "string" && routing.routingRuleId.trim() !== "") {
+          routingRuleId = routing.routingRuleId.trim();
+        }
+        if (typeof routing.routingReason === "string" && routing.routingReason.trim() !== "") {
+          routingReason = routing.routingReason.trim();
+        }
+      }
     }
   }
   return {

@@ -227,6 +227,94 @@ process.stdout.write(JSON.stringify({
         errorOf(run(["llm", "match", pureCard.identifier, "--kind", "bogus", "--json"])).code,
         ERROR_CODE.CLI_USAGE,
       );
+
+      // 4. Review identity is resolved via reviewIdentityOf (reviewer lane selection)
+      const rolesDir = join(dataDir, "roles");
+      mkdirSync(join(rolesDir, "worker"), { recursive: true });
+      writeFileSync(
+        join(rolesDir, "worker", "role.json"),
+        JSON.stringify({ schema: "meerkat-role", id: "worker", agent: "Worker", lanes: ["worker"] }),
+        "utf8",
+      );
+      writeFileSync(join(rolesDir, "worker", "SKILL.md"), "---\nname: worker\n---\nWorker\n", "utf8");
+      mkdirSync(join(rolesDir, "reviewer"), { recursive: true });
+      writeFileSync(
+        join(rolesDir, "reviewer", "role.json"),
+        JSON.stringify({
+          schema: "meerkat-role",
+          id: "reviewer",
+          agent: "Reviewer",
+          lanes: ["reviewer"],
+          default_reviewer: true,
+        }),
+        "utf8",
+      );
+      writeFileSync(join(rolesDir, "reviewer", "SKILL.md"), "---\nname: reviewer\n---\nReviewer\n", "utf8");
+      // Move taskCard to in_review so a real review card can reference it
+      dataOf(run(["issue", "claim", taskCard.identifier, "--agent", "Linus", "--json"]));
+      dataOf(
+        run(["issue", "deliver", taskCard.identifier, "--agent", "Linus", "--report-file", "-", "--json"], {
+          input: JSON.stringify({
+            conclusion: "Delivered for review test.",
+            acceptance: [{ text: "Ready for review", status: "met", note: "done (evidence[1])" }],
+            evidence: [{ kind: "command", cmd: "echo ok", exit_code: 0 }],
+            leftovers: "",
+          }),
+        }),
+      );
+      const reviewCard = dataOf(
+        run([
+          "issue",
+          "create",
+          "--project",
+          proj.id,
+          "--title",
+          "Review task card",
+          "--kind",
+          "review",
+          "--assignee",
+          "Reviewer",
+          "--meta",
+          `review_of=${taskCard.identifier}`,
+          "--force-create",
+          "--json",
+        ]),
+      ).task;
+      dataOf(
+        run(["llm", "rules", "set", "--file", "-", "--json"], {
+          input: JSON.stringify([
+            {
+              id: "r-rev",
+              name: "Reviewer on opus",
+              match_roles: ["Reviewer"],
+              match_kinds: ["review"],
+              target_actor_kind: "claude",
+              target_model: "claude-opus-4-6",
+            },
+          ]),
+        }),
+      );
+      const revMatch = dataOf(
+        run(
+          [
+            "llm",
+            "match",
+            reviewCard.identifier,
+            "--kind",
+            "claude",
+            "--home",
+            homeDir,
+            "--roles-dir",
+            rolesDir,
+            "--no-cache",
+            "--json",
+          ],
+          { env },
+        ),
+      );
+      assert.equal(revMatch.card.role, "Reviewer");
+      assert.equal(revMatch.decision.routing_rule_id, "r-rev");
+      assert.equal(revMatch.decision.requested_model, "claude-opus-4-6");
     });
   });
 });

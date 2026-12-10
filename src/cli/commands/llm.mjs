@@ -14,6 +14,7 @@
 import { homedir } from "node:os";
 
 import { LLM_MODEL_ACTOR_KINDS, ROLE_LANE, TASK_KIND } from "../../foundation/board-vocabulary.mjs";
+import { reviewIdentityOf } from "../../foundation/review-identity.mjs";
 import { effectiveKindOrder, loadRoles, selectRole, selectWorkerRole } from "../../foundation/roles.mjs";
 import { resolveLoopState } from "../../foundation/state-dir.mjs";
 import { usageError } from "../../foundation/transport/errors.mjs";
@@ -297,7 +298,7 @@ export const COMMANDS = [
       const orderedAvailable = effectiveKindOrder(primaryKind).filter((kind) => availSet.has(kind));
       const effectiveAvailable = orderedAvailable.length > 0 ? orderedAvailable : [primaryKind];
 
-      const isReview = Boolean(task.review_of_id) || task.kind === TASK_KIND.REVIEW;
+      const isReview = reviewIdentityOf(task).isReview || task.kind === TASK_KIND.REVIEW;
       const assigneeName = task.assignee?.display_name ?? task.assignee_id ?? "";
       const assigneeKind = task.assignee?.kind ?? task.assignee_kind ?? null;
       const roleObj = isReview

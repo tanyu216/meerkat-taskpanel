@@ -31,7 +31,11 @@ import {
   UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
 import { CLI_EXIT } from "../foundation/constants.mjs";
-import { BLOCKED_REASON, COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
+import {
+  BLOCKED_REASON,
+  COMMENT_KIND,
+  LLM_MODEL_ACTOR_KINDS,
+} from "../foundation/board-vocabulary.mjs";
 import {
   DISPATCH_REJECT_REASON,
   QUESTION_LANE_ROLE,
@@ -838,6 +842,141 @@ export function reassignCard(opts, log, identifier, agent, options = {}) {
 }
 
 /**
+ * True iff `card` already carries the full wire fields (`kind`, `description`,
+ * `labels`, frozen `acceptance`) required by Gate 3 (`match_kinds`) and Gate 5
+ * (ADR 0055 §3.2 Card Digest). `issue candidates` (`candidateOf`) and
+ * `issue list` (`view: "summary"`) omit some or all of these fields.
+ */
+function cardHydratedForRouting(card) {
+  return (
+    card !== null &&
+    typeof card === "object" &&
+    typeof card.kind === "string" &&
+    card.kind !== "" &&
+    Object.prototype.hasOwnProperty.call(card, "description") &&
+    Array.isArray(card.labels) &&
+    Array.isArray(card.acceptance)
+  );
+}
+
+/**
+ * Hydrate an admitted card via `taskctl issue get <identifier>` before routing
+ * when enabled rules exist, so Gate 3 `match_kinds` and Gate 5 Card Digest see
+ * real board wire fields (`kind`, `description`, `labels`, `acceptance`).
+ * Fail-soft: returns the original `card` if `issue get` fails or returns no task.
+ */
+function hydrateCardForRouting(opts, card, identifier, log = () => {}) {
+  if (cardHydratedForRouting(card)) return card;
+  const ref = String(identifier ?? card?.identifier ?? "").trim();
+  if (ref === "") return card ?? { identifier: ref };
+  const read = runCli(opts, BOARD_ACTOR_ID, ["issue", "get", ref], { actorKind: SYSTEM_KIND });
+  const task =
+    read.ok === true && read.data?.task !== null && typeof read.data?.task === "object"
+      ? read.data.task
+      : null;
+  if (task === null) {
+    if (read.ok !== true) {
+      log(
+        `llm routing: issue get ${ref} failed (${read.error ?? UNKNOWN_VALUE}) — routing with partial card`,
+        { level: "warn" },
+      );
+    }
+    return card ?? { identifier: ref };
+  }
+  const assigneeKind =
+    (typeof task.assignee?.kind === "string" && task.assignee.kind.trim() !== ""
+      ? task.assignee.kind.trim()
+      : null) ??
+    (typeof task.assignee_kind === "string" && task.assignee_kind.trim() !== ""
+      ? task.assignee_kind.trim()
+      : null) ??
+    (typeof card?.assignee_kind === "string" && card.assignee_kind.trim() !== ""
+      ? card.assignee_kind.trim()
+      : null);
+  return {
+    ...(card ?? {}),
+    ...task,
+    project: card?.project ?? task.project_id ?? task.project ?? null,
+    assignee:
+      typeof card?.assignee === "string"
+        ? card.assignee
+        : (task.assignee?.display_name ?? null),
+    assignee_kind: assigneeKind,
+  };
+}
+
+/**
+ * Resolve a same-round locked routing decision from `sessions.state.json`
+ * (ADR 0055 §4.2), shared by both `runPollOnce` and `runPatrolOnce`.
+ *
+ * Locks `(actorKind, requestedModel, routingRuleId, routingReason)` only when:
+ *   1. `meta.session_reset=yes` is not set on the card;
+ *   2. a non-blocked stored record exists for `workerKey(identifier, round)`;
+ *   3. `stored.agent` matches the current dispatch `agent` (case-insensitively)
+ *      so a reassigned card never inherits another role's lock;
+ *   4. `stored.actorKind` is installed for `role`, currently available on this
+ *      host, and does not conflict with a concrete `card.assignee_kind`.
+ */
+export function resolveSameRoundLock({
+  workers,
+  identifier,
+  card,
+  round,
+  role,
+  agent,
+  kindAvailable,
+}) {
+  if (sessionResetRequested(card)) return null;
+  const stored = workers?.[workerKey(identifier, round)];
+  if (stored === undefined || stored === null || stored.blocked === true) return null;
+  const pinnedKind =
+    typeof stored.actorKind === "string" && stored.actorKind.trim() !== ""
+      ? stored.actorKind.trim()
+      : null;
+  if (pinnedKind === null) return null;
+  const storedAgent = typeof stored.agent === "string" ? stored.agent.trim() : "";
+  const currentAgent = typeof agent === "string" ? agent.trim() : "";
+  if (
+    currentAgent !== "" &&
+    (storedAgent === "" || storedAgent.toLowerCase() !== currentAgent.toLowerCase())
+  ) {
+    return null;
+  }
+  const rawAssigneeKind =
+    typeof card?.assignee_kind === "string" && card.assignee_kind.trim() !== ""
+      ? card.assignee_kind.trim()
+      : typeof card?.assignee?.kind === "string" && card.assignee.kind.trim() !== ""
+        ? card.assignee.kind.trim()
+        : "";
+  if (LLM_MODEL_ACTOR_KINDS.includes(rawAssigneeKind) && rawAssigneeKind !== pinnedKind) {
+    return null;
+  }
+  const installed =
+    role === null ||
+    (Array.isArray(role.installedOn) && role.installedOn.includes(pinnedKind)) ||
+    role.platform === pinnedKind;
+  if (!installed || (typeof kindAvailable === "function" && !kindAvailable(pinnedKind))) {
+    return null;
+  }
+  return {
+    actorKind: pinnedKind,
+    requestedModel:
+      typeof stored.requestedModel === "string" && stored.requestedModel.trim() !== ""
+        ? stored.requestedModel.trim()
+        : null,
+    routingRuleId:
+      typeof stored.routingRuleId === "string" && stored.routingRuleId.trim() !== ""
+        ? stored.routingRuleId.trim()
+        : null,
+    routingReason:
+      typeof stored.routingReason === "string" && stored.routingReason.trim() !== ""
+        ? stored.routingReason.trim()
+        : null,
+    lockedSameRound: true,
+  };
+}
+
+/**
  * The patrol's claim step (ADR 0015): claim as the **planned identity**, and
  * when the plan carries a Worker fallback, formally re-route the card first.
  *
@@ -1201,44 +1340,21 @@ export async function runPollOnce(opts, env = process.env) {
   const orderedAvailableKinds = effectiveKindOrder(opts.actorKind, opts.kindOrder).filter((kind) =>
     kindAvailable(kind),
   );
-  const lockedSameRound = (identifier, card, round, role) => {
-    if (sessionResetRequested(card)) return null;
-    const stored = workers[workerKey(identifier, round)];
-    if (stored === undefined || stored === null || stored.blocked === true) return null;
-    const pinnedKind =
-      typeof stored.actorKind === "string" && stored.actorKind.trim() !== ""
-        ? stored.actorKind.trim()
-        : null;
-    if (pinnedKind === null) return null;
-    const installed =
-      role === null ||
-      (Array.isArray(role.installedOn) && role.installedOn.includes(pinnedKind)) ||
-      role.platform === pinnedKind;
-    if (!installed || !kindAvailable(pinnedKind)) return null;
-    return {
-      actorKind: pinnedKind,
-      requestedModel:
-        typeof stored.requestedModel === "string" && stored.requestedModel.trim() !== ""
-          ? stored.requestedModel.trim()
-          : null,
-      routingRuleId:
-        typeof stored.routingRuleId === "string" && stored.routingRuleId.trim() !== ""
-          ? stored.routingRuleId.trim()
-          : null,
-      routingReason:
-        typeof stored.routingReason === "string" && stored.routingReason.trim() !== ""
-          ? stored.routingReason.trim()
-          : null,
-      lockedSameRound: true,
-    };
-  };
   const routeAdmittedBatch = async (admittedBatch) => {
     const out = new Map();
     const toRoute = [];
     for (const item of admittedBatch) {
       const target = resolveRoleTarget(pollOpts, config, item.action, item.card);
       const round = Number(item.card?.delivery_round ?? item.card?.review_round ?? 1) || 1;
-      const locked = lockedSameRound(item.action.identifier, item.card, round, target.role);
+      const locked = resolveSameRoundLock({
+        workers,
+        identifier: item.action.identifier,
+        card: item.card,
+        round,
+        role: target.role,
+        agent: target.role?.agent ?? item.action.agent ?? null,
+        kindAvailable,
+      });
       if (locked !== null) {
         out.set(item.action.identifier, locked);
         continue;
@@ -1259,13 +1375,16 @@ export async function runPollOnce(opts, env = process.env) {
       return out;
     }
     const decisions = await routeCardsBatch({
-      items: toRoute.map(({ item, target }) => ({
-        card: item.card ?? { identifier: item.action.identifier },
-        role: target.role?.agent ?? item.action.agent ?? null,
-        installedOn: target.role?.installedOn ?? orderedAvailableKinds,
-        availableKinds: orderedAvailableKinds,
-        assigneeKind: item.card?.assignee_kind ?? null,
-      })),
+      items: toRoute.map(({ item, target }) => {
+        const hydrated = hydrateCardForRouting(opts, item.card, item.action.identifier, log);
+        return {
+          card: hydrated,
+          role: target.role?.agent ?? item.action.agent ?? null,
+          installedOn: target.role?.installedOn ?? orderedAvailableKinds,
+          availableKinds: orderedAvailableKinds,
+          assigneeKind: hydrated?.assignee_kind ?? item.card?.assignee_kind ?? null,
+        };
+      }),
       rules: routingCfg.rules,
       modelsByKind: routingCfg.modelsByKind ?? null,
       primaryKind: opts.actorKind ?? "claude",
@@ -1856,47 +1975,35 @@ export async function runPatrolOnce(opts, env = process.env) {
       const baseTarget = resolveRoleTarget(patrolOpts, config, action, patrolCard);
       const patrolRound = Number(task?.delivery_round ?? 1) || 1;
       const patrolWorkers = readWorkerSessions(stateDir).workers;
-      const storedPatrol = patrolWorkers[workerKey(alert.identifier, patrolRound)];
-      let patrolRouting = null;
-      if (
-        !sessionResetRequested(patrolCard) &&
-        storedPatrol !== undefined &&
-        storedPatrol !== null &&
-        storedPatrol.blocked !== true &&
-        typeof storedPatrol.actorKind === "string" &&
-        storedPatrol.actorKind.trim() !== "" &&
-        patrolKindAvailable(storedPatrol.actorKind.trim())
-      ) {
-        patrolRouting = {
-          actorKind: storedPatrol.actorKind.trim(),
-          requestedModel:
-            typeof storedPatrol.requestedModel === "string" && storedPatrol.requestedModel.trim() !== ""
-              ? storedPatrol.requestedModel.trim()
-              : null,
-          routingRuleId:
-            typeof storedPatrol.routingRuleId === "string" && storedPatrol.routingRuleId.trim() !== ""
-              ? storedPatrol.routingRuleId.trim()
-              : null,
-          routingReason:
-            typeof storedPatrol.routingReason === "string" && storedPatrol.routingReason.trim() !== ""
-              ? storedPatrol.routingReason.trim()
-              : null,
-        };
-      } else {
+      let patrolRouting = resolveSameRoundLock({
+        workers: patrolWorkers,
+        identifier: alert.identifier,
+        card: patrolCard,
+        round: patrolRound,
+        role: baseTarget.role,
+        agent: baseTarget.role?.agent ?? action.agent ?? null,
+        kindAvailable: patrolKindAvailable,
+      });
+      if (patrolRouting === null) {
         const patrolRoutingCfg =
           opts.routingConfig ?? loadBoardRoutingConfig({ opts: patrolOpts, log });
         if (patrolRoutingCfg && patrolRoutingCfg.enabledCount > 0 && (patrolRoutingCfg.rules ?? []).length > 0) {
           const patrolAvailable = effectiveKindOrder(opts.actorKind, opts.kindOrder).filter((k) =>
             patrolKindAvailable(k),
           );
+          const hydratedPatrolCard = hydrateCardForRouting(opts, patrolCard, alert.identifier, log);
           const patrolDecisions = await routeCardsBatch({
             items: [
               {
-                card: patrolCard,
+                card: hydratedPatrolCard,
                 role: baseTarget.role?.agent ?? action.agent ?? null,
                 installedOn: baseTarget.role?.installedOn ?? patrolAvailable,
                 availableKinds: patrolAvailable,
-                assigneeKind: patrolCard?.assignee_kind ?? null,
+                assigneeKind:
+                  hydratedPatrolCard?.assignee_kind ??
+                  patrolCard?.assignee?.kind ??
+                  patrolCard?.assignee_kind ??
+                  null,
               },
             ],
             rules: patrolRoutingCfg.rules,

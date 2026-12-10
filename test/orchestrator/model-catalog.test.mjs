@@ -427,4 +427,81 @@ describe("model-catalog — syncModelCatalog content-hash idempotency", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("discovers observed claude-* models from real sessionToWire telemetry.model and telemetry.models", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mc-sync-observed-"));
+    const stateDir = join(dir, "state");
+    mkdirSync(stateDir, { recursive: true });
+    mkdirSync(join(dir, ".claude"), { recursive: true });
+    writeFileSync(join(dir, ".claude", "settings.json"), JSON.stringify({ model: "sonnet" }), "utf8");
+
+    const syncPayloads = [];
+    let sessionListArgs = null;
+    const runAsync = async (_opts, _agent, args, extra) => {
+      if (args[0] === "session" && args[1] === "list") {
+        sessionListArgs = args;
+        return {
+          ok: true,
+          data: {
+            sessions: [
+              // Real `sessionToWire` shape: models live under `session.telemetry`, NOT top-level.
+              {
+                id: "sess-1",
+                owner_kind: "claude",
+                requested_model: "claude-should-not-be-observed",
+                telemetry: {
+                  model: "claude-opus-4-6",
+                  models: ["claude-sonnet-4-6", "claude-haiku-4-5", "gpt-5.3-codex", "--bad"],
+                },
+              },
+              {
+                id: "sess-2",
+                owner_kind: "claude",
+                telemetry: null,
+              },
+              // Top-level compatibility fallback
+              {
+                id: "sess-3",
+                owner_kind: "claude",
+                model: "claude-3-7-sonnet",
+              },
+            ],
+          },
+        };
+      }
+      if (args[0] === "llm" && args[1] === "models" && args[2] === "sync") {
+        syncPayloads.push(JSON.parse(extra.input));
+        return { ok: true, data: { changed: true } };
+      }
+      return { ok: true, data: {} };
+    };
+
+    try {
+      const res = await syncModelCatalog({
+        opts: { dryRun: false },
+        stateDir,
+        home: dir,
+        kinds: ["claude"],
+        installed: { claude: true },
+        timeoutMs: 5_000,
+        runAsync,
+      });
+
+      assert.equal(res.ok, true);
+      assert.equal(res.synced, 1);
+      assert.deepEqual(sessionListArgs, ["session", "list", "--owner-kind", "claude", "--limit", "200"]);
+      assert.equal(syncPayloads.length, 1);
+      const observedIds = syncPayloads[0].models
+        .filter((m) => m.source === "observed")
+        .map((m) => m.model_id);
+      assert.deepEqual(observedIds, [
+        "claude-3-7-sonnet",
+        "claude-haiku-4-5",
+        "claude-opus-4-6",
+        "claude-sonnet-4-6",
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
