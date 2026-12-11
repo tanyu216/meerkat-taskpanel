@@ -12,11 +12,12 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, statSync, chmodSync, writeSync } from "node:fs";
+import { closeSync, fsyncSync, openSync, readFileSync, rmSync, statSync, chmodSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import { SECRET_DIR_MODE, SECRET_FILE_MODE, TOKEN_BYTES, TOKEN_PREFIX } from "../../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
+import { renameSyncWithRetry } from "../../../foundation/fs-atomic.mjs";
 import { redactText } from "../../../foundation/redact.mjs";
 import { ensureDir, tokenPath } from "../paths.mjs";
 
@@ -78,17 +79,18 @@ export function readToken(dataDir) {
  * @returns {{token: string, file: string, created: boolean}}
  */
 export function ensureToken(dataDir, options = {}) {
-  ensureDir(dataDir, { mode: SECRET_DIR_MODE });
+  const platform = options.platform ?? process.platform;
+  ensureDir(dataDir, { mode: SECRET_DIR_MODE, platform });
   const file = tokenFilePath(dataDir);
   const existing = readToken(dataDir);
 
   if (existing !== null) {
-    hardenPermissions(file);
+    hardenPermissions(file, platform);
     return { token: existing, file, created: false };
   }
 
   const token = generateToken(options.random);
-  writeAtomic(file, token);
+  writeAtomic(file, token, platform);
   return { token, file, created: true };
 }
 
@@ -97,14 +99,15 @@ export function ensureToken(dataDir, options = {}) {
  * token or the new one.
  *
  * @param {string} dataDir
- * @param {{random?: () => Buffer}} [options]
+ * @param {{random?: () => Buffer, platform?: string}} [options]
  * @returns {{token: string, file: string, rotated: true}}
  */
 export function rotateToken(dataDir, options = {}) {
-  ensureDir(dataDir, { mode: SECRET_DIR_MODE });
+  const platform = options.platform ?? process.platform;
+  ensureDir(dataDir, { mode: SECRET_DIR_MODE, platform });
   const file = tokenFilePath(dataDir);
   const token = generateToken(options.random);
-  writeAtomic(file, token);
+  writeAtomic(file, token, platform);
   return { token, file, rotated: true };
 }
 
@@ -122,7 +125,7 @@ export function hasToken(dataDir) {
  * @param {string} file
  * @param {string} text
  */
-function writeAtomic(file, text) {
+function writeAtomic(file, text, platform = process.platform) {
   const tmp = join(dirname(file), `.${basename(file)}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`);
   try {
     const fd = openSync(tmp, "w", SECRET_FILE_MODE);
@@ -132,9 +135,9 @@ function writeAtomic(file, text) {
     } finally {
       closeSync(fd);
     }
-    chmodSync(tmp, SECRET_FILE_MODE);
-    renameSync(tmp, file);
-    hardenPermissions(file);
+    if (platform !== "win32") chmodSync(tmp, SECRET_FILE_MODE);
+    renameSyncWithRetry(tmp, file, { platform });
+    hardenPermissions(file, platform);
   } catch (err) {
     try {
       rmSync(tmp, { force: true });
@@ -150,7 +153,8 @@ function writeAtomic(file, text) {
 }
 
 /** chmod is what actually enforces the mode — the umask already had its say. */
-function hardenPermissions(file) {
+function hardenPermissions(file, platform = process.platform) {
+  if (platform === "win32") return; // POSIX mode bits are synthetic on Windows.
   const mode = statSync(file).mode & 0o777;
   if (mode !== SECRET_FILE_MODE) chmodSync(file, SECRET_FILE_MODE);
 }

@@ -541,6 +541,7 @@ export async function ensureHub(input) {
     env = process.env,
     waitTimeoutMs = HUB_START_TIMEOUT_MS,
     log = () => {},
+    spawnFn = spawn,
   } = input;
 
   if (typeof url !== "string" || url === "") {
@@ -643,8 +644,9 @@ export async function ensureHub(input) {
   let logFd = null;
   try {
     logFd = openSync(paths.log, "a", 0o600);
-    const child = spawn(process.execPath, args, {
+    const child = spawnFn(process.execPath, args, {
       detached: true,
+      windowsHide: true,
       stdio: ["ignore", logFd, logFd],
       env: childEnv,
       cwd: process.cwd(),

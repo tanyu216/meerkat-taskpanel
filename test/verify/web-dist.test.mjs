@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after, describe, it } from "node:test";
 
-import { ROOT, classifyDist, legs, newestSource } from "../../scripts/verify/web-dist.mjs";
+import { ROOT, classifyDist, defaultBuildCmd, legs, newestSource } from "../../scripts/verify/web-dist.mjs";
 
 const SCRIPT = join(ROOT, "scripts", "verify", "web-dist.mjs");
 
@@ -263,5 +263,10 @@ describe("web-dist — the rebuild", () => {
     assert.equal(verdict.build.ok, false);
     assert.equal(verdict.build.rc, 1);
     assert.equal(verdict.dist.state, "unbuilt", "a failed build leaves the tree exactly as it was");
+  });
+
+  it("uses npm.cmd on win32 and npm on POSIX for the default build command", () => {
+    assert.deepEqual(defaultBuildCmd("win32"), ["npm.cmd", "-w", "web", "run", "build"]);
+    assert.deepEqual(defaultBuildCmd("linux"), ["npm", "-w", "web", "run", "build"]);
   });
 });

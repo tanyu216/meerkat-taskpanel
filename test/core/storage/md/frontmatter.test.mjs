@@ -181,4 +181,27 @@ describe("md/frontmatter — serialisation", () => {
     const back = parseFrontmatter(`${text}body\n`).data;
     assert.equal(back.rules, "first\n\nsecond\n");
   });
+
+  it("parses and serializes CRLF frontmatter without leaking CR characters", () => {
+    const crlf = [
+      "---",
+      "id: TP-1",
+      "title: Hello",
+      "rules: |",
+      "  first line",
+      "  second line",
+      "---",
+      "## Background",
+      "Body line",
+    ].join("\r\n");
+    const parsed = parseFrontmatter(crlf);
+    assert.equal(parsed.data.id, "TP-1");
+    assert.equal(parsed.data.title, "Hello");
+    assert.equal(parsed.data.rules, "first line\nsecond line\n");
+    assert.equal(parsed.body, "## Background\nBody line");
+
+    const serialized = serializeFrontmatter({ rules: "a\r\nb\rc\r\n" });
+    assert.equal(serialized.includes("\r"), false);
+    assert.equal(parseFrontmatter(`${serialized}body\n`).data.rules, "a\nb\nc\n");
+  });
 });

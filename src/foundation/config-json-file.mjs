@@ -13,7 +13,6 @@
 import {
   mkdirSync,
   readFileSync,
-  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -22,6 +21,7 @@ import { dirname } from "node:path";
 
 import { CONFIG_DIR_ENV } from "./constants.mjs";
 import { ERROR_CODE } from "./errors.mjs";
+import { renameSyncWithRetry } from "./fs-atomic.mjs";
 
 /** Distinguishes concurrent temp files in one process. */
 let writeCounter = 0;
@@ -127,7 +127,7 @@ export function writeConfigJsonFile(file, document, options) {
   const deps = {
     mkdirSync,
     writeFileSync,
-    renameSync,
+    renameSync: renameSyncWithRetry,
     unlinkSync,
     statSync,
     ...(options.deps ?? {}),

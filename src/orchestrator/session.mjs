@@ -18,7 +18,7 @@
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 
 import {
   BLOCKED_REASON,
@@ -45,6 +45,7 @@ import {
 import { CLI_EXIT } from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
+import { isAbsoluteForPlatform } from "../foundation/fs-atomic.mjs";
 import { createCpuSampler } from "../foundation/host-cpu.mjs";
 import { acquireFileLock, releaseFileLock } from "../foundation/file-lock.mjs";
 import {
@@ -124,9 +125,6 @@ import {
   transcriptFile,
   workerKey,
 } from "./worker-session.mjs";
-
-/** Role warnings are configuration noise; say each one once per process. */
-const loggedRoleWarnings = new Set();
 import {
   claimCards,
   completeCards,
@@ -155,6 +153,52 @@ import {
   writeLedger,
   isLive,
 } from "./ledger.mjs";
+
+/** Role warnings are configuration noise; say each one once per process. */
+const loggedRoleWarnings = new Set();
+
+/**
+ * Prepend `binDir` to an environment's PATH variable without creating duplicate
+ * `PATH`/`Path` keys on Windows.
+ *
+ * @param {NodeJS.ProcessEnv} baseEnv
+ * @param {string} binDir
+ * @param {{platform?: string, delimiter?: string}} [options]
+ * @returns {NodeJS.ProcessEnv}
+ */
+export function prependPathEnv(baseEnv, binDir, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const sep = options.delimiter ?? (platform === "win32" ? ";" : delimiter);
+  const next = { ...(baseEnv ?? {}) };
+  let key = "PATH";
+  let existing = "";
+  if (platform === "win32") {
+    const matches = Object.keys(next).filter((k) => k.toUpperCase() === "PATH");
+    if (matches.length > 0) {
+      key = matches[0];
+      existing = String(next[key] ?? "");
+      for (const extra of matches.slice(1)) delete next[extra];
+    }
+  } else {
+    existing = String(next.PATH ?? "");
+  }
+  next[key] = [binDir, existing].filter((part) => part !== "").join(sep);
+  return next;
+}
+
+/**
+ * Whether `dir` is an existing absolute directory for `platform`.
+ *
+ * @param {unknown} dir
+ * @param {{platform?: string, exists?: (path: string) => boolean}} [options]
+ * @returns {boolean}
+ */
+export function isUsableTargetDir(dir, options = {}) {
+  const text = String(dir ?? "");
+  const platform = options.platform ?? process.platform;
+  const exists = typeof options.exists === "function" ? options.exists : existsSync;
+  return text !== "" && isAbsoluteForPlatform(text, platform) && exists(text);
+}
 
 // The pool's timing and lock vocabulary is shared with the installer and the
 // status probe; re-exported because this module was its first home.
@@ -490,9 +534,7 @@ export function createSessionPool(input = {}) {
   const kindHome = typeof opts.home === "string" ? opts.home : homedir();
   const kindEnvironment = (kind) => {
     const bin = join(kindHome, agentPaths(kindHome, kind).agentDir, "bin");
-    const separator = process.platform === "win32" ? ";" : ":";
-    const PATH = [bin, process.env.PATH ?? ""].filter((part) => part !== "").join(separator);
-    return { ...process.env, PATH, TASKCTL_ACTOR_KIND: kind };
+    return { ...prependPathEnv(process.env, bin), TASKCTL_ACTOR_KIND: kind };
   };
 
   const sessions = new Map();
@@ -1922,7 +1964,7 @@ export function createSessionPool(input = {}) {
     const groups = new Map();
     for (const card of handoffRows) {
       const dir = String(card.target_dir ?? "");
-      if (dir === "" || !dir.startsWith("/") || !existsSync(dir)) {
+      if (!isUsableTargetDir(dir, { platform: opts?.platform })) {
         completeCards(stateDir, [card.id], { status: QUEUE_STATUS.FAILED, error: "target_dir missing or not absolute" });
         log(`session: card ${card.card} has no usable target_dir (${JSON.stringify(card.target_dir)}) — failed`);
         continue;

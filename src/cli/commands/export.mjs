@@ -409,7 +409,9 @@ export const COMMANDS = [
             missing.push(card.identifier);
             continue;
           }
-          if (readFileSync(path, "utf8") !== card.markdown) differing.push(card.identifier);
+          const actual = readFileSync(path, "utf8").replace(/\r\n/g, "\n");
+          const expected = String(card.markdown).replace(/\r\n/g, "\n");
+          if (actual !== expected) differing.push(card.identifier);
         }
         const stale = [...missing, ...differing].sort();
         const human = stale.length === 0

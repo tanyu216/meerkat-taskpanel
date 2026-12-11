@@ -50,12 +50,15 @@ import {
   workerKey,
 } from "../../src/orchestrator/worker-session.mjs";
 import { OPENER_TIMEOUT_MS, POOL_REATTACH_MAX_MS } from "../../src/foundation/loop-state.mjs";
+import { createQuestionLane } from "../../src/orchestrator/question-lane.mjs";
 import {
   POOL_HEARTBEAT_MS,
   POOL_STALE_MS,
   createSessionPool,
+  isUsableTargetDir,
   matchEventSession,
   poolStatus,
+  prependPathEnv,
   runSession,
 } from "../../src/orchestrator/session.mjs";
 
@@ -9165,5 +9168,84 @@ rl.on("line", (line) => {
       );
       assert.equal(resumesOfDead.length, 1, "poisoned acp-sess-1 must never be resumed twice");
     }
+  });
+});
+
+describe("session cross-platform path & PATH helpers", () => {
+  it("updates existing Path key on win32 without creating duplicate PATH/Path keys", () => {
+    const env = prependPathEnv(
+      { Path: "C:\\Windows\\System32;C:\\Program Files\\nodejs", USERPROFILE: "C:\\Users\\tester" },
+      "C:\\Users\\tester\\.claude\\bin",
+      { platform: "win32" },
+    );
+    assert.equal(Object.hasOwn(env, "PATH"), false, "must not add duplicate PATH alongside Path");
+    assert.equal(
+      env.Path,
+      "C:\\Users\\tester\\.claude\\bin;C:\\Windows\\System32;C:\\Program Files\\nodejs",
+    );
+  });
+
+  it("accepts Windows absolute target_dir on win32 and rejects relative / drive-relative paths", () => {
+    assert.equal(
+      isUsableTargetDir("C:\\Users\\tester\\repo", { platform: "win32", exists: () => true }),
+      true,
+    );
+    assert.equal(
+      isUsableTargetDir("C:relative\\repo", { platform: "win32", exists: () => true }),
+      false,
+    );
+    assert.equal(
+      isUsableTargetDir("relative/repo", { platform: "linux", exists: () => true }),
+      false,
+    );
+    assert.equal(
+      isUsableTargetDir("/home/tester/repo", { platform: "linux", exists: () => true }),
+      true,
+    );
+  });
+
+  it("question-lane validates target_dir using path.isAbsolute for the configured platform", async (t) => {
+    const f = fixture(t);
+    enqueueCard(f.dir, {
+      id: "Q-bad-rel",
+      kind: "question",
+      card: "TP-1",
+      target_dir: "C:relative\\repo",
+      project: "P",
+      question_id: "q-1",
+    });
+    enqueueCard(f.dir, {
+      id: "Q-win-ok",
+      kind: "question",
+      card: "TP-2",
+      target_dir: "C:\\Users\\tester\\repo",
+      project: "P",
+      question_id: "q-2",
+    });
+    const opened = [];
+    const lane = createQuestionLane({
+      opts: { ...optsFor(f), platform: "win32" },
+      stateDir: f.dir,
+      sessions: new Map([["/existing-lane", {}]]),
+      projectConcurrency: 1,
+      poolMax: 1,
+      exists: () => true,
+      cpuGatePaused: () => false,
+      ensureSession: async (dir) => {
+        opened.push(dir);
+        throw new Error("unexpected open while pool is full");
+      },
+      closeEntry: async () => {},
+      ensureOpener: async () => ({ ok: true }),
+    });
+    const pending = readCards(f.dir).value.cards;
+    await lane.routeQuestions(pending);
+    const after = readCards(f.dir).value.cards;
+    const badRow = after.find((r) => r.id === "Q-bad-rel");
+    const okRow = after.find((r) => r.id === "Q-win-ok");
+    assert.deepEqual(opened, []);
+    assert.equal(badRow.status, "failed");
+    assert.match(badRow.lastError, /target_dir missing or not absolute/);
+    assert.equal(okRow.status, "pending", "valid Windows absolute target_dir must not fail validation");
   });
 });

@@ -49,7 +49,7 @@ const NEEDS_QUOTING = /[\[\]{}"'|>&*!%@`]/;
  */
 export function parseFrontmatter(text, options = {}) {
   const file = options.file ?? "<memory>";
-  const lines = String(text).split("\n");
+  const lines = String(text).replace(/\r\n?/g, "\n").split("\n");
   if (lines[0]?.trim() !== FENCE) {
     throw new DomainError(ERROR_CODE.MD_PARSE_ERROR, {
       message: `${file}:1 expected the card to start with '---'`,
@@ -285,9 +285,10 @@ export function serializeFrontmatter(data, options = {}) {
   const out = [`${FENCE}`];
   for (const key of keys) {
     const value = data[key];
-    if (typeof value === "string" && value.includes("\n")) {
+    if (typeof value === "string" && (value.includes("\n") || value.includes("\r"))) {
       out.push(`${key}: |`);
-      const body = value.endsWith("\n") ? value.slice(0, -1) : value;
+      const normalized = value.replace(/\r\n?/g, "\n");
+      const body = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized;
       for (const line of body.split("\n")) out.push(line === "" ? "" : `${indent}${line}`);
       continue;
     }

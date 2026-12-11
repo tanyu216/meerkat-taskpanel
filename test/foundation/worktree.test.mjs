@@ -20,6 +20,7 @@ import {
   createSessionWorktree,
   findSessionWorktree,
   isMerged,
+  isUnder,
   leaveSessionWorktree,
   listSessionWorktrees,
   parseWorktreeList,
@@ -94,6 +95,27 @@ function commitIn(tree, file = "work.txt") {
   git("add", file);
   git("commit", "-q", "-m", "work");
 }
+
+describe("isUnder", () => {
+  it("normalizes casing on win32 and preserves casing on linux", () => {
+    assert.equal(
+      isUnder("c:\\Users\\tester\\repo\\.worktrees\\lane-1", "C:\\Users\\Tester\\Repo\\.worktrees", {
+        platform: "win32",
+      }),
+      true,
+    );
+    assert.equal(
+      isUnder("C:\\Users\\tester\\repo\\.worktrees-extra\\lane-1", "C:\\Users\\tester\\repo\\.worktrees", {
+        platform: "win32",
+      }),
+      false,
+    );
+    assert.equal(
+      isUnder("/Repo/.worktrees/lane-1", "/repo/.worktrees", { platform: "linux" }),
+      false,
+    );
+  });
+});
 
 describe("parseWorktreeList", () => {
   it("parses normal, detached and bare records", () => {

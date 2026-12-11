@@ -317,4 +317,199 @@ process.stdout.write(JSON.stringify({
       assert.equal(revMatch.decision.requested_model, "claude-opus-4-6");
     });
   });
+
+  it("handles edge payloads, disabled/unavailable rows, and llm match fallback/default branches", async () => {
+    await withCli(async ({ run, dataDir }) => {
+      // 1. Models sync payload errors & unavailable model human table rendering
+      assert.equal(
+        errorOf(run(["llm", "models", "sync", "--file", "-", "--json"], { input: "42" })).code,
+        ERROR_CODE.CLI_USAGE,
+      );
+      assert.equal(
+        errorOf(
+          run(["llm", "models", "sync", "--file", "-", "--json"], {
+            input: JSON.stringify([{ model_id: "o3", source: "cli_probe" }]),
+          }),
+        ).code,
+        ERROR_CODE.VALIDATION_FAILED,
+      );
+      assert.equal(
+        errorOf(
+          run(["llm", "models", "sync", "--file", "-", "--json"], {
+            input: JSON.stringify({ models: [{ model_id: "o3", source: "cli_probe" }] }),
+          }),
+        ).code,
+        ERROR_CODE.VALIDATION_FAILED,
+      );
+
+      dataOf(
+        run(["llm", "models", "sync", "--kind", "codex", "--file", "-", "--json"], {
+          input: JSON.stringify([
+            { model_id: "o3", display_name: "OpenAI o3", source: "cli_probe", available: false },
+          ]),
+        }),
+      );
+      const modelsHuman = run(["llm", "models", "list", "--kind", "codex"]);
+      assert.equal(modelsHuman.status, 0);
+      assert.match(modelsHuman.stdout, /codex\s+o3\s+OpenAI o3\s+-\s+cli_probe\s+no/);
+
+      // 2. Rules set invalid shape & disabled rule human table rendering
+      assert.equal(
+        errorOf(run(["llm", "rules", "set", "--file", "-", "--json"], { input: JSON.stringify({}) })).code,
+        ERROR_CODE.CLI_USAGE,
+      );
+      dataOf(
+        run(["llm", "rules", "set", "--file", "-", "--json"], {
+          input: JSON.stringify([
+            {
+              id: "r-disabled",
+              enabled: false,
+              match_kinds: ["task"],
+              target_actor_kind: "codex",
+              target_model: "o3",
+            },
+          ]),
+        }),
+      );
+      const rulesHuman = run(["llm", "rules", "list"]);
+      assert.equal(rulesHuman.status, 0);
+      assert.match(rulesHuman.stdout, /#1\s+r-disabled\s+no\s+\*\s+task\s+codex:o3\s+-/);
+
+      // 3. `llm match` default primaryKind (agent actor vs human fallback), --state-dir, cache enabled,
+      // empty PATH fallback, unassigned card, reviewer-only roles dir (carriers=none), and semantic fallback rule
+      const proj = dataOf(run(["project", "create", "--id", "E", "--name", "EdgeProj", "--prefix", "ED", "--json"])).project;
+      const unassigned = dataOf(
+        run(["issue", "create", "--project", proj.id, "--title", "Unassigned routine card", "--kind", "task", "--force-create", "--json"]),
+      ).task;
+      const workerCard = dataOf(
+        run([
+          "issue",
+          "create",
+          "--project",
+          proj.id,
+          "--title",
+          "Worker assigned card",
+          "--kind",
+          "task",
+          "--assignee",
+          "Worker",
+          "--force-create",
+          "--json",
+        ]),
+      ).task;
+
+      const emptyBin = join(dataDir, "empty-bin");
+      const stateDir = join(dataDir, "custom-state");
+      const homeDir = join(dataDir, "edge-home");
+      mkdirSync(emptyBin, { recursive: true });
+      mkdirSync(stateDir, { recursive: true });
+      mkdirSync(homeDir, { recursive: true });
+
+      // Agent actor kind without --kind, explicit --state-dir, cache enabled (no --no-cache), empty PATH
+      const agentDefault = dataOf(
+        run(
+          ["llm", "match", unassigned.identifier, "--state-dir", stateDir, "--json"],
+          { actorKind: "codex", env: { HOME: homeDir, PATH: emptyBin } },
+        ),
+      );
+      assert.equal(agentDefault.primary_kind, "codex");
+      assert.equal(agentDefault.card.role, null);
+      assert.equal(agentDefault.decision.routing_rule_id, null);
+      assert.equal(agentDefault.decision.requested_model, null);
+
+      // Human actor without --kind or --home falls back to primaryKind="claude" and env.HOME; human output renders "-" & "<cli-default>"
+      const humanNoMatch = run(
+        ["llm", "match", unassigned.identifier, "--state-dir", stateDir],
+        { env: { HOME: homeDir, PATH: emptyBin } },
+      );
+      assert.equal(humanNoMatch.status, 0);
+      assert.match(humanNoMatch.stdout, /role=-\)/);
+      assert.match(humanNoMatch.stdout, /primary=claude/);
+      assert.match(humanNoMatch.stdout, /<cli-default>/);
+      assert.match(humanNoMatch.stdout, /rule=-/);
+
+      // Roles dir with only a reviewer role leaves non-review card with roleObj=null and installedOn=[] -> carriers: none
+      const revOnlyDir = join(dataDir, "roles-rev-only");
+      mkdirSync(join(revOnlyDir, "reviewer"), { recursive: true });
+      writeFileSync(
+        join(revOnlyDir, "reviewer", "role.json"),
+        JSON.stringify({ schema: "meerkat-role", id: "reviewer", agent: "Reviewer", lanes: ["reviewer"], default_reviewer: true }),
+        "utf8",
+      );
+      writeFileSync(join(revOnlyDir, "reviewer", "SKILL.md"), "---\nname: reviewer\n---\nReviewer\n", "utf8");
+      const noCarrierHuman = run(
+        ["llm", "match", unassigned.identifier, "--roles-dir", revOnlyDir, "--home", homeDir, "--no-cache"],
+        { env: { PATH: emptyBin } },
+      );
+      assert.equal(noCarrierHuman.status, 0);
+      assert.match(noCarrierHuman.stdout, /carriers: none/);
+      assert.match(noCarrierHuman.stdout, /target=-:<cli-default>/);
+
+      // Roles dir with worker role: explicit Worker assignee and unassigned default-worker fallback
+      const workerRolesDir = join(dataDir, "roles-worker");
+      mkdirSync(join(workerRolesDir, "worker"), { recursive: true });
+      writeFileSync(
+        join(workerRolesDir, "worker", "role.json"),
+        JSON.stringify({ schema: "meerkat-role", id: "worker", agent: "Worker", lanes: ["worker"], default_worker: true }),
+        "utf8",
+      );
+      writeFileSync(join(workerRolesDir, "worker", "SKILL.md"), "---\nname: worker\n---\nWorker\n", "utf8");
+      const workerMatch = dataOf(
+        run(
+          ["llm", "match", workerCard.identifier, "--roles-dir", workerRolesDir, "--home", homeDir, "--no-cache", "--json"],
+          { env: { PATH: emptyBin } },
+        ),
+      );
+      assert.equal(workerMatch.card.role, "Worker");
+
+      // Semantic candidate + pure-tag fallback rule behind it, rendered in human mode (covers fallback_rule & reason line)
+      const binDir = join(dataDir, "sem-bin");
+      mkdirSync(binDir, { recursive: true });
+      const fakeClaude = join(binDir, "claude");
+      writeFileSync(
+        fakeClaude,
+        `#!/usr/bin/env node
+process.stdout.write(JSON.stringify({
+  type: "result",
+  result: JSON.stringify({ decisions: [{ card: ${JSON.stringify(workerCard.identifier)}, rule_id: "r-sem", reason: "Matches semantic condition" }] }),
+}) + "\\n");
+`,
+        "utf8",
+      );
+      chmodSync(fakeClaude, 0o755);
+      dataOf(
+        run(["llm", "rules", "set", "--file", "-", "--json"], {
+          input: JSON.stringify([
+            {
+              id: "r-sem",
+              match_kinds: ["task"],
+              condition_prompt: "worker assigned",
+              target_actor_kind: "claude",
+              target_model: "claude-opus-4-6",
+            },
+            {
+              id: "r-fallback",
+              match_kinds: ["task"],
+              target_actor_kind: "claude",
+              target_model: "claude-sonnet-4-6",
+            },
+          ]),
+        }),
+      );
+      const semJson = dataOf(
+        run(
+          ["llm", "match", workerCard.identifier, "--kind", "claude", "--home", homeDir, "--no-cache", "--json"],
+          { env: { PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` } },
+        ),
+      );
+      assert.equal(semJson.prefilter.fallback_rule, "r-fallback");
+      assert.equal(semJson.decision.routing_rule_id, "r-sem");
+      const semHuman = run(
+        ["llm", "match", workerCard.identifier, "--kind", "claude", "--home", homeDir, "--no-cache"],
+        { env: { PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` } },
+      );
+      assert.equal(semHuman.status, 0);
+      assert.match(semHuman.stdout, /reason: Matches semantic condition/);
+    });
+  });
 });

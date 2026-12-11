@@ -21,6 +21,7 @@ import { after, describe, it } from "node:test";
 
 import {
   hasLegacyState,
+  isNestedDir,
   liveHolders,
   migrateLoopState,
   selectLegacySource,
@@ -235,5 +236,20 @@ describe("state-dir migration — migrateLoopState", () => {
     assert.equal(result.ok, false);
     assert.match(result.reason, /symlink/);
     assert.equal(existsSync(to), false);
+  });
+
+  it("detects nested directories using platform path separators and win32 case-folding", () => {
+    assert.equal(
+      isNestedDir("C:\\Users\\Tester\\loop\\old", "c:\\users\\tester\\loop", { platform: "win32" }),
+      true,
+    );
+    assert.equal(
+      isNestedDir("C:\\Users\\tester\\loop-old", "C:\\Users\\tester\\loop", { platform: "win32" }),
+      false,
+    );
+    assert.equal(
+      isNestedDir("/home/tester/loop/sub", "/home/tester/loop", { platform: "linux", sep: "/" }),
+      true,
+    );
   });
 });

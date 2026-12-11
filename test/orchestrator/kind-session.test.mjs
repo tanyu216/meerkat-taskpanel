@@ -20,7 +20,9 @@ import {
   composeRoleSystemPrompt,
   createJsonRpcAdapter,
   createPerSessionAdapter,
+  extractNpmCmdTarget,
   interruptWithSignal,
+  prepareSpawn,
 } from "../../src/orchestrator/kind-session.mjs";
 import {
   classifyTurnError,
@@ -877,5 +879,66 @@ describe("BM-09 + BM-11 resumeVerdict / resumeRejected consistency in kind-sessi
     } finally {
       await pool.close();
     }
+  });
+});
+
+describe("cross-platform spawn preparation (Windows .cmd/.bat)", () => {
+  it("leaves POSIX spawn commands untouched", () => {
+    const spec = prepareSpawn("claude", ["--print"], { platform: "linux" });
+    assert.deepEqual(spec, { command: "claude", args: ["--print"], options: {} });
+  });
+
+  it("unwraps npm .cmd shims to invoke node directly so multi-line prompts survive on win32", () => {
+    const cmdPath = "C:\\Users\\tester\\AppData\\Roaming\\npm\\claude.cmd";
+    const jsPath = "C:\\Users\\tester\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js";
+    const npmShim = [
+      "@ECHO off",
+      'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*',
+    ].join("\r\n");
+
+    const extracted = extractNpmCmdTarget(cmdPath, {
+      platform: "win32",
+      readFile: () => npmShim,
+      exists: (p) => p === jsPath,
+    });
+    assert.equal(extracted, jsPath);
+
+    const spec = prepareSpawn("claude", ["--append-system-prompt", "line1\nline2"], {
+      platform: "win32",
+      env: { Path: "C:\\Users\\tester\\AppData\\Roaming\\npm" },
+      nodeExecPath: "C:\\Program Files\\nodejs\\node.exe",
+      resolveBin: () => cmdPath,
+      readFile: () => npmShim,
+      exists: (p) => p === jsPath,
+    });
+    assert.equal(spec.command, "C:\\Program Files\\nodejs\\node.exe");
+    assert.deepEqual(spec.args, [jsPath, "--append-system-prompt", "line1\nline2"]);
+    assert.deepEqual(spec.options, { windowsHide: true });
+  });
+
+  it("falls back to safe ComSpec /d /s /c with BatBadBut double-escaping for generic .bat/.cmd wrappers on win32", () => {
+    const spec = prepareSpawn("custom", ["--flag", "a & b", 'a"&calc.exe"'], {
+      platform: "win32",
+      env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+      resolveBin: () => "C:\\tools\\custom.bat",
+      readFile: () => "@echo off\r\nmytool.exe %*\r\n",
+      exists: () => false,
+    });
+    assert.equal(spec.command, "C:\\Windows\\System32\\cmd.exe");
+    assert.deepEqual(spec.args.slice(0, 3), ["/d", "/s", "/c"]);
+    assert.match(spec.args[3], /"C:\\tools\\custom\.bat"/);
+    assert.match(spec.args[3], /\^\^\^"a \^\^\^& b\^\^\^"/);
+    assert.match(spec.args[3], /\^\^\^"a\\\^\^\^"\^\^\^&calc\.exe\\\^\^\^"\^\^\^"/);
+    assert.deepEqual(spec.options, { windowsVerbatimArguments: true, windowsHide: true });
+  });
+
+  it("spawns resolved .exe binaries directly with windowsHide: true on win32", () => {
+    const spec = prepareSpawn("codex", ["app-server"], {
+      platform: "win32",
+      resolveBin: () => "C:\\Program Files\\Codex\\codex.exe",
+    });
+    assert.equal(spec.command, "C:\\Program Files\\Codex\\codex.exe");
+    assert.deepEqual(spec.args, ["app-server"]);
+    assert.deepEqual(spec.options, { windowsHide: true });
   });
 });

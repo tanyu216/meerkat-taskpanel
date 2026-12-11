@@ -450,4 +450,25 @@ describe("cli/autostart — the one case that starts a daemon (F-E2)", () => {
     const removed = await waitUntil(() => existsSync(pointerPath) === false, { timeoutMs: 5_000 });
     assert.equal(removed, true, "SIGTERM removes the runtime pointer");
   });
+
+  it("passes detached and windowsHide: true when spawning taskd", async () => {
+    const dataDir = makeTempDir();
+    const pointerPath = join(dataDir, "runtime.json");
+    let capturedOptions = null;
+    await assert.rejects(
+      () =>
+        spawnTaskd({
+          env: { ...baseEnv(), TASKD_DATA_DIR: dataDir },
+          pointerPath,
+          waitMs: 50,
+          spawnFn: (_cmd, _args, options) => {
+            capturedOptions = options;
+            return { pid: 999999, unref() {} };
+          },
+        }),
+      (err) => err.code === "CLI_IO",
+    );
+    assert.equal(capturedOptions.detached, true);
+    assert.equal(capturedOptions.windowsHide, true);
+  });
 });

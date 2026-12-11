@@ -15,6 +15,7 @@ import { join } from "node:path";
 
 import { BLOCKED_REASON } from "../foundation/board-vocabulary.mjs";
 import { DIRECTOR_ACTOR_ID, DIRECTOR_SKILL_NAME } from "../foundation/constants.mjs";
+import { isAbsoluteForPlatform } from "../foundation/fs-atomic.mjs";
 import { QUEUE_KIND, QUEUE_STATUS, SESSION_DEFAULTS } from "../foundation/loop-state.mjs";
 import { loadRoles, skillFingerprint, skillLoadMode } from "../foundation/roles.mjs";
 import { buildDirectorSystemPrompt, buildQuestionPrompt } from "../foundation/scheduling.mjs";
@@ -74,6 +75,7 @@ export function createQuestionLane(deps) {
     poolMax,
     now = Date.now,
     log = () => {},
+    exists = existsSync,
     cpuGatePaused,
     ensureSession,
     closeEntry,
@@ -96,7 +98,7 @@ export function createQuestionLane(deps) {
     const groups = new Map();
     for (const row of rows) {
       const dir = String(row.target_dir ?? "");
-      if (dir === "" || !dir.startsWith("/") || !existsSync(dir)) {
+      if (dir === "" || !isAbsoluteForPlatform(dir, opts?.platform) || !exists(dir)) {
         completeCards(stateDir, [row.id], {
           status: QUEUE_STATUS.FAILED,
           error: "target_dir missing or not absolute",
