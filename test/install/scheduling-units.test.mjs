@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 import { loadRoles } from "../../src/foundation/roles.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
+import { buildNotificationSpec, dispatchNotification } from "../../scripts/install/templates/notify.mjs";
 
 const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarness({
   prefix: "meerkat-taskpanel-sched-",
@@ -63,6 +64,10 @@ function scheduledPaths(home, agentDir, kind) {
     subscribeService: join(base, "scheduling", "systemd", "meerkat-taskpanel-subscribe.service"),
     sessionService: join(base, "scheduling", "systemd", "meerkat-taskpanel-session.service"),
     cron: join(base, "scheduling", "cron", "meerkat-taskpanel.cron"),
+    pingSchtasks: join(base, "scheduling", "schtasks", "meerkat-taskpanel-ping.xml"),
+    continueSchtasks: join(base, "scheduling", "schtasks", "meerkat-taskpanel-continue.xml"),
+    subscribeSchtasks: join(base, "scheduling", "schtasks", "meerkat-taskpanel-subscribe.xml"),
+    sessionSchtasks: join(base, "scheduling", "schtasks", "meerkat-taskpanel-session.xml"),
   };
 }
 
@@ -187,7 +192,69 @@ describe("install.sh: scheduling units", () => {
     assert.ok(!cron.includes("--patrol-only"));
     assert.doesNotMatch(cron, /supervisor\.mjs/, "the retired executor must not be named");
 
-    // The unit carries the loop's *writer* identity: launchd/systemd/cron start
+    // Windows Task Scheduler (schtasks) — user-mode XML templates (no UAC, IgnoreNew,
+    // battery-safe, hidden window; RegistrationTrigger + LogonTrigger for periodic clocks).
+    const pingSchtasks = readFileSync(paths.pingSchtasks, "utf8");
+    const continueSchtasks = readFileSync(paths.continueSchtasks, "utf8");
+    const subscribeSchtasks = readFileSync(paths.subscribeSchtasks, "utf8");
+    const sessionSchtasks = readFileSync(paths.sessionSchtasks, "utf8");
+
+    for (const [name, xml] of [
+      ["pingSchtasks", pingSchtasks],
+      ["continueSchtasks", continueSchtasks],
+      ["subscribeSchtasks", subscribeSchtasks],
+      ["sessionSchtasks", sessionSchtasks],
+    ]) {
+      assert.match(xml, /<LogonType>InteractiveToken<\/LogonType>/, `${name} runs interactively in user mode`);
+      assert.match(xml, /<RunLevel>LeastPrivilege<\/RunLevel>/, `${name} requires no UAC elevation`);
+      assert.match(xml, /<MultipleInstancesPolicy>IgnoreNew<\/MultipleInstancesPolicy>/, `${name} prevents overlaps`);
+      assert.match(xml, /<DisallowStartIfOnBatteries>false<\/DisallowStartIfOnBatteries>/, `${name} starts on battery`);
+      assert.match(xml, /<StopIfGoingOnBatteries>false<\/StopIfGoingOnBatteries>/, `${name} continues on battery`);
+      assert.match(xml, /<Hidden>true<\/Hidden>/, `${name} runs hidden without flashing a console`);
+      assert.ok(xml.includes(`<WorkingDirectory>${configDir}</WorkingDirectory>`), `${name} sets WorkingDirectory`);
+      assert.ok(xml.includes(cliPath), `${name} names the CLI entry`);
+      assert.ok(xml.includes(logPath), `${name} carries the shared log path`);
+      assert.ok(xml.includes(stateDir), `${name} carries the state dir`);
+    }
+
+    // Long-lived schtasks daemons: unbounded execution time + RestartOnFailure.
+    for (const [name, xml] of [
+      ["sessionSchtasks", sessionSchtasks],
+      ["subscribeSchtasks", subscribeSchtasks],
+    ]) {
+      assert.match(xml, /<LogonTrigger>\s*<Enabled>true<\/Enabled>\s*<\/LogonTrigger>/, `${name} starts at logon`);
+      assert.match(xml, /<ExecutionTimeLimit>PT0S<\/ExecutionTimeLimit>/, `${name} has no execution time cap`);
+      assert.match(xml, /<RestartOnFailure>\s*<Interval>PT1M<\/Interval>\s*<Count>999<\/Count>\s*<\/RestartOnFailure>/, `${name} restarts on failure`);
+    }
+    assert.match(sessionSchtasks, / pool --actor-kind claude --agent alice/);
+    assert.ok(sessionSchtasks.includes(`--notify "${notifierPath}"`), "sessionSchtasks carries the notifier");
+    assert.match(subscribeSchtasks, / subscribe --actor-kind claude --agent alice/);
+    assert.ok(!subscribeSchtasks.includes("--notify"), "subscribeSchtasks carries no notifier");
+
+    // Periodic schtasks clocks: RegistrationTrigger (immediate in current session) + LogonTrigger.
+    for (const [name, xml, interval, limit] of [
+      ["pingSchtasks", pingSchtasks, "PT1M", "PT5M"],
+      ["continueSchtasks", continueSchtasks, "PT10M", "PT10M"],
+    ]) {
+      assert.match(
+        xml,
+        new RegExp(`<RegistrationTrigger>[\\s\\S]*?<Enabled>true</Enabled>[\\s\\S]*?<Repetition>[\\s\\S]*?<Interval>${interval}</Interval>[\\s\\S]*?<StopAtDurationEnd>false</StopAtDurationEnd>[\\s\\S]*?</Repetition>[\\s\\S]*?</RegistrationTrigger>`),
+        `${name} activates periodic repetition immediately on registration`,
+      );
+      assert.match(
+        xml,
+        new RegExp(`<LogonTrigger>[\\s\\S]*?<Enabled>true</Enabled>[\\s\\S]*?<Repetition>[\\s\\S]*?<Interval>${interval}</Interval>[\\s\\S]*?<StopAtDurationEnd>false</StopAtDurationEnd>[\\s\\S]*?</Repetition>[\\s\\S]*?</LogonTrigger>`),
+        `${name} activates periodic repetition on future logons`,
+      );
+      assert.match(xml, new RegExp(`<ExecutionTimeLimit>${limit}</ExecutionTimeLimit>`), `${name} bounds one-shot run`);
+      assert.doesNotMatch(xml, /<RestartOnFailure>/, `${name} is a periodic clock, not a restart daemon`);
+    }
+    assert.match(pingSchtasks, / run --ping-once --actor-kind claude --agent alice/);
+    assert.ok(!pingSchtasks.includes("--notify"), "pingSchtasks carries no notifier");
+    assert.match(continueSchtasks, / run --continue-once --actor-kind claude --agent alice/);
+    assert.ok(continueSchtasks.includes(`--notify "${notifierPath}"`), "continueSchtasks carries the notifier");
+
+    // The unit carries the loop's *writer* identity: launchd/systemd/cron/schtasks start
     // with a minimal environment, so without `--agent` the writes would fall back
     // to the OS user. The claimable set is discovered separately.
     for (const [name, body] of [
@@ -200,6 +267,10 @@ describe("install.sh: scheduling units", () => {
       ["subscribeService", subscribeService],
       ["sessionService", sessionService],
       ["cron", cron],
+      ["pingSchtasks", pingSchtasks],
+      ["continueSchtasks", continueSchtasks],
+      ["subscribeSchtasks", subscribeSchtasks],
+      ["sessionSchtasks", sessionSchtasks],
     ]) {
       assert.match(body, /--agent[\s\S]{0,40}?alice/, `${name} must carry the writer identity`);
     }
@@ -241,6 +312,7 @@ describe("install.sh: scheduling units", () => {
 
     // The exact load command is printed, not run.
     assert.match(run.stdout + run.stderr, /launchctl|systemctl|crontab/);
+    assert.match(run.stdout + run.stderr, /schtasks \/Create/);
   });
 
   it("the rendered notifier delivers the alert and always exits 0", () => {
@@ -269,6 +341,64 @@ describe("install.sh: scheduling units", () => {
       readFileSync(join(configDir, "logs", "alerts.log"), "utf8").includes("not json at all"),
       "even unreadable input is appended before the exit",
     );
+  });
+
+  it("dispatches desktop notifications by platform (darwin, linux, win32) and degrades silently when unavailable", () => {
+    const mac = buildNotificationSpec("darwin", { title: "sla_breach", body: "card TP-1 overdue" });
+    assert.equal(mac.command, "/usr/bin/osascript");
+    assert.equal(mac.args[0], "-e");
+    assert.match(mac.args[1], /display notification "card TP-1 overdue" with title "Meerkat" subtitle "sla_breach"/);
+
+    const linux = buildNotificationSpec("linux", { title: "sla_breach", body: "card TP-1 overdue" });
+    assert.equal(linux.command, "notify-send");
+    assert.deepEqual(linux.args, ["--app-name=Meerkat", "--", "Meerkat: sla_breach", "card TP-1 overdue"]);
+
+    const win = buildNotificationSpec("win32", { title: "sla <breach>", body: "card & alert", env: { PATH: "C:\\Windows" } });
+    assert.equal(win.command, "powershell.exe");
+    assert.ok(win.args.includes("-NoProfile"));
+    assert.ok(win.args.includes("-WindowStyle"));
+    assert.equal(win.options.windowsHide, true);
+    assert.equal(win.options.env.MEERKAT_NOTIFY_TITLE, "sla <breach>");
+    assert.equal(win.options.env.MEERKAT_NOTIFY_BODY, "card & alert");
+    assert.match(win.args.at(-1), /ToastNotificationManager/);
+    assert.match(win.args.at(-1), /SecurityElement\]::Escape/);
+
+    assert.equal(buildNotificationSpec("freebsd", { title: "t", body: "b" }), null);
+
+    // Mocked spawn confirms dispatch on all 3 platforms and silent degradation on error/ENOENT.
+    const seen = [];
+    for (const platform of ["darwin", "linux", "win32"]) {
+      const ok = dispatchNotification({
+        platform,
+        title: "t",
+        body: "b",
+        spawn: (command, args, options) => {
+          seen.push({ platform, command, args, options });
+          return { status: 0, error: null };
+        },
+      });
+      assert.equal(ok.dispatched, true, platform);
+    }
+    assert.deepEqual(seen.map((s) => s.command), ["/usr/bin/osascript", "notify-send", "powershell.exe"]);
+
+    const missing = dispatchNotification({
+      platform: "linux",
+      title: "t",
+      body: "b",
+      spawn: () => ({ status: null, error: Object.assign(new Error("ENOENT"), { code: "ENOENT" }) }),
+    });
+    assert.equal(missing.dispatched, false);
+
+    const throwing = dispatchNotification({
+      platform: "win32",
+      title: "t",
+      body: "b",
+      spawn: () => {
+        throw new Error("powershell unavailable");
+      },
+    });
+    assert.equal(throwing.dispatched, false);
+    assert.equal(dispatchNotification({ platform: "freebsd", title: "t", body: "b" }).dispatched, false);
   });
 
   it("orders the taskd guard between the server and the agent kind's units (TP-0549)", () => {

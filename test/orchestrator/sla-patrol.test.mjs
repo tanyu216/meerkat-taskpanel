@@ -28,7 +28,9 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
@@ -1750,6 +1752,64 @@ describe("notifyReal (the transport)", () => {
     assert.equal(notify({ kind: "test" }), false);
     assert.match(lines[0].line, /no --notify command configured/);
     assert.equal(lines[0].options?.level, "warn");
+  });
+
+  it("executes a .mjs script directly via process.execPath even when its path contains spaces", () => {
+    const root = mkdtempSync(join(tmpdir(), "meerkat notify test "));
+    try {
+      const script = join(root, "notify.mjs");
+      const out = join(root, "received.json");
+      writeFileSync(
+        script,
+        [
+          'import { writeFileSync } from "node:fs";',
+          'let data = "";',
+          'for await (const chunk of process.stdin) data += chunk;',
+          `writeFileSync(${JSON.stringify(out)}, data, "utf8");`,
+        ].join("\n"),
+        "utf8",
+      );
+      const lines = [];
+      const notify = notifyReal({ notify: script }, (line) => lines.push(line));
+      const payload = { kind: "no_resident", message: "hello from spaced path" };
+      assert.equal(notify(payload), true, lines.join("\n"));
+      assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), payload);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("launches Windows .mjs paths via process.execPath without shell splitting and keeps windowsHide: true", () => {
+    const calls = [];
+    const fakeSpawn = (...args) => {
+      calls.push(args);
+      return { status: 0, signal: null, error: null };
+    };
+    const winScript = "C:\\Users\\Alice Smith\\.meerkat-taskpanel\\notify.mjs";
+    const notify = notifyReal(
+      { notify: winScript },
+      () => {},
+      { spawn: fakeSpawn, execPath: "C:\\Program Files\\nodejs\\node.exe" },
+    );
+    assert.equal(notify({ kind: "alert" }), true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], "C:\\Program Files\\nodejs\\node.exe");
+    assert.deepEqual(calls[0][1], [winScript]);
+    assert.equal(calls[0][2].windowsHide, true);
+    assert.equal(calls[0][2].shell, undefined);
+
+    // Custom non-JS commands still run through the shell with windowsHide enabled.
+    calls.length = 0;
+    const customNotify = notifyReal(
+      { notify: "custom-notifier --urgent" },
+      () => {},
+      { spawn: fakeSpawn },
+    );
+    assert.equal(customNotify({ kind: "alert" }), true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], "custom-notifier --urgent");
+    assert.equal(calls[0][1].shell, true);
+    assert.equal(calls[0][1].windowsHide, true);
   });
 });
 

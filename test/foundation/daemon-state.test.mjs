@@ -30,10 +30,20 @@ import {
   pidMatches,
   processStartToken,
   readJsonFile,
+  readStartToken,
   releaseLock,
   removeFile,
+  stopProcessCommand,
   writeJsonFile,
 } from "../../src/foundation/daemon-state.mjs";
+import { boardAlreadyRunningFix } from "../../src/foundation/errors.mjs";
+import {
+  requestGracefulShutdown,
+  requestGracefulShutdownSync,
+  shutdownControlPath,
+  watchShutdownControl,
+  writeShutdownRequest,
+} from "../../src/foundation/shutdown-control.mjs";
 
 const dirs = [];
 function tempDir() {
@@ -209,5 +219,294 @@ describe("daemon-state — process start tokens", () => {
     assert.equal(pidMatches(process.pid, null), true, "no stored token degrades to pid-only");
     assert.equal(pidMatches(process.pid, ""), true);
     assert.equal(pidMatches(2147483646, token), false, "a dead pid stays dead");
+  });
+
+  it("reads Windows process StartTime FileTimeUtc via PowerShell and rejects malformed/missing output", () => {
+    const calls = [];
+    const token = readStartToken(4242, {
+      platform: "win32",
+      execFileSync: (command, args, opts) => {
+        calls.push({ command, args, opts });
+        return "133800123456789012\r\n";
+      },
+    });
+    assert.equal(token, "133800123456789012");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].command, "powershell.exe");
+    assert.ok(calls[0].args.includes("-NoProfile"));
+    assert.ok(calls[0].args.includes("-NonInteractive"));
+    assert.match(calls[0].args.at(-1), /Get-Process -Id 4242.*StartTime\.ToFileTimeUtc\(\)/);
+    assert.equal(calls[0].opts.windowsHide, true);
+
+    assert.equal(
+      readStartToken(4242, {
+        platform: "win32",
+        execFileSync: () => "not-a-timestamp\r\n",
+      }),
+      null,
+      "malformed output degrades to null",
+    );
+    assert.equal(
+      readStartToken(4242, {
+        platform: "win32",
+        execFileSync: () => {
+          throw new Error("Cannot find a process with the process identifier 4242");
+        },
+      }),
+      null,
+      "exited process or missing PowerShell degrades to null",
+    );
+
+    // PID reuse detection works identically on Windows once readStartToken returns a fingerprint.
+    const startToken = (pid) =>
+      readStartToken(pid, {
+        platform: "win32",
+        execFileSync: () => "133800123456789012\r\n",
+      });
+    assert.equal(pidMatches(4242, "133800123456789012", { isAlive: () => true, startToken }), true);
+    assert.equal(pidMatches(4242, "133800000000000001", { isAlive: () => true, startToken }), false);
+  });
+
+  it("formats platform-specific kill / taskkill hints", () => {
+    assert.equal(stopProcessCommand(4242, { platform: "darwin" }), "kill 4242");
+    assert.equal(stopProcessCommand(4242, { platform: "linux", force: true }), "kill -9 4242");
+    assert.equal(stopProcessCommand(4242, { platform: "win32" }), "taskkill /PID 4242 /F");
+    assert.equal(stopProcessCommand(4242, { platform: "win32", force: true }), "taskkill /PID 4242 /F");
+    assert.match(boardAlreadyRunningFix("darwin"), /SIGTERM/);
+    assert.match(boardAlreadyRunningFix("win32"), /taskkill \/PID <pid> \/F/);
+  });
+});
+
+describe("shutdown-control — cross-platform graceful shutdown channel", () => {
+  it("triggers watcher once on matching pid + pidStart and ignores foreign/stale requests", async () => {
+    const dir = tempDir();
+    const controlFile = shutdownControlPath(dir, "taskd");
+    // Pre-existing stale file for another PID is cleaned up on watch startup.
+    writeShutdownRequest(controlFile, { pid: 999_999, pidStart: "old", reason: "stale" });
+
+    const seen = [];
+    const watcher = watchShutdownControl({
+      dir,
+      name: "taskd",
+      pid: 4242,
+      pidStart: "tok-4242",
+      pollMs: 15,
+      onShutdown: (reason) => seen.push(reason),
+    });
+    try {
+      assert.equal(existsSync(controlFile), false, "stale request for another PID is removed on arm");
+
+      // Mismatched pidStart is ignored.
+      writeShutdownRequest(controlFile, { pid: 4242, pidStart: "wrong-tok", reason: "reused" });
+      await new Promise((r) => setTimeout(r, 45));
+      assert.deepEqual(seen, []);
+
+      // Matching pid + pidStart triggers graceful shutdown and removes the control file.
+      writeShutdownRequest(controlFile, { pid: 4242, pidStart: "tok-4242", reason: "win32_stop" });
+      await new Promise((r) => setTimeout(r, 60));
+      assert.deepEqual(seen, ["win32_stop"]);
+      assert.equal(existsSync(controlFile), false, "consumed control file is cleaned up");
+    } finally {
+      watcher.stop();
+    }
+  });
+
+  it("uses control file on win32 and escalates to force-kill only after timeout", async () => {
+    const dir = tempDir();
+    let alive = true;
+    const signals = [];
+    const watcher = watchShutdownControl({
+      dir,
+      name: "session",
+      pid: 4242,
+      pidStart: null,
+      pollMs: 15,
+      onShutdown: () => {
+        alive = false;
+      },
+    });
+    try {
+      const graceful = await requestGracefulShutdown({
+        dir,
+        name: "session",
+        pid: 4242,
+        platform: "win32",
+        timeoutMs: 500,
+        pollMs: 15,
+        isAlive: () => alive,
+        kill: (pid, sig) => signals.push([pid, sig]),
+      });
+      assert.equal(graceful.ok, true);
+      assert.equal(graceful.method, "control-file");
+      assert.deepEqual(signals, [], "graceful win32 stop never sends force-kill");
+    } finally {
+      watcher.stop();
+    }
+
+    // Hung process on win32 ignores control file -> escalates to force-kill after timeout.
+    let hungAlive = true;
+    const hungSignals = [];
+    const forced = await requestGracefulShutdown({
+      dir,
+      name: "session",
+      pid: 4343,
+      platform: "win32",
+      timeoutMs: 40,
+      killTimeoutMs: 200,
+      pollMs: 10,
+      isAlive: () => hungAlive,
+      kill: (pid, sig) => {
+        hungSignals.push([pid, sig]);
+        hungAlive = false;
+      },
+    });
+    assert.equal(forced.ok, true);
+    assert.equal(forced.method, "force-kill");
+    assert.deepEqual(hungSignals, [[4343, "SIGTERM"]]);
+    assert.equal(existsSync(shutdownControlPath(dir, "session")), false, "control file cleaned up after escalation");
+  });
+
+  it("uses SIGTERM then SIGKILL on POSIX", async () => {
+    let alive = true;
+    const signals = [];
+    const res = await requestGracefulShutdown({
+      pid: 5151,
+      platform: "linux",
+      timeoutMs: 40,
+      killTimeoutMs: 200,
+      pollMs: 10,
+      isAlive: () => alive,
+      kill: (pid, sig) => {
+        signals.push([pid, sig]);
+        if (sig === "SIGKILL") alive = false;
+      },
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.method, "force-kill");
+    assert.deepEqual(signals, [
+      [5151, "SIGTERM"],
+      [5151, "SIGKILL"],
+    ]);
+  });
+
+  it("supports synchronous graceful shutdown on win32 with control file and optional escalation", () => {
+    const dir = tempDir();
+    // Invalid PID and already-gone branches.
+    assert.equal(requestGracefulShutdownSync({ pid: 0, platform: "win32" }).ok, false);
+    assert.equal(
+      requestGracefulShutdownSync({ pid: 6161, platform: "win32", isAlive: () => false }).already,
+      true,
+    );
+
+    // Cooperative win32 stop via control file: observes the written file and exits without kill.
+    let alive = true;
+    let clock = 0;
+    let observedRecord = null;
+    const signals = [];
+    const controlFile = shutdownControlPath(dir, "session");
+    const graceful = requestGracefulShutdownSync({
+      dir,
+      name: "session",
+      pid: 6262,
+      pidStart: "tok-6262",
+      reason: "schtasks_disable",
+      platform: "win32",
+      timeoutMs: 200,
+      pollMs: 25,
+      escalate: false,
+      isAlive: () => alive,
+      kill: (pid, sig) => signals.push([pid, sig]),
+      now: () => clock,
+      wait: (ms) => {
+        clock += ms;
+        if (existsSync(controlFile)) {
+          observedRecord = JSON.parse(readFileSync(controlFile, "utf8"));
+          alive = false;
+        }
+      },
+    });
+    assert.equal(graceful.ok, true);
+    assert.equal(graceful.already, false);
+    assert.equal(graceful.method, "control-file");
+    assert.equal(observedRecord?.pid, 6262);
+    assert.equal(observedRecord?.pidStart, "tok-6262");
+    assert.equal(observedRecord?.reason, "schtasks_disable");
+    assert.deepEqual(signals, [], "graceful win32 stop never force-kills");
+    assert.equal(existsSync(controlFile), false, "control file is removed after stop");
+
+    // Hung process with escalate=false returns ok=false so caller can fall back to schtasks /End.
+    let hungClock = 0;
+    const noEscalate = requestGracefulShutdownSync({
+      dir,
+      name: "subscribe",
+      pid: 6363,
+      platform: "win32",
+      timeoutMs: 50,
+      pollMs: 25,
+      escalate: false,
+      isAlive: () => true,
+      kill: (pid, sig) => signals.push([pid, sig]),
+      now: () => hungClock,
+      wait: (ms) => {
+        hungClock += ms;
+      },
+    });
+    assert.equal(noEscalate.ok, false);
+    assert.equal(noEscalate.method, "control-file");
+    assert.deepEqual(signals, [], "escalate=false does not force-kill directly");
+    assert.equal(existsSync(shutdownControlPath(dir, "subscribe")), false);
+
+    // Hung process with escalate=true escalates to SIGTERM on win32.
+    let escClock = 0;
+    let escAlive = true;
+    const escalated = requestGracefulShutdownSync({
+      dir,
+      name: "subscribe",
+      pid: 6464,
+      platform: "win32",
+      timeoutMs: 50,
+      killTimeoutMs: 50,
+      pollMs: 25,
+      escalate: true,
+      isAlive: () => escAlive,
+      kill: (pid, sig) => {
+        signals.push([pid, sig]);
+        escAlive = false;
+      },
+      now: () => escClock,
+      wait: (ms) => {
+        escClock += ms;
+      },
+    });
+    assert.equal(escalated.ok, true);
+    assert.equal(escalated.method, "force-kill");
+    assert.deepEqual(signals, [[6464, "SIGTERM"]]);
+
+    // POSIX sync path: SIGTERM then SIGKILL.
+    let posixClock = 0;
+    let posixAlive = true;
+    const posixSignals = [];
+    const posixRes = requestGracefulShutdownSync({
+      pid: 6565,
+      platform: "linux",
+      timeoutMs: 40,
+      killTimeoutMs: 40,
+      pollMs: 20,
+      isAlive: () => posixAlive,
+      kill: (pid, sig) => {
+        posixSignals.push([pid, sig]);
+        if (sig === "SIGKILL") posixAlive = false;
+      },
+      now: () => posixClock,
+      wait: (ms) => {
+        posixClock += ms;
+      },
+    });
+    assert.equal(posixRes.ok, true);
+    assert.equal(posixRes.method, "force-kill");
+    assert.deepEqual(posixSignals, [
+      [6565, "SIGTERM"],
+      [6565, "SIGKILL"],
+    ]);
   });
 });

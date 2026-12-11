@@ -140,6 +140,7 @@ describe("supervisor status", () => {
       return { status: loaded ? 0 : 1, stdout: "", stderr: "", error: null };
     };
     const report = probeSupervisor(optsFor(dir), {
+      platform: "darwin",
       isAlive: () => false,
       now: () => NOW,
       run,
@@ -381,10 +382,12 @@ describe("supervisor status", () => {
     assert.equal(report.subscribe.live, true);
   });
 
-  it("detects the cron marker for the agent directory", () => {
+  it("detects the cron marker for the agent directory on Linux without probing launchctl or schtasks", () => {
     const dir = tempDir();
-    const run = (command) =>
-      command === "crontab"
+    const called = [];
+    const run = (command) => {
+      called.push(command);
+      return command === "crontab"
         ? {
             status: 0,
             stdout: "# >>> meerkat-taskpanel (~/.claude) >>>\n* * * * * node x\n",
@@ -392,9 +395,62 @@ describe("supervisor status", () => {
             error: null,
           }
         : { status: 1, stdout: "", stderr: "", error: null };
-    const units = probeUnits(optsFor(dir), { run });
+    };
+    const units = probeUnits(optsFor(dir), { run, platform: "linux" });
     assert.equal(units.cron.any, true);
     assert.equal(units.cron.loaded.block, true);
+    assert.equal(called.includes("launchctl"), false, "linux never probes launchctl");
+    assert.equal(called.includes("schtasks"), false, "linux never probes schtasks");
+    assert.ok(called.includes("systemctl"));
+    assert.ok(called.includes("crontab"));
+  });
+
+  it("probes only launchctl on macOS and only schtasks on Windows", async () => {
+    const dir = tempDir();
+    const macCalls = [];
+    const macUnits = probeUnits(optsFor(dir), {
+      platform: "darwin",
+      uid: 501,
+      run: (command, args) => {
+        macCalls.push([command, ...args]);
+        return { status: 1, stdout: "", stderr: "", error: null };
+      },
+    });
+    assert.equal(macUnits.any, false);
+    assert.ok(macCalls.every(([cmd]) => cmd === "launchctl"));
+
+    const winCalls = [];
+    const winRun = (command, args) => {
+      winCalls.push([command, ...args]);
+      const loaded = command === "schtasks" && args.includes("MeerkatTaskPanel.alice.claude.session");
+      return { status: loaded ? 0 : 1, stdout: "", stderr: "", error: null };
+    };
+    const winReport = probeSupervisor(optsFor(dir), {
+      platform: "win32",
+      isAlive: () => false,
+      now: () => NOW,
+      run: winRun,
+    });
+    assert.equal(winReport.verdict, "configured-idle");
+    assert.equal(winReport.units.schtasks.any, true);
+    assert.equal(winReport.units.schtasks.loaded.session, true);
+    assert.ok(winCalls.length > 0 && winCalls.every(([cmd]) => cmd === "schtasks"));
+
+    const out = [];
+    const code = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      { platform: "win32", isAlive: () => false, now: () => NOW, run: winRun, cpuPct: null },
+      { out: (text) => out.push(text), err: () => {} },
+    );
+    assert.equal(code, 0);
+    assert.match(out.join(""), /schtasks:session=loaded/);
   });
 });
 
@@ -575,6 +631,42 @@ describe("session takeover", () => {
     const result = await stopSupervisor(optsFor(dir), { isAlive: () => false });
     assert.equal(result.ok, false);
     assert.match(result.reason, /no session-started supervisor/);
+  });
+
+  it("stops the recorded pool gracefully via control file on win32 before escalating", async () => {
+    const dir = tempDir();
+    writeFileSync(
+      join(dir, "supervisor.session.json"),
+      JSON.stringify({ version: 1, poolPid: 4242, pidStart: null, controlMode: "external" }),
+    );
+    let alive = true;
+    const signals = [];
+    const { watchShutdownControl } = await import("../../src/foundation/shutdown-control.mjs");
+    const watcher = watchShutdownControl({
+      dir,
+      name: "session",
+      pid: 4242,
+      pidStart: null,
+      pollMs: 15,
+      onShutdown: () => {
+        alive = false;
+      },
+    });
+    try {
+      const result = await stopSupervisor(optsFor(dir), {
+        platform: "win32",
+        isAlive: () => alive,
+        kill: (pid, sig) => signals.push([pid, sig]),
+        waitMs: 500,
+        pollMs: 15,
+      });
+      assert.equal(result.ok, true);
+      assert.equal(result.method, "control-file");
+      assert.deepEqual(signals, [], "graceful win32 stop never sends force-kill");
+      assert.equal(exists(join(dir, "supervisor.session.json")), false);
+    } finally {
+      watcher.stop();
+    }
   });
 });
 

@@ -7,7 +7,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -2275,7 +2275,31 @@ export function notifyNoResident(opts, log, pool, notify = notifyReal(opts, log)
   });
 }
 
-export function notifyReal(opts, log, { timeoutMs = NOTIFY_TIMEOUT_MS } = {}) {
+/**
+ * Whether `--notify` names a bare `.mjs`/`.js`/`.cjs` script path (rather than a
+ * shell command line) that should be launched directly through `process.execPath`
+ * with an argument array. Windows cannot execute `.mjs` files through `cmd.exe`
+ * shebangs, and launching directly also preserves paths containing spaces.
+ *
+ * @param {string} command
+ * @returns {boolean}
+ */
+function isDirectNodeScript(command) {
+  const trimmed = String(command).trim();
+  if (!/\.(?:m|c)?js$/i.test(trimmed)) return false;
+  if (/[|&;<>`$"']/.test(trimmed)) return false;
+  if (existsSync(trimmed)) return true;
+  if (/^(?:[A-Za-z]:[\\/]|\\\\|\/|\.\.?[\\/])/.test(trimmed)) {
+    return !/\s+(?:--?|[A-Za-z]:[\\/]|\/|\.\.?[\\/])/.test(trimmed);
+  }
+  return !/\s/.test(trimmed);
+}
+
+export function notifyReal(
+  opts,
+  log,
+  { timeoutMs = NOTIFY_TIMEOUT_MS, spawn = spawnSync, execPath = process.execPath } = {},
+) {
   return (alert) => {
     // A loop started without `--notify` has no delivery path. Say so and return
     // false: the SLA pass must not record the alert as delivered, or the first
@@ -2284,13 +2308,17 @@ export function notifyReal(opts, log, { timeoutMs = NOTIFY_TIMEOUT_MS } = {}) {
       log("notify: no --notify command configured — the alert was not delivered", { level: "warn" });
       return false;
     }
-    const run = spawnSync(opts.notify, {
-      shell: true,
+    const command = String(opts.notify).trim();
+    const spawnOpts = {
       input: JSON.stringify(alert),
       encoding: "utf8",
       timeout: timeoutMs,
       killSignal: "SIGTERM",
-    });
+      windowsHide: true,
+    };
+    const run = isDirectNodeScript(command)
+      ? spawn(execPath, [command], spawnOpts)
+      : spawn(command, { ...spawnOpts, shell: true });
     // `spawnSync` reports a timeout as ETIMEDOUT on some platforms and as a
     // SIGTERM kill with no status on others; both mean the same thing here.
     if (run.error?.code === "ETIMEDOUT" || (run.signal === "SIGTERM" && run.status === null)) {

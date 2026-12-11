@@ -123,6 +123,7 @@ export async function portPreflight(options = {}) {
       launchdUnit: paths.launchdUnit,
       launchAgentUnit: paths.launchAgentUnit,
       systemdUnit: paths.systemdUnit,
+      schtasksUnit: paths.schtasksUnit,
     });
   });
   if (planFn({ platform: options.platform, uid: options.uid, home: options.home, env: options.env, prefix: options.prefix }) === null) {

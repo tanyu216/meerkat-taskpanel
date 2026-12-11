@@ -36,7 +36,7 @@ import { closeSync, fsyncSync, openSync, readFileSync, rmSync, unlinkSync, write
 import { dirname, join } from "node:path";
 
 import { SECRET_FILE_MODE, VERSION, WRITER_LOCK_FILENAME } from "../../foundation/constants.mjs";
-import { pidMatches, processStartToken } from "../../foundation/daemon-state.mjs";
+import { pidMatches, processStartToken, stopProcessCommand } from "../../foundation/daemon-state.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { redactText } from "../../foundation/redact.mjs";
 import { ensureDir } from "./paths.mjs";
@@ -82,6 +82,7 @@ export function isProcessAlive(pid) {
  */
 export function acquireWriterLock(dataDir, options = {}) {
   const pid = options.pid ?? process.pid;
+  const platform = options.platform ?? process.platform;
   const path = writerLockPath(dataDir);
   ensureDir(dirname(path));
 
@@ -99,7 +100,7 @@ export function acquireWriterLock(dataDir, options = {}) {
         message: `another taskd (pid ${holder.pid}) already owns ${dataDir}`,
         details: { dataDir, pid: holder.pid, path, startedAt: holder.startedAt ?? null },
         hint: {
-          fix: `stop it (kill ${holder.pid}), or set TASKD_DATA_DIR to another directory`,
+          fix: `stop it (${stopProcessCommand(holder.pid, { platform })}), or set TASKD_DATA_DIR to another directory`,
           lockFile: path,
         },
       });

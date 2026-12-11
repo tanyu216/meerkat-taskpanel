@@ -30,8 +30,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, describe, it } from "node:test";
 
-import { SSE_SHUTDOWN_EVENT } from "../../src/foundation/constants.mjs";
+import { SSE_SHUTDOWN_EVENT, WRITER_LOCK_FILENAME } from "../../src/foundation/constants.mjs";
 import { SHUTDOWN_GRACE_MS, closeServer, createTaskd } from "../../src/server/index.mjs";
+import { parseServerArgs, stopTaskd } from "../../src/server/main.mjs";
 import { formatShutdown } from "../../src/server/sse.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -314,5 +315,50 @@ describe("server/shutdown — the real daemon, signalled for real", () => {
     } finally {
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     }
+  });
+
+  it("exits 0 cleanly via the cross-platform control file (win32 graceful channel) and cleans up WAL, lock and pointer", async () => {
+    const dir = tempDir();
+    const daemon = startDaemon(dir);
+    try {
+      const url = await waitForLine(daemon, /url=(http:\/\/\S+)/);
+      assert.ok(url, `the daemon never reported a URL\n${daemon.output().stderr}`);
+      assert.equal(existsSync(join(dir, WRITER_LOCK_FILENAME)), true, "write lock exists while running");
+      assert.equal(existsSync(join(dir, "runtime.json")), true, "runtime pointer exists while running");
+
+      const stopOutcome = await stopTaskd({
+        dataDir: dir,
+        platform: "win32",
+        timeoutMs: 5_000,
+      });
+      assert.equal(stopOutcome.ok, true);
+      assert.equal(stopOutcome.method, "control-file");
+
+      const outcome = await withTimeout(daemon.exited, 5_000);
+      assert.notEqual(outcome, "timeout", "control-file shutdown must exit promptly");
+      assert.equal(outcome.code, 0, `exit code ${outcome.code}, signal ${outcome.signal}`);
+      assert.match(daemon.output().stderr, /event=shutdown_signal .*taskd_shutdown — closing/);
+      assert.equal(
+        readdirSync(dir).some((name) => name.endsWith("-wal")),
+        false,
+        "graceful control-file shutdown checkpoints SQLite cleanly",
+      );
+      assert.equal(existsSync(join(dir, "runtime.json")), false, "runtime pointer removed");
+      assert.equal(existsSync(join(dir, WRITER_LOCK_FILENAME)), false, "writer lock released");
+      assert.equal(existsSync(join(dir, "taskd.shutdown")), false, "control file cleaned up");
+    } finally {
+      if (daemon.child.exitCode === null && daemon.child.signalCode === null) daemon.child.kill("SIGKILL");
+    }
+  });
+
+  it("parses direct server CLI arguments for Windows Task Scheduler XML launches", () => {
+    assert.deepEqual(
+      parseServerArgs(["--data-dir", "C:\\Users\\alice\\.data", "--runtime-pointer", "C:\\Users\\alice\\runtime.json", "--env-file", "C:\\Users\\alice\\.env"]),
+      {
+        dataDir: "C:\\Users\\alice\\.data",
+        runtimePointer: "C:\\Users\\alice\\runtime.json",
+        envFile: "C:\\Users\\alice\\.env",
+      },
+    );
   });
 });

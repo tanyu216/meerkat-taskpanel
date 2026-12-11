@@ -25,6 +25,7 @@ import { dirname } from "node:path";
 import { installEntryCrashGuard, registerLongLivedEntry } from "../foundation/crash-guard.mjs";
 import { processStartToken } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
+import { watchShutdownControl } from "../foundation/shutdown-control.mjs";
 import {
   STATUS_AWAITING,
   STATUS_BACKLOG,
@@ -656,15 +657,29 @@ export async function runSubscribe(opts, env = process.env, deps = {}) {
   return 0;
 }
 
-/** One subscriber process, owning SIGINT/SIGTERM. */
+/** One subscriber process, owning SIGINT/SIGTERM and the Windows shutdown control channel. */
 export async function runOnce(opts, env = process.env, deps = {}) {
   const controller = new AbortController();
   const stop = () => controller.abort();
+  const stateDir =
+    deps.stateDir ??
+    (typeof opts.state === "string" && opts.state !== "" ? dirname(opts.state) : null);
+  const control =
+    stateDir !== null && stateDir !== ""
+      ? watchShutdownControl({
+          dir: stateDir,
+          name: "subscribe",
+          pid: process.pid,
+          ...(deps.shutdownPollMs === undefined ? {} : { pollMs: deps.shutdownPollMs }),
+          onShutdown: stop,
+        })
+      : null;
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
   try {
     return await runSubscribe(opts, env, { ...deps, controller });
   } finally {
+    control?.stop();
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
   }

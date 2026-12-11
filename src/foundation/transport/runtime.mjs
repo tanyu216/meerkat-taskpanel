@@ -44,7 +44,7 @@ import {
   URL_ENV,
   WRITER_LOCK_FILENAME,
 } from "../constants.mjs";
-import { liveLockHolder } from "../daemon-state.mjs";
+import { liveLockHolder, stopProcessCommand } from "../daemon-state.mjs";
 import { parseEnvBool } from "../env-file.mjs";
 import { DomainError, ERROR_CODE } from "../errors.mjs";
 import {
@@ -360,7 +360,7 @@ export async function ensureBoard(options = {}) {
       {
         details: { pid: lockHolder.pid, lock: WRITER_LOCK_FILENAME, logFile: logFilePath(dataDir) },
         hint: {
-          fix: `stop it (kill ${lockHolder.pid}) and retry, or read ${logFilePath(dataDir)}`,
+          fix: `stop it (${stopProcessCommand(lockHolder.pid, { platform })}) and retry, or read ${logFilePath(dataDir)}`,
         },
       },
     );

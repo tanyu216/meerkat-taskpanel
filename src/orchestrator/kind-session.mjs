@@ -244,16 +244,27 @@ function createSkillEvidenceTracker({ cwd, emit, onToolCall = null }) {
 }
 
 /**
- * Default POSIX signal interrupt helper for per-session adapters that explicitly
- * declare signal-based interruption (`SIGINT` with `SIGTERM` fallback).
+ * Cross-platform signal interrupt helper for per-session adapters that
+ * explicitly declare signal-based interruption.
+ *
+ *   - POSIX: sends `SIGINT`, waits up to `graceMs` for the turn or process to
+ *     settle, then escalates to `SIGTERM`.
+ *   - Windows (`win32`): `child.kill("SIGINT")` invokes `TerminateProcess`
+ *     immediately rather than delivering a soft interrupt. Degrade gracefully
+ *     by closing stdin (`endStdin`) first so cooperative CLIs can exit cleanly
+ *     within a bounded grace window, escalating to `SIGTERM` only if still
+ *     alive, and waiting for `closed || exited` before returning so callers
+ *     never race an asynchronous termination or report spurious errors.
  *
  * Adapters must opt in by wiring `interrupt: interruptWithSignal`; omitting
  * `interrupt` leaves the capability `null` (fail-closed, BM-11).
  *
- * @param {{closed: boolean, exited: boolean, inFlight: boolean, kill: (sig: string) => void}} ctx
+ * @param {{closed: boolean, exited: boolean, inFlight: boolean, kill: (sig: string) => void, endStdin?: () => void}} ctx
+ * @param {{graceMs?: number, exitWaitMs?: number, forceExit?: boolean, platform?: string}} [options]
  */
 export async function interruptWithSignal(ctx, options = {}) {
   if (ctx.closed || ctx.exited) return;
+  const platform = options.platform ?? process.platform;
   const rawGrace = options.graceMs ?? ctx.opts?.interruptGraceMs;
   const graceMs = Number.isFinite(Number(rawGrace)) && Number(rawGrace) >= 0 ? Number(rawGrace) : 10_000;
   // When called after timeout/finish (`!ctx.inFlight`), `!ctx.inFlight` is already
@@ -261,6 +272,38 @@ export async function interruptWithSignal(ctx, options = {}) {
   // SIGINT-ignoring hung child. Wait for process exit instead.
   const waitForExit = options.forceExit === true || !ctx.inFlight;
   const stepMs = Math.min(50, Math.max(10, Math.floor(graceMs / 4) || 10));
+
+  if (platform === "win32") {
+    const winGraceMs = options.graceMs !== undefined ? graceMs : Math.min(graceMs, 2_000);
+    const exitWaitMs =
+      Number.isFinite(Number(options.exitWaitMs)) && Number(options.exitWaitMs) >= 0
+        ? Number(options.exitWaitMs)
+        : 2_000;
+    const winStepMs = Math.min(50, Math.max(10, Math.floor(winGraceMs / 4) || 10));
+    if (typeof ctx.endStdin === "function") {
+      try {
+        ctx.endStdin();
+      } catch {
+        // Stdin already closed.
+      }
+      const cooperative = await waitFor(
+        () => (waitForExit ? ctx.closed || ctx.exited : !ctx.inFlight || ctx.closed || ctx.exited),
+        winGraceMs,
+        winStepMs,
+      );
+      if (cooperative || ctx.closed || ctx.exited) return;
+    }
+    try {
+      ctx.kill("SIGTERM");
+    } catch {
+      // Already gone.
+    }
+    if (!ctx.closed && !ctx.exited && exitWaitMs > 0) {
+      await waitFor(() => ctx.closed || ctx.exited, exitWaitMs, Math.min(50, Math.max(10, Math.floor(exitWaitMs / 4) || 10)));
+    }
+    return;
+  }
+
   ctx.kill("SIGINT");
   const finished = await waitFor(
     () => (waitForExit ? ctx.closed || ctx.exited : !ctx.inFlight || ctx.closed || ctx.exited),

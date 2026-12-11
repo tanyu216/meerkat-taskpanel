@@ -719,6 +719,36 @@ describe("hub server (in process)", () => {
     await consume;
   });
 
+  it("stops cleanly on an authenticated shutdown socket command and removes pointer and owner lock", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "meerkat-hub-shutdown-op-"));
+    try {
+      const token = `${TOKEN}-shutdown-op`;
+      const stopEnv = { ...env, MEERKAT_HUB_DIR: dir };
+      const paths = hubPaths(board.url, token, stopEnv);
+      const localHub = await runHub(
+        { client, board: { url: board.url, token }, env: stopEnv },
+        { log: () => {} },
+      );
+      const live = readJsonFile(paths.pointer);
+      assert.ok(live && typeof live.port === "number");
+      assert.equal(existsSync(paths.owner), true);
+
+      const reply = await hubCall(
+        live,
+        live.token,
+        { op: "shutdown" },
+        { match: (record) => record?.op === "shutdown" },
+      );
+      assert.equal(reply.ok, true);
+      assert.equal(reply.pid, process.pid);
+      await localHub.wait();
+      assert.equal(existsSync(paths.pointer), false, "pointer removed on graceful shutdown op");
+      assert.equal(existsSync(paths.owner), false, "owner lock removed on graceful shutdown op");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("answers status and stop by registration id", async () => {
     board.add("DEMO-0030", "uuid-30", "# id\n");
     const detach = await cli(["export", "watch", "DEMO-0030", "--dir", projectDir, "--detach", "--json"]);

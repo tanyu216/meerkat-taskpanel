@@ -29,6 +29,7 @@ import { CLI_EXIT, DIRECTOR_SKILL_NAME, VERSION } from "../foundation/constants.
 import { readJsonFile, writeJsonFile } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { statePathsForDir, STOP_DRAIN_MS } from "../foundation/loop-state.mjs";
+import { watchShutdownControl } from "../foundation/shutdown-control.mjs";
 
 import { beginBootHealth } from "./boot-health.mjs";
 import * as passesEntry from "./passes.mjs";
@@ -168,10 +169,12 @@ export async function runDaemon(opts, env, log, hooks = {}) {
     }, Math.max(1, opts.continueInterval) * 1000);
   }
 
+  let stopShutdownWatch = () => {};
   let shutdownPromise = null;
   const shutdown = () =>
     (shutdownPromise ??= (async () => {
       stopping = true;
+      stopShutdownWatch();
       clearInterval(pingTimer);
       if (continueTimer !== null) clearInterval(continueTimer);
       const drained = await drainInFlight(inFlight, drainMs);
@@ -195,6 +198,17 @@ export async function runDaemon(opts, env, log, hooks = {}) {
     }
     await shutdown();
     return 0;
+  }
+  const stateDir = typeof opts.state === "string" && opts.state !== "" ? dirname(opts.state) : null;
+  if (stateDir !== null) {
+    const control = watchShutdownControl({
+      dir: stateDir,
+      name: "supervisor",
+      pid: process.pid,
+      ...(hooks.shutdownPollMs === undefined ? {} : { pollMs: hooks.shutdownPollMs }),
+      onShutdown: () => void shutdown(),
+    });
+    stopShutdownWatch = control.stop;
   }
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
@@ -305,15 +319,27 @@ export async function main(argv, env = process.env, io = {}) {
       case "subscribe":
         return await finish(await subscribeEntry.runOnce(opts, env, { log, onFirstTick }));
       case "session": {
-        // The resident pool is long-lived. A signal closes it cleanly; the
-        // service manager is responsible for restarting the process.
+        // The resident pool is long-lived. A signal (POSIX) or shutdown control
+        // file (Windows) closes it cleanly; the service manager is responsible
+        // for restarting the process.
         const controller = new AbortController();
         const abort = () => controller.abort();
         process.once("SIGTERM", abort);
         process.once("SIGINT", abort);
-        return await finish(
-          await runSession(opts, { log, signal: controller.signal, onFirstTick, syncModels: true }),
-        );
+        const stateDir = typeof opts.state === "string" && opts.state !== "" ? dirname(opts.state) : null;
+        const control =
+          stateDir !== null
+            ? watchShutdownControl({ dir: stateDir, name: "session", pid: process.pid, onShutdown: abort })
+            : null;
+        try {
+          return await finish(
+            await runSession(opts, { log, signal: controller.signal, onFirstTick, syncModels: true }),
+          );
+        } finally {
+          control?.stop();
+          process.removeListener("SIGTERM", abort);
+          process.removeListener("SIGINT", abort);
+        }
       }
       default:
         return await finish(await runDaemon(opts, env, log, { onFirstTick }));

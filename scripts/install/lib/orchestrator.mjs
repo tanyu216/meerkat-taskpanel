@@ -56,6 +56,7 @@ import {
   roleSkillNames,
   runProjectMapMigration,
 } from "./skills.mjs";
+import { isoDurationFromSeconds } from "./supervisor.mjs";
 import { pathDelimiterFor, unitPath } from "./unit-path.mjs";
 import { createLineReader, runWizard, wizardShouldRun } from "./wizard.mjs";
 
@@ -84,6 +85,10 @@ const SCHED_TEMPLATES = Object.freeze([
   ["scheduling/systemd/meerkat-taskpanel-subscribe.service", "systemd/meerkat-taskpanel-subscribe.service"],
   ["scheduling/systemd/meerkat-taskpanel-session.service", "systemd/meerkat-taskpanel-session.service"],
   ["scheduling/cron/meerkat-taskpanel.cron", "cron/meerkat-taskpanel.cron"],
+  ["scheduling/schtasks/meerkat-taskpanel-ping.xml", "schtasks/meerkat-taskpanel-ping.xml"],
+  ["scheduling/schtasks/meerkat-taskpanel-continue.xml", "schtasks/meerkat-taskpanel-continue.xml"],
+  ["scheduling/schtasks/meerkat-taskpanel-subscribe.xml", "schtasks/meerkat-taskpanel-subscribe.xml"],
+  ["scheduling/schtasks/meerkat-taskpanel-session.xml", "schtasks/meerkat-taskpanel-session.xml"],
 ]);
 
 // ---------------------------------------------------------------------------
@@ -706,8 +711,15 @@ function buildTpVars({
     env,
   });
 
+  const escapeXml = (value) =>
+    String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+
   const vars = {
     AGENT: agentName,
+    AGENT_XML: escapeXml(agentName),
     HUMAN: humanName,
     REPO: repo,
     SHIM: shim,
@@ -721,10 +733,16 @@ function buildTpVars({
     LOOP: loopLegacy,
     LEGACY_STATE_DIR: loopLegacy,
     STATE_DIR: stateDir,
+    STATE_DIR_XML: escapeXml(stateDir),
     CLI: cli,
+    CLI_XML: escapeXml(cli),
     CONFIG_DIR: configDir,
+    CONFIG_DIR_XML: escapeXml(configDir),
+    ALERTS_LOG_JS: JSON.stringify(join(configDir, "logs", "alerts.log")).slice(1, -1),
     LOG: logFile,
+    LOG_XML: escapeXml(logFile),
     NOTIFY: notify,
+    NOTIFY_XML: escapeXml(notify),
     ENV: envPath,
     LEGACY_ENV: legacyEnv,
     SCHED: sched,
@@ -733,11 +751,14 @@ function buildTpVars({
     WORKFLOW: workflow,
     KIND_ORDER: resolvedKindOrder,
     PING_INTERVAL: String(pingInt),
+    PING_INTERVAL_ISO: isoDurationFromSeconds(pingInt),
     CONTINUE_INTERVAL: String(contInt),
+    CONTINUE_INTERVAL_ISO: isoDurationFromSeconds(contInt),
     CONTINUE: continueFlag,
     PING_CRON: pingCron,
     CONTINUE_CRON: continueCron,
     NODE: nodeBin,
+    NODE_XML: escapeXml(nodeBin),
     UNIT_PATH_LAUNCHD: unitPathLaunchd,
     UNIT_PATH_CRON: unitPathCron,
     CLI_ON_PATH: cliOnPath ? "1" : "0",
@@ -969,8 +990,8 @@ function applySupervisorStep({
     err(`MEERKAT_TASKPANEL_SUPERVISOR must be enable, disable, status or none (got '${action}').`);
     return 1;
   }
-  if (!["auto", "launchd", "systemd", "cron"].includes(scheduler)) {
-    err(`MEERKAT_TASKPANEL_SCHEDULER must be auto, launchd, systemd or cron (got '${scheduler}').`);
+  if (!["auto", "launchd", "systemd", "cron", "schtasks"].includes(scheduler)) {
+    err(`MEERKAT_TASKPANEL_SCHEDULER must be auto, launchd, systemd, cron or schtasks (got '${scheduler}').`);
     return 1;
   }
 
@@ -1147,6 +1168,7 @@ function installScheduling({
   log(`${vars.ACTOR_KIND}: to start the supervisor, load one of these (nothing is loaded for you):`);
   log(`  launchd:  launchctl load ${join(vars.SCHED, "launchd", "com.meerkat-taskpanel.ping.plist")}   # and .continue.plist + .subscribe.plist`);
   log(`  systemd:  mkdir -p ~/.config/systemd/user && cp ${join(vars.SCHED, "systemd")}/* ~/.config/systemd/user/ && systemctl --user enable --now meerkat-taskpanel-ping.timer meerkat-taskpanel-continue.timer meerkat-taskpanel-subscribe.service`);
+  log(`  schtasks: schtasks /Create /TN MeerkatTaskPanel.${vars.AGENT}.${vars.ACTOR_KIND}.session /XML "${join(vars.SCHED, "schtasks", "meerkat-taskpanel-session.xml")}" /F   # and .ping, .continue, .subscribe`);
   log(`  cron:     crontab ${join(vars.SCHED, "cron", "meerkat-taskpanel.cron")}   # no event daemon: cron cannot host one`);
   return true;
 }
@@ -1387,7 +1409,7 @@ Options:
                     Loop actor kind(s) the supervisor action applies to
   --supervisor-allow-non-login-home
                     Override the login-home safety guard for supervisor actions
-  --scheduler <m>   auto | launchd | systemd | cron (default: auto)
+  --scheduler <m>   auto | launchd | systemd | cron | schtasks (default: auto)
   --link            Link the board skill instead of copying it (Windows: directory junction
                     with copy fallback; skill hosts always copy)
   --force           Overwrite managed files (never .env, .data, roles/, or projects.json)
@@ -1542,7 +1564,7 @@ export function parseInstallArgs(argv, { allowSubcommand = true } = {}) {
       out.supervisorAllowNonLoginHome = true;
       out.optionCount += 1;
     } else if (arg === "--scheduler") {
-      out.scheduler = take("--scheduler requires a value (auto|launchd|systemd|cron)");
+      out.scheduler = take("--scheduler requires a value (auto|launchd|systemd|cron|schtasks)");
       out.optionCount += 1;
     } else if (arg.startsWith("--scheduler=")) {
       out.scheduler = arg.slice("--scheduler=".length);
@@ -2347,8 +2369,8 @@ export async function runInstaller(argv, io = {}) {
     parsed.supervisorAllowNonLoginHome || env.MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME === "1";
 
   const scheduler = schedulerFlag || env.MEERKAT_TASKPANEL_SCHEDULER || "auto";
-  if (!["auto", "launchd", "systemd", "cron"].includes(scheduler)) {
-    return die(`invalid --scheduler: ${scheduler} (expected auto|launchd|systemd|cron)`);
+  if (!["auto", "launchd", "systemd", "cron", "schtasks"].includes(scheduler)) {
+    return die(`invalid --scheduler: ${scheduler} (expected auto|launchd|systemd|cron|schtasks)`);
   }
 
   const supKindsRes = supervisorActorKindsValue(supervisor, parsed.supervisorActorKinds, targets, { err });
