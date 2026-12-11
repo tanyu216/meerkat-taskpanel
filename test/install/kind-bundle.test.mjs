@@ -20,7 +20,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { after, describe, it } from "node:test";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
@@ -970,17 +970,14 @@ describe("cross-platform shims and Node SessionStart hook", () => {
           MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
           MEERKAT_TASKPANEL_SKIP_HUB_STOP: "1",
         },
-        io: {
-          log: (line = "") => stdout.push(line),
-          err: (line = "") => stderr.push(line),
-          writeOut: (s) => stdout.push(s),
-          writeErr: (s) => stderr.push(s),
-          isTTY: false,
-        },
+        stdout: (s) => stdout.push(s),
+        stderr: (s) => stderr.push(s),
+        stdinIsTTY: false,
       },
     );
 
     assert.equal(code, 0, stderr.join("\n"));
+    assert.match(stdout.join(""), /install\.sh: claude/, "installer stdout should be captured");
 
     const cmdShim = join(home, ".claude", "bin", "taskctl.cmd");
     assert.equal(existsSync(cmdShim), true, "taskctl.cmd shim must be generated on win32");
@@ -1047,5 +1044,130 @@ describe("cross-platform shims and Node SessionStart hook", () => {
       missingRun.stdout,
     );
     assert.match(missingRun.stdout, /-- the eight rules --/);
+  });
+
+  it("rejects unsafe win32 cmd.exe arguments and shim paths in session-start.mjs without spawning cmd.exe (exit 0)", async () => {
+    const home = makeTempDir();
+    const stdout = [];
+    const stderr = [];
+    const code = await runInstaller(
+      ["--target", "claude", "--agent-name", "alice", "--prefix", home, "--supervisor=none", "--yes"],
+      {
+        platform: "win32",
+        env: {
+          ...agentEnv(home),
+          MEERKAT_TASKPANEL_CONFIG_DIR: kindConfigDirFor(home),
+          MEERKAT_TASKPANEL_ENV_FILE: join(home, ".env"),
+          MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
+          MEERKAT_TASKPANEL_SKIP_HUB_STOP: "1",
+        },
+        stdout: (s) => stdout.push(s),
+        stderr: (s) => stderr.push(s),
+        stdinIsTTY: false,
+      },
+    );
+    assert.equal(code, 0, stderr.join("\n"));
+
+    const hookPath = join(home, ".claude", "hooks", "meerkat-taskpanel-session-start.mjs");
+    const mod = await import(`${pathToFileURL(hookPath).href}?t=${Date.now()}`);
+    assert.equal(typeof mod.quoteWin32Arg, "function", "session-start.mjs must export quoteWin32Arg");
+    assert.equal(typeof mod.prepareWin32ShimSpawn, "function", "session-start.mjs must export prepareWin32ShimSpawn");
+    assert.equal(typeof mod.runSessionStart, "function", "session-start.mjs must export runSessionStart");
+
+    // 1. quoteWin32Arg rejects NUL / CR / LF and double-escapes cmd metacharacters.
+    for (const badArg of ["alice\ncalc.exe", "alice\rcalc.exe", "alice\0calc.exe"]) {
+      assert.throws(() => mod.quoteWin32Arg(badArg), TypeError);
+    }
+    const quoted = mod.quoteWin32Arg("alice&whoami");
+    assert.match(quoted, /\^\^\^&/, "cmd metacharacters must be double-escaped for ComSpec + batch expansion");
+
+    // 2. prepareWin32ShimSpawn rejects quotes, percent signs, and control characters in shimPath.
+    for (const badPath of [
+      'C:\\bad"path\\taskctl.cmd',
+      "C:\\bad%TEMP%\\taskctl.cmd",
+      "C:\\bad\\taskctl.cmd\ncalc.exe",
+      "C:\\bad\\taskctl.cmd\rcalc.exe",
+      "C:\\bad\\taskctl.cmd\0calc.exe",
+    ]) {
+      assert.throws(() => mod.prepareWin32ShimSpawn(badPath, ["issue", "candidates"]), TypeError);
+    }
+
+    // 3. Valid win32 .cmd shim builds safe ComSpec /d /s /c invocation.
+    const calls = [];
+    const fakeSpawn = (command, args, options) => {
+      calls.push({ command, args, options });
+      return { status: 0, stdout: "TP-0001 ready\n", stderr: "" };
+    };
+    let out = "";
+    const okExit = mod.runSessionStart({
+      platform: "win32",
+      shimPath: "C:\\Users\\alice\\.claude\\bin\\taskctl.cmd",
+      env: { ComSpec: "C:\\Windows\\System32\\cmd.exe", TASKCTL_AGENT: "alice&bob" },
+      isRunnableShim: () => true,
+      spawn: fakeSpawn,
+      writeOut: (s) => {
+        out += s;
+      },
+    });
+    assert.equal(okExit, 0);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].command, "C:\\Windows\\System32\\cmd.exe");
+    assert.deepEqual(calls[0].args.slice(0, 3), ["/d", "/s", "/c"]);
+    assert.equal(calls[0].options.windowsVerbatimArguments, true);
+    assert.equal(calls[0].options.windowsHide, true);
+    assert.match(out, /TP-0001 ready/);
+    assert.match(out, /-- the eight rules --/);
+
+    // 4. Unsafe TASKCTL_AGENT (\n / \r / \0) never spawns cmd.exe and stays non-fatal (exit 0).
+    for (const badAgent of ["alice\ncalc.exe", "alice\rcalc.exe", "alice\0calc.exe"]) {
+      const blockedCalls = [];
+      let blockedOut = "";
+      const exit = mod.runSessionStart({
+        platform: "win32",
+        shimPath: "C:\\Users\\alice\\.claude\\bin\\taskctl.cmd",
+        env: { ComSpec: "C:\\Windows\\System32\\cmd.exe", TASKCTL_AGENT: badAgent },
+        isRunnableShim: () => true,
+        spawn: (...a) => {
+          blockedCalls.push(a);
+          return { status: 0, stdout: "", stderr: "" };
+        },
+        writeOut: (s) => {
+          blockedOut += s;
+        },
+      });
+      assert.equal(exit, 0, "unsafe TASKCTL_AGENT must stay non-fatal (exit 0)");
+      assert.equal(blockedCalls.length, 0, "cmd.exe must never be spawned for unsafe TASKCTL_AGENT");
+      assert.match(blockedOut, /skipped taskctl shim/i);
+      assert.match(blockedOut, /-- the eight rules --/);
+    }
+
+    // 5. Unsafe shimPath (" / % / \n / \r / \0) never spawns cmd.exe and stays non-fatal (exit 0).
+    for (const badShim of [
+      'C:\\Users\\a"b\\.claude\\bin\\taskctl.cmd',
+      "C:\\Users\\%TEMP%\\.claude\\bin\\taskctl.cmd",
+      "C:\\Users\\alice\\.claude\\bin\\taskctl.cmd\ncalc.exe",
+      "C:\\Users\\alice\\.claude\\bin\\taskctl.cmd\rcalc.exe",
+      "C:\\Users\\alice\\.claude\\bin\\taskctl.cmd\0calc.exe",
+    ]) {
+      const blockedCalls = [];
+      let blockedOut = "";
+      const exit = mod.runSessionStart({
+        platform: "win32",
+        shimPath: badShim,
+        env: { ComSpec: "C:\\Windows\\System32\\cmd.exe", TASKCTL_AGENT: "alice" },
+        isRunnableShim: () => true,
+        spawn: (...a) => {
+          blockedCalls.push(a);
+          return { status: 0, stdout: "", stderr: "" };
+        },
+        writeOut: (s) => {
+          blockedOut += s;
+        },
+      });
+      assert.equal(exit, 0, "unsafe shimPath must stay non-fatal (exit 0)");
+      assert.equal(blockedCalls.length, 0, "cmd.exe must never be spawned for unsafe shimPath");
+      assert.match(blockedOut, /skipped taskctl shim/i);
+      assert.match(blockedOut, /-- the eight rules --/);
+    }
   });
 });

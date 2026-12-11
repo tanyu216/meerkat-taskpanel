@@ -7,63 +7,19 @@
 // never block the session.
 
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync } from "node:fs";
+import { accessSync, constants, existsSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const DEFAULT_AGENT = {{AGENT_JSON}};
-const SHIM = {{SHIM_JSON}};
-const CLI = {{CLI_JSON}};
+const DEFAULT_SHIM = {{SHIM_JSON}};
+const DEFAULT_CLI = {{CLI_JSON}};
 
-const name = process.env.TASKCTL_AGENT || DEFAULT_AGENT;
+const WIN32_CMD_META_RE = /[()%!^"<>&|]/g;
+const WIN32_FORBIDDEN_ARG_RE = /[\0\r\n]/;
+const WIN32_FORBIDDEN_CMD_RE = /[\0\r\n"%]/;
 
-function isRunnableShim(path) {
-  if (!existsSync(path)) return false;
-  if (process.platform === "win32") return true;
-  try {
-    accessSync(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function quoteWin32Arg(arg) {
-  const text = String(arg);
-  const quoted = `"${text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1")}"`;
-  return quoted.replace(/[()%!^"<>&|]/g, "^$&").replace(/[()%!^"<>&|]/g, "^$&");
-}
-
-function runShim(shimPath, args) {
-  if (process.platform === "win32" && /\.(cmd|bat)$/i.test(shimPath)) {
-    const comspec = process.env.ComSpec || process.env.COMSPEC || "cmd.exe";
-    const inner = [`"${shimPath}"`, ...args.map(quoteWin32Arg)].join(" ");
-    return spawnSync(comspec, ["/d", "/s", "/c", `"${inner}"`], {
-      encoding: "utf8",
-      windowsVerbatimArguments: true,
-      windowsHide: true,
-    });
-  }
-  return spawnSync(shimPath, args, { encoding: "utf8" });
-}
-
-process.stdout.write("\n== Meerkat TaskPanel ==\n");
-process.stdout.write(`-- claimable for ${name} --\n`);
-
-if (isRunnableShim(SHIM)) {
-  const res = runShim(SHIM, ["issue", "candidates", "--assignee", name]);
-  if (res.stdout) process.stdout.write(res.stdout);
-  if (res.stderr) process.stdout.write(res.stderr);
-} else {
-  // PATH-independent fallback: the shim lives under the user's home and is *not* on
-  // PATH, so a bare `taskctl` here would be a command the user cannot run. Name
-  // the shim by absolute path, and offer the repo CLI for the case where the shim
-  // is missing but node is present.
-  process.stdout.write(`(taskctl shim or node not found — try: ${SHIM} issue candidates --assignee ${name})\n`);
-  process.stdout.write(
-    `  or: node ${CLI} --actor-kind claude --agent ${name} issue candidates --assignee ${name}\n`,
-  );
-}
-
-process.stdout.write(`
+const EIGHT_RULES = `
 -- the eight rules --
 1. claim-first — read \`issue candidates --assignee <me>\`, then take exactly one with \`issue move <ref> in_progress\`. A supervisor handoff already holds the claim: obey the handoff and heartbeat; do not re-claim
 2. claim only what is yours — never someone else's card, a \`backlog\` card, an \`epic\`, or one with an unfinished \`depends_on\` blocker
@@ -73,4 +29,122 @@ process.stdout.write(`
 6. self-review is not acceptance — stop at \`in_review\`; the card's \`acceptance_mode\` names the closer (the loop after an APPROVE, a person, or the deliverer for \`off\`)
 7. never preempt on conflict — on \`VERSION_CONFLICT\` or staleness re-read once, never blind-retry
 8. stay traceable — carry the session id on every write
-`);
+`;
+
+export function isRunnableShim(path, platform = process.platform) {
+  if (!existsSync(path)) return false;
+  if (platform === "win32") return true;
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function quoteWin32Arg(arg) {
+  const text = String(arg);
+  if (WIN32_FORBIDDEN_ARG_RE.test(text)) {
+    throw new TypeError("Windows batch arguments cannot contain NUL, CR, or LF characters");
+  }
+  const quoted = `"${text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1")}"`;
+  return quoted.replace(WIN32_CMD_META_RE, "^$&").replace(WIN32_CMD_META_RE, "^$&");
+}
+
+export function prepareWin32ShimSpawn(shimPath, args = [], env = process.env) {
+  const cmdText = String(shimPath);
+  if (WIN32_FORBIDDEN_CMD_RE.test(cmdText)) {
+    throw new TypeError(
+      "Windows batch command path cannot contain quotes, percent signs, or control characters",
+    );
+  }
+  const comspec = env.ComSpec || env.COMSPEC || "cmd.exe";
+  const escapedArgs = args.map((arg) => quoteWin32Arg(arg));
+  const inner = [`"${cmdText}"`, ...escapedArgs].join(" ");
+  return {
+    command: comspec,
+    args: ["/d", "/s", "/c", `"${inner}"`],
+    options: {
+      encoding: "utf8",
+      windowsVerbatimArguments: true,
+      windowsHide: true,
+    },
+  };
+}
+
+export function runShim(shimPath, args, opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
+  const spawn = opts.spawn ?? spawnSync;
+  const cmdText = String(shimPath);
+  if (WIN32_FORBIDDEN_ARG_RE.test(cmdText)) {
+    throw new TypeError("Shim command path cannot contain NUL, CR, or LF characters");
+  }
+  if (platform === "win32" && /\.(cmd|bat)$/i.test(cmdText)) {
+    const spec = prepareWin32ShimSpawn(cmdText, args, env);
+    return spawn(spec.command, spec.args, spec.options);
+  }
+  return spawn(cmdText, args, { encoding: "utf8" });
+}
+
+export function runSessionStart(opts = {}) {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const SHIM = opts.shimPath ?? DEFAULT_SHIM;
+  const CLI = opts.cliPath ?? DEFAULT_CLI;
+  const defaultAgent = opts.defaultAgent ?? DEFAULT_AGENT;
+  const writeOut = opts.writeOut ?? ((s) => process.stdout.write(s));
+  const spawn = opts.spawn ?? spawnSync;
+  const checkRunnable = opts.isRunnableShim ?? ((p) => isRunnableShim(p, platform));
+
+  const name = env.TASKCTL_AGENT || defaultAgent;
+
+  writeOut("\n== Meerkat TaskPanel ==\n");
+  writeOut(`-- claimable for ${name} --\n`);
+
+  if (checkRunnable(SHIM)) {
+    try {
+      const res = runShim(SHIM, ["issue", "candidates", "--assignee", name], {
+        platform,
+        env,
+        spawn,
+      });
+      if (res?.stdout) writeOut(res.stdout);
+      if (res?.stderr) writeOut(res.stderr);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      writeOut(`(skipped taskctl shim: ${reason})\n`);
+    }
+  } else {
+    // PATH-independent fallback: the shim lives under the user's home and is *not* on
+    // PATH, so a bare `taskctl` here would be a command the user cannot run. Name
+    // the shim by absolute path, and offer the repo CLI for the case where the shim
+    // is missing but node is present.
+    writeOut(`(taskctl shim or node not found — try: ${SHIM} issue candidates --assignee ${name})\n`);
+    writeOut(
+      `  or: node ${CLI} --actor-kind claude --agent ${name} issue candidates --assignee ${name}\n`,
+    );
+  }
+
+  writeOut(EIGHT_RULES);
+  return 0;
+}
+
+function canonicalPath(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+function isDirectExecution(argv1 = process.argv[1]) {
+  if (typeof argv1 !== "string") return false;
+  const left = canonicalPath(argv1);
+  const right = canonicalPath(fileURLToPath(import.meta.url));
+  return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+if (isDirectExecution()) {
+  runSessionStart();
+}

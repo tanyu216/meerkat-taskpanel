@@ -1,11 +1,10 @@
 /**
  * The interactive installer wizard.
  *
- * The helpers are shell functions in `scripts/install/_wizard.sh`; they are
- * source-only (no top-level side effects), so every case here sources the file
- * and feeds stdin, the same idiom `claim-unassigned.test.mjs` uses for
- * `_common.sh`. `--interactive` is the deterministic end-to-end hook: it forces
- * the wizard even on a pipe, so no pty is needed.
+ * The helpers are pure Node.js ESM exports in `scripts/install/lib/wizard.mjs`
+ * (no top-level side effects), so every unit case imports the module directly
+ * with synthetic prompt streams. `--interactive` is the deterministic end-to-end
+ * hook: it forces the wizard even on a pipe, so no pty is needed.
  */
 
 import assert from "node:assert/strict";

@@ -10,7 +10,7 @@
  * `session`/`subscribe` units (`kickstart -k` / `systemctl --user restart`) and leaves a
  * stopped unit, and the two one-shot timers, untouched. This module is the one deliberate exception
  * — the opt-in path the contract fixes in `docs/scheduling.md` §"Enabling the supervisor
- * (opt-in)" — run by `scripts/install/_common.sh` for each loop agent kind when the user asked
+ * (opt-in)" — run by `scripts/install/lib/orchestrator.mjs` for each loop agent kind when the user asked
  * for it (`--supervisor=enable|disable|status`, `MEERKAT_TASKPANEL_SUPERVISOR`, or a `y`
  * to the one-time TTY question, whose default is **N**).
  *
@@ -1177,7 +1177,7 @@ export function mechanisms(context) {
  */
 export function machineStatus(options = {}) {
   const home = options.home ?? homedir();
-  // The installer's own default (`agent_name()` in `_common.sh`); an empty flag must not
+  // The installer's own default (`agentName()` in `orchestrator.mjs`); an empty flag must not
   // build a label with an empty segment, which would match nothing.
   const agent = options.agent || "Worker";
   const run = options.run ?? spawnSync;
@@ -1638,7 +1638,7 @@ code picks up the freshly installed tree; it never loads a stopped unit.
 \`enable\`, \`disable\` and \`restart-if-changed\` refuse to act unless the install
 root is the login user's home (the account database's answer for the uid);
 \`--allow-non-login-home\` is the explicit, documented override.
-Called by scripts/install/_common.sh; not meant to be run by hand.
+Called by scripts/install/lib/orchestrator.mjs; not meant to be run by hand.
 `;
 
 /**

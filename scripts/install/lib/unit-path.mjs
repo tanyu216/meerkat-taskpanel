@@ -26,10 +26,10 @@
  * `taskctl` installed globally (nvm's global bin sits in node's directory) would shadow
  * the per-agent shim and write the wrong actor identity, so the shim wins over it.
  *
- * This module is the **single definition** of that recipe. The installer's bash side
- * (`scripts/install/_common.sh`) and its JS side (`taskd-guard.mjs`, and the dry-run
- * cron preview in `supervisor.mjs`) both read their value from here — through the CLI
- * below or through the imported function — so the two can differ only by a bug in this
+ * This module is the **single definition** of that recipe. The installer orchestrator
+ * (`scripts/install/lib/orchestrator.mjs`), `taskd-guard.mjs`, and the dry-run
+ * cron preview in `supervisor.mjs` all read their value from here — through the CLI
+ * below or through the imported function — so callers can differ only by a bug in this
  * file, never by drift between two hand-kept copies.
  *
  * Node builtins only; no network, no dependencies.

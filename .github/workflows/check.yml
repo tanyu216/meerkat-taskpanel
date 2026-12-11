@@ -109,7 +109,7 @@ jobs:
 
       - name: Shell script syntax
         if: matrix.node-version == 22
-        run: bash -n install.sh scripts/install/*.sh scripts/verify/install-e2e.sh
+        run: bash -n install.sh scripts/verify/install-e2e.sh
 
   # The contract gates: the API snapshot, the CLI surface, and the pairing half
   # that proves each route's declared request schema is the one its handler reads.

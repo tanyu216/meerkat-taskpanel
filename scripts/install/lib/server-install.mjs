@@ -2,10 +2,9 @@
 /**
  * Materialize the server runtime tree.
  *
- * This is the one copy implementation, shared by the source installer
- * (`scripts/install/server.sh` from a checkout) and the npm/npx installer
- * (`scripts/install/cli.mjs` from the published package). The only difference
- * is the source root.
+ * This is the one copy implementation, shared by `install.sh` (from a checkout)
+ * and `npx meerkat-taskpanel` (via `scripts/install/cli.mjs` and
+ * `scripts/install/lib/orchestrator.mjs`). The only difference is the source root.
  *
  * The installed tree is self-locating: both the server and the CLI derive their
  * program root from their own module path (`src/foundation/runtime-locator.mjs`),
@@ -374,7 +373,7 @@ export function installServer(input) {
 }
 
 // ---------------------------------------------------------------------------
-// CLI (called by server.sh; not a public bin)
+// CLI (called by scripts/install/lib/orchestrator.mjs; not a public bin)
 // ---------------------------------------------------------------------------
 
 function parse(argv) {
@@ -396,8 +395,8 @@ function parse(argv) {
 
 const USAGE = `Usage: node scripts/install/lib/server-install.mjs install --root <source> --dest <tree> [--force] [--dry-run] [--skip-web-build] [--report <file>]
 
-Materializes the runtime tree used by --target server. Called by server.sh;
-not meant to be run by hand.
+Materializes the runtime tree used by --target server. Called by
+scripts/install/lib/orchestrator.mjs; not meant to be run by hand.
 
 \`--report\` writes {ok, changed, srcDigest, previousSrcDigest} so the caller can
 decide whether a running board and pool are now executing the previous code.

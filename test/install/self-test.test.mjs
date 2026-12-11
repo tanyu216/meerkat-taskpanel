@@ -1,5 +1,5 @@
 /**
- * The installer's bundled self-test (BM-18): `scripts/install/test.sh` runs a
+ * The installer's bundled self-test (BM-18): `scripts/install/test.mjs` runs a
  * full sandboxed install, asserts the artifacts, then re-runs it and asserts
  * idempotence. This suite keeps the script honest — it must pass on a healthy
  * installer and fail on a broken one — without duplicating what it covers.
