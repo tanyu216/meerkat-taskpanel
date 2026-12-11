@@ -32,6 +32,8 @@ import {
   isLoopActorKind,
   isSkillHostTarget,
 } from "../../../src/foundation/actor-kinds.mjs";
+import { DATA_DIR_ENV, DB_FILENAME, DB_PATH_ENV } from "../../../src/foundation/constants.mjs";
+import { parseEnvText } from "../../../src/foundation/env-file.mjs";
 import {
   normalizePathForCompare,
   pathsEqual,
@@ -1169,39 +1171,151 @@ function installScheduling({
 }
 
 // ---------------------------------------------------------------------------
-// Role placement planning
+// Role placement planning & legacy cross-platform split detection (TP-0760)
 // ---------------------------------------------------------------------------
+
+/**
+ * Detect whether pre-install disk state held a legacy cross-platform role split
+ * (roles distributed across >=2 platforms with non-uniform carrier sets) that
+ * this install will widen by installing role skills across `--target`.
+ *
+ * Returns `{ hasSplit: false }` for fresh installs, single-platform installs,
+ * and idempotent re-runs where every installed role already covers the same
+ * platforms.
+ *
+ * @param {Map<string, string[]>} preCarriers
+ * @param {readonly string[]} loopTargets
+ * @returns {{hasSplit: boolean, summary: string}}
+ */
+export function detectCrossPlatformRoleSplit(preCarriers, loopTargets) {
+  const installedEntries = [...preCarriers.entries()].filter(([, kinds]) => kinds.length > 0);
+  if (installedEntries.length < 2) {
+    return { hasSplit: false, summary: "" };
+  }
+  const distinctKinds = new Set();
+  const distinctSets = new Set();
+  let widensAnyRole = false;
+  for (const [, kinds] of installedEntries) {
+    for (const kind of kinds) distinctKinds.add(kind);
+    distinctSets.add([...kinds].sort().join(","));
+    if (loopTargets.some((target) => !kinds.includes(target))) {
+      widensAnyRole = true;
+    }
+  }
+  if (distinctKinds.size < 2 || distinctSets.size < 2 || !widensAnyRole) {
+    return { hasSplit: false, summary: "" };
+  }
+  const summary = installedEntries.map(([role, kinds]) => `${role}->${kinds.join(",")}`).join(", ");
+  return { hasSplit: true, summary };
+}
+
+/**
+ * Resolve candidate local SQLite database paths for this install without ever
+ * leaking outside `--prefix` / the install's configured env file.
+ *
+ * @param {{serverRoot: string, configDir: string, envFile?: string|null, env?: NodeJS.ProcessEnv}} options
+ * @returns {string[]}
+ */
+export function resolveBoardDbCandidates({ serverRoot, configDir, envFile = null, env = process.env }) {
+  const clean = (val) =>
+    typeof val === "string" ? val.replace(/\s+#.*$/, "").replace(/^["']|["']$/g, "").trim() : "";
+
+  const envDb = clean(env[DB_PATH_ENV]);
+  const envDataDir = clean(env[DATA_DIR_ENV]);
+  if (envDb !== "") {
+    if (isAbsolute(envDb)) return [resolve(envDb)];
+    const baseDir = envDataDir !== "" ? resolve(envDataDir) : join(serverRoot, ".data");
+    return [join(baseDir, envDb)];
+  }
+  if (envDataDir !== "") {
+    return [join(resolve(envDataDir), DB_FILENAME)];
+  }
+
+  if (typeof envFile === "string" && envFile !== "" && existsSync(envFile)) {
+    try {
+      const parsed = parseEnvText(readFileSync(envFile, "utf8"), { quoteMinLength: 2, skipEmptyKey: true });
+      const fileDb = clean(parsed.get(DB_PATH_ENV));
+      const fileDataDir = clean(parsed.get(DATA_DIR_ENV));
+      if (fileDb !== "") {
+        if (isAbsolute(fileDb)) return [resolve(fileDb)];
+        const baseDir = fileDataDir !== "" ? resolve(dirname(envFile), fileDataDir) : join(dirname(envFile), ".data");
+        return [join(baseDir, fileDb)];
+      }
+      if (fileDataDir !== "") {
+        return [join(resolve(dirname(envFile), fileDataDir), DB_FILENAME)];
+      }
+    } catch {
+      // ignore unreadable env file; fall through to standard data paths
+    }
+  }
+
+  const candidates = [join(serverRoot, ".data", DB_FILENAME)];
+  const cfgDb = join(configDir, ".data", DB_FILENAME);
+  if (cfgDb !== candidates[0]) candidates.push(cfgDb);
+  return candidates;
+}
+
+/**
+ * Read-only count of configured `llm_routing_rules` in this install's local
+ * SQLite board database. Never starts `taskd` and fails soft on any error.
+ *
+ * Loads `node:sqlite` lazily so normal installs never incur its import.
+ *
+ * @param {{serverRoot: string, configDir: string, envFile?: string|null, env?: NodeJS.ProcessEnv}} options
+ * @returns {Promise<{found: boolean, ruleCount: number, dbPath: string|null}>}
+ */
+export async function countBoardLlmRoutingRules(options) {
+  const candidates = resolveBoardDbCandidates(options);
+  const dbPath = candidates.find((candidate) => existsSync(candidate)) ?? null;
+  if (dbPath === null) {
+    return { found: false, ruleCount: 0, dbPath: null };
+  }
+
+  let db = null;
+  try {
+    const { DatabaseSync } = await import("node:sqlite");
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const tableRow = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'llm_routing_rules'")
+      .get();
+    if (!tableRow) {
+      return { found: true, ruleCount: 0, dbPath };
+    }
+    const countRow = db.prepare("SELECT COUNT(*) AS count FROM llm_routing_rules").get();
+    const ruleCount = Number(countRow?.count ?? 0);
+    return { found: true, ruleCount: Number.isFinite(ruleCount) ? ruleCount : 0, dbPath };
+  } catch {
+    return { found: false, ruleCount: 0, dbPath };
+  } finally {
+    if (db !== null) {
+      try {
+        db.close();
+      } catch {
+        // ignore close errors
+      }
+    }
+  }
+}
 
 function planRolePlacement({ targets, primaryKind, targetHome, configDir, repoRoot, log, err }) {
   const roleAssignments = new Map(); // kind -> string[]
   for (const kind of LOOP_ACTOR_KINDS) roleAssignments.set(kind, []);
-  if (!primaryKind) return roleAssignments;
+  const loopTargets = targets.filter((t) => isLoopActorKind(t));
+  if (!primaryKind || loopTargets.length === 0) {
+    return { roleAssignments, split: { hasSplit: false, summary: "" } };
+  }
 
   log(`install.sh: primary agent kind: ${primaryKind}`);
   const roleNames = roleSkillNames(repoRoot);
   const recordFile = join(configDir, "roles.json");
   const read = readRoleCatalog(recordFile);
-
-  const recordPresent = read.ok && read.present;
   if (!read.ok) {
     err(`install.sh: note: the role record at ${recordFile} is unreadable — falling back to disk discovery`);
   }
 
-  const recordedByRole = new Map();
-  if (recordPresent) {
-    for (const role of read.catalog.roles) {
-      recordedByRole.set(role.id, [...(role.recorded_on ?? [])]);
-    }
-    for (const orphan of read.catalog.record?.orphans ?? []) {
-      if (!recordedByRole.has(orphan.id)) {
-        recordedByRole.set(orphan.id, [...orphan.recorded_on]);
-      }
-    }
-  }
-
+  const preCarriers = new Map();
   const summaryParts = [];
   for (const role of roleNames) {
-    const recordedKinds = recordPresent ? (recordedByRole.get(role) ?? []) : [];
     const carriers = [];
     for (const kind of LOOP_ACTOR_KINDS) {
       const agentDir = actorKindDescriptor(kind)?.agentDir;
@@ -1209,56 +1323,22 @@ function planRolePlacement({ targets, primaryKind, targetHome, configDir, repoRo
       const st = statSync(join(targetHome, agentDir, "skills", role), { throwIfNoEntry: false });
       if (st !== undefined && st.isDirectory()) carriers.push(kind);
     }
+    preCarriers.set(role, carriers);
 
-    let assigned = [];
-    if (carriers.length === 0) {
-      if (recordedKinds.length > 0) {
-        for (const kind of recordedKinds) {
-          if (targets.includes(kind)) {
-            assigned.push(kind);
-          } else {
-            err(`install.sh: note: role ${role} is recorded on ${kind}, which is not in --target — left alone`);
-          }
-        }
-        if (assigned.length > 0) {
-          summaryParts.push(`${role}->${assigned.join(" ")}(restored)`);
-        } else {
-          summaryParts.push(`${role}->record-only`);
-        }
-      } else {
-        assigned = [primaryKind];
-        summaryParts.push(`${role}->${primaryKind}(new)`);
-      }
-    } else {
-      summaryParts.push(`${role}->${carriers.join(" ")}`);
-      if (recordPresent) {
-        for (const kind of recordedKinds) {
-          if (!carriers.includes(kind)) {
-            err(
-              `install.sh: note: role ${role} is recorded on ${kind} but not on disk — disk wins (re-add it with /meerkat-setup)`,
-            );
-          }
-        }
-        for (const kind of carriers) {
-          if (!recordedKinds.includes(kind)) {
-            err(`install.sh: note: role ${role} is installed on ${kind} but not recorded — disk wins`);
-          }
-        }
-      }
-      for (const kind of carriers) {
-        if (targets.includes(kind)) {
-          assigned.push(kind);
-        } else {
-          err(
-            `install.sh: note: role ${role} lives on ${kind}, which is not in --target — left unrefreshed (add ${kind} to --target, or move it with /meerkat-setup)`,
-          );
-        }
+    for (const kind of carriers) {
+      if (!targets.includes(kind)) {
+        err(
+          `install.sh: note: role ${role} also lives on ${kind}, which is not in --target — left unrefreshed (add ${kind} to --target to refresh it)`,
+        );
       }
     }
 
-    for (const kind of assigned) {
+    for (const kind of loopTargets) {
       roleAssignments.get(kind)?.push(role);
     }
+    summaryParts.push(
+      carriers.length === 0 ? `${role}->${loopTargets.join(",")}(new)` : `${role}->${loopTargets.join(",")}`,
+    );
   }
 
   if (summaryParts.length > 0) {
@@ -1278,7 +1358,10 @@ function planRolePlacement({ targets, primaryKind, targetHome, configDir, repoRo
     }
   }
 
-  return roleAssignments;
+  return {
+    roleAssignments,
+    split: detectCrossPlatformRoleSplit(preCarriers, loopTargets),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -2325,7 +2408,7 @@ export async function runInstaller(argv, io = {}) {
   if (!primaryKind) primaryKind = primaryAgentKind(targets);
 
   const configDir = resolve(env.MEERKAT_TASKPANEL_CONFIG_DIR || env.MEERKAT_TASKPANEL_REPO || repoRoot);
-  const roleAssignments = planRolePlacement({
+  const { roleAssignments, split: legacyRoleSplit } = planRolePlacement({
     targets,
     primaryKind,
     targetHome,
@@ -2334,6 +2417,27 @@ export async function runInstaller(argv, io = {}) {
     log,
     err,
   });
+
+  if (legacyRoleSplit.hasSplit) {
+    const boardEnvFile = env.MEERKAT_TASKPANEL_ENV_FILE || join(serverRoot, ".env");
+    const boardRules = await countBoardLlmRoutingRules({
+      serverRoot,
+      configDir,
+      envFile: boardEnvFile,
+      env,
+    });
+    if (boardRules.ruleCount === 0) {
+      err(
+        `install.sh: note: detected a prior cross-platform role split on disk (${legacyRoleSplit.summary}) with no LLM routing rules configured on the board.`,
+      );
+      err(
+        "install.sh: note: role skills now install across every loop platform in --target (install location no longer decides routing).",
+      );
+      err(
+        "install.sh: note: open the board UI (Agents -> Routing rules, B28) and use one-click routing initialization (TP-0751) to preserve your preferred platform/model per role.",
+      );
+    }
+  }
 
   if (supervisor && supervisorKindsCsv) {
     log(`install.sh: supervisor: ${supervisor} (kinds:${supervisorKindsCsv}, scheduler: ${scheduler})`);

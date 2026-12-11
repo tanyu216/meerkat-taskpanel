@@ -9,13 +9,14 @@
  *
  *   1. an explicit `--roles-dir` / `MEERKAT_TASKPANEL_ROLES_DIR` (a directory of
  *      role directories) replaces the scanned set;
- *   2. otherwise `<home>/<agent-dir>/skills/* /role.json` for claude, codex and pi.
+ *   2. otherwise `<home>/<agent-dir>/skills/* /role.json` for every loop kind
+ *      (`claude`, `codex`, `pi`, `antigravity`).
  *
- * **Installation location is the routing.** Each hit records the kind that
- * carries the skill, so a role installed only on codex runs on codex. When a role
- * is installed on several kinds the supervisor's primary kind wins, then the
- * fixed order claude → codex → pi. The record keeps `installedOn` so a later
- * dispatch can fall back to another kind that carries the same role.
+ * Each hit records the kind that carries the skill in `installedOn` and stores
+ * that kind's carrier files and config in `variants[kind]` (ADR 0052). Actual
+ * execution routing is governed by LLM routing rules (ADR 0055) and per-card
+ * `assignee_kind`, falling back to primary kind then `MEERKAT_TASKPANEL_AGENT_KIND_ORDER`
+ * across `installedOn`.
  *
  * Decision authority is **not** part of the role layer. The director skill is
  * discovered by its `SKILL.md`; its own references stay the skill's business, and

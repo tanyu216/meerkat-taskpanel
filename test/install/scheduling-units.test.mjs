@@ -21,6 +21,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSy
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
+import { loadRoles } from "../../src/foundation/roles.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 import { buildNotificationSpec, dispatchNotification } from "../../scripts/install/templates/notify.mjs";
 
@@ -448,13 +449,14 @@ describe("install.sh: scheduling units", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The team skills: the primary agent kind by default
+// The team skills: all loop platforms get interactive skills & all role skills;
+// `director` remains primary-kind only (TP-0760).
 //
-// The loop is a skill of its own (T-20261012-163500-loopdecouple-b). `meerkat-director`,
-// `meerkat-chat`, `meerkat-setup` and every role skill go to the **primary** kind — the
-// first claude|codex|pi in normalized --target order, the same rule --supervisor=enable
-// uses. A role already installed on another kind is refreshed there on upgrade; a role
-// whose only home is outside --target is reported, never written cross-target.
+// `meerkat-chat`, `meerkat-setup`, `coding-init` and every role skill
+// (`developer`, `tester`, `reviewer`, `worker`) install on every loop kind in
+// `--target` (`claude`, `codex`, `pi`, `antigravity`), with native agent
+// definitions generated on `claude`, `codex` and `pi`. Only `director` stays on
+// the primary kind. Install location no longer decides routing.
 //
 // The skill carries decisions, not an execution body: `taskctl run` is the body.
 // ---------------------------------------------------------------------------
@@ -464,6 +466,14 @@ const LOOP_KINDS = [
   ["claude", ".claude", "claude"],
   ["codex", ".codex", "codex"],
   ["pi", ".agents", "pi"],
+  ["antigravity", ".gemini/config", "agy"],
+];
+
+/** Native agent definition paths for kinds that support them. */
+const NATIVE_AGENT_LOCATIONS = [
+  ["claude", ".claude/agents", "md"],
+  ["codex", ".codex/agents", "toml"],
+  ["pi", ".pi/agent/agents", "md"],
 ];
 
 /** A PATH carrying a fake CLI for every loop kind, so an --target all run is quiet. */
@@ -474,6 +484,7 @@ function allKindsEnv(home) {
 }
 
 describe("install.sh: the team skills' distribution", () => {
+  const INTERACTIVE_SKILLS = ["meerkat-chat", "meerkat-setup", "coding-init"];
   const ROLE_SKILLS = ["developer", "tester", "reviewer", "worker"];
   for (const [kind, agentDir, cli] of LOOP_KINDS) {
     it(`installs the team skills for ${kind}`, () => {
@@ -518,13 +529,12 @@ describe("install.sh: the team skills' distribution", () => {
         `${kind}: the taskctl shim must land`,
       );
 
-      // meerkat-setup follows the primary kind now: a single-kind run makes that kind primary.
       const setup = join(home, agentDir, "skills", "meerkat-setup");
-      assert.ok(existsSync(setup), `${kind}: meerkat-setup follows the primary kind`);
+      assert.ok(existsSync(setup), `${kind}: meerkat-setup must land`);
       assert.ok(existsSync(join(setup, "scripts", "detect.mjs")), `${kind}: the setup scripts must land`);
       assert.ok(existsSync(join(setup, "evals", "evals.json")), `${kind}: the setup evals must land`);
       const codingInit = join(home, agentDir, "skills", "coding-init");
-      assert.ok(existsSync(join(codingInit, "SKILL.md")), `${kind}: coding-init follows the primary kind`);
+      assert.ok(existsSync(join(codingInit, "SKILL.md")), `${kind}: coding-init must land`);
       assert.ok(
         existsSync(join(codingInit, "scripts", "security-tools.mjs")),
         `${kind}: the coding-init toolchain check must land`,
@@ -537,41 +547,63 @@ describe("install.sh: the team skills' distribution", () => {
     });
   }
 
-  it("--target all installs the team skills on the primary kind only", () => {
+  it("--target all installs interactive skills, all role skills and native definitions across all loop kinds, with director primary-only", () => {
     const home = makeTempDir();
     const run = runInstall(["--target", "all", "--no-server", "--prefix", home], allKindsEnv(home));
     assert.equal(run.status, 0, run.stderr);
 
     assert.match(run.stdout, /install\.sh: primary agent kind: claude/);
     assert.match(run.stdout, /install\.sh: roles:/);
-    for (const skill of ["director", "meerkat-chat", "meerkat-setup", "coding-init", ...ROLE_SKILLS]) {
-      assert.ok(
-        existsSync(join(home, ".claude", "skills", skill, "SKILL.md")),
-        `.claude must carry ${skill}`,
+
+    // director lands on primaryKind (claude) only.
+    assert.ok(existsSync(join(home, ".claude", "skills", "director", "SKILL.md")), ".claude must carry director");
+    for (const [, agentDir] of LOOP_KINDS.filter(([kind]) => kind !== "claude")) {
+      assert.equal(
+        existsSync(join(home, agentDir, "skills", "director")),
+        false,
+        `${agentDir} must not receive director: only primaryKind gets director`,
       );
-      for (const agentDir of [".codex", ".agents"]) {
-        assert.equal(
-          existsSync(join(home, agentDir, "skills", skill)),
-          false,
-          `${agentDir} must not receive ${skill}: only the primary kind gets the team`,
+    }
+
+    // Board skill, interactive skills and all 4 role skills land on every loop kind.
+    for (const [kind, agentDir] of LOOP_KINDS) {
+      for (const skill of ["meerkat-cli", ...INTERACTIVE_SKILLS, ...ROLE_SKILLS]) {
+        assert.ok(
+          existsSync(join(home, agentDir, "skills", skill, "SKILL.md")),
+          `${kind} (${agentDir}) must carry ${skill}`,
         );
       }
     }
-    assert.ok(
-      existsSync(join(home, ".claude", "agents", "developer.md")),
-      "native agent definitions follow the primary kind",
-    );
-    assert.equal(existsSync(join(home, ".codex", "agents")), false);
-    assert.equal(existsSync(join(home, ".pi", "agent", "agents")), false);
 
-    // The board skill still lands on every install target.
-    for (const agentDir of [".claude", ".codex", ".agents"]) {
-      assert.ok(existsSync(join(home, agentDir, "skills", "meerkat-cli", "SKILL.md")), `${agentDir} board`);
+    // Native agent definitions for all 4 roles are generated on claude, codex, pi.
+    for (const [kind, nativeDir, ext] of NATIVE_AGENT_LOCATIONS) {
+      for (const role of ROLE_SKILLS) {
+        assert.ok(
+          existsSync(join(home, nativeDir, `${role}.${ext}`)),
+          `${kind} must carry native agent definition ${role}.${ext}`,
+        );
+      }
     }
+
+    // loadRoles() discovers all 4 roles with installedOn covering every installed loop platform.
+    const discovered = loadRoles({ home, primaryKind: "claude" });
+    assert.equal(discovered.ok, true);
+    assert.deepEqual(
+      discovered.roles.map((r) => r.id).sort(),
+      [...ROLE_SKILLS].sort(),
+    );
+    for (const role of discovered.roles) {
+      assert.deepEqual(
+        role.installedOn,
+        ["claude", "codex", "pi", "antigravity"],
+        `role ${role.id} installedOn must cover all 4 loop platforms`,
+      );
+    }
+
     assert.equal(existsSync(join(home, ".openclaw")), false, ".openclaw is not an install target");
   });
 
-  it("--target codex,pi makes codex the primary kind", () => {
+  it("--target codex,pi makes codex the primary kind and installs interactive + role skills on both", () => {
     const home = makeTempDir();
     const run = runInstall(
       ["--target", "codex,pi", "--no-server", "--prefix", home],
@@ -580,32 +612,50 @@ describe("install.sh: the team skills' distribution", () => {
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /install\.sh: primary agent kind: codex/);
 
-    for (const skill of ["director", "meerkat-chat", "meerkat-setup", "coding-init", ...ROLE_SKILLS]) {
+    // director lands on primary kind (codex) only.
+    assert.ok(existsSync(join(home, ".codex", "skills", "director", "SKILL.md")), ".codex director");
+    assert.equal(existsSync(join(home, ".agents", "skills", "director")), false, ".agents must not carry director");
+
+    // Interactive skills + all 4 role skills + native definitions land on both codex and pi.
+    for (const skill of [...INTERACTIVE_SKILLS, ...ROLE_SKILLS]) {
       assert.ok(existsSync(join(home, ".codex", "skills", skill, "SKILL.md")), `.codex ${skill}`);
-      assert.equal(existsSync(join(home, ".agents", "skills", skill)), false, `.agents ${skill}`);
+      assert.ok(existsSync(join(home, ".agents", "skills", skill, "SKILL.md")), `.agents ${skill}`);
     }
-    assert.ok(existsSync(join(home, ".codex", "agents", "developer.toml")), "codex native definitions");
+    for (const role of ROLE_SKILLS) {
+      assert.ok(existsSync(join(home, ".codex", "agents", `${role}.toml`)), `codex native ${role}.toml`);
+      assert.ok(existsSync(join(home, ".pi", "agent", "agents", `${role}.md`)), `pi native ${role}.md`);
+    }
+
+    const discovered = loadRoles({ home, primaryKind: "codex" });
+    for (const role of discovered.roles) {
+      assert.deepEqual(role.installedOn, ["codex", "pi"], `role ${role.id} installedOn must match installed targets`);
+    }
+
     assert.equal(existsSync(join(home, ".claude")), false, "claude is not in --target");
+    assert.equal(existsSync(join(home, ".gemini")), false, "antigravity is not in --target");
   });
 
-  it("an upgrade refreshes a role where it is already installed", () => {
+  it("an upgrade keeps existing copies and installs role + interactive skills across all loop kinds in --target", () => {
     const home = makeTempDir();
     const env = allKindsEnv(home);
     assert.equal(runInstall(["--target", "codex", "--no-server", "--prefix", home], env).status, 0);
 
     const again = runInstall(["--target", "all", "--no-server", "--prefix", home], env);
     assert.equal(again.status, 0, again.stderr);
-    assert.match(again.stdout, /already installed: .*\.codex\/skills\/developer/, "the codex copy is kept");
-    assert.ok(existsSync(join(home, ".codex", "skills", "developer", "SKILL.md")));
-    assert.equal(
-      existsSync(join(home, ".claude", "skills", "developer")),
-      false,
-      "no second role copy is created on the primary kind",
-    );
+    assert.match(again.stdout, /already installed: .*\.codex[/\\]skills[/\\]developer/, "the codex copy is kept");
+    for (const [, agentDir] of LOOP_KINDS) {
+      for (const skill of [...INTERACTIVE_SKILLS, ...ROLE_SKILLS]) {
+        assert.ok(
+          existsSync(join(home, agentDir, "skills", skill, "SKILL.md")),
+          `${agentDir} receives ${skill} on --target all upgrade`,
+        );
+      }
+    }
     assert.ok(
       existsSync(join(home, ".claude", "skills", "director", "SKILL.md")),
-      "director still follows the primary kind",
+      "director lands on the primary kind",
     );
+    assert.match(again.stderr, /install\.sh: note: director also exists on codex/);
   });
 
   it("refreshes existing interactive team skills on a non-primary kind, while keeping director primary-only", () => {
@@ -636,7 +686,7 @@ describe("install.sh: the team skills' distribution", () => {
     assert.doesNotMatch(run.stderr, /meerkat-chat.*also exists on codex/);
   });
 
-  it("a newly added role defaults to the primary kind", () => {
+  it("restores missing role skills onto every loop kind in --target on upgrade", () => {
     const home = makeTempDir();
     const env = allKindsEnv(home);
     assert.equal(runInstall(["--target", "codex", "--no-server", "--prefix", home], env).status, 0);
@@ -647,17 +697,17 @@ describe("install.sh: the team skills' distribution", () => {
     const run = runInstall(["--target", "all", "--no-server", "--prefix", home], env);
     assert.equal(run.status, 0, run.stderr);
 
-    assert.ok(existsSync(join(home, ".codex", "skills", "developer", "SKILL.md")), "developer stays on codex");
-    for (const role of ["tester", "reviewer", "worker"]) {
-      assert.ok(
-        existsSync(join(home, ".claude", "skills", role, "SKILL.md")),
-        `${role} defaults to the primary kind`,
-      );
-      assert.equal(existsSync(join(home, ".codex", "skills", role)), false, `${role} is not re-added`);
+    for (const [, agentDir] of LOOP_KINDS) {
+      for (const role of ROLE_SKILLS) {
+        assert.ok(
+          existsSync(join(home, agentDir, "skills", role, "SKILL.md")),
+          `${role} is present on ${agentDir}`,
+        );
+      }
     }
   });
 
-  it("reports a role home outside --target and does not write there", () => {
+  it("reports a role copy outside --target and never writes outside --target", () => {
     const home = makeTempDir();
     const env = allKindsEnv(home);
     assert.equal(runInstall(["--target", "codex", "--no-server", "--prefix", home], env).status, 0);
@@ -667,32 +717,35 @@ describe("install.sh: the team skills' distribution", () => {
       env,
     );
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stderr, /developer lives on codex, which is not in --target/);
+    assert.match(run.stderr, /developer .*codex.*not in --target/);
     assert.equal(run.stdout.includes(join(home, ".codex", "skills", "developer")), false, "no cross-target write");
-    assert.equal(run.stdout.includes(join(home, ".claude", "skills", "developer")), false, "no primary copy either");
+    assert.ok(
+      run.stdout.includes(join(home, ".claude", "skills", "developer")),
+      "claude (in --target) receives developer",
+    );
     assert.ok(
       run.stdout.includes(join(home, ".claude", "skills", "director")),
       "the director is still previewed for the primary kind",
     );
   });
 
-  it("refreshes every copy of a role when all its kinds are in --target", () => {
+  it("refreshes every copy of a role across all loop kinds in --target", () => {
     const home = makeTempDir();
     const env = allKindsEnv(home);
     assert.equal(runInstall(["--target", "claude", "--no-server", "--prefix", home], env).status, 0);
 
-    // A legacy install left a second copy; nothing creates one under the new rules.
-    const legacy = join(home, ".codex", "skills", "developer");
-    mkdirSync(dirname(legacy), { recursive: true });
-    cpSync(join(home, ".claude", "skills", "developer"), legacy, { recursive: true });
+    const codexCopy = join(home, ".codex", "skills", "developer");
+    mkdirSync(dirname(codexCopy), { recursive: true });
+    cpSync(join(home, ".claude", "skills", "developer"), codexCopy, { recursive: true });
 
     const run = runInstall(
       ["--target", "all", "--no-server", "--prefix", home, "--dry-run"],
       env,
     );
     assert.equal(run.status, 0, run.stderr);
-    assert.ok(run.stdout.includes(join(home, ".claude", "skills", "developer")), "claude copy refreshed");
-    assert.ok(run.stdout.includes(join(home, ".codex", "skills", "developer")), "codex copy refreshed");
+    for (const [, agentDir] of LOOP_KINDS) {
+      assert.ok(run.stdout.includes(join(home, agentDir, "skills", "developer")), `${agentDir} copy previewed`);
+    }
   });
 
   it("copies the director and role skills even under --link, which names the board skill only", () => {

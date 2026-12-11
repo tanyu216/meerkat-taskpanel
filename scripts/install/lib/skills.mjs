@@ -33,7 +33,7 @@ export const DIRECTOR_SKILL = "director";
 export const SETUP_SKILL = "meerkat-setup";
 export const CODING_INIT_SKILL = "coding-init";
 
-/** Interactive team skills refreshed in place on non-primary kinds when already present. */
+/** Interactive team skills installed on every loop kind in `--target` (TP-0760). */
 export const INTERACTIVE_TEAM_SKILLS = Object.freeze([CHAT_SKILL, SETUP_SKILL, CODING_INIT_SKILL]);
 
 /** Retired board-skill directory names, newest first. */
@@ -480,12 +480,9 @@ export function installSkill({
 }
 
 /**
- * Install the team layer (`director`, `meerkat-chat`, `meerkat-setup`, `coding-init`,
- * assigned role skills, and native agent definitions) for one loop actor kind.
- *
- * Preserves commit `5b8df3df`: interactive team skills (`meerkat-chat`, `meerkat-setup`,
- * `coding-init`) are refreshed in place on non-primary kinds when already present, while
- * `director` remains primary-only.
+ * Install the team layer (`director` on primaryKind only, plus `meerkat-chat`,
+ * `meerkat-setup`, `coding-init`, all assigned role skills, and native agent
+ * definitions) for one loop actor kind (TP-0760).
  */
 export function installTeamSkills({
   agentDir,
@@ -518,17 +515,13 @@ export function installTeamSkills({
   };
 
   if (isPrimary) {
-    for (const skill of [DIRECTOR_SKILL, CHAT_SKILL, SETUP_SKILL, CODING_INIT_SKILL]) {
-      const res = installSkill({ ...baseOpts, skill });
-      if (!res.ok) return false;
-    }
-  } else {
-    for (const skill of INTERACTIVE_TEAM_SKILLS) {
-      if (isDirFollowLinks(join(targetHome, agentDir, "skills", skill))) {
-        const res = installSkill({ ...baseOpts, skill });
-        if (!res.ok) return false;
-      }
-    }
+    const res = installSkill({ ...baseOpts, skill: DIRECTOR_SKILL });
+    if (!res.ok) return false;
+  }
+
+  for (const skill of INTERACTIVE_TEAM_SKILLS) {
+    const res = installSkill({ ...baseOpts, skill });
+    if (!res.ok) return false;
   }
 
   for (const role of roleSkills) {
