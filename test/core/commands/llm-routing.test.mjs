@@ -339,6 +339,33 @@ describe("core/commands/llm-routing — rules and model catalog", () => {
       assert.equal(completed.bootstrap.generatedRules.length, 2);
       assert.equal(commands.getLlmRouting().rules.length, 2);
       assert.equal(commands.getLlmRouting().bootstrap.status, "completed");
+
+      // Idempotent repeat complete, cross-terminal INVALID_TRANSITION, empty rules refusal, and listing filters
+      const repeatDone = commands.completeLlmRoutingBootstrap({
+        id: okReq.bootstrap.id,
+        rules: [{ id: "boot-1", match_kinds: ["review"], target_actor_kind: "codex", target_model: "o3" }],
+        actor: AGENT,
+      });
+      assert.equal(repeatDone.bootstrap.status, "completed");
+      assert.throws(
+        () => commands.failLlmRoutingBootstrap({ id: okReq.bootstrap.id, reason: "late", actor: AGENT }),
+        (err) => err.code === ERROR_CODE.INVALID_TRANSITION,
+      );
+      assert.throws(
+        () => commands.cancelLlmRoutingBootstrap({ id: okReq.bootstrap.id, actor: HUMAN }),
+        (err) => err.code === ERROR_CODE.INVALID_TRANSITION,
+      );
+      assert.equal(
+        commands.failLlmRoutingBootstrap({ id: casReq.bootstrap.id, reason: "again", actor: AGENT }).bootstrap.status,
+        "failed",
+      );
+      assert.throws(
+        () => commands.completeLlmRoutingBootstrap({ id: okReq.bootstrap.id, rules: [], actor: AGENT }),
+        (err) => err.code === ERROR_CODE.VALIDATION_FAILED,
+      );
+      assert.equal(commands.listLlmRoutingBootstraps({ limit: 10 }).length, 3);
+      assert.equal(commands.listLlmRoutingBootstraps({ status: "completed" }).length, 1);
+      assert.equal(commands.listLlmRoutingBootstraps({ status: "pending" }).length, 0);
     });
   });
 });

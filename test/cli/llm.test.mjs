@@ -514,7 +514,20 @@ process.stdout.write(JSON.stringify({
   });
 
   it("supports `llm bootstrap list|complete|fail|cancel|run` end-to-end with CAS, dry-run, and CLI usage validation", async () => {
-    await withCli(async ({ run, dataDir }) => {
+    await withCli(async ({ run, dataDir, url, token }) => {
+      const apiPost = async (path, body = {}) => {
+        const res = await fetch(`${url}${path}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+            "x-actor-kind": "human",
+            "x-actor-id": "Terry",
+          },
+          body: JSON.stringify(body),
+        });
+        return res.json();
+      };
       // Seed reported models on claude
       dataOf(
         run(["llm", "models", "sync", "--kind", "claude", "--file", "-", "--json"], {
@@ -688,6 +701,47 @@ process.stdout.write(JSON.stringify({
       assert.equal(
         errorOf(run(["llm", "bootstrap", "cancel", "missing-id", "--json"])).code,
         ERROR_CODE.ROUTING_BOOTSTRAP_NOT_FOUND,
+      );
+
+      // 5. Happy-path `cancel`, `fail`, and `complete` (with `{ rules }` envelope) on real pending rows
+      dataOf(run(["llm", "rules", "set", "--file", "-", "--json"], { input: "[]" }));
+      const bCancel = (await apiPost("/api/v1/llm-routing/bootstrap", { lang: "en" })).data.bootstrap;
+      const canceled = dataOf(run(["llm", "bootstrap", "cancel", bCancel.id, "--json"]));
+      assert.equal(canceled.bootstrap.status, "canceled");
+
+      const bFail = (await apiPost("/api/v1/llm-routing/bootstrap", { lang: "zh" })).data.bootstrap;
+      const failed = dataOf(run(["llm", "bootstrap", "fail", bFail.id, "--reason", "timed out", "--json"]));
+      assert.equal(failed.bootstrap.status, "failed");
+      assert.equal(failed.bootstrap.last_error, "timed out");
+
+      const bComp = (await apiPost("/api/v1/llm-routing/bootstrap", { lang: "en" })).data.bootstrap;
+      const completed = dataOf(
+        run(["llm", "bootstrap", "complete", bComp.id, "--file", "-", "--json"], {
+          input: JSON.stringify({
+            rules: [
+              { id: "cli_boot_1", match_kinds: ["review"], target_actor_kind: "claude", target_model: "claude-opus-4-6" },
+            ],
+          }),
+        }),
+      );
+      assert.equal(completed.bootstrap.status, "completed");
+      assert.equal(completed.rules.length, 1);
+
+      // 6. `run --dry-run` surfaces VALIDATION_FAILED cleanly when primary agent returns invalid output
+      const badBinDir = join(dataDir, "bad-boot-bin");
+      mkdirSync(badBinDir, { recursive: true });
+      const badClaude = join(badBinDir, "claude");
+      writeFileSync(badClaude, "#!/usr/bin/env node\nprocess.stdout.write('not json');\n", "utf8");
+      chmodSync(badClaude, 0o755);
+      const badEnv = { PATH: `${badBinDir}${delimiter}${process.env.PATH ?? ""}` };
+      assert.equal(
+        errorOf(
+          run(
+            ["llm", "bootstrap", "run", "--dry-run", "--kind", "claude", "--home", homeDir, "--roles-dir", rolesDir, "--json"],
+            { env: badEnv },
+          ),
+        ).code,
+        ERROR_CODE.VALIDATION_FAILED,
       );
     });
   });
