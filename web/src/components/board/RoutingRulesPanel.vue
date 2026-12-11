@@ -58,6 +58,7 @@ const props = defineProps({
 
 const rootEl = ref(null);
 const openMenuRuleId = ref(null);
+const modelMenuFiltering = ref(false);
 const bootstrapSlow = ref(false);
 let slowTimer = null;
 
@@ -141,15 +142,32 @@ function promptPlaceholderKey(rule) {
 }
 
 function modelOptionsFor(rule) {
-  return buildModelComboboxOptions(rule.targetActorKind, rule.targetModel, llmRouting.modelsByKind);
+  const query = openMenuRuleId.value === rule.id && !modelMenuFiltering.value ? "" : rule.targetModel;
+  return buildModelComboboxOptions(rule.targetActorKind, query, llmRouting.modelsByKind);
+}
+
+function isModelMenuOpen(rule) {
+  return openMenuRuleId.value === rule.id && modelOptionsFor(rule).length > 0;
 }
 
 function openModelMenu(ruleId) {
   openMenuRuleId.value = ruleId;
+  modelMenuFiltering.value = false;
 }
 
 function closeModelMenu() {
   openMenuRuleId.value = null;
+  modelMenuFiltering.value = false;
+}
+
+function toggleModelMenu(ruleId) {
+  if (openMenuRuleId.value === ruleId) {
+    closeModelMenu();
+    return;
+  }
+  openModelMenu(ruleId);
+  const host = rootEl.value;
+  host?.querySelector(`[data-routing-rule="${CSS.escape(ruleId)}"] [data-routing-target-model]`)?.focus();
 }
 
 function onTargetKindChange(index, value) {
@@ -159,6 +177,7 @@ function onTargetKindChange(index, value) {
 function onModelInput(index, ruleId, value) {
   setRoutingRuleTargetModel(index, value);
   openMenuRuleId.value = ruleId;
+  modelMenuFiltering.value = true;
 }
 
 function pickModel(index, modelId) {
@@ -472,6 +491,9 @@ onBeforeUnmount(() => {
                   type="text"
                   class="input td-input td-mono td-routing-model-input"
                   data-routing-target-model
+                  role="combobox"
+                  aria-autocomplete="list"
+                  :aria-expanded="String(isModelMenuOpen(rule))"
                   :value="rule.targetModel"
                   :aria-invalid="rowError(idx).modelInvalid ? 'true' : 'false'"
                   autocomplete="off"
@@ -481,18 +503,33 @@ onBeforeUnmount(() => {
                   :placeholder="$t('routing.rule.modelPlaceholder')"
                   @focus="openModelMenu(rule.id)"
                   @input="onModelInput(idx, rule.id, $event.target.value)"
+                  @keydown.down.prevent="openModelMenu(rule.id)"
                   @keydown.escape="closeModelMenu"
                 />
+                <button
+                  type="button"
+                  class="td-routing-model-toggle"
+                  data-routing-model-toggle
+                  tabindex="-1"
+                  :aria-expanded="String(isModelMenuOpen(rule))"
+                  data-i18n-aria-label="routing.rule.modelLabel"
+                  :aria-label="$t('routing.rule.modelLabel')"
+                  @mousedown.prevent
+                  @click="toggleModelMenu(rule.id)"
+                >
+                  <svg class="td-icon td-icon-sm" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6.5 8 10.5 12 6.5" /></svg>
+                </button>
                 <ul
                   class="td-combo-menu td-routing-model-panel"
                   data-routing-model-menu
-                  :hidden="openMenuRuleId !== rule.id || modelOptionsFor(rule).length === 0"
+                  :hidden="!isModelMenuOpen(rule)"
                 >
                   <li v-for="opt in modelOptionsFor(rule)" :key="opt.key">
                     <button
                       type="button"
                       class="td-routing-model-opt"
                       :data-routing-model-opt="opt.modelId"
+                      :aria-selected="String(!opt.isCustom && opt.modelId === rule.targetModel)"
                       @mousedown.prevent
                       @click="pickModel(idx, opt.modelId)"
                     >

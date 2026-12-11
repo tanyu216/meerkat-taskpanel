@@ -107,6 +107,88 @@ try {
   );
   check(initial.rules.length === 3 && initial.hasDefaultRow && initial.saveDisabled === true && initial.discardHidden === true && initial.dirty === "false", `A4 initial ledger: ${JSON.stringify({ count: initial.rules.length, saveDisabled: initial.saveDisabled, dirty: initial.dirty })}`);
 
+  /* 1b. Form alignment: capsule chevrons are 12x12px (not unsized SVG defaults),
+     focused fields suppress daisyUI's outer 2px outline in favour of the 3px brand halo,
+     and the platform select + model input share the 32px field height. */
+  const capsuleChevrons = await page.evaluate(() =>
+    [...document.querySelectorAll("[data-routing-roles] svg.td-icon-xs, [data-routing-kinds] svg.td-icon-xs")].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 };
+    }),
+  );
+  check(
+    capsuleChevrons.length === 6 && capsuleChevrons.every((c) => c.w === 12 && c.h === 12),
+    `B28 capsule chevrons must be 12x12px, got ${JSON.stringify(capsuleChevrons)}`,
+  );
+
+  for (const [label, sel] of [
+    ["prompt", "[data-routing-prompt]"],
+    ["target-kind", "[data-routing-target-kind]"],
+    ["target-model", "[data-routing-target-model]"],
+  ]) {
+    await page.focus(sel);
+    const st = await page.evaluate((s) => {
+      const el = document.querySelector(s);
+      const cs = getComputedStyle(el);
+      return { outlineStyle: cs.outlineStyle, boxShadow: cs.boxShadow, h: Math.round(el.getBoundingClientRect().height * 10) / 10 };
+    }, sel);
+    check(
+      st.outlineStyle === "none" && /0px 0px 0px 3px/.test(st.boxShadow),
+      `B28 ${label} focus must use 3px halo with outline:none, got ${JSON.stringify(st)}`,
+    );
+    if (label !== "prompt") {
+      check(st.h === 32, `B28 ${label} height must match 32px field family, got ${st.h}`);
+    }
+  }
+  await page.keyboard.press("Escape");
+
+  /* 1c. Platform `<select>` keeps its dropdown caret (`background-image !== "none"` + right padding)
+     and model combobox exposes a dropdown toggle button that lists all known models even when
+     a model is already filled in. */
+  const selectCaret = await page.evaluate(() => {
+    const el = document.querySelector("[data-routing-target-kind]");
+    const cs = getComputedStyle(el);
+    return { bgImage: cs.backgroundImage, padRight: parseFloat(cs.paddingRight) };
+  });
+  check(
+    selectCaret.bgImage !== "none" && selectCaret.padRight >= 24,
+    `B28 target-kind select must display caret with right padding, got ${JSON.stringify(selectCaret)}`,
+  );
+
+  const toggleCheck = await page.evaluate(() => {
+    const btn = document.querySelector('[data-routing-rule="rule_02"] [data-routing-model-toggle]');
+    const svg = btn?.querySelector("svg.td-icon-sm");
+    if (!btn || !svg) return null;
+    const r = svg.getBoundingClientRect();
+    return { w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 };
+  });
+  check(
+    toggleCheck !== null && toggleCheck.w === 14 && toggleCheck.h === 14,
+    `B28 model combobox must render a 14x14px dropdown toggle chevron, got ${JSON.stringify(toggleCheck)}`,
+  );
+
+  await page.click('[data-routing-rule="rule_02"] [data-routing-model-toggle]');
+  const browseAllMenu = await page.evaluate(() => {
+    const menu = document.querySelector('[data-routing-rule="rule_02"] [data-routing-model-menu]');
+    const opts = [...(menu?.querySelectorAll("[data-routing-model-opt]") ?? [])].map((b) => ({
+      id: b.getAttribute("data-routing-model-opt"),
+      selected: b.getAttribute("aria-selected"),
+    }));
+    return { hidden: menu?.hasAttribute("hidden"), opts };
+  });
+  check(
+    browseAllMenu.hidden === false &&
+      browseAllMenu.opts.length >= 2 &&
+      browseAllMenu.opts.some((o) => o.id === "claude-opus-4-6" && o.selected === "true") &&
+      browseAllMenu.opts.some((o) => o.id === "claude-sonnet-4-6"),
+    `B28 model toggle must list all known platform models with active selection, got ${JSON.stringify(browseAllMenu)}`,
+  );
+  await page.click('[data-routing-rule="rule_02"] [data-routing-model-toggle]');
+  const closedAfterSecondToggle = await page.evaluate(
+    () => document.querySelector('[data-routing-rule="rule_02"] [data-routing-model-menu]')?.hasAttribute("hidden"),
+  );
+  check(closedAfterSecondToggle === true, "B28 second toggle click must close model menu");
+
   /* 2. Tab switching Overview ↔ Routing rules syncs `?tab=routing` */
   await page.click('[data-agents-tab="overview"]');
   await page.waitForTimeout(100);
