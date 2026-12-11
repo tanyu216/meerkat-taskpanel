@@ -19,6 +19,7 @@ import { effectiveKindOrder, loadRoles, selectRole, selectWorkerRole } from "../
 import { resolveLoopState } from "../../foundation/state-dir.mjs";
 import { usageError } from "../../foundation/transport/errors.mjs";
 import { table } from "../output/human.mjs";
+import { loadLlmRouter } from "./loop.mjs";
 import { readTextSourceNamed } from "./text-source.mjs";
 
 const KIND_LIST = LLM_MODEL_ACTOR_KINDS.join("|");
@@ -284,10 +285,7 @@ export const COMMANDS = [
         ctx.client.get("/api/v1/llm-routing"),
       ]);
 
-      const [{ availableKinds }, { routeCardsBatch }] = await Promise.all([
-        import("../../orchestrator/platforms.mjs"),
-        import("../../orchestrator/semantic-router.mjs"),
-      ]);
+      const { availableKinds, routeCardsBatch } = await loadLlmRouter();
 
       const roleSet = loadRoles({
         home,
