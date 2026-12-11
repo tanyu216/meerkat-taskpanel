@@ -37,6 +37,7 @@ export const CROSS_PLATFORM_TEST_DIRS = Object.freeze([
 /** Individual test files outside the directories above that also run cross-platform. */
 export const CROSS_PLATFORM_EXTRA_FILES = Object.freeze([
   "test/verify/coverage.test.mjs",
+  "test/verify/published-smoke.test.mjs",
   "test/verify/tarball-install.test.mjs",
 ]);
 
