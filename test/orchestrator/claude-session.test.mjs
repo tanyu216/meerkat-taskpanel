@@ -8,7 +8,8 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { prependPath, splitPathEnv, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -192,9 +193,7 @@ function fixture(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const project = join(dir, "project");
   mkdirSync(project, { recursive: true });
-  const bin = join(dir, "fake-claude.mjs");
-  writeFileSync(bin, FAKE, "utf8");
-  chmodSync(bin, 0o755);
+  const bin = writeFakeCli(dir, "fake-claude.mjs", FAKE);
   return {
     dir,
     project,
@@ -224,14 +223,14 @@ describe("claude session environment", () => {
       opts: {},
       log: f.log,
       bin: f.bin,
-      env: { ...process.env, TASKCTL_ACTOR_KIND: "codex", PATH: `/role/bin:${process.env.PATH ?? ""}` },
+      env: { ...process.env, TASKCTL_ACTOR_KIND: "codex", PATH: prependPath("/role/bin") },
     });
     const handle = pool.openSession({ cwd: f.project, role: "worker" });
     await handle.send("hello");
     await handle.close();
     const env = JSON.parse(readFileSync(f.envFile, "utf8").trim());
     assert.equal(env.kind, "codex", "the session writes as its own kind");
-    assert.match(env.path, /^\/role\/bin:/, "the kind's shim directory leads PATH");
+    assert.equal(splitPathEnv(env.path)[0], "/role/bin", "the kind's shim directory leads PATH");
   });
 
   // TP-0567 — the lane's agent identity rides the open options and lands in the
@@ -516,17 +515,13 @@ describe("claude resident session", () => {
 
   it("marks a resume that exits before its result, and not a fresh spawn", async (t) => {
     const f = fixture(t);
-    const bin = join(f.dir, "fail-claude.mjs");
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env node
-import { createInterface } from "node:readline";
+    const bin = writeFakeCli(
+      f.dir,
+      "fail-claude.mjs",
+      `import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin });
-rl.on("line", () => process.exit(1));
-`,
-      "utf8",
+rl.on("line", () => process.exit(1));`,
     );
-    chmodSync(bin, 0o755);
     const pool = createClaudePool({ opts: {}, bin, log: () => {} });
     t.after(() => pool.close());
     const resumed = pool.openSession({ cwd: f.project, sessionId: "sid-old", role: "worker" });
@@ -723,11 +718,10 @@ describe("claude session telemetry — the skill evidence (TP-0419)", () => {
 describe("claude session — BM-10 tool-aware semantic watchdog", () => {
   it("suppresses idle budget while any tool_use is in flight and converges true idle hangs", async (t) => {
     const f = fixture(t);
-    const bin = join(f.dir, "fake-claude-watchdog");
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env node
-      import { createInterface } from "node:readline";
+    const bin = writeFakeCli(
+      f.dir,
+      "fake-claude-watchdog",
+      `import { createInterface } from "node:readline";
       const rl = createInterface({ input: process.stdin });
       process.on("SIGINT", () => {});
       rl.on("line", (line) => {
@@ -755,11 +749,8 @@ describe("claude session — BM-10 tool-aware semantic watchdog", () => {
           return;
         }
         // HANG emits nothing.
-      });
-      `,
-      "utf8",
+      });`,
     );
-    chmodSync(bin, 0o755);
 
     const pool = createClaudePool({ opts: {}, log: f.log, bin });
     t.after(() => pool.close());
@@ -786,11 +777,10 @@ describe("claude session — BM-10 tool-aware semantic watchdog", () => {
 
   it("escalates to SIGTERM on idle watchdog timeout when the Claude child ignores SIGINT and marks TerminalObserved on result", async (t) => {
     const f = fixture(t);
-    const bin = join(f.dir, "fake-claude-sigterm");
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env node
-      import { createInterface } from "node:readline";
+    const bin = writeFakeCli(
+      f.dir,
+      "fake-claude-sigterm",
+      `import { createInterface } from "node:readline";
       const rl = createInterface({ input: process.stdin });
       process.on("SIGINT", () => {});
       rl.on("line", (line) => {
@@ -802,11 +792,8 @@ describe("claude session — BM-10 tool-aware semantic watchdog", () => {
           return;
         }
         // HANG ignores SIGINT and never emits result.
-      });
-      `,
-      "utf8",
+      });`,
     );
-    chmodSync(bin, 0o755);
 
     const pool = createClaudePool({ opts: { interruptGraceMs: 120 }, log: f.log, bin });
     t.after(() => pool.close());
@@ -872,17 +859,13 @@ describe("claude session capabilities — BM-11 fail-closed contract and tri-sta
     assert.equal(invokeResumeRejected(resumedOk).verdict, RESUME_VERDICT.NOT_REJECTED);
 
     // 2. Unable to determine (unknown): exits 1 before emitting any session_id (no prose guessing)
-    const exitBin = join(f.dir, "exit-no-init-claude.mjs");
-    writeFileSync(
-      exitBin,
-      `#!/usr/bin/env node
-import { createInterface } from "node:readline";
+    const exitBin = writeFakeCli(
+      f.dir,
+      "exit-no-init-claude.mjs",
+      `import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin });
-rl.on("line", () => process.exit(1));
-`,
-      "utf8",
+rl.on("line", () => process.exit(1));`,
     );
-    chmodSync(exitBin, 0o755);
     const poolExit = createClaudePool({ opts: {}, bin: exitBin, log: () => {} });
     t.after(() => poolExit.close());
     const resumedUnknown = poolExit.openSession({ cwd: f.project, sessionId: "sid-same", role: "worker" });
@@ -898,20 +881,16 @@ rl.on("line", () => process.exit(1));
     assert.notEqual(vUnknown.checked, vOk.checked);
 
     // 3. Positively rejected: runtime emits a different session_id
-    const mismatchBin = join(f.dir, "mismatch-claude.mjs");
-    writeFileSync(
-      mismatchBin,
-      `#!/usr/bin/env node
-import { createInterface } from "node:readline";
+    const mismatchBin = writeFakeCli(
+      f.dir,
+      "mismatch-claude.mjs",
+      `import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin });
 rl.on("line", () => {
   process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-other" }) + "\\n");
   process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: "sid-other", result: "ok" }) + "\\n");
-});
-`,
-      "utf8",
+});`,
     );
-    chmodSync(mismatchBin, 0o755);
     const poolMis = createClaudePool({ opts: {}, bin: mismatchBin, log: () => {} });
     t.after(() => poolMis.close());
     const resumedMis = poolMis.openSession({ cwd: f.project, sessionId: "sid-expected", role: "worker" });
@@ -927,20 +906,16 @@ rl.on("line", () => {
 
     // 4. Confirmed resume (matching session_id) followed by non-zero crash ->
     //    resumeRejected must stay consistent with resumeVerdict ("not_rejected"), not "unknown".
-    const crashAfterConfirmBin = join(f.dir, "crash-after-confirm-claude.mjs");
-    writeFileSync(
-      crashAfterConfirmBin,
-      `#!/usr/bin/env node
-import { createInterface } from "node:readline";
+    const crashAfterConfirmBin = writeFakeCli(
+      f.dir,
+      "crash-after-confirm-claude.mjs",
+      `import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin });
 rl.on("line", () => {
   process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-confirmed" }) + "\\n");
   setTimeout(() => process.exit(1), 20);
-});
-`,
-      "utf8",
+});`,
     );
-    chmodSync(crashAfterConfirmBin, 0o755);
     const poolCrashConfirmed = createClaudePool({ opts: {}, bin: crashAfterConfirmBin, log: () => {} });
     t.after(() => poolCrashConfirmed.close());
     const resumedConfirmed = poolCrashConfirmed.openSession({

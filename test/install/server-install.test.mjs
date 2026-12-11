@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, describe, it } from "node:test";
+import { IS_WINDOWS, assertPosixMode } from "../helpers/cross-platform.mjs";
 
 import {
   installServer,
@@ -114,15 +115,20 @@ describe("server-install — the tree", () => {
     assert.ok(existsSync(join(dest, "src", "core", "storage", "migrations", "0001_init.sql")));
     assert.ok(existsSync(join(dest, "package.json")));
     assert.ok(existsSync(join(dest, "web", "dist", "index.html")));
-    assert.equal(statSync(join(dest, ".data")).mode & 0o777, 0o700);
+    assertPosixMode(join(dest, ".data"), 0o700);
 
     for (const name of ["taskd", "taskctl"]) {
-      const launcher = join(dest, "bin", name);
-      assert.equal(statSync(launcher).mode & 0o777, 0o755);
+      const launcher = join(dest, "bin", IS_WINDOWS ? `${name}.cmd` : name);
+      assertPosixMode(launcher, 0o755);
       const text = readFileSync(launcher, "utf8");
-      assert.match(text, /^#!\/usr\/bin\/env bash/);
-      assert.ok(text.includes("BASH_SOURCE"));
-      assert.ok(text.includes(name === "taskd" ? "src/server/main.mjs" : "src/cli/index.mjs"));
+      if (IS_WINDOWS) {
+        assert.match(text, /^@echo off/i);
+        assert.ok(text.includes(name === "taskd" ? "src\\server\\main.mjs" : "src\\cli\\index.mjs"));
+      } else {
+        assert.match(text, /^#!\/usr\/bin\/env bash/);
+        assert.ok(text.includes("BASH_SOURCE"));
+        assert.ok(text.includes(name === "taskd" ? "src/server/main.mjs" : "src/cli/index.mjs"));
+      }
     }
     assert.equal(existsSync(join(dest, ".env")), false, "server.sh owns the .env seed");
   });

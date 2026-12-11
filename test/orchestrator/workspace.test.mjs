@@ -18,13 +18,14 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+
+import { createDirLink } from "../helpers/cross-platform.mjs";
 
 import * as ws from "../../src/orchestrator/workspace.mjs";
 
@@ -637,7 +638,7 @@ describe("orchestrator/workspace — create and remove", () => {
       assert.ok(existsSync(join(lane, "web", "node_modules")));
 
       rmSync(join(lane, "web", "node_modules"), { recursive: true });
-      symlinkSync(join(root, "nowhere"), join(lane, "web", "node_modules"));
+      createDirLink(join(root, "nowhere"), join(lane, "web", "node_modules"));
       const foreign = ws.removeWorkspace({
         workspace: { path: lane, branch: "lane/TP-0001", project_dir: project },
         run: fail,
@@ -2128,7 +2129,7 @@ describe("orchestrator/workspace — real git", () => {
       execFileSync("git", ["init", "-q", "-b", "dev", project]);
       execFileSync("git", ["-C", project, "config", "user.email", "test@example.com"]);
       execFileSync("git", ["-C", project, "config", "user.name", "Test"]);
-      execFileSync("sh", ["-c", `printf 'a\\n' > '${project}/a.txt'`]);
+      writeFileSync(join(project, "a.txt"), "a\n", "utf8");
       execFileSync("git", ["-C", project, "add", "a.txt"]);
       execFileSync("git", ["-C", project, "commit", "-q", "-m", "base"]);
 
@@ -2143,7 +2144,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.ok(existsSync(created.workspace.path), "the worktree exists");
       assert.ok(existsSync(join(created.workspace.path, "a.txt")), "it is a checkout of the base");
 
-      execFileSync("sh", ["-c", `printf 'b\\n' > '${created.workspace.path}/b.txt'`]);
+      writeFileSync(join(created.workspace.path, "b.txt"), "b\n", "utf8");
       execFileSync("git", ["-C", created.workspace.path, "add", "b.txt"]);
       execFileSync("git", ["-C", created.workspace.path, "commit", "-q", "-m", "work"]);
 
@@ -2338,7 +2339,7 @@ describe("orchestrator/workspace — real git", () => {
     const { root, project } = makeWebRepo("meerkat-lane-artifact-link-");
     try {
       const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
-      symlinkSync(join(project, "web", "node_modules"), join(lane.path, "web", "node_modules"));
+      createDirLink(join(project, "web", "node_modules"), join(lane.path, "web", "node_modules"));
       assert.match(
         git(lane.path, "status", "--porcelain"),
         /web\/node_modules/,
@@ -2362,7 +2363,7 @@ describe("orchestrator/workspace — real git", () => {
     const stateDir = mkdtempSync(join(tmpdir(), "meerkat-sweep-artifact-state-"));
     try {
       const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
-      symlinkSync(join(project, "web", "node_modules"), join(lane.path, "web", "node_modules"));
+      createDirLink(join(project, "web", "node_modules"), join(lane.path, "web", "node_modules"));
       ws.mergeWorkspace({ workspace: lane });
       ws.upsertWorkspaceRecord(stateDir, { ...lane, project: "P" });
       const lines = [];
@@ -2374,7 +2375,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(result.removed.length, 1);
       assert.equal(existsSync(lane.path), false);
       assert.ok(
-        lines.some((line) => /cleared the build-artifact link web\/node_modules/.test(line)),
+        lines.some((line) => /cleared the build-artifact link web[/\\]node_modules/.test(line)),
         `the clear is announced: ${JSON.stringify(lines)}`,
       );
       assert.equal(
@@ -2394,13 +2395,13 @@ describe("orchestrator/workspace — real git", () => {
       const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
       const elsewhere = join(root, "elsewhere");
       mkdirSync(elsewhere);
-      symlinkSync(elsewhere, join(lane.path, "web", "node_modules"));
+      createDirLink(elsewhere, join(lane.path, "web", "node_modules"));
       ws.mergeWorkspace({ workspace: lane });
 
       const removed = ws.removeWorkspace({ workspace: lane });
       assert.equal(removed.ok, false, "only the project's own artifact link is cleared");
       assert.deepEqual(removed.cleared, []);
-      assert.match(removed.reason, /web\/node_modules/, "the blocking link is named");
+      assert.match(removed.reason, /web[/\\]node_modules/, "the blocking link is named");
       assert.ok(existsSync(join(lane.path, "web", "node_modules")), "the link is untouched");
     } finally {
       rmSync(root, { recursive: true, force: true });

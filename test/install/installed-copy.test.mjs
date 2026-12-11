@@ -30,7 +30,8 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { IS_WINDOWS, joinPathEnv, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, before, describe, it } from "node:test";
@@ -72,15 +73,16 @@ before(() => {
   // The real installer, in the real default mode: no MEERKAT_TASKPANEL_LINK, so every
   // skill lands as a copy. `MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE` is the contract's
   // test-only bypass for the taskd keepalive guard (see test/install/install.test.mjs).
-  const install = spawnSync("bash", [join(ROOT, "install.sh"), "--target", "all", "--prefix", home], {
+  const install = spawnSync(process.execPath, [join(ROOT, "scripts", "install", "cli.mjs"), "--target", "all", "--prefix", home], {
     cwd: ROOT,
     encoding: "utf8",
     env: {
       ...process.env,
+      MEERKAT_TASKPANEL_INVOKED_VIA: "install.sh",
       MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
       MEERKAT_TASKPANEL_SKIP_HUB_STOP: "1",
       MEERKAT_TASKPANEL_SKIP_WEB_BUILD: "1",
-      // This suite spawns `install.sh` directly instead of using the shared harness, so it
+      // This suite spawns the installer directly instead of using the shared harness, so it
       // must carry the harness's test-only defaults itself. Without `none`, the installer's
       // default enables the loop for real: it bootstraps launchd jobs for this temp prefix
       // **and** registers them in the user's real `~/Library/LaunchAgents` (the enable path
@@ -101,15 +103,12 @@ before(() => {
     "--target all is the full install: the server tree comes with the agent skills",
   );
 
-  // A `taskctl` that records its argv and exits with whatever `FAKE_TASKCTL_EXIT` says —
-  // shell builtins only, so it runs on a `PATH` that holds nothing else.
-  const fake = join(fakeBin, "taskctl");
-  writeFileSync(
-    fake,
-    '#!/bin/sh\nprintf \'FAKE_TASKCTL argv=%s\\n\' "$*"\nexit "${FAKE_TASKCTL_EXIT:-0}"\n',
-    "utf8",
+  // A `taskctl` that records its argv and exits with whatever `FAKE_TASKCTL_EXIT` says.
+  writeFakeCli(
+    fakeBin,
+    "taskctl",
+    'process.stdout.write(`FAKE_TASKCTL argv=${process.argv.slice(2).join(" ")}\\n`);\nprocess.exit(Number(process.env.FAKE_TASKCTL_EXIT || 0));',
   );
-  chmodSync(fake, 0o755);
 });
 
 /** The installed skill directory for one agent kind's dot-directory. */
@@ -140,7 +139,12 @@ function runBare(dir, args, env) {
  * have installed (typically `~/.local/bin`, which is deliberately not on this list) cannot
  * answer for it.
  */
-const PATH_WITH_FAKE = [fakeBin, dirname(NODE), "/bin", "/usr/bin"].join(delimiter);
+const PATH_WITH_FAKE = joinPathEnv(
+  fakeBin,
+  dirname(NODE),
+  IS_WINDOWS ? (process.env.SystemRoot ? join(process.env.SystemRoot, "System32") : undefined) : "/bin",
+  IS_WINDOWS ? undefined : "/usr/bin",
+);
 
 /** A wrapper failure never looks like this — that is half of what this file asserts. */
 const CRASH = /MODULE_NOT_FOUND|Cannot find module|ERR_MODULE_NOT_FOUND|\n\s+at /;

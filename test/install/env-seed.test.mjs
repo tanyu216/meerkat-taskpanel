@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,7 @@ import { after, describe, it } from "node:test";
 import { loadEnvFile } from "../../src/foundation/env-config.mjs";
 import { slaEnvDefaults } from "../../src/foundation/sla-config.mjs";
 import { ensureFileKey, maxConcurrencyForCpus } from "../../scripts/install/lib/orchestrator.mjs";
+import { assertPosixMode, prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -27,16 +28,14 @@ const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarn
 after(cleanup);
 
 function fakeCli(binDir) {
-  const dest = join(binDir, "claude");
-  writeFileSync(dest, "#!/usr/bin/env bash\nexit 0\n", "utf8");
-  chmodSync(dest, 0o755);
+  writeFakeCli(binDir, "claude", "process.exit(0);");
 }
 
 function install(home, dataDir, envFile, extra = []) {
   const bin = makeTempDir();
   fakeCli(bin);
   return runInstall(["--target", "claude", "--prefix", home, ...extra], {
-    PATH: `${bin}:${process.env.PATH}`,
+    PATH: prependPath(bin),
     TASKD_DATA_DIR: dataDir,
     MEERKAT_TASKPANEL_ENV_FILE: envFile,
   });
@@ -96,7 +95,7 @@ describe("install.sh: the install-root .env", () => {
     const run = install(home, dataDir, envFile);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(existsSync(envFile), true);
-    assert.equal(statSync(envFile).mode & 0o777, 0o600);
+    assertPosixMode(envFile, 0o600);
     assert.match(readFileSync(envFile, "utf8"), /^TASKD_URL=http:\/\/localhost:9527$/m);
   });
 

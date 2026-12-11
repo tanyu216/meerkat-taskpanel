@@ -20,6 +20,7 @@ import test, { after, describe, it } from "node:test";
 import { waitForPointer, spawnTaskd } from "../../src/foundation/transport/autostart.mjs";
 import { ensureBoard } from "../../src/foundation/transport/runtime.mjs";
 import { resolveRuntimePointerPath } from "../../src/foundation/runtime-locator.mjs";
+import { requestGracefulShutdown } from "../../src/foundation/shutdown-control.mjs";
 import {
   baseEnv,
   cleanupTempDirs,
@@ -128,11 +129,7 @@ describe("cli/autostart — refusals need no process", () => {
     const pointer = readJsonFile(join(dataDir, "runtime.json"));
     assert.notEqual(pointer, null, "the lazy start wrote its pointer");
     assert.equal(String(pointer.port), port, "the configured URL's port was used");
-    try {
-      process.kill(pointer.pid, "SIGTERM");
-    } catch {
-      /* already gone */
-    }
+    await requestGracefulShutdown({ dir: dataDir, name: "taskd", pid: pointer.pid, timeoutMs: 5_000 });
     await waitUntil(() => !existsSync(join(dataDir, "runtime.json")), { timeoutMs: 5_000 });
   });
 
@@ -315,11 +312,7 @@ describe("cli/autostart — a guarded board is reused, never doubled (T-20261013
       // `ensureBoard` spawned this one, so stopping it is this case's job.
       const pid = readJsonFile(pointerPath)?.pid;
       if (typeof pid === "number") {
-        try {
-          process.kill(pid, "SIGTERM");
-        } catch {
-          /* already gone */
-        }
+        await requestGracefulShutdown({ dir: dataDir, name: "taskd", pid, timeoutMs: 5_000 });
       }
     }
   });
@@ -439,16 +432,12 @@ describe("cli/autostart — the one case that starts a daemon (F-E2)", () => {
       // The harness did not start this daemon, so stopping it is this test's job
       // — and stopping it is also how the pointer-removal promise is checked.
       if (pid !== null) {
-        try {
-          process.kill(pid, "SIGTERM");
-        } catch {
-          /* already gone */
-        }
+        await requestGracefulShutdown({ dir: dataDir, name: "taskd", pid, timeoutMs: 5_000 });
       }
     }
 
     const removed = await waitUntil(() => existsSync(pointerPath) === false, { timeoutMs: 5_000 });
-    assert.equal(removed, true, "SIGTERM removes the runtime pointer");
+    assert.equal(removed, true, "graceful shutdown removes the runtime pointer");
   });
 
   it("passes detached and windowsHide: true when spawning taskd", async () => {

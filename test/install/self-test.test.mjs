@@ -12,7 +12,8 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodPosix, skipOnWindows } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,6 +50,7 @@ describe("scripts/install/test.mjs — the installer's own test (BM-18)", () => 
   }, 10 * 60 * 1000);
 
   it("fails with a named sandbox when the install cannot run (read-only prefix)", (t) => {
+    if (skipOnWindows(t)) return;
     if (process.getuid?.() === 0) {
       t.skip("root bypasses POSIX mode 0555");
       return;
@@ -56,7 +58,7 @@ describe("scripts/install/test.mjs — the installer's own test (BM-18)", () => 
     const outer = tempDir();
     const locked = join(outer, "locked-prefix");
     mkdirSync(locked, { recursive: true });
-    chmodSync(locked, 0o555);
+    chmodPosix(locked, 0o555);
     try {
       const run = runSelfTest(["--prefix", locked]);
       assert.notEqual(run.status, 0);
@@ -64,7 +66,7 @@ describe("scripts/install/test.mjs — the installer's own test (BM-18)", () => 
       assert.match(run.stdout + run.stderr, /not writable/);
       assert.match(run.stdout + run.stderr, /FAIL/);
     } finally {
-      chmodSync(locked, 0o755);
+      chmodPosix(locked, 0o755);
     }
   }, 5 * 60 * 1000);
 

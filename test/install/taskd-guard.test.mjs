@@ -35,7 +35,8 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { IS_WINDOWS, chmodPosix, prependPath } from "../helpers/cross-platform.mjs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
@@ -1030,7 +1031,7 @@ describe("taskd guard: readiness", () => {
 // 5 — install.sh: written once, loaded once, and honest when it cannot serve
 // ---------------------------------------------------------------------------
 
-describe("install.sh: the taskd guard", () => {
+describe("install.sh: the taskd guard", { skip: IS_WINDOWS }, () => {
   it("writes both units and loads this platform's one, reporting the label and pid", async () => {
     const install = await readyInstall();
 
@@ -1193,7 +1194,7 @@ describe("install.sh: the taskd guard", () => {
  * The platform is passed explicitly (the `test/install/supervisor-*` precedent), so the
  * Linux-only refusal is exercised on the host that runs the suite, macOS included.
  */
-describe("taskd guard: one guard per machine (F1/F2)", () => {
+describe("taskd guard: one guard per machine (F1/F2)", { skip: IS_WINDOWS }, () => {
   /** A `spawnSync`-shaped service manager, loaded, answering either platform's probes. */
   function loadedManager({ pid = 9001 } = {}) {
     const calls = [];
@@ -1388,7 +1389,7 @@ describe("taskd guard: one guard per machine (F1/F2)", () => {
 // 7 — installGuard in-process: the readiness gate without a real supervisor
 // ---------------------------------------------------------------------------
 
-describe("taskd guard: the readiness gate", () => {
+describe("taskd guard: the readiness gate", { skip: IS_WINDOWS }, () => {
   /** A `spawnSync`-shaped fake of the platform's service manager. */
   function fakeRunner(options = {}) {
     const state = { loaded: Boolean(options.already), loads: 0 };
@@ -1572,7 +1573,7 @@ describe("taskd guard: the readiness gate", () => {
 //     (TP-0549)
 // ---------------------------------------------------------------------------
 
-describe("taskd guard: one owner of the data directory (TP-0549)", () => {
+describe("taskd guard: one owner of the data directory (TP-0549)", { skip: IS_WINDOWS }, () => {
   /** A `spawnSync`-shaped manager (either platform) that tracks load/unload and probes. */
   function manager() {
     const state = { loaded: false, loads: 0, calls: [] };
@@ -1745,7 +1746,7 @@ function guardEnv(prefix, dataDir, bin, extra = {}) {
     TASKD_RUNTIME_POINTER: join(dataDir, "runtime.json"),
     FAKE_STATE: bin.state,
     FAKE_LOG: bin.log,
-    PATH: `${bin.dir}:${process.env.PATH}`,
+    PATH: prependPath(bin.dir),
     ...extra,
   };
 }
@@ -1853,7 +1854,7 @@ function fakeManagerBin() {
   for (const [name, body] of [["launchctl", launchctl], ["systemctl", systemctl]]) {
     const path = join(dir, name);
     writeFileSync(path, body, "utf8");
-    chmodSync(path, 0o755);
+    chmodPosix(path, 0o755);
   }
   return { dir, state, log };
 }

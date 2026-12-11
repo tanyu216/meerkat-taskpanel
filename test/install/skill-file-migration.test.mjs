@@ -9,7 +9,8 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createDirLink } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -95,7 +96,7 @@ describe("install/lib/skill-file-migration", () => {
   it("never writes through a linked skill directory", () => {
     const source = installedCopy();
     const link = join(makeDir(), "coding-init");
-    symlinkSync(source, link);
+    createDirLink(source, link);
 
     const result = migrateSkillFileNames(link);
     assert.equal(result.status, "skipped");

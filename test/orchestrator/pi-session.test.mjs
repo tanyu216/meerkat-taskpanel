@@ -8,7 +8,8 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { writeFakeCli } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -167,9 +168,7 @@ function fixture(t, source = FAKE) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const project = join(dir, "project");
   mkdirSync(project, { recursive: true });
-  const bin = join(dir, "fake-pi.mjs");
-  writeFileSync(bin, source, "utf8");
-  chmodSync(bin, 0o755);
+  const bin = writeFakeCli(dir, "fake-pi.mjs", source);
   return {
     dir,
     project,
@@ -352,11 +351,10 @@ describe("pi resident session", () => {
 
   it("marks a resumed turn that exits before settling", async (t) => {
     const f = fixture(t);
-    const bin = join(f.dir, "fail-pi.mjs");
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env node
-import { createInterface } from "node:readline";
+    const bin = writeFakeCli(
+      f.dir,
+      "fail-pi.mjs",
+      `import { createInterface } from "node:readline";
 const args = process.argv.slice(2);
 const at = args.indexOf("--session-id");
 const sid = at === -1 ? "pi-fresh" : args[at + 1];
@@ -372,11 +370,8 @@ rl.on("line", (line) => {
     send({ id: msg.id, type: "response", command: "prompt", success: true, data: {} });
     process.exit(1);
   }
-});
-`,
-      "utf8",
+});`,
     );
-    chmodSync(bin, 0o755);
     const pool = createPiPool({ opts: {}, bin, log: () => {}, home: f.dir });
     t.after(() => pool.close());
     const resumed = pool.openSession({ cwd: f.project, sessionId: "pi-old", role: "worker" });
@@ -482,11 +477,10 @@ describe("pi session telemetry — the skill evidence (TP-0419)", () => {
 describe("pi session — BM-10 tool-aware semantic watchdog", () => {
   it("suppresses idle budget between tool_execution_start and tool_execution_end and converges true idle hangs", async (t) => {
     const f = fixture(t);
-    const bin = join(f.dir, "fake-pi-watchdog");
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env node
-      import { createInterface } from "node:readline";
+    const bin = writeFakeCli(
+      f.dir,
+      "fake-pi-watchdog",
+      `import { createInterface } from "node:readline";
       const rl = createInterface({ input: process.stdin });
       const send = (obj) => console.log(JSON.stringify(obj));
       rl.on("line", (line) => {
@@ -508,11 +502,8 @@ describe("pi session — BM-10 tool-aware semantic watchdog", () => {
             }, 260);
           }
         }
-      });
-      `,
-      "utf8",
+      });`,
     );
-    chmodSync(bin, 0o755);
 
     const pool = createPiPool({ opts: {}, bin, log: f.log });
     t.after(() => pool.close());

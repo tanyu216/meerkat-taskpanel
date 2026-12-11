@@ -9,7 +9,8 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { writeFakeCli } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -157,9 +158,7 @@ function fixture(t) {
   const api = join(dir, "api");
   mkdirSync(app, { recursive: true });
   mkdirSync(api, { recursive: true });
-  const bin = join(dir, "fake-codex.mjs");
-  writeFileSync(bin, FAKE, "utf8");
-  chmodSync(bin, 0o755);
+  const bin = writeFakeCli(dir, "fake-codex.mjs", FAKE);
   return {
     dir,
     app,
@@ -483,11 +482,10 @@ describe("codex resident session", () => {
 
   it("marks a rejected thread/resume as a resume failure", async (t) => {
     const f = fixture(t);
-    const failBin = join(f.dir, "fail-codex.mjs");
-    writeFileSync(
-      failBin,
-      `#!/usr/bin/env node
-import { createInterface } from "node:readline";
+    const failBin = writeFakeCli(
+      f.dir,
+      "fail-codex.mjs",
+      `import { createInterface } from "node:readline";
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
@@ -511,11 +509,8 @@ rl.on("line", (line) => {
     return;
   }
   if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
-});
-`,
-      "utf8",
+});`,
     );
-    chmodSync(failBin, 0o755);
     const pool = createCodexPool({ opts: {}, bin: failBin, log: f.log });
     t.after(() => pool.close());
     const resumed = pool.openSession({ cwd: f.app, sessionId: "th-old", role: "worker" });
@@ -605,11 +600,10 @@ describe("codex session telemetry — the skill evidence (TP-0419)", () => {
 describe("codex session — BM-10 tool-aware semantic watchdog", () => {
   it("suppresses idle budget while a commandExecution item is in flight and converges true idle hangs", async (t) => {
     const f = fixture(t);
-    const bin = join(f.dir, "fake-codex-watchdog");
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env node
-      import { createInterface } from "node:readline";
+    const bin = writeFakeCli(
+      f.dir,
+      "fake-codex-watchdog",
+      `import { createInterface } from "node:readline";
       const rl = createInterface({ input: process.stdin });
       const send = (obj) => console.log(JSON.stringify(obj));
       rl.on("line", (line) => {
@@ -630,11 +624,8 @@ describe("codex session — BM-10 tool-aware semantic watchdog", () => {
           return;
         }
         if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
-      });
-      `,
-      "utf8",
+      });`,
     );
-    chmodSync(bin, 0o755);
 
     const pool = createCodexPool({ opts: {}, bin, log: f.log });
     t.after(() => pool.close());
@@ -708,22 +699,18 @@ describe("codex session capabilities — BM-11 fail-closed contract and tri-stat
     assert.notEqual(vUnknown.checked, vOk.checked);
 
     // 3. Unable to determine (unknown): initialize RPC error (not thread/resume!)
-    const initFailBin = join(f.dir, "init-fail-codex.mjs");
-    writeFileSync(
-      initFailBin,
-      `#!/usr/bin/env node
-import { createInterface } from "node:readline";
+    const initFailBin = writeFakeCli(
+      f.dir,
+      "init-fail-codex.mjs",
+      `import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   const msg = JSON.parse(line);
   if (msg.method === "initialize") {
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "init refused" } }) + "\\n");
   }
-});
-`,
-      "utf8",
+});`,
     );
-    chmodSync(initFailBin, 0o755);
     const poolInitFail = createCodexPool({ opts: {}, bin: initFailBin, log: f.log });
     t.after(() => poolInitFail.close());
     const resumedInitFail = poolInitFail.openSession({ cwd: f.app, sessionId: "th-existing", role: "worker" });
@@ -735,11 +722,10 @@ rl.on("line", (line) => {
     assert.equal(vInitFail.checked, false);
 
     // 4. Positively rejected: thread/resume returns server JSON-RPC error
-    const rejectBin = join(f.dir, "reject-codex.mjs");
-    writeFileSync(
-      rejectBin,
-      `#!/usr/bin/env node
-import { createInterface } from "node:readline";
+    const rejectBin = writeFakeCli(
+      f.dir,
+      "reject-codex.mjs",
+      `import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   const msg = JSON.parse(line);
@@ -748,11 +734,8 @@ rl.on("line", (line) => {
   } else if (msg.method === "thread/resume") {
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "thread not found" } }) + "\\n");
   }
-});
-`,
-      "utf8",
+});`,
     );
-    chmodSync(rejectBin, 0o755);
     const poolReject = createCodexPool({ opts: {}, bin: rejectBin, log: f.log });
     t.after(() => poolReject.close());
     const resumedReject = poolReject.openSession({ cwd: f.app, sessionId: "th-gone", role: "worker" });

@@ -12,7 +12,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -21,10 +20,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 
 import { baseEnv } from "../helpers/base-env.mjs";
+import { skipOnWindows, stopChildGracefully, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
 import { probeDirLock } from "../../src/foundation/dir-lock.mjs";
 import { skillFingerprint } from "../../src/foundation/roles.mjs";
@@ -3216,12 +3216,15 @@ describe("session pool", () => {
           `${label}: the state file names the live manager`,
         );
 
-        // Attach the listener before the signal: a pool that exits between `kill`
-        // and `once` would otherwise leave the await pending for ever.
+        // Attach the listener before the shutdown request so a fast exit is caught.
         const exited = waitExit(pool.child, 10_000);
-        pool.child.kill("SIGTERM");
+        await stopChildGracefully(pool.child, {
+          shutdownDir: dirname(pool.sessionState),
+          shutdownName: "session",
+          timeoutMs: 10_000,
+        });
         const outcome = await exited;
-        assert.equal(outcome.signal, null, `${label}: SIGTERM shut it down without SIGKILL`);
+        assert.equal(outcome.signal, null, `${label}: graceful stop shut it down without SIGKILL`);
         assert.equal(outcome.code, 0, `${label}: a clean shutdown; log: ${log}`);
       }
     },
@@ -3271,9 +3274,13 @@ describe("session pool", () => {
       );
 
       const exited = waitExit(pool.child, 10_000);
-      pool.child.kill("SIGTERM");
+      await stopChildGracefully(pool.child, {
+        shutdownDir: dirname(pool.sessionState),
+        shutdownName: "session",
+        timeoutMs: 10_000,
+      });
       const outcome = await exited;
-      assert.equal(outcome.signal, null, "SIGTERM shut it down without SIGKILL");
+      assert.equal(outcome.signal, null, "graceful stop shut it down without SIGKILL");
       assert.equal(outcome.code, 0, `a clean shutdown; log:\n${log}`);
       // The pre-fix exit 0 left the state machine without a stopped record.
       assert.match(
@@ -4917,6 +4924,7 @@ describe("pool startup reaps the previous incarnation's children", () => {
   });
 
   it("SIGKILLs a child that ignores SIGTERM after the grace", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
     const f = fixture(t);
     const stubborn = await startSleeper(t, { ignoreSigterm: true });
     const token = processStartToken(stubborn.pid);
@@ -5020,9 +5028,7 @@ describe("pool startup reaps the previous incarnation's children", () => {
 describe("worker session failure", () => {
   it("fails a worker whose agent child exits before its first result", async (t) => {
     const f = fixture(t);
-    const bin = join(f.dir, "fake-claude.sh");
-    writeFileSync(bin, "#!/bin/sh\nexit 1\n");
-    chmodSync(bin, 0o755);
+    const bin = writeFakeCli(f.dir, "fake-claude", "process.exit(1);");
 
     const lines = [];
     const opts = optsFor(f);
@@ -8708,12 +8714,11 @@ describe("session pool — BM-09 resume/session full lifecycle", () => {
 
   it("retires the original rejected resumeId (not the mismatched new id) on real createPerSessionAdapter resumeMismatch", async (t) => {
     const makeMismatchClaudeBin = (dir, { emitToolOnMismatch = false } = {}) => {
-      const bin = join(dir, emitToolOnMismatch ? "fake-claude-mismatch-tools.mjs" : "fake-claude-mismatch.mjs");
       const argvLog = join(dir, emitToolOnMismatch ? "argv-tools.jsonl" : "argv-notools.jsonl");
-      writeFileSync(
-        bin,
-        `#!/usr/bin/env node
-import { appendFileSync } from "node:fs";
+      const bin = writeFakeCli(
+        dir,
+        emitToolOnMismatch ? "fake-claude-mismatch-tools.mjs" : "fake-claude-mismatch.mjs",
+        `import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(argvLog)}, JSON.stringify(args) + "\\n");
@@ -8748,11 +8753,8 @@ rl.on("line", () => {
     session_id: sid,
     result: "done",
   }) + "\\n");
-});
-`,
-        "utf8",
+});`,
       );
-      chmodSync(bin, 0o755);
       return { bin, argvLog };
     };
 
@@ -8929,11 +8931,10 @@ rl.on("line", () => {
       const f = fixture(t);
       const rpcLog = join(f.dir, "codex-rpc.jsonl");
       const seqFile = join(f.dir, "codex-seq.txt");
-      const bin = join(f.dir, "fake-codex-bm09.mjs");
-      writeFileSync(
-        bin,
-        `#!/usr/bin/env node
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+      const bin = writeFakeCli(
+        f.dir,
+        "fake-codex-bm09.mjs",
+        `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin });
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
@@ -8966,11 +8967,8 @@ rl.on("line", (line) => {
     return;
   }
   if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
-});
-`,
-        "utf8",
+});`,
       );
-      chmodSync(bin, 0o755);
 
       const wrapRealCodexPool = (opts) => {
         let forwardEvent = null;
@@ -9065,11 +9063,10 @@ rl.on("line", (line) => {
       const f = fixture(t);
       const rpcLog = join(f.dir, "agy-rpc.jsonl");
       const seqFile = join(f.dir, "agy-seq.txt");
-      const bin = join(f.dir, "fake-agy-bm09.mjs");
-      writeFileSync(
-        bin,
-        `#!/usr/bin/env node
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+      const bin = writeFakeCli(
+        f.dir,
+        "fake-agy-bm09.mjs",
+        `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin });
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
@@ -9099,11 +9096,8 @@ rl.on("line", (line) => {
     return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
   }
   if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
-});
-`,
-        "utf8",
+});`,
       );
-      chmodSync(bin, 0o755);
 
       const wrapRealAgyPool = (opts) => {
         let forwardEvent = null;

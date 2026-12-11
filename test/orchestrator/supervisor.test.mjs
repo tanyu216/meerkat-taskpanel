@@ -19,11 +19,13 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
+
+import { skipOnWindows } from "../helpers/cross-platform.mjs";
 
 import { repoRoot } from "../../src/foundation/runtime-locator.mjs";
 
@@ -3501,7 +3503,8 @@ async function waitUntil(predicate, ms = 3_000) {
 }
 
 describe("the ping is the pool's single kill authority", () => {
-  it("SIGTERMs once, then SIGKILLs a pool that survives, and acts no further", async () => {
+  it("SIGTERMs once, then SIGKILLs a pool that survives, and acts no further", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
     const dir = mkdtempSync(join(tmpdir(), "tp-ping-kill-"));
     // A SIGTERM-trapping pool: the blocked-pool case the second signal exists for.
     const child = spawn(

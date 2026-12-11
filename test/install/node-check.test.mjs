@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
 import { requireNode, runInstaller } from "../../scripts/install/lib/orchestrator.mjs";
+import { skipOnWindows, splitPathEnv } from "../helpers/cross-platform.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const INSTALL = join(ROOT, "install.sh");
@@ -33,21 +34,17 @@ after(() => {
 });
 
 function realTool(name) {
-  for (const dir of (process.env.PATH ?? "").split(":")) {
-    if (!dir) continue;
+  for (const dir of splitPathEnv(process.env.PATH)) {
     const candidate = join(dir, name);
     if (existsSync(candidate)) return candidate;
   }
   throw new Error(`cannot find ${name} on PATH`);
 }
 
-const REAL_BASH = realTool("bash");
-const REAL_DIRNAME = realTool("dirname");
-
-function makeNoNodeBin() {
+function makeNoNodeBin(realBash, realDirname) {
   const dir = makeTempDir("meerkat-taskpanel-nonode-");
-  symlinkSync(REAL_BASH, join(dir, "bash"));
-  symlinkSync(REAL_DIRNAME, join(dir, "dirname"));
+  symlinkSync(realBash, join(dir, "bash"));
+  symlinkSync(realDirname, join(dir, "dirname"));
   return dir;
 }
 
@@ -131,13 +128,18 @@ describe("requireNode — pure Node runtime floor validation", () => {
 });
 
 describe("install.sh and cli.mjs — runtime check end-to-end", () => {
-  it("install.sh refuses a PATH with no node (exit 2)", () => {
+  it("install.sh refuses a PATH with no node (exit 2)", (t) => {
+    if (skipOnWindows(t, "install.sh is a POSIX-only wrapper; Windows runs scripts/install/cli.mjs directly")) {
+      return;
+    }
+    const realBash = realTool("bash");
+    const realDirname = realTool("dirname");
     const home = makeTempDir("meerkat-taskpanel-install-home-");
-    const run = spawnSync(REAL_BASH, [INSTALL, "--target", "all", "--dry-run"], {
+    const run = spawnSync(realBash, [INSTALL, "--target", "all", "--dry-run"], {
       cwd: ROOT,
       encoding: "utf8",
       env: {
-        PATH: makeNoNodeBin(),
+        PATH: makeNoNodeBin(realBash, realDirname),
         HOME: home,
         MEERKAT_TASKPANEL_TARGET_HOME: home,
         MEERKAT_TASKPANEL_SUPERVISOR: "none",

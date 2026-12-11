@@ -10,7 +10,8 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { writeFakeCli } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -407,9 +408,7 @@ rl.on("line", (line) => {
 
 function makeFake() {
   const dir = mkdtempSync(join(tmpdir(), "tp-agy-fake-"));
-  const bin = join(dir, "agy");
-  writeFileSync(bin, FAKE);
-  chmodSync(bin, 0o755);
+  const bin = writeFakeCli(dir, "agy", FAKE);
   return { dir, bin };
 }
 
@@ -863,11 +862,10 @@ describe("antigravity integration — platforms & kind-session registry", () => 
 
   it("suppresses idle budget while an ACP tool_call is in flight and converges true idle hangs (BM-10)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "tp-agy-wd-"));
-    const bin = join(dir, "fake-agy-wd");
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env node
-      import { createInterface } from "node:readline";
+    const bin = writeFakeCli(
+      dir,
+      "fake-agy-wd",
+      `import { createInterface } from "node:readline";
       const rl = createInterface({ input: process.stdin });
       const send = (obj) => console.log(JSON.stringify(obj));
       rl.on("line", (line) => {
@@ -887,11 +885,8 @@ describe("antigravity integration — platforms & kind-session registry", () => 
           return;
         }
         if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
-      });
-      `,
-      "utf8",
+      });`,
     );
-    chmodSync(bin, 0o755);
 
     const pool = createAntigravityPool({ bin, log: () => {} });
     try {
@@ -920,11 +915,10 @@ describe("antigravity integration — platforms & kind-session registry", () => 
 
   it("ignores delayed cancelled session/prompt RPC response from a timed-out turn so the next turn is not hijacked (BM-10)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "tp-agy-late-"));
-    const bin = join(dir, "fake-agy-late");
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env node
-      import { createInterface } from "node:readline";
+    const bin = writeFakeCli(
+      dir,
+      "fake-agy-late",
+      `import { createInterface } from "node:readline";
       const rl = createInterface({ input: process.stdin });
       const send = (obj) => console.log(JSON.stringify(obj));
       let pendingHangId = null;
@@ -958,11 +952,8 @@ describe("antigravity integration — platforms & kind-session registry", () => 
           }
         }
         if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
-      });
-      `,
-      "utf8",
+      });`,
     );
-    chmodSync(bin, 0o755);
 
     const events = [];
     const pool = createAntigravityPool({ bin, log: () => {}, onEvent: (e) => events.push(e) });

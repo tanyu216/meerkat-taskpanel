@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
+import { createDirLink } from "../helpers/cross-platform.mjs";
 
 import {
   installSkill,
@@ -81,7 +82,7 @@ describe("verifySkillCopy — the copy landed (BM-18)", () => {
 
   it("reconciles a linked install through the link", () => {
     const { src, dest } = copiedSkill();
-    symlinkSync(src, dest);
+    createDirLink(src, dest);
     const errors = [];
     assert.equal(verifySkillCopy(dest, "claude", { err: (l) => errors.push(l) }), true);
     assert.deepEqual(errors, []);
@@ -89,7 +90,7 @@ describe("verifySkillCopy — the copy landed (BM-18)", () => {
 
   it("catches a dangling link", () => {
     const { dest } = copiedSkill();
-    symlinkSync(join(tempDir(), "gone"), dest);
+    createDirLink(join(tempDir(), "gone"), dest);
     const errors = [];
     assert.equal(verifySkillCopy(dest, "claude", { err: (l) => errors.push(l) }), false);
     assert.match(errors.join("\n"), /reconcile failed/);
@@ -117,7 +118,7 @@ describe("skills: cross-platform copy, --link (POSIX symlink + Windows junction 
       platform: "win32",
       symlinkFn: (target, path, type) => {
         calls.push({ target, path, type });
-        symlinkSync(target, path);
+        createDirLink(target, path);
       },
       log: (l) => logs.push(l),
       err: () => {},

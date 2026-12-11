@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -9,6 +9,7 @@ import {
   writeConfigJsonFile,
 } from "../../src/foundation/config-json-file.mjs";
 import { ERROR_CODE } from "../../src/foundation/errors.mjs";
+import { assertPosixMode, chmodPosix } from "../helpers/cross-platform.mjs";
 
 const temps = [];
 function makeTempDir() {
@@ -74,10 +75,10 @@ describe("foundation/config-json-file — bounded tri-state read and atomic writ
     assert.equal(created.ok, true);
     assert.ok(existsSync(file));
 
-    chmodSync(file, 0o600);
+    chmodPosix(file, 0o600);
     const updated = writeConfigJsonFile(file, { a: 2 }, { label: "sample doc" });
     assert.equal(updated.ok, true);
-    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assertPosixMode(file, 0o600);
 
     const failed = writeConfigJsonFile(
       file,

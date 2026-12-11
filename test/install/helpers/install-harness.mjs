@@ -23,7 +23,7 @@ import { baseEnv } from "../../helpers/base-env.mjs";
 /** The repository root — `test/install/helpers/` is three levels down. */
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
-const INSTALL = join(ROOT, "install.sh");
+const INSTALL_CLI = join(ROOT, "scripts", "install", "cli.mjs");
 
 /**
  * @param {{prefix?: string, installDefaults?: Record<string, string>}} [options]
@@ -100,10 +100,13 @@ export function createInstallHarness({
   };
 
   const runInstall = (args, env = {}) =>
-    spawnSync("bash", [INSTALL, ...args], {
+    spawnSync(process.execPath, [INSTALL_CLI, ...args], {
       cwd: ROOT,
       encoding: "utf8",
-      env: baseEnv(withKindConfig(args, env)),
+      env: baseEnv({
+        MEERKAT_TASKPANEL_INVOKED_VIA: "install.sh",
+        ...withKindConfig(args, env),
+      }),
     });
 
   /**
@@ -112,11 +115,14 @@ export function createInstallHarness({
    * tested without a pty. EOF cancels, so a truncated input cannot hang.
    */
   const runInstallWithInput = (args, input, env = {}) =>
-    spawnSync("bash", [INSTALL, ...args], {
+    spawnSync(process.execPath, [INSTALL_CLI, ...args], {
       cwd: ROOT,
       encoding: "utf8",
       input,
-      env: baseEnv(withKindConfig(args, env)),
+      env: baseEnv({
+        MEERKAT_TASKPANEL_INVOKED_VIA: "install.sh",
+        ...withKindConfig(args, env),
+      }),
     });
 
   const cleanup = () => {

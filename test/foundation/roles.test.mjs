@@ -25,6 +25,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { DIRECTOR_SKILL_NAME } from "../../src/foundation/constants.mjs";
+import { createFileLinkOrSkip } from "../helpers/cross-platform.mjs";
 import {
   isPathInsideRoot,
   loadRoles,
@@ -326,13 +327,13 @@ describe("loadRoles — fail-soft validation", () => {
     }
   });
 
-  it("refuses a self-check that escapes the skill directory through a symlink", () => {
+  it("refuses a self-check that escapes the skill directory through a symlink", (t) => {
     const f = fixture();
     try {
       const dir = writeRole(f, "claude", "jobs", { self_check: "references/check.md" });
       const outside = join(f.base, "outside.md");
       writeFileSync(outside, "# outside\n", "utf8");
-      symlinkSync(outside, join(dir, "references", "check.md"));
+      if (!createFileLinkOrSkip(t, outside, join(dir, "references", "check.md"))) return;
       const result = loadRoles({ home: f.home, primaryKind: "claude" });
       assert.equal(result.roles.length, 1);
       assert.equal(result.roles[0].selfCheck, null);

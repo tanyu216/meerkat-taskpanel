@@ -11,10 +11,12 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+
+import { writeFakeCli } from "../helpers/cross-platform.mjs";
 
 import {
   CLAUDE_ZERO_TOOLS_DENY,
@@ -33,10 +35,7 @@ import {
 } from "../../src/orchestrator/semantic-router.mjs";
 
 function writeFakeBin(dir, name, body) {
-  const file = join(dir, name);
-  writeFileSync(file, `#!/usr/bin/env node\n${body}\n`, "utf8");
-  chmodSync(file, 0o755);
-  return file;
+  return writeFakeCli(dir, name, body);
 }
 
 describe("semantic-router — constants, Card Digest, and output parser", () => {

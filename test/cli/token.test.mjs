@@ -9,7 +9,8 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodPosix, skipOnWindows } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
@@ -103,7 +104,7 @@ describe("cli/token — the three-step ladder", () => {
     const dir = tempDir();
     const file = join(dir, "explicit-token");
     writeFileSync(file, `${TOKEN}\n`, "utf8");
-    chmodSync(file, 0o600);
+    chmodPosix(file, 0o600);
     assert.deepEqual(resolveToken({ env: {}, tokenFile: file }), { token: TOKEN, source: "file" });
   });
 
@@ -125,18 +126,19 @@ describe("cli/token — the three-step ladder", () => {
 
     const bad = join(dir, "bad-token");
     writeFileSync(bad, "not-a-token\n", "utf8");
-    chmodSync(bad, 0o600);
+    chmodPosix(bad, 0o600);
     assert.throws(
       () => resolveToken({ env: {}, tokenFile: bad }),
       (err) => err.code === "TOKEN_FILE_CORRUPT" && err.details.source === "config",
     );
   });
 
-  it("refuses a configured token file other users can read", () => {
+  it("refuses a configured token file other users can read", (t) => {
+    if (skipOnWindows(t)) return;
     const dir = tempDir();
     const file = join(dir, "open-token");
     writeFileSync(file, `${TOKEN}\n`, "utf8");
-    chmodSync(file, 0o644);
+    chmodPosix(file, 0o644);
     assert.throws(
       () => resolveToken({ env: {}, tokenFile: file }),
       (err) => err.code === "CONFIG_FILE_INSECURE" && /chmod 600/.test(JSON.stringify(err.hint)),

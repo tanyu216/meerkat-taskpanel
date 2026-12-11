@@ -6,10 +6,12 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
+
+import { assertPosixMode } from "../../helpers/cross-platform.mjs";
 
 import {
   MIN_SQLITE_VERSION,
@@ -214,7 +216,7 @@ describe("storage/paths", () => {
   });
 
   it("places the token beside the database and knows absolute paths", () => {
-    assert.equal(tokenPath("/tmp/d"), "/tmp/d/token");
+    assert.equal(tokenPath("/tmp/d"), join("/tmp/d", "token"));
     assert.equal(isAbsolutePath("/tmp/x"), true);
     assert.equal(isAbsolutePath("x/y"), false);
     assert.equal(isAbsolutePath(""), false);
@@ -225,8 +227,7 @@ describe("storage/paths", () => {
     const base = tempDir();
     const nested = join(base, "a", "b");
     ensureDir(nested);
-    const mode = statSync(nested).mode & 0o777;
-    assert.equal(mode, 0o700, "directory mode must be 0700");
+    assertPosixMode(nested, 0o700, "directory mode must be 0700");
     assert.equal(existsSync(nested), true);
     assert.doesNotThrow(() => ensureDir(nested), "idempotent");
   });
@@ -235,15 +236,15 @@ describe("storage/paths", () => {
     const home = "/home/tester";
     assert.equal(
       resolveRuntimePointerPath({ platform: "darwin", home, env: {} }),
-      "/home/tester/Library/Application Support/MeerkatTaskPanel/runtime.json",
+      join(home, "Library", "Application Support", "MeerkatTaskPanel", "runtime.json"),
     );
     assert.equal(
       resolveRuntimePointerPath({ platform: "linux", home, env: {} }),
-      "/home/tester/.local/state/meerkat-taskpanel/runtime.json",
+      join(home, ".local", "state", "meerkat-taskpanel", "runtime.json"),
     );
     assert.equal(
       resolveRuntimePointerPath({ platform: "linux", home, env: { XDG_STATE_HOME: "/xdg" } }),
-      "/xdg/meerkat-taskpanel/runtime.json",
+      join("/xdg", "meerkat-taskpanel", "runtime.json"),
     );
   });
 });

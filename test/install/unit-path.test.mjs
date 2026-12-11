@@ -21,10 +21,11 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, symlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
+import { IS_WINDOWS, prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
 import {
@@ -53,14 +54,11 @@ after(cleanup);
 
 /** A fake agent CLI: enough to be *found* by name on PATH, which is the whole question. */
 function makeFakeCli(binDir, name) {
-  const dest = join(binDir, name);
-  writeFileSync(dest, `#!/usr/bin/env bash\nexit 0\n`, "utf8");
-  chmodSync(dest, 0o755);
-  return dest;
+  return writeFakeCli(binDir, name, "process.exit(0);");
 }
 
 function runHelper(args) {
-  return spawnSync("node", [HELPER, ...args], { cwd: ROOT, encoding: "utf8" });
+  return spawnSync(process.execPath, [HELPER, ...args], { cwd: ROOT, encoding: "utf8" });
 }
 
 // ---------------------------------------------------------------------------
@@ -261,14 +259,14 @@ function plistPath(text) {
   return /<key>PATH<\/key>\s*<string>(.*?)<\/string>/.exec(text)?.[1];
 }
 
-describe("install.sh: the units carry their own PATH instead of borrowing the machine's", () => {
+describe("install.sh: the units carry their own PATH instead of borrowing the machine's", { skip: IS_WINDOWS }, () => {
   it("launchd names the absolute interpreter and exports the CLI's directory + node's", () => {
     const home = makeTempDir();
     const bin = makeTempDir();
     makeFakeCli(bin, "claude");
     const run = runInstall(
       ["--target", "claude", "--agent-name", "alice"],
-      installEnv(home, `${bin}:${process.env.PATH}`),
+      installEnv(home, prependPath(bin)),
     );
     assert.equal(run.status, 0, run.stderr);
 
@@ -384,7 +382,7 @@ describe("install.sh: the units carry their own PATH instead of borrowing the ma
 // 4 — one set of lines, two readers (the rendered unit and the enable preview)
 // ---------------------------------------------------------------------------
 
-describe("install.sh: --supervisor=enable previews the lines it would install", () => {
+describe("install.sh: --supervisor=enable previews the lines it would install", { skip: IS_WINDOWS }, () => {
   it("builds the dry-run preview from the same values as the rendered unit, not a second guess", () => {
     // The enable path and the manual `crontab <file>` path must never drift. In a dry run
     // *nothing* is rendered, so the preview comes from the values the installer exported

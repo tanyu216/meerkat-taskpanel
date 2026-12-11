@@ -8,10 +8,11 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
+import { prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
 const { makeTempDir, runInstall, cleanup } = createInstallHarness({
@@ -22,9 +23,7 @@ after(cleanup);
 
 /** An executable fake agent CLI that does nothing and exits 0. */
 function makeFakeCli(binDir, name) {
-  const dest = join(binDir, name);
-  writeFileSync(dest, "#!/usr/bin/env bash\nexit 0\n", "utf8");
-  chmodSync(dest, 0o755);
+  writeFakeCli(binDir, name, "process.exit(0);");
 }
 
 /**
@@ -33,7 +32,7 @@ function makeFakeCli(binDir, name) {
  */
 function envFor(bin, extra = {}) {
   return {
-    PATH: `${bin}:${process.env.PATH}`,
+    PATH: prependPath(bin),
     MEERKAT_TASKPANEL_CONFIG_DIR: "",
     ...extra,
   };
