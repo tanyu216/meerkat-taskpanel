@@ -4,9 +4,16 @@
      Runs patrol -> workflow -> poll every {{CONTINUE_INTERVAL}} seconds. Logs append to {{LOG_XML}}. -->
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Meerkat TaskPanel continue clock ({{AGENT}} / {{ACTOR_KIND}})</Description>
+    <Description>Meerkat TaskPanel continue clock ({{AGENT_XML}} / {{ACTOR_KIND}})</Description>
   </RegistrationInfo>
   <Triggers>
+    <RegistrationTrigger>
+      <Enabled>true</Enabled>
+      <Repetition>
+        <Interval>{{CONTINUE_INTERVAL_ISO}}</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </RegistrationTrigger>
     <LogonTrigger>
       <Enabled>true</Enabled>
       <Repetition>
@@ -43,7 +50,7 @@
   <Actions Context="Author">
     <Exec>
       <Command>{{NODE_XML}}</Command>
-      <Arguments>"{{CLI_XML}}" run --continue-once --actor-kind {{ACTOR_KIND}} --agent {{AGENT}} --log "{{LOG_XML}}" --state-dir "{{STATE_DIR_XML}}" --notify "{{NOTIFY_XML}}"</Arguments>
+      <Arguments>"{{CLI_XML}}" run --continue-once --actor-kind {{ACTOR_KIND}} --agent {{AGENT_XML}} --log "{{LOG_XML}}" --state-dir "{{STATE_DIR_XML}}" --notify "{{NOTIFY_XML}}"</Arguments>
       <WorkingDirectory>{{CONFIG_DIR_XML}}</WorkingDirectory>
     </Exec>
   </Actions>

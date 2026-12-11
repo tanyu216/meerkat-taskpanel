@@ -39,6 +39,7 @@ import {
 import { boardAlreadyRunningFix } from "../../src/foundation/errors.mjs";
 import {
   requestGracefulShutdown,
+  requestGracefulShutdownSync,
   shutdownControlPath,
   watchShutdownControl,
   writeShutdownRequest,
@@ -385,6 +386,127 @@ describe("shutdown-control — cross-platform graceful shutdown channel", () => 
     assert.deepEqual(signals, [
       [5151, "SIGTERM"],
       [5151, "SIGKILL"],
+    ]);
+  });
+
+  it("supports synchronous graceful shutdown on win32 with control file and optional escalation", () => {
+    const dir = tempDir();
+    // Invalid PID and already-gone branches.
+    assert.equal(requestGracefulShutdownSync({ pid: 0, platform: "win32" }).ok, false);
+    assert.equal(
+      requestGracefulShutdownSync({ pid: 6161, platform: "win32", isAlive: () => false }).already,
+      true,
+    );
+
+    // Cooperative win32 stop via control file: observes the written file and exits without kill.
+    let alive = true;
+    let clock = 0;
+    let observedRecord = null;
+    const signals = [];
+    const controlFile = shutdownControlPath(dir, "session");
+    const graceful = requestGracefulShutdownSync({
+      dir,
+      name: "session",
+      pid: 6262,
+      pidStart: "tok-6262",
+      reason: "schtasks_disable",
+      platform: "win32",
+      timeoutMs: 200,
+      pollMs: 25,
+      escalate: false,
+      isAlive: () => alive,
+      kill: (pid, sig) => signals.push([pid, sig]),
+      now: () => clock,
+      wait: (ms) => {
+        clock += ms;
+        if (existsSync(controlFile)) {
+          observedRecord = JSON.parse(readFileSync(controlFile, "utf8"));
+          alive = false;
+        }
+      },
+    });
+    assert.equal(graceful.ok, true);
+    assert.equal(graceful.already, false);
+    assert.equal(graceful.method, "control-file");
+    assert.equal(observedRecord?.pid, 6262);
+    assert.equal(observedRecord?.pidStart, "tok-6262");
+    assert.equal(observedRecord?.reason, "schtasks_disable");
+    assert.deepEqual(signals, [], "graceful win32 stop never force-kills");
+    assert.equal(existsSync(controlFile), false, "control file is removed after stop");
+
+    // Hung process with escalate=false returns ok=false so caller can fall back to schtasks /End.
+    let hungClock = 0;
+    const noEscalate = requestGracefulShutdownSync({
+      dir,
+      name: "subscribe",
+      pid: 6363,
+      platform: "win32",
+      timeoutMs: 50,
+      pollMs: 25,
+      escalate: false,
+      isAlive: () => true,
+      kill: (pid, sig) => signals.push([pid, sig]),
+      now: () => hungClock,
+      wait: (ms) => {
+        hungClock += ms;
+      },
+    });
+    assert.equal(noEscalate.ok, false);
+    assert.equal(noEscalate.method, "control-file");
+    assert.deepEqual(signals, [], "escalate=false does not force-kill directly");
+    assert.equal(existsSync(shutdownControlPath(dir, "subscribe")), false);
+
+    // Hung process with escalate=true escalates to SIGTERM on win32.
+    let escClock = 0;
+    let escAlive = true;
+    const escalated = requestGracefulShutdownSync({
+      dir,
+      name: "subscribe",
+      pid: 6464,
+      platform: "win32",
+      timeoutMs: 50,
+      killTimeoutMs: 50,
+      pollMs: 25,
+      escalate: true,
+      isAlive: () => escAlive,
+      kill: (pid, sig) => {
+        signals.push([pid, sig]);
+        escAlive = false;
+      },
+      now: () => escClock,
+      wait: (ms) => {
+        escClock += ms;
+      },
+    });
+    assert.equal(escalated.ok, true);
+    assert.equal(escalated.method, "force-kill");
+    assert.deepEqual(signals, [[6464, "SIGTERM"]]);
+
+    // POSIX sync path: SIGTERM then SIGKILL.
+    let posixClock = 0;
+    let posixAlive = true;
+    const posixSignals = [];
+    const posixRes = requestGracefulShutdownSync({
+      pid: 6565,
+      platform: "linux",
+      timeoutMs: 40,
+      killTimeoutMs: 40,
+      pollMs: 20,
+      isAlive: () => posixAlive,
+      kill: (pid, sig) => {
+        posixSignals.push([pid, sig]);
+        if (sig === "SIGKILL") posixAlive = false;
+      },
+      now: () => posixClock,
+      wait: (ms) => {
+        posixClock += ms;
+      },
+    });
+    assert.equal(posixRes.ok, true);
+    assert.equal(posixRes.method, "force-kill");
+    assert.deepEqual(posixSignals, [
+      [6565, "SIGTERM"],
+      [6565, "SIGKILL"],
     ]);
   });
 });

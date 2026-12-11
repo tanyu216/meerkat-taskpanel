@@ -719,6 +719,7 @@ function buildTpVars({
 
   const vars = {
     AGENT: agentName,
+    AGENT_XML: escapeXml(agentName),
     HUMAN: humanName,
     REPO: repo,
     SHIM: shim,
@@ -737,6 +738,7 @@ function buildTpVars({
     CLI_XML: escapeXml(cli),
     CONFIG_DIR: configDir,
     CONFIG_DIR_XML: escapeXml(configDir),
+    ALERTS_LOG_JS: JSON.stringify(join(configDir, "logs", "alerts.log")).slice(1, -1),
     LOG: logFile,
     LOG_XML: escapeXml(logFile),
     NOTIFY: notify,
@@ -1166,6 +1168,7 @@ function installScheduling({
   log(`${vars.ACTOR_KIND}: to start the supervisor, load one of these (nothing is loaded for you):`);
   log(`  launchd:  launchctl load ${join(vars.SCHED, "launchd", "com.meerkat-taskpanel.ping.plist")}   # and .continue.plist + .subscribe.plist`);
   log(`  systemd:  mkdir -p ~/.config/systemd/user && cp ${join(vars.SCHED, "systemd")}/* ~/.config/systemd/user/ && systemctl --user enable --now meerkat-taskpanel-ping.timer meerkat-taskpanel-continue.timer meerkat-taskpanel-subscribe.service`);
+  log(`  schtasks: schtasks /Create /TN MeerkatTaskPanel.${vars.AGENT}.${vars.ACTOR_KIND}.session /XML "${join(vars.SCHED, "schtasks", "meerkat-taskpanel-session.xml")}" /F   # and .ping, .continue, .subscribe`);
   log(`  cron:     crontab ${join(vars.SCHED, "cron", "meerkat-taskpanel.cron")}   # no event daemon: cron cannot host one`);
   return true;
 }

@@ -192,7 +192,69 @@ describe("install.sh: scheduling units", () => {
     assert.ok(!cron.includes("--patrol-only"));
     assert.doesNotMatch(cron, /supervisor\.mjs/, "the retired executor must not be named");
 
-    // The unit carries the loop's *writer* identity: launchd/systemd/cron start
+    // Windows Task Scheduler (schtasks) — user-mode XML templates (no UAC, IgnoreNew,
+    // battery-safe, hidden window; RegistrationTrigger + LogonTrigger for periodic clocks).
+    const pingSchtasks = readFileSync(paths.pingSchtasks, "utf8");
+    const continueSchtasks = readFileSync(paths.continueSchtasks, "utf8");
+    const subscribeSchtasks = readFileSync(paths.subscribeSchtasks, "utf8");
+    const sessionSchtasks = readFileSync(paths.sessionSchtasks, "utf8");
+
+    for (const [name, xml] of [
+      ["pingSchtasks", pingSchtasks],
+      ["continueSchtasks", continueSchtasks],
+      ["subscribeSchtasks", subscribeSchtasks],
+      ["sessionSchtasks", sessionSchtasks],
+    ]) {
+      assert.match(xml, /<LogonType>InteractiveToken<\/LogonType>/, `${name} runs interactively in user mode`);
+      assert.match(xml, /<RunLevel>LeastPrivilege<\/RunLevel>/, `${name} requires no UAC elevation`);
+      assert.match(xml, /<MultipleInstancesPolicy>IgnoreNew<\/MultipleInstancesPolicy>/, `${name} prevents overlaps`);
+      assert.match(xml, /<DisallowStartIfOnBatteries>false<\/DisallowStartIfOnBatteries>/, `${name} starts on battery`);
+      assert.match(xml, /<StopIfGoingOnBatteries>false<\/StopIfGoingOnBatteries>/, `${name} continues on battery`);
+      assert.match(xml, /<Hidden>true<\/Hidden>/, `${name} runs hidden without flashing a console`);
+      assert.ok(xml.includes(`<WorkingDirectory>${configDir}</WorkingDirectory>`), `${name} sets WorkingDirectory`);
+      assert.ok(xml.includes(cliPath), `${name} names the CLI entry`);
+      assert.ok(xml.includes(logPath), `${name} carries the shared log path`);
+      assert.ok(xml.includes(stateDir), `${name} carries the state dir`);
+    }
+
+    // Long-lived schtasks daemons: unbounded execution time + RestartOnFailure.
+    for (const [name, xml] of [
+      ["sessionSchtasks", sessionSchtasks],
+      ["subscribeSchtasks", subscribeSchtasks],
+    ]) {
+      assert.match(xml, /<LogonTrigger>\s*<Enabled>true<\/Enabled>\s*<\/LogonTrigger>/, `${name} starts at logon`);
+      assert.match(xml, /<ExecutionTimeLimit>PT0S<\/ExecutionTimeLimit>/, `${name} has no execution time cap`);
+      assert.match(xml, /<RestartOnFailure>\s*<Interval>PT1M<\/Interval>\s*<Count>999<\/Count>\s*<\/RestartOnFailure>/, `${name} restarts on failure`);
+    }
+    assert.match(sessionSchtasks, / pool --actor-kind claude --agent alice/);
+    assert.ok(sessionSchtasks.includes(`--notify "${notifierPath}"`), "sessionSchtasks carries the notifier");
+    assert.match(subscribeSchtasks, / subscribe --actor-kind claude --agent alice/);
+    assert.ok(!subscribeSchtasks.includes("--notify"), "subscribeSchtasks carries no notifier");
+
+    // Periodic schtasks clocks: RegistrationTrigger (immediate in current session) + LogonTrigger.
+    for (const [name, xml, interval, limit] of [
+      ["pingSchtasks", pingSchtasks, "PT1M", "PT5M"],
+      ["continueSchtasks", continueSchtasks, "PT10M", "PT10M"],
+    ]) {
+      assert.match(
+        xml,
+        new RegExp(`<RegistrationTrigger>[\\s\\S]*?<Enabled>true</Enabled>[\\s\\S]*?<Repetition>[\\s\\S]*?<Interval>${interval}</Interval>[\\s\\S]*?<StopAtDurationEnd>false</StopAtDurationEnd>[\\s\\S]*?</Repetition>[\\s\\S]*?</RegistrationTrigger>`),
+        `${name} activates periodic repetition immediately on registration`,
+      );
+      assert.match(
+        xml,
+        new RegExp(`<LogonTrigger>[\\s\\S]*?<Enabled>true</Enabled>[\\s\\S]*?<Repetition>[\\s\\S]*?<Interval>${interval}</Interval>[\\s\\S]*?<StopAtDurationEnd>false</StopAtDurationEnd>[\\s\\S]*?</Repetition>[\\s\\S]*?</LogonTrigger>`),
+        `${name} activates periodic repetition on future logons`,
+      );
+      assert.match(xml, new RegExp(`<ExecutionTimeLimit>${limit}</ExecutionTimeLimit>`), `${name} bounds one-shot run`);
+      assert.doesNotMatch(xml, /<RestartOnFailure>/, `${name} is a periodic clock, not a restart daemon`);
+    }
+    assert.match(pingSchtasks, / run --ping-once --actor-kind claude --agent alice/);
+    assert.ok(!pingSchtasks.includes("--notify"), "pingSchtasks carries no notifier");
+    assert.match(continueSchtasks, / run --continue-once --actor-kind claude --agent alice/);
+    assert.ok(continueSchtasks.includes(`--notify "${notifierPath}"`), "continueSchtasks carries the notifier");
+
+    // The unit carries the loop's *writer* identity: launchd/systemd/cron/schtasks start
     // with a minimal environment, so without `--agent` the writes would fall back
     // to the OS user. The claimable set is discovered separately.
     for (const [name, body] of [
@@ -205,6 +267,10 @@ describe("install.sh: scheduling units", () => {
       ["subscribeService", subscribeService],
       ["sessionService", sessionService],
       ["cron", cron],
+      ["pingSchtasks", pingSchtasks],
+      ["continueSchtasks", continueSchtasks],
+      ["subscribeSchtasks", subscribeSchtasks],
+      ["sessionSchtasks", sessionSchtasks],
     ]) {
       assert.match(body, /--agent[\s\S]{0,40}?alice/, `${name} must carry the writer identity`);
     }
@@ -246,6 +312,7 @@ describe("install.sh: scheduling units", () => {
 
     // The exact load command is printed, not run.
     assert.match(run.stdout + run.stderr, /launchctl|systemctl|crontab/);
+    assert.match(run.stdout + run.stderr, /schtasks \/Create/);
   });
 
   it("the rendered notifier delivers the alert and always exits 0", () => {

@@ -15,7 +15,7 @@
  * to the one-time TTY question, whose default is **N**).
  *
  * One mechanism per agent kind, chosen by `--scheduler` (default `auto`: launchd on macOS,
- * systemd `--user` on Linux, cron anywhere else). Every action is **idempotent**: a repeat
+ * systemd `--user` on Linux, Task Scheduler (`schtasks`) on Windows, cron anywhere else). Every action is **idempotent**: a repeat
  * enable never loads a unit twice, and disabling something that is not loaded is a no-op.
  * "Never twice" is not "never again": a unit already loaded with a **different definition**
  * is booted out and bootstrapped again, because a loaded unit keeps the flags it was read
@@ -51,6 +51,7 @@ import {
   QUEUE_STATUS,
   poolVerdict,
 } from "../../../src/foundation/loop-state.mjs";
+import { requestGracefulShutdownSync } from "../../../src/foundation/shutdown-control.mjs";
 
 import { runStep, systemdUserDir } from "./taskd-guard.mjs";
 import {
@@ -1212,14 +1213,6 @@ export function cronMechanism({ paths, run }) {
   };
 }
 
-/** Escape XML special characters for Task Scheduler XML nodes. */
-function escapeXml(value) {
-  return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-
 /**
  * Extract normalized `<Command>` and `<Arguments>` from a Windows Task Scheduler
  * XML document, or `null` when either tag cannot be read.
@@ -1259,128 +1252,79 @@ export function schtasksDefinitionDrift(xmlPath, queryXml) {
 }
 
 /**
- * Render a user-mode Windows Task Scheduler XML definition for one supervisor unit
- * (`session`, `ping`, `continue`, or `subscribe`).
- *
- * @param {{
- *   kind: "session"|"ping"|"continue"|"subscribe",
- *   agent: string,
- *   actorKind: string,
- *   node: string,
- *   cli: string,
- *   log: string,
- *   stateDir: string,
- *   configDir: string,
- *   notify?: string|null,
- *   pingInterval?: number,
- *   continueInterval?: number,
- * }} spec
- * @returns {string}
- */
-export function schtasksUnitXml(spec) {
-  const { kind, agent, actorKind, node, cli, log, stateDir, configDir, notify = null } = spec;
-  const isDaemon = kind === "session" || kind === "subscribe";
-  const descriptions = {
-    session: `Meerkat TaskPanel resident session pool (${agent} / ${actorKind})`,
-    ping: `Meerkat TaskPanel ping clock (${agent} / ${actorKind})`,
-    continue: `Meerkat TaskPanel continue clock (${agent} / ${actorKind})`,
-    subscribe: `Meerkat TaskPanel event subscriber (${agent} / ${actorKind})`,
-  };
-  let args;
-  if (kind === "session") {
-    args = `"${cli}" pool --actor-kind ${actorKind} --agent ${agent} --log "${log}" --state-dir "${stateDir}"${notify ? ` --notify "${notify}"` : ""}`;
-  } else if (kind === "subscribe") {
-    args = `"${cli}" subscribe --actor-kind ${actorKind} --agent ${agent} --log "${log}" --state-dir "${stateDir}"`;
-  } else if (kind === "ping") {
-    args = `"${cli}" run --ping-once --actor-kind ${actorKind} --agent ${agent} --log "${log}" --state-dir "${stateDir}"`;
-  } else {
-    args = `"${cli}" run --continue-once --actor-kind ${actorKind} --agent ${agent} --log "${log}" --state-dir "${stateDir}"${notify ? ` --notify "${notify}"` : ""}`;
-  }
-  const intervalIso =
-    kind === "ping"
-      ? isoDurationFromSeconds(spec.pingInterval ?? 60)
-      : kind === "continue"
-        ? isoDurationFromSeconds(spec.continueInterval ?? 600)
-        : null;
-  const triggerXml = isDaemon
-    ? [
-        "    <LogonTrigger>",
-        "      <Enabled>true</Enabled>",
-        "    </LogonTrigger>",
-      ].join("\n")
-    : [
-        "    <LogonTrigger>",
-        "      <Enabled>true</Enabled>",
-        "      <Repetition>",
-        `        <Interval>${intervalIso}</Interval>`,
-        "        <StopAtDurationEnd>false</StopAtDurationEnd>",
-        "      </Repetition>",
-        "    </LogonTrigger>",
-      ].join("\n");
-  const limitXml = isDaemon ? "PT0S" : kind === "ping" ? "PT5M" : "PT10M";
-  const restartBlock = isDaemon
-    ? [
-        "    <RestartOnFailure>",
-        "      <Interval>PT1M</Interval>",
-        "      <Count>999</Count>",
-        "    </RestartOnFailure>",
-      ].join("\n")
-    : null;
-
-  return [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
-    "  <RegistrationInfo>",
-    `    <Description>${escapeXml(descriptions[kind] ?? descriptions.continue)}</Description>`,
-    "  </RegistrationInfo>",
-    "  <Triggers>",
-    triggerXml,
-    "  </Triggers>",
-    "  <Principals>",
-    '    <Principal id="Author">',
-    "      <LogonType>InteractiveToken</LogonType>",
-    "      <RunLevel>LeastPrivilege</RunLevel>",
-    "    </Principal>",
-    "  </Principals>",
-    "  <Settings>",
-    "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
-    "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
-    "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
-    "    <AllowHardTerminate>true</AllowHardTerminate>",
-    "    <StartWhenAvailable>true</StartWhenAvailable>",
-    "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>",
-    "    <IdleSettings>",
-    "      <StopOnIdleEnd>false</StopOnIdleEnd>",
-    "      <RestartOnIdle>false</RestartOnIdle>",
-    "    </IdleSettings>",
-    "    <AllowStartOnDemand>true</AllowStartOnDemand>",
-    "    <Enabled>true</Enabled>",
-    "    <Hidden>true</Hidden>",
-    "    <RunOnlyIfIdle>false</RunOnlyIfIdle>",
-    "    <WakeToRun>false</WakeToRun>",
-    `    <ExecutionTimeLimit>${limitXml}</ExecutionTimeLimit>`,
-    "    <Priority>7</Priority>",
-    ...(restartBlock ? [restartBlock] : []),
-    "  </Settings>",
-    '  <Actions Context="Author">',
-    "    <Exec>",
-    `      <Command>${escapeXml(node)}</Command>`,
-    `      <Arguments>${escapeXml(args)}</Arguments>`,
-    `      <WorkingDirectory>${escapeXml(configDir)}</WorkingDirectory>`,
-    "    </Exec>",
-    "  </Actions>",
-    "</Task>",
-    "",
-  ].join("\n");
-}
-
-/**
  * Windows Task Scheduler (`schtasks /Create /XML`, user-mode, no UAC).
  *
- * @param {{paths: ReturnType<typeof supervisorPaths>, run: typeof spawnSync}} options
+ * Stopping a resident daemon unit (`session` or `subscribe`) writes its
+ * PID/start-token-authenticated shutdown control file first and waits for
+ * cooperative exit; `schtasks /End` (`TerminateProcess`) is used only when no
+ * live daemon state is present or graceful shutdown exceeds its timeout.
+ *
+ * @param {{
+ *   paths: ReturnType<typeof supervisorPaths>,
+ *   run: typeof spawnSync,
+ *   isAlive?: (pid: number) => boolean,
+ *   wait?: (ms: number) => void,
+ *   now?: () => number,
+ *   shutdownTimeoutMs?: number,
+ *   shutdownPollMs?: number,
+ * }} options
  */
-export function schtasksMechanism({ paths, run }) {
+export function schtasksMechanism({
+  paths,
+  run,
+  isAlive,
+  wait,
+  now,
+  shutdownTimeoutMs,
+  shutdownPollMs,
+}) {
   const missingTask = (stderr) => /cannot find the file specified|does not exist|not found|cannot find/i.test(stderr);
+
+  const readDaemonTarget = (kind) => {
+    if (kind === "session") {
+      try {
+        const data = JSON.parse(readFileSync(join(paths.stateDir, QUEUE_FILES.sessions), "utf8"));
+        const pid = Number.isInteger(data?.poolPid) ? data.poolPid : null;
+        return pid === null ? null : { pid, pidStart: data?.poolPidStart ?? null };
+      } catch {
+        return null;
+      }
+    }
+    if (kind === "subscribe") {
+      try {
+        const data = JSON.parse(readFileSync(join(paths.stateDir, "subscribe.state.json"), "utf8"));
+        const pid = Number.isInteger(data?.pid) ? data.pid : null;
+        return pid === null ? null : { pid, pidStart: data?.pidStart ?? null };
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const stopUnitGracefully = (unit, reason) => {
+    const target = readDaemonTarget(unit.kind);
+    if (target !== null) {
+      const outcome = requestGracefulShutdownSync({
+        dir: paths.stateDir,
+        name: unit.kind,
+        pid: target.pid,
+        pidStart: target.pidStart,
+        reason,
+        platform: "win32",
+        escalate: false,
+        ...(shutdownTimeoutMs === undefined ? {} : { timeoutMs: shutdownTimeoutMs }),
+        ...(shutdownPollMs === undefined ? {} : { pollMs: shutdownPollMs }),
+        ...(isAlive === undefined ? {} : { isAlive }),
+        ...(wait === undefined ? {} : { wait }),
+        ...(now === undefined ? {} : { now }),
+      });
+      if (outcome.ok && !outcome.already) {
+        return;
+      }
+    }
+    runStep({ command: "schtasks", args: ["/End", "/TN", unit.taskName] }, run);
+  };
 
   return {
     name: "schtasks",
@@ -1421,7 +1365,7 @@ export function schtasksMechanism({ paths, run }) {
             allAlready = false;
             continue;
           }
-          runStep({ command: "schtasks", args: ["/End", "/TN", unit.taskName] }, run);
+          stopUnitGracefully(unit, "schtasks_reload");
           allAlready = false;
           reloaded.push(unit.taskName);
         } else {
@@ -1451,7 +1395,7 @@ export function schtasksMechanism({ paths, run }) {
     disable() {
       let removed = false;
       for (const unit of paths.schtasks) {
-        runStep({ command: "schtasks", args: ["/End", "/TN", unit.taskName] }, run);
+        stopUnitGracefully(unit, "schtasks_disable");
         const outcome = runStep({ command: "schtasks", args: ["/Delete", "/TN", unit.taskName, "/F"] }, run);
         if (outcome.ok) {
           removed = true;
@@ -1477,7 +1421,7 @@ export function schtasksMechanism({ paths, run }) {
               "the loaded unit's definition changed (state dir or flags); run meerkat-taskpanel --supervisor=enable to reload it",
           };
         }
-        runStep({ command: "schtasks", args: ["/End", "/TN", unit.taskName] }, run);
+        stopUnitGracefully(unit, "schtasks_restart");
         const outcome = runStep({ command: "schtasks", args: ["/Run", "/TN", unit.taskName] }, run);
         if (!outcome.ok) {
           return { ok: false, reason: `schtasks /Run exited ${outcome.status}: ${firstLine(outcome.stderr)}` };
@@ -1753,7 +1697,16 @@ export function runSupervisorAction(options) {
 
   const withUnits = (mechanism) =>
     `kind=${paths.actorKind}, scheduler=${mechanism.name}, units=${mechanism.unitsReport}`;
-  const all = mechanisms({ paths, uid, run });
+  const all = mechanisms({
+    paths,
+    uid,
+    run,
+    isAlive: options.isAlive,
+    wait: options.wait,
+    now: options.now,
+    shutdownTimeoutMs: options.shutdownTimeoutMs,
+    shutdownPollMs: options.shutdownPollMs,
+  });
   const autoMechanisms = platform === "win32" ? ["schtasks"] : ["launchd", "systemd", "cron"];
 
   // An internal, read-only variant of `status`: report only whether a mechanism has this

@@ -13,7 +13,7 @@ import { appendFileSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const LOG = resolve(String.raw`{{CONFIG_DIR}}/logs/alerts.log`);
+const LOG = resolve("{{ALERTS_LOG_JS}}");
 
 const WIN32_TOAST_SCRIPT = [
   "$ErrorActionPreference = 'Stop';",

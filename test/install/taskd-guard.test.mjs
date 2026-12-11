@@ -681,7 +681,7 @@ describe("taskd guard: what makes the unit live", () => {
     assert.equal(exitCode(occupied), 3);
 
     // Uninstall removes the scheduled task and rendered files cleanly.
-    const removed = uninstallGuard({
+    const removed = await uninstallGuard({
       prefix,
       platform: "win32",
       uid: null,
@@ -695,7 +695,7 @@ describe("taskd guard: what makes the unit live", () => {
     assert.equal(tasks.has(TASKD_SCHTASKS_NAME), false);
 
     // Repeat uninstall is idempotent.
-    const removedAgain = uninstallGuard({
+    const removedAgain = await uninstallGuard({
       prefix,
       platform: "win32",
       uid: null,
@@ -706,6 +706,210 @@ describe("taskd guard: what makes the unit live", () => {
     });
     assert.equal(removedAgain.ok, true);
     assert.equal(removedAgain.state, "already");
+  });
+
+  it("triggers graceful shutdown control file before schtasks /End on win32 restart and uninstall, falling back only on timeout", async () => {
+    const { shutdownControlPath } = await import("../../src/foundation/shutdown-control.mjs");
+    const prefix = makeTempDir();
+    const dataDir = makeTempDir();
+    const pointerPath = join(makeTempDir(), "runtime.json");
+    const paths = guardPaths({
+      prefix,
+      env: { ...process.env, TASKD_DATA_DIR: dataDir, TASKD_RUNTIME_POINTER: pointerPath },
+    });
+    const schtasksTemplate = readFileSync(join(TEMPLATES, TASKD_TEMPLATE_FILES.schtasks), "utf8");
+    const initialXml = render(schtasksTemplate, unitVars(paths));
+
+    const tasks = new Map([[TASKD_SCHTASKS_NAME, initialXml]]);
+    const calls = [];
+    const runner = (command, args) => {
+      calls.push([command, ...args]);
+      if (command !== "schtasks") return { status: 1, stdout: "", stderr: "unexpected", error: null };
+      const verb = args[0];
+      const tn = args[args.indexOf("/TN") + 1];
+      if (verb === "/Query") {
+        return tasks.has(tn)
+          ? { status: 0, stdout: tasks.get(tn), stderr: "", error: null }
+          : { status: 1, stdout: "", stderr: "cannot find", error: null };
+      }
+      if (verb === "/Create") {
+        tasks.set(tn, readFileSync(args[args.indexOf("/XML") + 1], "utf8"));
+        return { status: 0, stdout: "SUCCESS", stderr: "", error: null };
+      }
+      if (verb === "/Run" || verb === "/End") return { status: 0, stdout: "", stderr: "", error: null };
+      if (verb === "/Delete") {
+        tasks.delete(tn);
+        return { status: 0, stdout: "SUCCESS", stderr: "", error: null };
+      }
+      return { status: 1, stdout: "", stderr: "unknown", error: null };
+    };
+
+    // 1. Restart with cooperative daemon: control file stops it cleanly, so schtasks /End is NOT invoked.
+    writeFileSync(join(dataDir, WRITER_LOCK_FILENAME), JSON.stringify({ pid: 7777, pidStart: null }), "utf8");
+    const controlFile = shutdownControlPath(dataDir, "taskd");
+    let alive = true;
+    let sawControl = false;
+    const restarted = await installGuard({
+      prefix,
+      platform: "win32",
+      uid: null,
+      home: prefix,
+      restartIfChanged: true,
+      env: { ...process.env, TASKD_DATA_DIR: dataDir, TASKD_RUNTIME_POINTER: pointerPath },
+      runner,
+      log: () => {},
+      healthWaitMs: 100,
+      healthPollMs: 5,
+      shutdownTimeoutMs: 200,
+      shutdownPollMs: 5,
+      isAlive: (pid) => pid === 7777 && alive,
+      sleep: async () => {
+        if (existsSync(controlFile)) {
+          sawControl = true;
+          alive = false;
+        }
+      },
+      readPointerFn: ({ path }) => (path === pointerPath ? { url: "http://127.0.0.1:9527", pid: 7778, dataDir } : null),
+      healthProbe: async () => true,
+    });
+    assert.equal(restarted.state, "restarted");
+    assert.equal(sawControl, true, "taskd.shutdown control file was written before restart");
+    assert.equal(
+      calls.some((c) => c[0] === "schtasks" && c[1] === "/End"),
+      false,
+      "cooperative graceful shutdown skips schtasks /End",
+    );
+    assert.ok(calls.some((c) => c[0] === "schtasks" && c[1] === "/Run"));
+
+    // 2. Restart when daemon ignores control file: falls back to schtasks /End after timeout.
+    calls.length = 0;
+    let sawHungControl = false;
+    let clock = 0;
+    const restartedHung = await installGuard({
+      prefix,
+      platform: "win32",
+      uid: null,
+      home: prefix,
+      restartIfChanged: true,
+      env: { ...process.env, TASKD_DATA_DIR: dataDir, TASKD_RUNTIME_POINTER: pointerPath },
+      runner,
+      log: () => {},
+      healthWaitMs: 100,
+      healthPollMs: 5,
+      shutdownTimeoutMs: 40,
+      shutdownPollMs: 10,
+      isAlive: (pid) => pid === 7777,
+      now: () => clock,
+      sleep: async (ms) => {
+        if (existsSync(controlFile)) sawHungControl = true;
+        clock += ms;
+      },
+      readPointerFn: ({ path }) => (path === pointerPath ? { url: "http://127.0.0.1:9527", pid: 7779, dataDir } : null),
+      healthProbe: async () => true,
+    });
+    assert.equal(restartedHung.state, "restarted");
+    assert.equal(sawHungControl, true, "control file was attempted before fallback");
+    assert.equal(
+      calls.some((c) => c[0] === "schtasks" && c[1] === "/End"),
+      true,
+      "timed-out graceful shutdown falls back to schtasks /End",
+    );
+
+    // 3. Uninstall with cooperative daemon: control file stops it cleanly, skipping schtasks /End before /Delete.
+    calls.length = 0;
+    let uninstallAlive = true;
+    let uninstallSawControl = false;
+    const uninstalled = await uninstallGuard({
+      prefix,
+      platform: "win32",
+      uid: null,
+      home: prefix,
+      env: { ...process.env, TASKD_DATA_DIR: dataDir },
+      runner,
+      log: () => {},
+      shutdownTimeoutMs: 200,
+      shutdownPollMs: 5,
+      isAlive: (pid) => pid === 7777 && uninstallAlive,
+      sleep: async () => {
+        if (existsSync(controlFile)) {
+          uninstallSawControl = true;
+          uninstallAlive = false;
+        }
+      },
+    });
+    assert.equal(uninstalled.ok, true);
+    assert.equal(uninstalled.state, "uninstalled");
+    assert.equal(uninstallSawControl, true, "uninstall writes taskd.shutdown before /Delete");
+    assert.equal(
+      calls.some((c) => c[0] === "schtasks" && c[1] === "/End"),
+      false,
+      "uninstall skips schtasks /End when graceful shutdown succeeds",
+    );
+    assert.ok(calls.some((c) => c[0] === "schtasks" && c[1] === "/Delete"));
+  });
+
+  it("normalizes Windows board paths case-insensitively and reports --force repointing on win32", async () => {
+    const prefix = makeTempDir();
+    const boardA = makeTempDir();
+    const boardB = makeTempDir();
+    const pointerPath = join(makeTempDir(), "runtime.json");
+    const pathsA = guardPaths({
+      prefix,
+      env: { ...process.env, TASKD_DATA_DIR: boardA, TASKD_RUNTIME_POINTER: pointerPath },
+    });
+    const schtasksTemplate = readFileSync(join(TEMPLATES, TASKD_TEMPLATE_FILES.schtasks), "utf8");
+    const xmlA = render(schtasksTemplate, unitVars(pathsA));
+    const xmlUpper = xmlA.replace(boardA, boardA.toUpperCase());
+
+    const tasks = new Map([[TASKD_SCHTASKS_NAME, xmlUpper]]);
+    const runner = (command, args) => {
+      if (command !== "schtasks") return { status: 1, stdout: "", stderr: "", error: null };
+      const verb = args[0];
+      const tn = args[args.indexOf("/TN") + 1];
+      if (verb === "/Query") return { status: 0, stdout: tasks.get(tn) ?? "", stderr: "", error: null };
+      if (verb === "/Create") {
+        tasks.set(tn, readFileSync(args[args.indexOf("/XML") + 1], "utf8"));
+        return { status: 0, stdout: "SUCCESS", stderr: "", error: null };
+      }
+      return { status: 0, stdout: "", stderr: "", error: null };
+    };
+
+    // Case-only difference on win32 is recognized as the same board, not occupied.
+    const sameLogs = [];
+    const sameRes = await installGuard({
+      prefix,
+      platform: "win32",
+      uid: null,
+      home: prefix,
+      env: { ...process.env, TASKD_DATA_DIR: boardA.toLowerCase(), TASKD_RUNTIME_POINTER: pointerPath },
+      runner,
+      log: (line) => sameLogs.push(line),
+      healthWaitMs: 50,
+      healthPollMs: 5,
+      readPointerFn: ({ path }) => (path === pointerPath ? { url: "http://127.0.0.1:9527", pid: 4242, dataDir: boardA.toLowerCase() } : null),
+      healthProbe: async () => true,
+    });
+    assert.equal(sameRes.state, "already");
+    assert.match(sameLogs.join("\n"), /serves this board/);
+
+    // --force repointing to another board on win32 reports the pending reload honestly.
+    const forceLogs = [];
+    const forceRes = await installGuard({
+      prefix,
+      platform: "win32",
+      uid: null,
+      home: prefix,
+      force: true,
+      env: { ...process.env, TASKD_DATA_DIR: boardB, TASKD_RUNTIME_POINTER: pointerPath },
+      runner,
+      log: (line) => forceLogs.push(line),
+      healthWaitMs: 50,
+      healthPollMs: 5,
+      readPointerFn: ({ path }) => (path === pointerPath ? { url: "http://127.0.0.1:9527", pid: 4242, dataDir: boardB } : null),
+      healthProbe: async () => true,
+    });
+    assert.equal(forceRes.state, "already");
+    assert.match(forceLogs.join("\n"), /still serves .* until it is reloaded/);
   });
 });
 

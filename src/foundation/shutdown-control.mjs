@@ -35,6 +35,7 @@ import {
   removeFile,
   writeJsonFile,
 } from "./daemon-state.mjs";
+import { sleepSync } from "./fs-atomic.mjs";
 
 /** Default control-file poll cadence (ms). */
 export const SHUTDOWN_CONTROL_POLL_MS = 200;
@@ -161,6 +162,16 @@ export function watchShutdownControl(options) {
   return { path, stop };
 }
 
+function sendKillSignal(kill, pid, signal) {
+  try {
+    kill(pid, signal);
+    return { ok: true, esrch: false };
+  } catch (err) {
+    if (err?.code === "ESRCH") return { ok: true, esrch: true };
+    return { ok: false, esrch: false, message: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 /**
  * Stop a daemon gracefully across POSIX and Windows, escalating to force-kill
  * only after `timeoutMs` expires.
@@ -222,16 +233,6 @@ export async function requestGracefulShutdown(options) {
     return checkGone();
   };
 
-  const sendKill = (signal) => {
-    try {
-      kill(pid, signal);
-      return { ok: true, esrch: false };
-    } catch (err) {
-      if (err?.code === "ESRCH") return { ok: true, esrch: true };
-      return { ok: false, esrch: false, message: err instanceof Error ? err.message : String(err) };
-    }
-  };
-
   if (platform === "win32") {
     let controlFile = null;
     if (typeof dir === "string" && dir !== "") {
@@ -252,7 +253,7 @@ export async function requestGracefulShutdown(options) {
     if (!escalate) {
       return { ok: false, already: false, method: "control-file", reason: `pid ${pid} did not stop` };
     }
-    const forced = sendKill("SIGTERM");
+    const forced = sendKillSignal(kill, pid, "SIGTERM");
     if (!forced.ok) {
       return { ok: false, already: false, method: "force-kill", reason: forced.message };
     }
@@ -262,7 +263,7 @@ export async function requestGracefulShutdown(options) {
     return { ok: false, already: false, method: "force-kill", reason: `pid ${pid} did not stop` };
   }
 
-  const sigterm = sendKill("SIGTERM");
+  const sigterm = sendKillSignal(kill, pid, "SIGTERM");
   if (!sigterm.ok) {
     return { ok: false, already: false, method: "signal", reason: sigterm.message };
   }
@@ -272,11 +273,125 @@ export async function requestGracefulShutdown(options) {
   if (!escalate) {
     return { ok: false, already: false, method: "signal", reason: `pid ${pid} did not stop` };
   }
-  const sigkill = sendKill("SIGKILL");
+  const sigkill = sendKillSignal(kill, pid, "SIGKILL");
   if (!sigkill.ok) {
     return { ok: false, already: false, method: "force-kill", reason: sigkill.message };
   }
   if (sigkill.esrch || (await waitUntilGone(killTimeoutMs))) {
+    return { ok: true, already: false, method: "force-kill" };
+  }
+  return { ok: false, already: false, method: "force-kill", reason: `pid ${pid} did not stop` };
+}
+
+/**
+ * Synchronous sibling of `requestGracefulShutdown` for CLI installers and
+ * service-manager adapters that operate synchronously (such as `supervisor.mjs`).
+ *
+ * Uses `sleepSync` (`Atomics.wait`) to poll between checks so no child process
+ * or external tool is needed.
+ *
+ * @param {{
+ *   dir?: string|null,
+ *   name?: string,
+ *   pid: number,
+ *   pidStart?: string|null,
+ *   reason?: string,
+ *   timeoutMs?: number,
+ *   killTimeoutMs?: number,
+ *   pollMs?: number,
+ *   escalate?: boolean,
+ *   platform?: string,
+ *   isAlive?: (pid: number) => boolean,
+ *   isGone?: () => boolean,
+ *   kill?: (pid: number, signal?: string) => void,
+ *   wait?: (ms: number) => void,
+ *   now?: () => number,
+ * }} options
+ * @returns {{ok: boolean, already: boolean, method: string, reason?: string}}
+ */
+export function requestGracefulShutdownSync(options) {
+  const {
+    dir = null,
+    name = "shutdown",
+    pid,
+    pidStart = null,
+    reason = "shutdown_control",
+    timeoutMs = SHUTDOWN_CONTROL_TIMEOUT_MS,
+    killTimeoutMs = SHUTDOWN_FORCE_KILL_TIMEOUT_MS,
+    pollMs = POLL_WAIT_STEP_MS,
+    escalate = true,
+    platform = process.platform,
+    isAlive = pidAlive,
+    isGone = null,
+    kill = (targetPid, signal) => process.kill(targetPid, signal),
+    wait = sleepSync,
+    now = Date.now,
+  } = options;
+
+  if (!Number.isInteger(pid) || pid <= 1) {
+    return { ok: false, already: false, method: "none", reason: "invalid pid" };
+  }
+
+  const checkGone = () => (typeof isGone === "function" ? isGone() : !isAlive(pid));
+
+  if (!pidMatches(pid, pidStart, { isAlive })) {
+    return { ok: true, already: true, method: "already-gone" };
+  }
+
+  const waitUntilGone = (budgetMs) => {
+    const deadline = now() + Math.max(0, budgetMs);
+    while (now() < deadline) {
+      if (checkGone()) return true;
+      wait(pollMs);
+    }
+    return checkGone();
+  };
+
+  if (platform === "win32") {
+    let controlFile = null;
+    if (typeof dir === "string" && dir !== "") {
+      controlFile = shutdownControlPath(dir, name);
+      try {
+        writeShutdownRequest(controlFile, { pid, pidStart, reason });
+      } catch {
+        controlFile = null;
+      }
+    }
+    try {
+      if (controlFile !== null && waitUntilGone(timeoutMs)) {
+        return { ok: true, already: false, method: "control-file" };
+      }
+    } finally {
+      if (controlFile !== null) removeFile(controlFile);
+    }
+    if (!escalate) {
+      return { ok: false, already: false, method: "control-file", reason: `pid ${pid} did not stop` };
+    }
+    const forced = sendKillSignal(kill, pid, "SIGTERM");
+    if (!forced.ok) {
+      return { ok: false, already: false, method: "force-kill", reason: forced.message };
+    }
+    if (forced.esrch || waitUntilGone(killTimeoutMs)) {
+      return { ok: true, already: false, method: "force-kill" };
+    }
+    return { ok: false, already: false, method: "force-kill", reason: `pid ${pid} did not stop` };
+  }
+
+  const sigterm = sendKillSignal(kill, pid, "SIGTERM");
+  if (!sigterm.ok) {
+    return { ok: false, already: false, method: "signal", reason: sigterm.message };
+  }
+  if (sigterm.esrch || waitUntilGone(timeoutMs)) {
+    return { ok: true, already: false, method: "signal" };
+  }
+  if (!escalate) {
+    return { ok: false, already: false, method: "signal", reason: `pid ${pid} did not stop` };
+  }
+  const sigkill = sendKillSignal(kill, pid, "SIGKILL");
+  if (!sigkill.ok) {
+    return { ok: false, already: false, method: "force-kill", reason: sigkill.message };
+  }
+  if (sigkill.esrch || waitUntilGone(killTimeoutMs)) {
     return { ok: true, already: false, method: "force-kill" };
   }
   return { ok: false, already: false, method: "force-kill", reason: `pid ${pid} did not stop` };

@@ -13,14 +13,16 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 import { QUEUE_FILES } from "../../src/orchestrator/queue.mjs";
+import { shutdownControlPath } from "../../src/foundation/shutdown-control.mjs";
 
-import { ACTIONS, LOOP_KINDS, SCHEDULERS, cronBlock, cronContentLines, cronMarkers, installRootVerdict, isoDurationFromSeconds, lingerState, machineStatus, poolReport, realLoginHome, resolveScheduler, runSupervisorAction, scanSetFromConfig, schtasksDefinitionDrift, schtasksMechanism, schtasksUnitXml, stripBlock, subscribeReport, subscribeStatusLine, supervisorBase, supervisorLabel, supervisorPaths, supervisorSchtaskBase, supervisorSchtaskName } from "../../scripts/install/lib/supervisor.mjs";
+import { render } from "../../scripts/install/lib/apply.mjs";
+import { ACTIONS, LOOP_KINDS, SCHEDULERS, cronBlock, cronContentLines, cronMarkers, installRootVerdict, isoDurationFromSeconds, lingerState, machineStatus, poolReport, realLoginHome, resolveScheduler, runSupervisorAction, scanSetFromConfig, schtasksDefinitionDrift, schtasksMechanism, stripBlock, subscribeReport, subscribeStatusLine, supervisorBase, supervisorLabel, supervisorPaths, supervisorSchtaskBase, supervisorSchtaskName } from "../../scripts/install/lib/supervisor.mjs";
 import { defaultKindOrder, supervisorActorKindsValue, supervisorValue } from "../../scripts/install/lib/orchestrator.mjs";
 import { createLineReader } from "../../scripts/install/lib/wizard.mjs";
 
@@ -369,7 +371,37 @@ describe("supervisor: the login-home guard", () => {
 });
 
 describe("supervisor: Windows Task Scheduler (schtasks /Create /XML)", () => {
-  it("renders user-mode XML definitions with IgnoreNew, battery-safe, hidden, and no UAC elevation", () => {
+  const escapeXml = (value) =>
+    String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  function renderSchtasksTemplate(kind, vars) {
+    const templatePath = join(
+      ROOT,
+      "scripts",
+      "install",
+      "templates",
+      "scheduling",
+      "schtasks",
+      `meerkat-taskpanel-${kind}.xml`,
+    );
+    return render(readFileSync(templatePath, "utf8"), {
+      AGENT: vars.agent,
+      AGENT_XML: escapeXml(vars.agent),
+      ACTOR_KIND: vars.actorKind,
+      NODE_XML: escapeXml(vars.node),
+      CLI_XML: escapeXml(vars.cli),
+      LOG_XML: escapeXml(vars.log),
+      STATE_DIR_XML: escapeXml(vars.stateDir),
+      CONFIG_DIR_XML: escapeXml(vars.configDir),
+      NOTIFY_XML: escapeXml(vars.notify ?? ""),
+      PING_INTERVAL: String(vars.pingInterval ?? 60),
+      PING_INTERVAL_ISO: isoDurationFromSeconds(vars.pingInterval ?? 60),
+      CONTINUE_INTERVAL: String(vars.continueInterval ?? 600),
+      CONTINUE_INTERVAL_ISO: isoDurationFromSeconds(vars.continueInterval ?? 600),
+    });
+  }
+
+  it("renders user-mode XML templates with IgnoreNew, battery-safe, hidden, no UAC, and immediate + logon triggers", () => {
     assert.equal(supervisorSchtaskBase("alice", "claude"), "MeerkatTaskPanel.alice.claude");
     assert.equal(supervisorSchtaskName("alice", "claude", "session"), "MeerkatTaskPanel.alice.claude.session");
     assert.equal(isoDurationFromSeconds(60), "PT1M");
@@ -377,8 +409,7 @@ describe("supervisor: Windows Task Scheduler (schtasks /Create /XML)", () => {
     assert.equal(isoDurationFromSeconds(30), "PT1M", "enforces Task Scheduler 1-minute repetition floor");
     assert.equal(isoDurationFromSeconds(90), "PT90S");
 
-    const sessionXml = schtasksUnitXml({
-      kind: "session",
+    const sessionXml = renderSchtasksTemplate("session", {
       agent: "alice",
       actorKind: "claude",
       node: "C:\\Program Files\\nodejs\\node.exe",
@@ -388,6 +419,7 @@ describe("supervisor: Windows Task Scheduler (schtasks /Create /XML)", () => {
       configDir: "C:\\Users\\alice\\.meerkat-taskpanel",
       notify: "C:\\Users\\alice\\.meerkat-taskpanel\\notify.mjs",
     });
+    assert.doesNotMatch(sessionXml, /\{\{/);
     assert.match(sessionXml, /<LogonType>InteractiveToken<\/LogonType>/);
     assert.match(sessionXml, /<RunLevel>LeastPrivilege<\/RunLevel>/);
     assert.match(sessionXml, /<MultipleInstancesPolicy>IgnoreNew<\/MultipleInstancesPolicy>/);
@@ -399,9 +431,8 @@ describe("supervisor: Windows Task Scheduler (schtasks /Create /XML)", () => {
     assert.match(sessionXml, /<Command>C:\\Program Files\\nodejs\\node\.exe<\/Command>/);
     assert.match(sessionXml, /pool --actor-kind claude --agent alice/);
 
-    const pingXml = schtasksUnitXml({
-      kind: "ping",
-      agent: "alice",
+    const pingXml = renderSchtasksTemplate("ping", {
+      agent: "R&D",
       actorKind: "claude",
       node: "C:\\Program Files\\nodejs\\node.exe",
       cli: "C:\\Users\\alice\\R&D\\cli.mjs",
@@ -410,8 +441,18 @@ describe("supervisor: Windows Task Scheduler (schtasks /Create /XML)", () => {
       configDir: "C:\\Users\\alice",
       pingInterval: 60,
     });
-    assert.match(pingXml, /<Interval>PT1M<\/Interval>/);
+    assert.doesNotMatch(pingXml, /\{\{/);
+    assert.match(
+      pingXml,
+      /<RegistrationTrigger>[\s\S]*?<Enabled>true<\/Enabled>[\s\S]*?<Repetition>[\s\S]*?<Interval>PT1M<\/Interval>[\s\S]*?<\/Repetition>[\s\S]*?<\/RegistrationTrigger>/,
+      "ping includes RegistrationTrigger so periodic scheduling starts immediately in the current login session",
+    );
+    assert.match(
+      pingXml,
+      /<LogonTrigger>[\s\S]*?<Enabled>true<\/Enabled>[\s\S]*?<Repetition>[\s\S]*?<Interval>PT1M<\/Interval>[\s\S]*?<\/Repetition>[\s\S]*?<\/LogonTrigger>/,
+    );
     assert.match(pingXml, /R&amp;D\\cli\.mjs/, "XML special characters in paths are escaped");
+    assert.match(pingXml, /--agent R&amp;D/, "XML special characters in agent names are escaped");
     assert.doesNotMatch(pingXml, /<RestartOnFailure>/);
   });
 
@@ -429,8 +470,7 @@ describe("supervisor: Windows Task Scheduler (schtasks /Create /XML)", () => {
     for (const unit of paths.schtasks) {
       writeFileSync(
         unit.xml,
-        schtasksUnitXml({
-          kind: unit.kind,
+        renderSchtasksTemplate(unit.kind, {
           agent: "alice",
           actorKind: "claude",
           node: "C:\\node\\node.exe",
@@ -536,6 +576,142 @@ describe("supervisor: Windows Task Scheduler (schtasks /Create /XML)", () => {
     });
     assert.equal(code, 0, logs.join("\n"));
     assert.ok(logs.some((l) => l.includes("scheduler=schtasks")));
+  });
+
+  it("triggers session.shutdown and subscribe.shutdown before schtasks /End and falls back only on timeout", () => {
+    const home = makeTempDir();
+    const agentBase = join(home, ".claude");
+    const paths = supervisorPaths({
+      agentBase,
+      agent: "alice",
+      actorKind: "claude",
+      env: { TP_CONFIG_DIR: join(home, ".meerkat-taskpanel") },
+      home,
+    });
+    mkdirSync(join(agentBase, "scheduling", "schtasks"), { recursive: true });
+    mkdirSync(paths.stateDir, { recursive: true });
+    for (const unit of paths.schtasks) {
+      writeFileSync(
+        unit.xml,
+        renderSchtasksTemplate(unit.kind, {
+          agent: "alice",
+          actorKind: "claude",
+          node: "C:\\node\\node.exe",
+          cli: "C:\\tp\\cli.mjs",
+          log: paths.log,
+          stateDir: paths.stateDir,
+          configDir: paths.configRoot,
+          notify: join(paths.configRoot, "notify.mjs"),
+        }),
+        "utf8",
+      );
+    }
+
+    const tasks = new Map(paths.schtasks.map((u) => [u.taskName, readFileSync(u.xml, "utf8")]));
+    const calls = [];
+    const run = (command, args) => {
+      calls.push([command, ...args]);
+      const verb = args[0];
+      const tn = args[args.indexOf("/TN") + 1];
+      if (verb === "/Query") {
+        return tasks.has(tn)
+          ? { status: 0, stdout: tasks.get(tn), stderr: "", error: null }
+          : { status: 1, stdout: "", stderr: "cannot find", error: null };
+      }
+      if (verb === "/Create") {
+        tasks.set(tn, readFileSync(args[args.indexOf("/XML") + 1], "utf8"));
+        return { status: 0, stdout: "SUCCESS", stderr: "", error: null };
+      }
+      if (verb === "/Delete") {
+        tasks.delete(tn);
+        return { status: 0, stdout: "SUCCESS", stderr: "", error: null };
+      }
+      return { status: 0, stdout: "", stderr: "", error: null };
+    };
+
+    writeFileSync(
+      join(paths.stateDir, QUEUE_FILES.sessions),
+      JSON.stringify({ poolPid: 8101, poolPidStart: null }),
+      "utf8",
+    );
+    writeFileSync(
+      join(paths.stateDir, "subscribe.state.json"),
+      JSON.stringify({ version: 1, pid: 8102, pidStart: null }),
+      "utf8",
+    );
+
+    const sessionControl = shutdownControlPath(paths.stateDir, "session");
+    const subscribeControl = shutdownControlPath(paths.stateDir, "subscribe");
+
+    // Cooperative daemons: restartLoaded writes control files and skips schtasks /End for both.
+    const aliveSet = new Set([8101, 8102]);
+    const observed = [];
+    let clock = 0;
+    const mechCooperative = schtasksMechanism({
+      paths,
+      run,
+      shutdownTimeoutMs: 200,
+      shutdownPollMs: 10,
+      isAlive: (pid) => aliveSet.has(pid),
+      now: () => clock,
+      wait: (ms) => {
+        clock += ms;
+        if (existsSync(sessionControl)) {
+          observed.push("session");
+          aliveSet.delete(8101);
+        }
+        if (existsSync(subscribeControl)) {
+          observed.push("subscribe");
+          aliveSet.delete(8102);
+        }
+      },
+    });
+    const restarted = mechCooperative.restartLoaded();
+    assert.equal(restarted.ok, true);
+    assert.deepEqual(restarted.restarted, ["session", "subscribe"]);
+    assert.deepEqual(observed, ["session", "subscribe"]);
+    assert.deepEqual(
+      calls.filter((c) => c[1] === "/End"),
+      [],
+      "cooperative shutdown via control files must not invoke schtasks /End",
+    );
+
+    // Hung session daemon + cooperative subscribe daemon on disable: only hung session falls back to /End.
+    calls.length = 0;
+    aliveSet.add(8101);
+    aliveSet.add(8102);
+    let sawHungSessionControl = false;
+    let sawSubControl = false;
+    const mechMixed = schtasksMechanism({
+      paths,
+      run,
+      shutdownTimeoutMs: 30,
+      shutdownPollMs: 10,
+      isAlive: (pid) => aliveSet.has(pid),
+      now: () => clock,
+      wait: (ms) => {
+        clock += ms;
+        if (existsSync(sessionControl)) sawHungSessionControl = true;
+        if (existsSync(subscribeControl)) {
+          sawSubControl = true;
+          aliveSet.delete(8102);
+        }
+      },
+    });
+    const disabled = mechMixed.disable();
+    assert.equal(disabled.ok, true);
+    assert.equal(sawHungSessionControl, true, "hung session still gets control file first");
+    assert.equal(sawSubControl, true, "subscribe gets control file first");
+    const endedTasks = calls.filter((c) => c[1] === "/End").map((c) => c[3]);
+    assert.ok(
+      endedTasks.includes(supervisorSchtaskName("alice", "claude", "session")),
+      "hung session falls back to schtasks /End after timeout",
+    );
+    assert.equal(
+      endedTasks.includes(supervisorSchtaskName("alice", "claude", "subscribe")),
+      false,
+      "cooperative subscribe skips schtasks /End",
+    );
   });
 });
 

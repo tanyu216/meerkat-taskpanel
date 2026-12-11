@@ -97,7 +97,7 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { render, writeFileIdempotent } from "./apply.mjs";
@@ -111,9 +111,10 @@ import {
   RUNTIME_POINTER_ENV,
   WRITER_LOCK_FILENAME,
 } from "../../../src/foundation/constants.mjs";
-import { liveLockHolder } from "../../../src/foundation/daemon-state.mjs";
+import { liveLockHolder, readJsonFile } from "../../../src/foundation/daemon-state.mjs";
 import { resolveDataDir, resolveRuntimePointerPath } from "../../../src/foundation/runtime-locator.mjs";
 import { probeHealth, readPointer } from "../../../src/foundation/transport/runtime.mjs";
+import { stopTaskd } from "../../../src/server/main.mjs";
 
 /**
  * The exit code a finished `install` leaves: **3** when it refused to re-point the
@@ -412,8 +413,58 @@ export function unitBoard(text) {
 }
 
 /** Two `unitBoard` answers name the same board. Absolute both ways: one side is a render. */
-function sameBoard(a, b) {
-  return (a === null ? null : resolve(a)) === (b === null ? null : resolve(b));
+function sameBoard(a, b, platform = process.platform) {
+  if (a === null || b === null) return a === b;
+  const norm = (value) => (platform === "win32" ? win32.resolve(value).toLowerCase() : resolve(value));
+  return norm(a) === norm(b);
+}
+
+/**
+ * Stop a Windows Task Scheduler `taskd` instance gracefully via its control
+ * file (`stopTaskd`) before falling back to `schtasks /End` (`TerminateProcess`).
+ *
+ * When `excludePid` is given (the conflict-unload path, where another board
+ * already holds the data directory's write lock), never signal that other
+ * board's PID — fall back directly to `schtasks /End` on our own task.
+ */
+async function stopScheduledTaskd(plan, run, options = {}) {
+  if (plan.stopCommand === undefined) return;
+  const {
+    dataDir = null,
+    pid = null,
+    excludePid = null,
+    platform = process.platform,
+    stopTaskdFn = stopTaskd,
+    shutdownTimeoutMs,
+    shutdownPollMs,
+    isAlive,
+    sleep,
+    now,
+  } = options;
+
+  if (typeof dataDir === "string" && dataDir !== "") {
+    const lock = readJsonFile(join(dataDir, WRITER_LOCK_FILENAME));
+    const targetPid = Number.isInteger(pid) ? pid : (Number.isInteger(lock?.pid) ? lock.pid : null);
+    const blockedByOther = excludePid !== null && targetPid !== null && targetPid === excludePid;
+    if (targetPid !== null && !blockedByOther) {
+      const graceful = await stopTaskdFn({
+        dataDir,
+        pid: targetPid,
+        pidStart: Number.isInteger(pid) && lock?.pid !== pid ? null : (lock?.pidStart ?? null),
+        platform,
+        escalate: false,
+        ...(shutdownTimeoutMs === undefined ? {} : { timeoutMs: shutdownTimeoutMs }),
+        ...(shutdownPollMs === undefined ? {} : { pollMs: shutdownPollMs }),
+        ...(isAlive === undefined ? {} : { isAlive }),
+        ...(sleep === undefined ? {} : { sleep }),
+        ...(now === undefined ? {} : { now }),
+      });
+      if (graceful?.ok && !graceful.already) {
+        return;
+      }
+    }
+  }
+  runStep(plan.stopCommand, run);
 }
 
 /** The board as it reads in a report line. `null` is the unpinned (default) board. */
@@ -751,7 +802,7 @@ export async function installGuard(options = {}) {
   // (`--force`), not a side effect of installing a second board. An unreadable board is
   // *not* a refusal — that would block a re-install on no evidence — it is reported.
   const machineScopedUnit = plan.unitDir !== undefined || kind === "schtasks";
-  if (already.ok && machineScopedUnit && !force && served !== null && !sameBoard(served.dataDir, mine)) {
+  if (already.ok && machineScopedUnit && !force && served !== null && !sameBoard(served.dataDir, mine, platform)) {
     const unitDesc = plan.unitDir !== undefined ? join(plan.unitDir, TASKD_UNIT) : TASKD_SCHTASKS_NAME;
     report.state = "occupied";
     report.reason = `${unitDesc} is loaded for another board (${boardLabel(served.dataDir)})`;
@@ -782,7 +833,17 @@ export async function installGuard(options = {}) {
       runStep(plan.commands[0], run);
     }
     if (restartIfChanged && plan.restart !== undefined) {
-      if (plan.stopCommand !== undefined) runStep(plan.stopCommand, run);
+      await stopScheduledTaskd(plan, run, {
+        dataDir: served?.dataDir ?? paths.dataDir,
+        pid: report.pid,
+        platform,
+        stopTaskdFn: options.stopTaskdFn,
+        shutdownTimeoutMs: options.shutdownTimeoutMs,
+        shutdownPollMs: options.shutdownPollMs,
+        isAlive: options.isAlive,
+        sleep: options.sleep,
+        now: options.now,
+      });
       const outcome = runStep(plan.restart, run);
       if (outcome.ok) {
         state = "restarted";
@@ -831,11 +892,11 @@ export async function installGuard(options = {}) {
   // half of the F2 defect. The board is named whenever it could be read, and the
   // unreadable case says so rather than passing as a plain no-change.
   if (state === "already") {
-    const other = served !== null && !sameBoard(served.dataDir, mine);
+    const other = served !== null && !sameBoard(served.dataDir, mine, platform);
     // Reached with `other` only through `--force` (the gate above returns otherwise), and
     // then only on a platform that writes the machine's unit. The live job keeps the board
     // it started with until the supervisor reloads it, so that is what the line says.
-    const repointed = other && plan.unitDir !== undefined;
+    const repointed = other && machineScopedUnit;
     const clause =
       served === null
         ? " — which board it serves could not be read here"
@@ -891,7 +952,18 @@ export async function installGuard(options = {}) {
         sleep: options.sleep,
       });
       if (other !== null) {
-        if (plan.stopCommand !== undefined) runStep(plan.stopCommand, run);
+        await stopScheduledTaskd(plan, run, {
+          dataDir: paths.dataDir,
+          pid: report.pid,
+          excludePid: Number.isInteger(other.pid) ? other.pid : null,
+          platform,
+          stopTaskdFn: options.stopTaskdFn,
+          shutdownTimeoutMs: options.shutdownTimeoutMs,
+          shutdownPollMs: options.shutdownPollMs,
+          isAlive: options.isAlive,
+          sleep: options.sleep,
+          now: options.now,
+        });
         const unloaded = runStep(plan.unload, run);
         if (unloaded.ok) {
           report.state = "unloaded";
@@ -1135,10 +1207,13 @@ function waitForPid(plan, run, budgetMs) {
  *
  * @param {{prefix?: string, repoRoot?: string, env?: NodeJS.ProcessEnv, platform?: string,
  *          uid?: number|null, home?: string, runner?: typeof spawnSync,
- *          log?: (line: string) => void, removeFiles?: boolean}} [options]
- * @returns {{ok: boolean, state: string, platform: string, manager: string|null, removed: string[], reason: string|null}}
+ *          log?: (line: string) => void, removeFiles?: boolean,
+ *          stopTaskdFn?: typeof stopTaskd, shutdownTimeoutMs?: number, shutdownPollMs?: number,
+ *          isAlive?: (pid: number) => boolean, sleep?: (ms: number) => Promise<void>,
+ *          now?: () => number}} [options]
+ * @returns {Promise<{ok: boolean, state: string, platform: string, manager: string|null, removed: string[], reason: string|null}>}
  */
-export function uninstallGuard(options = {}) {
+export async function uninstallGuard(options = {}) {
   const paths = guardPaths(options);
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
@@ -1168,7 +1243,20 @@ export function uninstallGuard(options = {}) {
   let state = "already";
   let reason = null;
   if (loaded.ok) {
-    if (plan.stopCommand !== undefined) runStep(plan.stopCommand, run);
+    const servedDataDir =
+      plan.manager === "schtasks" && typeof loaded.stdout === "string" && loaded.stdout.includes("<Task")
+        ? unitBoard(loaded.stdout)
+        : null;
+    await stopScheduledTaskd(plan, run, {
+      dataDir: servedDataDir ?? paths.dataDir,
+      platform,
+      stopTaskdFn: options.stopTaskdFn,
+      shutdownTimeoutMs: options.shutdownTimeoutMs,
+      shutdownPollMs: options.shutdownPollMs,
+      isAlive: options.isAlive,
+      sleep: options.sleep,
+      now: options.now,
+    });
     const unloaded = runStep(plan.unload, run);
     if (unloaded.ok) {
       state = "uninstalled";
@@ -1273,11 +1361,13 @@ export async function guardStatus(options = {}) {
   };
 }
 
-const USAGE = `Usage: node scripts/install/lib/taskd-guard.mjs install --prefix <dir> [--root <tree>] [--data-dir <dir>] [--force] [--restart-if-changed]
+const USAGE = `Usage: node scripts/install/lib/taskd-guard.mjs <install|uninstall|status> --prefix <dir> [--root <tree>] [--data-dir <dir>] [--force] [--restart-if-changed]
 
-Writes the taskd keepalive unit (launchd + systemd) under
+Writes the taskd keepalive unit (launchd + systemd + schtasks) under
 <dir>/.meerkat-taskpanel/scheduling/, then loads this platform's one, waits for its
 board to answer /health, and reports what happened.
+\`uninstall\` gracefully stops and removes the registered guard and its unit files.
+\`status\` inspects whether the guard is loaded and serving /health.
 --root names the program tree the unit runs (default: this checkout);
 --data-dir pins TASKD_DATA_DIR in the unit (used by --target server).
 --restart-if-changed re-runs an already-loaded guard so a board that is still
@@ -1341,7 +1431,7 @@ async function main() {
   }
 
   if (subcommand === "uninstall") {
-    return uninstallGuard({ prefix, root, dataDir }).ok ? 0 : 1;
+    return (await uninstallGuard({ prefix, root, dataDir })).ok ? 0 : 1;
   }
   if (subcommand === "status") {
     const st = await guardStatus({ prefix, root, dataDir });
