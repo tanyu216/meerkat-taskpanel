@@ -10,6 +10,10 @@ import {
   LLM_MODEL_ACTOR_KINDS,
   LLM_MODEL_SOURCE,
   LLM_MODEL_SOURCES,
+  LLM_ROUTING_BOOTSTRAP_LANG,
+  LLM_ROUTING_BOOTSTRAP_LANGS,
+  LLM_ROUTING_BOOTSTRAP_STATUS,
+  LLM_ROUTING_BOOTSTRAP_STATUSES,
   LLM_ROUTING_TARGET_AUTO,
   LLM_ROUTING_TARGET_KINDS,
 } from "./board-vocabulary.mjs";
@@ -18,6 +22,10 @@ export {
   LLM_MODEL_ACTOR_KINDS,
   LLM_MODEL_SOURCE,
   LLM_MODEL_SOURCES,
+  LLM_ROUTING_BOOTSTRAP_LANG,
+  LLM_ROUTING_BOOTSTRAP_LANGS,
+  LLM_ROUTING_BOOTSTRAP_STATUS,
+  LLM_ROUTING_BOOTSTRAP_STATUSES,
   LLM_ROUTING_TARGET_AUTO,
   LLM_ROUTING_TARGET_KINDS,
 };
@@ -36,6 +44,12 @@ export const LLM_ROUTING_MAX_DISPLAY_NAME_CHARS = 128;
 export const LLM_ROUTING_MAX_RULE_ID_CHARS = 64;
 /** Maximum length of `agent_sessions.routing_reason`. */
 export const LLM_ROUTING_MAX_REASON_CHARS = 1000;
+/** Hard timeout for the zero-tool primary-agent bootstrap synthesis session (TP-0751). */
+export const LLM_ROUTING_BOOTSTRAP_TIMEOUT_MS = 45_000;
+/** Maximum number of generated rules accepted from a single bootstrap synthesis (3–8 recommended). */
+export const LLM_ROUTING_BOOTSTRAP_MAX_RULES = 8;
+/** Maximum length of `llm_routing_bootstraps.last_error`. */
+export const LLM_ROUTING_BOOTSTRAP_MAX_ERROR_CHARS = 1000;
 
 /** Published limits object returned on `GET|PUT /api/v1/llm-routing`. */
 export const LLM_ROUTING_LIMITS = Object.freeze({

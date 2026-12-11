@@ -86,6 +86,9 @@ export const DISPATCH_EVENTS = Object.freeze([
   // 0007 — a human's free-text work request is work to discover: the poll pass
   // reads pending intake and hands it to the decision lane.
   ACTIVITY_EVENT.INTAKE_REQUESTED,
+  // 0018 — one-click LLM routing bootstrap requested from an empty rule table:
+  // wake the supervisor so poll collects host agents/roles/models and synthesizes rules.
+  ACTIVITY_EVENT.LLM_ROUTING_BOOTSTRAP_REQUESTED,
 ]);
 
 /**
@@ -246,6 +249,11 @@ export function classify(activity, context) {
   // lane, and every other host leaves the request to it.
   if (event === ACTIVITY_EVENT.INTAKE_REQUESTED) {
     return isForLocalProject(changes, context) ? "dispatch" : "ignore";
+  }
+  // 0018 — a routing bootstrap request is a board-wide handoff to the supervisor,
+  // whether triggered by a human in B28 or via `taskctl`, never an echo to suppress.
+  if (event === ACTIVITY_EVENT.LLM_ROUTING_BOOTSTRAP_REQUESTED) {
+    return "dispatch";
   }
   if (isOwnWrite(activity, context)) return "ignore";
   // A new card names its project on `changes`, so the same ownership rule

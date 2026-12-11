@@ -13,7 +13,15 @@
 
 import { homedir } from "node:os";
 
-import { LLM_MODEL_ACTOR_KINDS, ROLE_LANE, TASK_KIND } from "../../foundation/board-vocabulary.mjs";
+import {
+  LLM_MODEL_ACTOR_KINDS,
+  LLM_ROUTING_BOOTSTRAP_LANG,
+  LLM_ROUTING_BOOTSTRAP_LANGS,
+  LLM_ROUTING_BOOTSTRAP_STATUSES,
+  ROLE_LANE,
+  TASK_KIND,
+} from "../../foundation/board-vocabulary.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { reviewIdentityOf } from "../../foundation/review-identity.mjs";
 import { effectiveKindOrder, loadRoles, selectRole, selectWorkerRole } from "../../foundation/roles.mjs";
 import { resolveLoopState } from "../../foundation/state-dir.mjs";
@@ -22,6 +30,8 @@ import { table } from "../output/human.mjs";
 import { readTextSourceNamed } from "./text-source.mjs";
 
 const KIND_LIST = LLM_MODEL_ACTOR_KINDS.join("|");
+const BOOTSTRAP_LANG_LIST = LLM_ROUTING_BOOTSTRAP_LANGS.join("|");
+const BOOTSTRAP_STATUS_LIST = LLM_ROUTING_BOOTSTRAP_STATUSES.join("|");
 
 /** Parse a JSON payload read from `--file <path|->`, surfacing syntax errors as `CLI_USAGE`. */
 function parseJsonPayload(text, what) {
@@ -378,6 +388,331 @@ export const COMMANDS = [
         ...(data.decision.routing_reason ? [`reason: ${data.decision.routing_reason}`] : []),
       ];
       return { data, human: lines.join("\n") };
+    },
+  },
+
+  {
+    name: "bootstrap",
+    summary: "List, settle, cancel, or locally run one-click LLM routing bootstrap.",
+    usage: `llm bootstrap list [--status <${BOOTSTRAP_STATUS_LIST}>] [--limit <n>] | complete <id> --file <path|-> | fail <id> --reason <text> | cancel <id> | run [--lang <${BOOTSTRAP_LANG_LIST}>] [--dry-run] [--kind <${KIND_LIST}>] [--home <dir>] [--roles-dir <dir>] [--state-dir <dir>]`,
+    positionals: [
+      { name: "action", summary: "list | complete | fail | cancel | run." },
+      { name: "id", required: false, summary: "Bootstrap request id (required for complete, fail, cancel)." },
+    ],
+    flags: [
+      {
+        flag: "status",
+        key: "status",
+        as: "string",
+        value: `<${BOOTSTRAP_STATUS_LIST}>`,
+        summary: "Filter `list` by bootstrap status.",
+      },
+      {
+        flag: "limit",
+        key: "limit",
+        as: "number",
+        value: "<n>",
+        summary: "Maximum rows returned by `list`.",
+      },
+      {
+        flag: "file",
+        key: "file",
+        as: "string",
+        value: "<path|->",
+        summary: "JSON rules payload for `complete` (`-` reads stdin).",
+      },
+      {
+        flag: "reason",
+        key: "reason",
+        as: "string",
+        value: "<text>",
+        summary: "Failure reason recorded by `fail`.",
+      },
+      {
+        flag: "lang",
+        key: "lang",
+        as: "string",
+        value: `<${BOOTSTRAP_LANG_LIST}>`,
+        summary: "Output language for generated rule descriptions (`run`, default `en`).",
+      },
+      {
+        flag: "dry-run",
+        key: "dryRun",
+        as: "boolean",
+        summary: "Preview generated rules without writing to the board (`run`).",
+      },
+      {
+        flag: "kind",
+        key: "kind",
+        as: "string",
+        value: `<${KIND_LIST}>`,
+        summary: "Override the primary platform kind for `run`.",
+      },
+      {
+        flag: "home",
+        key: "home",
+        as: "string",
+        value: "<dir>",
+        summary: "Home directory for local role and model discovery (`run`).",
+      },
+      {
+        flag: "roles-dir",
+        key: "rolesDir",
+        as: "string",
+        value: "<dir>",
+        summary: "Explicit team-roles directory (`run`).",
+      },
+      {
+        flag: "state-dir",
+        key: "stateDir",
+        as: "string",
+        value: "<dir>",
+        summary: "Loop state directory for model catalog cache (`run`).",
+      },
+    ],
+    async run(ctx) {
+      const action = ctx.args.action;
+      if (!["list", "complete", "fail", "cancel", "run"].includes(action)) {
+        throw usageError(
+          `llm bootstrap: unknown action '${action}' — expected list, complete, fail, cancel, or run`,
+          { fix: "run `taskctl llm bootstrap --help`" },
+        );
+      }
+
+      if (action === "list") {
+        if (ctx.args.id !== undefined) {
+          throw usageError("llm bootstrap list: unexpected positional argument", {
+            fix: "usage: taskctl llm bootstrap list [--status <status>] [--limit <n>]",
+          });
+        }
+        const data = await ctx.client.get("/api/v1/llm-routing/bootstraps", {
+          query: {
+            status: ctx.flags.status,
+            limit: ctx.flags.limit,
+          },
+        });
+        const bootstraps = data.bootstraps ?? [];
+        const human =
+          bootstraps.length === 0
+            ? "no routing bootstrap requests"
+            : table(
+                ["id", "status", "lang", "created_at", "rules", "error"],
+                bootstraps.map((row) => [
+                  row.id,
+                  row.status,
+                  row.lang,
+                  row.created_at,
+                  String(row.generated_rules?.length ?? 0),
+                  row.last_error ?? "-",
+                ]),
+              );
+        return { data: { bootstraps }, human };
+      }
+
+      if (action === "complete") {
+        const id = ctx.args.id;
+        if (!id) {
+          throw usageError("llm bootstrap complete: missing argument <id>", {
+            fix: "usage: taskctl llm bootstrap complete <id> --file <path|->",
+          });
+        }
+        if (ctx.flags.file === undefined) {
+          throw usageError("llm bootstrap complete: --file <path|-> is required", {
+            fix: "pass --file <path> or --file - to read the JSON rules from stdin",
+          });
+        }
+        const raw = await readTextSourceNamed(ctx, ctx.flags.file, "bootstrap rules");
+        const parsed = parseJsonPayload(raw, "llm bootstrap complete: --file");
+        let rules;
+        if (Array.isArray(parsed)) {
+          rules = parsed;
+        } else if (parsed !== null && typeof parsed === "object" && Array.isArray(parsed.rules)) {
+          rules = parsed.rules;
+        } else {
+          throw usageError("llm bootstrap complete: payload must be a JSON array or {\"rules\": [...]}", {
+            fix: 'example: {"rules":[{"match_kinds":["review"],"target_actor_kind":"codex","target_model":"gpt-5.3-codex"}]}',
+          });
+        }
+        const data = await ctx.client.post(
+          `/api/v1/llm-routing/bootstrap/${encodeURIComponent(id)}/complete`,
+          { rules },
+        );
+        return {
+          data,
+          human: `completed bootstrap ${id} with ${data.rules?.length ?? 0} routing rule(s)`,
+        };
+      }
+
+      if (action === "fail") {
+        const id = ctx.args.id;
+        if (!id) {
+          throw usageError("llm bootstrap fail: missing argument <id>", {
+            fix: 'usage: taskctl llm bootstrap fail <id> --reason "<text>"',
+          });
+        }
+        if (typeof ctx.flags.reason !== "string" || ctx.flags.reason.trim() === "") {
+          throw usageError("llm bootstrap fail: --reason <text> is required", {
+            fix: 'pass --reason "<why bootstrap failed>"',
+          });
+        }
+        const data = await ctx.client.post(
+          `/api/v1/llm-routing/bootstrap/${encodeURIComponent(id)}/fail`,
+          { reason: ctx.flags.reason },
+        );
+        return {
+          data,
+          human: `failed bootstrap ${id}: ${data.bootstrap?.last_error ?? ctx.flags.reason}`,
+        };
+      }
+
+      if (action === "cancel") {
+        const id = ctx.args.id;
+        if (!id) {
+          throw usageError("llm bootstrap cancel: missing argument <id>", {
+            fix: "usage: taskctl llm bootstrap cancel <id>",
+          });
+        }
+        const data = await ctx.client.post(
+          `/api/v1/llm-routing/bootstrap/${encodeURIComponent(id)}/cancel`,
+        );
+        return {
+          data,
+          human: `canceled bootstrap ${id}`,
+        };
+      }
+
+      // action === "run"
+      if (ctx.args.id !== undefined) {
+        throw usageError("llm bootstrap run: unexpected positional argument", {
+          fix: "usage: taskctl llm bootstrap run [--lang zh|en] [--dry-run]",
+        });
+      }
+      if (ctx.flags.kind !== undefined && !LLM_MODEL_ACTOR_KINDS.includes(ctx.flags.kind)) {
+        throw usageError(`llm bootstrap run: --kind must be one of ${LLM_MODEL_ACTOR_KINDS.join(", ")}`, {
+          fix: `pass --kind <${KIND_LIST}>`,
+        });
+      }
+      const lang = ctx.flags.lang ?? LLM_ROUTING_BOOTSTRAP_LANG.EN;
+      if (!LLM_ROUTING_BOOTSTRAP_LANGS.includes(lang)) {
+        throw usageError(`llm bootstrap run: --lang must be one of ${LLM_ROUTING_BOOTSTRAP_LANGS.join(", ")}`, {
+          fix: `pass --lang <${BOOTSTRAP_LANG_LIST}>`,
+        });
+      }
+
+      const env = ctx.env ?? process.env;
+      const primaryKind =
+        ctx.flags.kind ??
+        (LLM_MODEL_ACTOR_KINDS.includes(ctx.actor?.kind) ? ctx.actor.kind : "claude");
+      const home = ctx.flags.home ?? env.HOME ?? homedir();
+      const stateDir =
+        ctx.flags.stateDir ??
+        resolveLoopState({ home, actorKind: primaryKind, env }).dir;
+      const dryRun = ctx.flags.dryRun === true;
+
+      const routing = await ctx.client.get("/api/v1/llm-routing");
+      if (!dryRun && Array.isArray(routing.rules) && routing.rules.length > 0) {
+        throw new DomainError(ERROR_CODE.ROUTING_RULES_NOT_EMPTY, {
+          message: "routing rules already exist; clear them or pass --dry-run to preview",
+        });
+      }
+
+      const { collectBootstrapContext, generateBootstrapRules } = await import(
+        "../../orchestrator/routing-bootstrap.mjs"
+      );
+
+      // Keep CLI `run` talking to the board through `ctx.client` for model sync when not dry-run.
+      const runAsyncBridge = async (_opts, _agent, args, options = {}) => {
+        if (args[0] === "llm" && args[1] === "models" && args[2] === "sync") {
+          try {
+            const payload = JSON.parse(String(options.input ?? "{}"));
+            const data = await ctx.client.post("/api/v1/llm-routing/models", payload);
+            return { ok: true, data };
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : String(err) };
+          }
+        }
+        return { ok: false, error: "unsupported bridge command" };
+      };
+
+      const context = await collectBootstrapContext({
+        primaryKind,
+        home,
+        env,
+        rolesDir: ctx.flags.rolesDir ?? null,
+        stateDir,
+        modelsByKind: routing.models_by_kind,
+        dryRun,
+        runAsync: runAsyncBridge,
+      });
+
+      const generated = await generateBootstrapRules({
+        context,
+        lang,
+        primaryKind,
+        env,
+      });
+
+      if (!generated.ok) {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+          message: generated.error,
+          details: { field: "bootstrap", dropped: generated.dropped },
+        });
+      }
+
+      if (dryRun) {
+        const human = table(
+          ["rank", "id", "roles", "kinds", "target", "condition"],
+          generated.rules.map((r, i) => [
+            `#${i + 1}`,
+            r.id,
+            r.match_roles.length === 0 ? "*" : r.match_roles.join(","),
+            r.match_kinds.length === 0 ? "*" : r.match_kinds.join(","),
+            `${r.target_actor_kind}:${r.target_model}`,
+            r.condition_prompt || "-",
+          ]),
+        );
+        return {
+          data: {
+            dry_run: true,
+            lang,
+            probed_models: context.probed,
+            rules: generated.rules,
+            dropped: generated.dropped,
+            context: {
+              agents: context.agents,
+              roles: context.roles,
+              models_by_kind: context.models_by_kind,
+            },
+          },
+          human: `dry-run: generated ${generated.rules.length} recommended rule(s)\n${human}`,
+        };
+      }
+
+      const { bootstrap } = await ctx.client.post("/api/v1/llm-routing/bootstrap", { lang });
+      try {
+        const settled = await ctx.client.post(
+          `/api/v1/llm-routing/bootstrap/${encodeURIComponent(bootstrap.id)}/complete`,
+          { rules: generated.rules },
+        );
+        return {
+          data: {
+            dry_run: false,
+            lang,
+            probed_models: context.probed,
+            dropped: generated.dropped,
+            ...settled,
+          },
+          human: `bootstrapped ${settled.rules?.length ?? 0} routing rule(s) (id=${bootstrap.id})`,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        await ctx.client
+          .post(`/api/v1/llm-routing/bootstrap/${encodeURIComponent(bootstrap.id)}/fail`, {
+            reason: msg,
+          })
+          .catch(() => {});
+        throw err;
+      }
     },
   },
 ];

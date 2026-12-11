@@ -94,6 +94,7 @@ import {
 } from "../foundation/roles.mjs";
 import { planPatrolClaim } from "../foundation/scheduling.mjs";
 import { enqueueCard, questionDispatches, readCards } from "./queue.mjs";
+import { processPendingRoutingBootstraps } from "./routing-bootstrap.mjs";
 import { loadBoardRoutingConfig, routeCardsBatch } from "./semantic-router.mjs";
 import {
   isReworkDispatch,
@@ -1210,6 +1211,20 @@ export async function runPollOnce(opts, env = process.env) {
           { level: "warn" },
         );
       }
+    }
+  }
+
+  // 0018 / TP-0751 — one-click LLM routing bootstrap requests: collect live
+  // host agents/roles/models, synthesize ordered rules via zero-tool primary
+  // agent, validate deterministically, and CAS-settle onto the empty rule table.
+  if (!opts.dryRun) {
+    try {
+      await processPendingRoutingBootstraps({ opts, env, stateDir, roleSet, log });
+    } catch (err) {
+      log(
+        `llm bootstrap: pass failed (${err instanceof Error ? err.message : String(err)})`,
+        { level: "warn" },
+      );
     }
   }
 

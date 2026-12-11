@@ -3491,6 +3491,12 @@ const BLOCKS = [
       "[data-routing-delete]",
       "[data-routing-add]",
       "[data-routing-empty]",
+      "[data-routing-empty-actions]",
+      "[data-routing-bootstrap]",
+      "[data-routing-empty-add]",
+      "[data-routing-bootstrap-pending]",
+      "[data-routing-bootstrap-cancel]",
+      "[data-routing-bootstrap-error]",
       "[data-routing-default]",
       "[data-routing-bar]",
       "[data-routing-draft-state]",
@@ -3507,6 +3513,7 @@ const BLOCKS = [
       "[data-routing-rule-enabled]",
       "[data-routing-scoped]",
       "[data-routing-dirty]",
+      "[data-routing-bootstrap-state]",
     ],
     rules: [
       { kind: "count", selector: "[data-agents-view]", equals: 1 },
@@ -3540,11 +3547,12 @@ const BLOCKS = [
       {
         kind: "manual",
         note:
-          "TP-0747 / TP-0750 — B28.3 Routing rules sub-tab (`design/fidelity-llm-routing.md`, ADR 0055). " +
+          "TP-0747 / TP-0750 / TP-0751 — B28.3 Routing rules sub-tab (`design/fidelity-llm-routing.md`, ADR 0055). " +
           "Interactive contract (tab sync with `?tab=routing`, unavailable platform em-dash rendering, " +
           "optional Role/Kind capsules, dynamic prompt placeholder & SQLite-mirrored validation, " +
           "platform-filtered & custom-ID model combobox with Escape/outside-click dismiss, reorder/delete/discard, " +
-          "atomic `PUT /api/v1/llm-routing` save, and SSE `llm_routing.updated` clean/dirty sync) " +
+          "atomic `PUT /api/v1/llm-routing` save, SSE `llm_routing.updated` clean/dirty sync, and empty-state " +
+          "one-click bootstrap idle/pending/reload/cancel/completed/failed flow) " +
           "is verified in `test/web/blocks.dom.test.mjs` (`web/scripts/llm-routing-dom.mjs`).",
       },
     ],
@@ -3777,14 +3785,14 @@ const CONSISTENCY_ITEMS = [
 export const STALE_PROSE_COUNTS = Object.freeze([
   Object.freeze({
     claim: "252 `data-i18n*` hooks",
-    measured: 1118,
-    detail: "704 `data-i18n` + 227 `-arg` + 130 `-aria-label` + 42 `-title` + 15 `-placeholder` (re-pinned by TP-0747 B28 Routing rules & B16 provenance)",
+    measured: 1125,
+    detail: "711 `data-i18n` + 227 `-arg` + 130 `-aria-label` + 42 `-title` + 15 `-placeholder` (re-pinned by TP-0751 B28 empty-state bootstrap)",
     verdict: "stale",
   }),
   Object.freeze({
     claim: "198 catalogue keys",
-    measured: 410,
-    detail: "en = 410 and zh = 410, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
+    measured: 421,
+    detail: "en = 421 and zh = 421, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
     verdict: "stale",
   }),
   Object.freeze({

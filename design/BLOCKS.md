@@ -1885,18 +1885,18 @@ too, a repeat select is idempotent, and the demo's `linus` holds no runs in the 
 empty state is reachable by press alone. `main.td-main`'s fifth child; with the script off the
 page is whole and merely `hidden`.
 
-### B28.3 · Routing rules sub-tab (`TP-0747` · P0 design round, ADR 0055)
+### B28.3 · Routing rules sub-tab (`TP-0747` / `TP-0750` / `TP-0751`, ADR 0055)
 
 Extends B28 without adding a sidebar navigation item (B03 stays 5) or widening the top bar's
 view toggle (B02 stays `board | list`). `design/fidelity-llm-routing.md` is the full fidelity
-contract; hooks below are registered in B28's `manual` contract until P3 (`TP-0750`) lands the
-Web editor (keeping `blocks.bundle.test.mjs` green before P3).
+contract; all hooks below are active in B28's `required`/`states` contract.
 
 | Region | Hooks |
 |---|---|
 | Header sub-switch | `[data-agents-tabs]` inside `[data-agents-head]` → `[data-agents-tab="overview \| routing"]` (`aria-pressed`); single source of truth `data-agents-active-tab="overview \| routing"` on `[data-agents-view]` (default `overview`; URL `?tab=routing` opens directly on `routing`); panels `[data-agents-panel="overview"]` and `[data-agents-panel="routing"]` |
 | Platform model bar | `[data-routing-platforms]` → `[data-routing-platform="claude \| codex \| pi \| antigravity"]` (`data-routing-available="true \| false"`, reusing `.td-presence` + `.td-agent-badge[data-agent-platform]`) and `[data-routing-platform-count]` (missing/unavailable renders `—` + `title`, never `0`) |
-| Rule ledger | `[data-routing-rules]` → `[data-routing-rule]` × N (capped at 64, top-to-bottom priority), `[data-routing-count]`, `[data-routing-add]`, `[data-routing-empty]`, and fixed read-only fallback tail row `[data-routing-default]` |
+| Rule ledger | `[data-routing-rules]` → `[data-routing-rule]` × N (capped at 64, top-to-bottom priority), `[data-routing-count]`, `[data-routing-add]`, `[data-routing-empty]` (`data-routing-bootstrap-state="idle \| pending \| failed"`), and fixed read-only fallback tail row `[data-routing-default]` |
+| Empty-state one-click bootstrap (`TP-0751`) | Inside `[data-routing-empty]`: `[data-routing-empty-actions]` → `[data-routing-bootstrap]` (primary one-click initialize / retry) and `[data-routing-empty-add]` (manual fallback); `[data-routing-bootstrap-pending]` → `[data-routing-bootstrap-slow]` and `[data-routing-bootstrap-cancel]`; `[data-routing-bootstrap-error]` (`role="alert"`) → `[data-routing-bootstrap-error-detail]` |
 | Rule row controls | `[data-routing-rank]` (`#1..#N`, mono) · `.td-toggle[data-routing-enabled]` (`data-routing-rule-enabled`) · optional pre-filter multi-select capsules `[data-routing-roles]` (`data-routing-values`, `data-routing-scoped`, `[data-routing-role-opt]`) and `[data-routing-kinds]` (`[data-routing-kind-opt]`, `task \| review \| evolution`) · natural-language `[data-routing-prompt]` (optional placeholder when any pre-filter is active, required when both are `all`) · `[data-routing-target-kind]` (`auto \| claude \| codex \| pi \| antigravity`) · model combobox `[data-routing-target-model]` + `[data-routing-model-menu]` (`[data-routing-model-opt]`, filters reported models by platform and accepts validated custom IDs rejecting leading `-`) · `[data-routing-move-up]` / `[data-routing-move-down]` / `[data-routing-delete]` |
 | Atomic save bar | `[data-routing-bar]` → `[data-routing-draft-state]` (`data-routing-dirty="true \| false"`), `[data-routing-error]` (`role="alert"`), `[data-routing-discard]`, and single primary action `[data-routing-save]` |
 

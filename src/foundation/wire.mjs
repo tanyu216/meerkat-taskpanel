@@ -569,10 +569,30 @@ export function llmRoutingRuleToWire(rule) {
   };
 }
 
+/** @param {object|null|undefined} row a core llm_routing_bootstraps DTO (0018 / TP-0751) */
+export function llmRoutingBootstrapToWire(row) {
+  if (row === null || row === undefined) return null;
+  return {
+    id: row.id,
+    status: row.status,
+    lang: row.lang,
+    created_by: row.createdBy,
+    created_kind: row.createdKind,
+    created_at: row.createdAt,
+    settled_at: row.settledAt ?? null,
+    settled_by: row.settledBy ?? null,
+    settled_by_kind: row.settledByKind ?? null,
+    generated_rules: Array.isArray(row.generatedRules)
+      ? row.generatedRules.map(llmRoutingRuleToWire)
+      : [],
+    last_error: row.lastError ?? null,
+  };
+}
+
 /**
- * Full `GET|PUT /api/v1/llm-routing` snapshot projection (0017 / ADR 0055).
+ * Full `GET|PUT /api/v1/llm-routing` snapshot projection (0017 / 0018 / ADR 0055).
  *
- * @param {{rules?: object[], modelsByKind?: Record<string, object[]>, limits?: {max_rules: number, max_condition_chars: number}}} snapshot
+ * @param {{rules?: object[], modelsByKind?: Record<string, object[]>, limits?: {max_rules: number, max_condition_chars: number}, bootstrap?: object|null}} snapshot
  */
 export function llmRoutingToWire(snapshot) {
   const rawByKind = snapshot?.modelsByKind ?? {};
@@ -588,6 +608,7 @@ export function llmRoutingToWire(snapshot) {
       max_rules: Number(snapshot?.limits?.max_rules ?? 64),
       max_condition_chars: Number(snapshot?.limits?.max_condition_chars ?? 1000),
     },
+    bootstrap: llmRoutingBootstrapToWire(snapshot?.bootstrap ?? null),
   };
 }
 

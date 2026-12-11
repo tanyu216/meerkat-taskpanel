@@ -236,4 +236,109 @@ describe("core/commands/llm-routing — rules and model catalog", () => {
       );
     });
   });
+
+  it("manages single-flight routing bootstrap lifecycle, wake activities, and CAS non-overwrite (0018)", async () => {
+    await withBoard(({ db }) => {
+      const { commands, repos } = buildCommands(db, [
+        "2026-12-11T01:00:00.000Z",
+        "2026-12-11T01:01:00.000Z",
+        "2026-12-11T01:02:00.000Z",
+        "2026-12-11T01:03:00.000Z",
+        "2026-12-11T01:04:00.000Z",
+        "2026-12-11T01:05:00.000Z",
+        "2026-12-11T01:06:00.000Z",
+        "2026-12-11T01:07:00.000Z",
+      ]);
+
+      // Initially bootstrap is null
+      assert.equal(commands.getLlmRouting().bootstrap, null);
+
+      // First trigger creates pending row + appends wake & SSE activities
+      const first = commands.createLlmRoutingBootstrap({ lang: "zh", actor: HUMAN });
+      assert.equal(first.created, true);
+      assert.equal(first.bootstrap.status, "pending");
+      assert.equal(first.bootstrap.lang, "zh");
+      assert.equal(commands.getLlmRouting().bootstrap.id, first.bootstrap.id);
+
+      // Concurrent trigger returns the same pending row idempotently
+      const second = commands.createLlmRoutingBootstrap({ lang: "en", actor: HUMAN });
+      assert.equal(second.created, false);
+      assert.equal(second.bootstrap.id, first.bootstrap.id);
+
+      const wakeEvents = repos.activities
+        .list()
+        .filter((a) => a.event === ACTIVITY_EVENT.LLM_ROUTING_BOOTSTRAP_REQUESTED);
+      assert.equal(wakeEvents.length, 1);
+
+      // Cancel frees single-flight slot
+      const canceled = commands.cancelLlmRoutingBootstrap({ id: first.bootstrap.id, actor: HUMAN });
+      assert.equal(canceled.bootstrap.status, "canceled");
+      // Repeat cancel is idempotent
+      assert.equal(
+        commands.cancelLlmRoutingBootstrap({ id: first.bootstrap.id, actor: HUMAN }).bootstrap.status,
+        "canceled",
+      );
+      // Completing a canceled request throws INVALID_TRANSITION
+      assert.throws(
+        () =>
+          commands.completeLlmRoutingBootstrap({
+            id: first.bootstrap.id,
+            rules: [{ match_kinds: ["review"], target_actor_kind: "codex", target_model: "o3" }],
+            actor: AGENT,
+          }),
+        (err) => err.code === ERROR_CODE.INVALID_TRANSITION,
+      );
+
+      // CAS non-overwrite: start a new pending request, save a rule manually, then attempt complete -> 409
+      const casReq = commands.createLlmRoutingBootstrap({ lang: "en", actor: HUMAN });
+      assert.equal(casReq.created, true);
+      commands.setLlmRoutingRules({
+        rules: [{ id: "manual-1", match_kinds: ["task"], target_actor_kind: "claude", target_model: "claude-opus-4-6" }],
+        actor: HUMAN,
+      });
+      assert.throws(
+        () =>
+          commands.completeLlmRoutingBootstrap({
+            id: casReq.bootstrap.id,
+            rules: [{ id: "boot-1", match_kinds: ["review"], target_actor_kind: "codex", target_model: "o3" }],
+            actor: AGENT,
+          }),
+        (err) => err.code === ERROR_CODE.ROUTING_RULES_NOT_EMPTY && err.http === 409,
+      );
+      // Manual rule was NOT overwritten
+      assert.deepEqual(commands.getLlmRouting().rules.map((r) => r.id), ["manual-1"]);
+
+      // Fail settles the pending request cleanly
+      const failed = commands.failLlmRoutingBootstrap({
+        id: casReq.bootstrap.id,
+        reason: "Routing rules already exist",
+        actor: AGENT,
+      });
+      assert.equal(failed.bootstrap.status, "failed");
+      assert.equal(failed.bootstrap.lastError, "Routing rules already exist");
+
+      // Creating a new bootstrap while rules are non-empty refuses 409
+      assert.throws(
+        () => commands.createLlmRoutingBootstrap({ lang: "en", actor: HUMAN }),
+        (err) => err.code === ERROR_CODE.ROUTING_RULES_NOT_EMPTY && err.http === 409,
+      );
+
+      // Clear rules, trigger bootstrap, complete atomically
+      commands.setLlmRoutingRules({ rules: [], actor: HUMAN });
+      const okReq = commands.createLlmRoutingBootstrap({ lang: "zh", actor: HUMAN });
+      const completed = commands.completeLlmRoutingBootstrap({
+        id: okReq.bootstrap.id,
+        rules: [
+          { id: "boot-1", name: "评审", match_kinds: ["review"], target_actor_kind: "codex", target_model: "o3" },
+          { id: "boot-2", name: "架构", condition_prompt: "复杂架构迁移", target_actor_kind: "claude", target_model: "claude-opus-4-6" },
+        ],
+        actor: AGENT,
+      });
+      assert.equal(completed.bootstrap.status, "completed");
+      assert.equal(completed.rules.length, 2);
+      assert.equal(completed.bootstrap.generatedRules.length, 2);
+      assert.equal(commands.getLlmRouting().rules.length, 2);
+      assert.equal(commands.getLlmRouting().bootstrap.status, "completed");
+    });
+  });
 });

@@ -243,4 +243,98 @@ describe("server/llm-routing — GET / PUT / POST and SSE broadcast", () => {
     assert.equal(listed.json.data.sessions[0].routing_rule_id, "r-complex");
     assert.equal(listed.json.data.sessions[0].routing_reason, "Matched SQLite trigger rule");
   });
+
+  it("supports empty-table bootstrap create, list, cancel, fail, CAS complete, and SSE broadcasts (0018)", async () => {
+    // Clear rules first so bootstrap can run on an empty table
+    const cleared = await api("PUT", "/api/v1/llm-routing", { rules: [] });
+    assert.equal(cleared.status, 200);
+
+    const stream = await subscribeEvents();
+    try {
+
+      // 1. Trigger bootstrap (single-flight)
+      const created = await api("POST", "/api/v1/llm-routing/bootstrap", { lang: "zh" });
+      assert.equal(created.status, 200);
+      assert.equal(created.json.data.created, true);
+      const bootId = created.json.data.bootstrap.id;
+      assert.equal(created.json.data.bootstrap.status, "pending");
+      assert.equal(created.json.data.bootstrap.lang, "zh");
+
+      // Idempotent second POST returns the exact same pending row
+      const dup = await api("POST", "/api/v1/llm-routing/bootstrap", { lang: "en" });
+      assert.equal(dup.status, 200);
+      assert.equal(dup.json.data.created, false);
+      assert.equal(dup.json.data.bootstrap.id, bootId);
+
+      // Wake activity + SSE update emitted
+      const wake = await stream.next(
+        (event) => event.event === ACTIVITY_EVENT.LLM_ROUTING_BOOTSTRAP_REQUESTED,
+      );
+      assert.equal(wake.changes.bootstrap_id, bootId);
+
+      const pendingList = await api("GET", "/api/v1/llm-routing/bootstraps?status=pending");
+      assert.equal(pendingList.status, 200);
+      assert.equal(pendingList.json.data.bootstraps.length, 1);
+      assert.equal(pendingList.json.data.bootstraps[0].id, bootId);
+
+      // GET /api/v1/llm-routing carries latest bootstrap status
+      const snap = await api("GET", "/api/v1/llm-routing");
+      assert.equal(snap.json.data.bootstrap.id, bootId);
+      assert.equal(snap.json.data.bootstrap.status, "pending");
+
+      // 2. Cancel returns to canceled
+      const canceled = await api("POST", `/api/v1/llm-routing/bootstrap/${bootId}/cancel`);
+      assert.equal(canceled.status, 200);
+      assert.equal(canceled.json.data.bootstrap.status, "canceled");
+
+      // 3. Create another pending request and test CAS refusal when rules appear concurrently
+      const second = await api("POST", "/api/v1/llm-routing/bootstrap", { lang: "en" });
+      const secondId = second.json.data.bootstrap.id;
+      await api("PUT", "/api/v1/llm-routing", {
+        rules: [{ id: "manual-keep", match_kinds: ["task"], target_actor_kind: "claude", target_model: "claude-opus-4-6" }],
+      });
+      const casRejected = await api("POST", `/api/v1/llm-routing/bootstrap/${secondId}/complete`, {
+        rules: [{ id: "boot-overwrite", match_kinds: ["review"], target_actor_kind: "codex", target_model: "o3" }],
+      });
+      assert.equal(casRejected.status, 409);
+      assert.equal(casRejected.json.error.code, ERROR_CODE.ROUTING_RULES_NOT_EMPTY);
+
+      // Mark second as failed
+      const failed = await api("POST", `/api/v1/llm-routing/bootstrap/${secondId}/fail`, {
+        reason: "Rules already exist",
+      });
+      assert.equal(failed.status, 200);
+      assert.equal(failed.json.data.bootstrap.status, "failed");
+      assert.equal(failed.json.data.bootstrap.last_error, "Rules already exist");
+
+      // Triggering while non-empty returns 409
+      const refused = await api("POST", "/api/v1/llm-routing/bootstrap", { lang: "en" });
+      assert.equal(refused.status, 409);
+      assert.equal(refused.json.error.code, ERROR_CODE.ROUTING_RULES_NOT_EMPTY);
+
+      // 4. Clear rules, trigger, and complete atomically
+      await api("PUT", "/api/v1/llm-routing", { rules: [] });
+      const third = await api("POST", "/api/v1/llm-routing/bootstrap", { lang: "zh" });
+      const thirdId = third.json.data.bootstrap.id;
+      const done = await api("POST", `/api/v1/llm-routing/bootstrap/${thirdId}/complete`, {
+        rules: [
+          { id: "boot_01", name: "Review", match_kinds: ["review"], target_actor_kind: "codex", target_model: "o3" },
+        ],
+      });
+      assert.equal(done.status, 200);
+      assert.equal(done.json.data.bootstrap.status, "completed");
+      assert.equal(done.json.data.rules.length, 1);
+      assert.equal(done.json.data.rules[0].id, "boot_01");
+
+      const completedFrame = await stream.next(
+        (event) =>
+          event.event === ACTIVITY_EVENT.LLM_ROUTING_UPDATED &&
+          event.changes?.scope === "bootstrap" &&
+          event.changes?.status === "completed",
+      );
+      assert.equal(completedFrame.changes.bootstrap_id, thirdId);
+    } finally {
+      stream.close();
+    }
+  });
 });

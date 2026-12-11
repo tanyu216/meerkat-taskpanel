@@ -23,6 +23,8 @@ import test, { describe, it } from "node:test";
 import {
   LLM_MODEL_ACTOR_KINDS,
   LLM_MODEL_SOURCES,
+  LLM_ROUTING_BOOTSTRAP_LANGS,
+  LLM_ROUTING_BOOTSTRAP_STATUSES,
   LLM_ROUTING_MAX_RULES,
   LLM_ROUTING_TARGET_KINDS,
 } from "../../src/core/domain/llm-routing.mjs";
@@ -33,6 +35,10 @@ import { TS, insertProject, insertTask, withBoard } from "../helpers/sqlite-fixt
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const MIGRATION_0017 = readFileSync(
   resolve(ROOT, "src/core/storage/migrations/0017_llm_routing.sql"),
+  "utf8",
+);
+const MIGRATION_0018 = readFileSync(
+  resolve(ROOT, "src/core/storage/migrations/0018_llm_routing_bootstrap.sql"),
   "utf8",
 );
 
@@ -144,6 +150,142 @@ describe("contract/llm-routing — SQLite CHECK and trigger enforcement (raw SQL
           assert.equal(mapped.http, 400);
           return true;
         },
+      );
+    });
+  });
+});
+
+describe("contract/llm-routing — 0018 bootstrap SQL↔JS parity & DB-first invariants", () => {
+  it("matches bootstrap status and lang CASE literals in both directions", () => {
+    assert.deepEqual(caseLiterals(MIGRATION_0018, "status"), [...LLM_ROUTING_BOOTSTRAP_STATUSES]);
+    assert.deepEqual(caseLiterals(MIGRATION_0018, "lang"), [...LLM_ROUTING_BOOTSTRAP_LANGS]);
+  });
+
+  it("enforces single-flight pending unique index and allows multiple settled rows (raw SQL)", async () => {
+    await withBoard(({ db }) => {
+      const insertPending = db.prepare(
+        `INSERT INTO llm_routing_bootstraps(id, status, lang, created_by, created_kind, created_at)
+         VALUES (?, 'pending', 'en', 'Terry', 'human', ?)`,
+      );
+      insertPending.run("boot-1", TS);
+
+      // Second pending row is refused by `ux_llm_routing_bootstrap_pending`
+      assert.throws(
+        () => insertPending.run("boot-2", TS),
+        /UNIQUE constraint failed/i,
+      );
+
+      // Settling boot-1 frees the single-flight slot
+      db.prepare(
+        `UPDATE llm_routing_bootstraps
+         SET status = 'canceled', settled_at = ?, settled_by = 'Terry', settled_by_kind = 'human'
+         WHERE id = 'boot-1'`,
+      ).run(TS);
+
+      insertPending.run("boot-2", TS);
+      db.prepare(
+        `UPDATE llm_routing_bootstraps
+         SET status = 'failed', settled_at = ?, settled_by = 'Board', settled_by_kind = 'system', last_error = 'timeout'
+         WHERE id = 'boot-2'`,
+      ).run(TS);
+      insertPending.run("boot-3", TS);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM llm_routing_bootstraps").get().n, 3);
+    });
+  });
+
+  it("refuses inserting pending or completing bootstrap when llm_routing_rules is non-empty (DB triggers)", async () => {
+    await withBoard(({ db }) => {
+      const insertRule = db.prepare(
+        `INSERT INTO llm_routing_rules(id, rank, enabled, name, match_roles_json, match_kinds_json, condition_prompt, target_actor_kind, target_model, created_at, updated_at)
+         VALUES (?, ?, 1, 'existing', '[]', '["review"]', '', 'codex', 'gpt-5.3-codex', ?, ?)`,
+      );
+      const insertPending = db.prepare(
+        `INSERT INTO llm_routing_bootstraps(id, status, lang, created_by, created_kind, created_at)
+         VALUES (?, 'pending', 'zh', 'Terry', 'human', ?)`,
+      );
+
+      // Create pending while rules are empty
+      insertPending.run("boot-cas", TS);
+
+      // Concurrently write a rule before settlement
+      insertRule.run("r-existing", 0, TS, TS);
+
+      // Attempting to insert a new pending bootstrap while non-empty raises ROUTING_RULES_NOT_EMPTY
+      db.prepare(
+        `UPDATE llm_routing_bootstraps
+         SET status = 'canceled', settled_at = ?, settled_by = 'Terry', settled_by_kind = 'human'
+         WHERE id = 'boot-cas'`,
+      ).run(TS);
+      assert.throws(
+        () => insertPending.run("boot-blocked", TS),
+        (err) => {
+          const mapped = mapSqliteError(err, { op: "raw.insert", table: "llm_routing_bootstraps" });
+          assert.equal(mapped.code, ERROR_CODE.ROUTING_RULES_NOT_EMPTY);
+          assert.equal(mapped.http, 409);
+          return true;
+        },
+      );
+
+      // Clear rules, insert pending, re-add rule, then attempt raw UPDATE → completed (CAS trigger)
+      db.prepare("DELETE FROM llm_routing_rules").run();
+      insertPending.run("boot-cas-2", TS);
+      insertRule.run("r-concurrent", 0, TS, TS);
+      assert.throws(
+        () =>
+          db
+            .prepare(
+              `UPDATE llm_routing_bootstraps
+               SET status = 'completed', settled_at = ?, settled_by = 'Board', settled_by_kind = 'system',
+                   generated_rules_json = '[{"id":"b1"}]'
+               WHERE id = 'boot-cas-2'`,
+            )
+            .run(TS),
+        (err) => {
+          const mapped = mapSqliteError(err, { op: "raw.update", table: "llm_routing_bootstraps" });
+          assert.equal(mapped.code, ERROR_CODE.ROUTING_RULES_NOT_EMPTY);
+          assert.equal(mapped.http, 409);
+          return true;
+        },
+      );
+    });
+  });
+
+  it("enforces row consistency CHECKs across pending/completed/failed/canceled states", async () => {
+    await withBoard(({ db }) => {
+      // completed without generated rules rejected
+      assert.throws(
+        () =>
+          db
+            .prepare(
+              `INSERT INTO llm_routing_bootstraps(id, status, lang, created_by, created_kind, created_at, settled_at, settled_by, settled_by_kind, generated_rules_json)
+               VALUES ('bad-complete', 'completed', 'en', 'Terry', 'human', ?, ?, 'Board', 'system', '[]')`,
+            )
+            .run(TS, TS),
+        (err) => mapSqliteError(err).code === ERROR_CODE.VALIDATION_FAILED,
+      );
+
+      // failed without last_error rejected
+      assert.throws(
+        () =>
+          db
+            .prepare(
+              `INSERT INTO llm_routing_bootstraps(id, status, lang, created_by, created_kind, created_at, settled_at, settled_by, settled_by_kind, last_error)
+               VALUES ('bad-fail', 'failed', 'en', 'Terry', 'human', ?, ?, 'Board', 'system', '   ')`,
+            )
+            .run(TS, TS),
+        (err) => mapSqliteError(err).code === ERROR_CODE.VALIDATION_FAILED,
+      );
+
+      // invalid lang rejected
+      assert.throws(
+        () =>
+          db
+            .prepare(
+              `INSERT INTO llm_routing_bootstraps(id, status, lang, created_by, created_kind, created_at)
+               VALUES ('bad-lang', 'pending', 'fr', 'Terry', 'human', ?)`,
+            )
+            .run(TS),
+        (err) => mapSqliteError(err).code === ERROR_CODE.VALIDATION_FAILED,
       );
     });
   });

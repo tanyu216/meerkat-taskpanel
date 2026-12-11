@@ -13,19 +13,26 @@
  *     controls, read-only fallback row (`[data-routing-default]`), and single atomic
  *     save bar (`[data-routing-bar]`).
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
-import { t } from "../../i18n/index.js";
-import { LLM_MODEL_ACTOR_KINDS, LLM_ROUTING_TARGET_AUTO } from "../../lib/board-enums.js";
+import { lang, t } from "../../i18n/index.js";
 import {
+  LLM_MODEL_ACTOR_KINDS,
+  LLM_ROUTING_BOOTSTRAP_STATUS,
+  LLM_ROUTING_TARGET_AUTO,
+} from "../../lib/board-enums.js";
+import {
+  ROUTING_BOOTSTRAP_SLOW_MS,
   ROUTING_KIND_OPTIONS,
   buildModelComboboxOptions,
   buildPlatformCatalogCards,
+  deriveBootstrapUiState,
   deriveRoutingRoleOptions,
   formatCapsuleSummary,
 } from "../../lib/llm-routing.js";
 import {
   addRoutingRule,
+  cancelLlmRoutingBootstrap,
   deleteRoutingRule,
   discardRoutingDraft,
   isRoutingDirty,
@@ -38,6 +45,7 @@ import {
   toggleRoutingRuleEnabled,
   toggleRoutingRuleKind,
   toggleRoutingRuleRole,
+  triggerLlmRoutingBootstrap,
 } from "../../stores/llm-routing.js";
 import { pushToast } from "../../stores/ui.js";
 
@@ -50,12 +58,78 @@ const props = defineProps({
 
 const rootEl = ref(null);
 const openMenuRuleId = ref(null);
+const bootstrapSlow = ref(false);
+let slowTimer = null;
 
 const draftRules = computed(() => llmRouting.draftRules);
 const maxRules = computed(() => llmRouting.limits.max_rules);
 const dirty = computed(() => isRoutingDirty());
 const platformCards = computed(() => buildPlatformCatalogCards(llmRouting.modelsByKind));
 const roleOptions = computed(() => deriveRoutingRoleOptions(props.roster, llmRouting.draftRules));
+const bootstrapState = computed(() =>
+  deriveBootstrapUiState(llmRouting.bootstrap, llmRouting.bootstrapSubmitting),
+);
+const canBootstrap = computed(
+  () =>
+    llmRouting.savedRules.length === 0 &&
+    !llmRouting.bootstrapSubmitting &&
+    !llmRouting.saving,
+);
+
+function clearSlowTimer() {
+  if (slowTimer !== null) {
+    clearTimeout(slowTimer);
+    slowTimer = null;
+  }
+}
+
+function syncSlowHint() {
+  clearSlowTimer();
+  if (bootstrapState.value !== LLM_ROUTING_BOOTSTRAP_STATUS.PENDING) {
+    bootstrapSlow.value = false;
+    return;
+  }
+  const createdMs = llmRouting.bootstrap?.createdAt ? Date.parse(llmRouting.bootstrap.createdAt) : NaN;
+  const elapsed = Number.isFinite(createdMs) ? Math.max(0, Date.now() - createdMs) : 0;
+  if (elapsed >= ROUTING_BOOTSTRAP_SLOW_MS) {
+    bootstrapSlow.value = true;
+    return;
+  }
+  bootstrapSlow.value = false;
+  slowTimer = setTimeout(() => {
+    slowTimer = null;
+    if (bootstrapState.value === LLM_ROUTING_BOOTSTRAP_STATUS.PENDING) {
+      bootstrapSlow.value = true;
+    }
+  }, ROUTING_BOOTSTRAP_SLOW_MS - elapsed);
+}
+
+watch(
+  () => [bootstrapState.value, llmRouting.bootstrap?.id, llmRouting.bootstrap?.createdAt],
+  () => syncSlowHint(),
+  { immediate: true },
+);
+
+watch(
+  () => llmRouting.bootstrapEvent.seq,
+  (seq) => {
+    if (seq > 0 && llmRouting.bootstrapEvent.kind === LLM_ROUTING_BOOTSTRAP_STATUS.COMPLETED) {
+      pushToast(t("routing.bootstrap.completedToast", llmRouting.bootstrapEvent.count), "success");
+    }
+  },
+);
+
+async function onBootstrap() {
+  closeModelMenu();
+  await triggerLlmRoutingBootstrap(lang.value);
+}
+
+async function onCancelBootstrap() {
+  const result = await cancelLlmRoutingBootstrap();
+  if (result.ok) {
+    pushToast(t("routing.bootstrap.canceledToast"), "info");
+  }
+}
 
 function rowError(index) {
   return llmRouting.rowErrors[index] ?? { promptInvalid: false, modelInvalid: false };
@@ -147,6 +221,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  clearSlowTimer();
   document.removeEventListener("click", onDocumentClick);
   document.removeEventListener("keydown", onDocumentKeydown);
 });
@@ -434,8 +509,88 @@ onBeforeUnmount(() => {
         </article>
       </div>
 
-      <div class="td-empty td-routing-empty" data-routing-empty :hidden="draftRules.length > 0">
+      <div
+        class="td-empty td-routing-empty"
+        data-routing-empty
+        :data-routing-bootstrap-state="bootstrapState"
+        :hidden="draftRules.length > 0"
+      >
         <span class="td-empty-title" data-i18n="routing.rule.empty">{{ $t("routing.rule.empty") }}</span>
+        <p class="td-routing-empty-hint" data-i18n="routing.bootstrap.hint">{{ $t("routing.bootstrap.hint") }}</p>
+
+        <div
+          class="td-routing-bootstrap-pending"
+          data-routing-bootstrap-pending
+          :hidden="bootstrapState !== LLM_ROUTING_BOOTSTRAP_STATUS.PENDING"
+        >
+          <div class="td-routing-bootstrap-pending-row">
+            <span class="td-presence" data-presence="running" aria-hidden="true"></span>
+            <span class="td-routing-bootstrap-pending-text" data-i18n="routing.bootstrap.pending">
+              {{ $t("routing.bootstrap.pending") }}
+            </span>
+          </div>
+          <p
+            class="td-routing-bootstrap-slow"
+            data-routing-bootstrap-slow
+            :hidden="!bootstrapSlow"
+            data-i18n="routing.bootstrap.pendingSlow"
+          >
+            {{ $t("routing.bootstrap.pendingSlow") }}
+          </p>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            data-routing-bootstrap-cancel
+            :disabled="llmRouting.bootstrapCanceling || !llmRouting.bootstrap?.id"
+            data-i18n="routing.bootstrap.cancel"
+            @click="onCancelBootstrap"
+          >
+            {{ $t("routing.bootstrap.cancel") }}
+          </button>
+        </div>
+
+        <div
+          class="td-routing-bootstrap-error"
+          data-routing-bootstrap-error
+          role="alert"
+          :hidden="bootstrapState !== LLM_ROUTING_BOOTSTRAP_STATUS.FAILED"
+        >
+          <span class="td-routing-bootstrap-error-title" data-i18n="routing.bootstrap.failed">
+            {{ $t("routing.bootstrap.failed") }}
+          </span>
+          <span class="td-routing-bootstrap-error-detail" data-routing-bootstrap-error-detail>
+            {{ llmRouting.bootstrap?.lastError || "" }}
+          </span>
+        </div>
+
+        <div
+          class="td-routing-empty-actions"
+          data-routing-empty-actions
+          :hidden="bootstrapState === LLM_ROUTING_BOOTSTRAP_STATUS.PENDING"
+        >
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            data-routing-bootstrap
+            :disabled="!canBootstrap"
+            @click="onBootstrap"
+          >
+            <span
+              :data-i18n="`routing.bootstrap.${bootstrapState === LLM_ROUTING_BOOTSTRAP_STATUS.FAILED ? 'retry' : 'action'}`"
+            >
+              {{ $t(bootstrapState === LLM_ROUTING_BOOTSTRAP_STATUS.FAILED ? "routing.bootstrap.retry" : "routing.bootstrap.action") }}
+            </span>
+          </button>
+          <button
+            type="button"
+            class="btn btn-outline btn-sm"
+            data-routing-empty-add
+            :disabled="draftRules.length >= maxRules || llmRouting.saving"
+            @click="onAddRule"
+          >
+            <span data-i18n="routing.bootstrap.manual">{{ $t("routing.bootstrap.manual") }}</span>
+          </button>
+        </div>
       </div>
 
       <div class="td-routing-default" data-routing-default>
