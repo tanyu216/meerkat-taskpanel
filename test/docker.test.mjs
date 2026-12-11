@@ -137,9 +137,9 @@ describe("profiles: loadProfiles", () => {
     assert.deepEqual(kinds.slice().sort(), [...PROFILE_KINDS].sort());
 
     const expected = {
-      claude: { dir: ".claude/skills/meerkat-cli", installer: "scripts/install/claude.sh" },
-      codex: { dir: ".codex/skills/meerkat-cli", installer: "scripts/install/codex.sh" },
-      pi: { dir: ".agents/skills/meerkat-cli", installer: "scripts/install/pi.sh" },
+      claude: { dir: ".claude/skills/meerkat-cli", installer: "scripts/install/cli.mjs" },
+      codex: { dir: ".codex/skills/meerkat-cli", installer: "scripts/install/cli.mjs" },
+      pi: { dir: ".agents/skills/meerkat-cli", installer: "scripts/install/cli.mjs" },
     };
 
     for (const kind of PROFILE_KINDS) {
@@ -227,8 +227,8 @@ describe("profiles: buildChecks", () => {
     assert.equal(checks.skillMdPath, join(checks.dest, "SKILL.md"));
     assert.equal(checks.wrapperPath, join(checks.dest, "scripts/run.mjs"));
 
-    assert.equal(checks.install.command, "bash");
-    assert.equal(checks.install.args[0], join("/repo", "scripts/install/claude.sh"));
+    assert.equal(checks.install.command, process.execPath);
+    assert.deepEqual(checks.install.args, [join("/repo", "scripts/install/cli.mjs"), "--target", "claude"]);
     assert.equal(checks.install.env.MEERKAT_TASKPANEL_TARGET_HOME, "/tmp/meerkat-taskpanel-home");
   });
 
@@ -256,7 +256,8 @@ describe("profiles: buildChecks", () => {
     const { profiles } = await loadProfiles(join(ROOT, "docker", "profiles"));
     const checks = buildChecks(profiles.pi);
     assert.ok(checks.dest.startsWith(tmpdir()), `expected a tmp home, got ${checks.dest}`);
-    assert.equal(checks.install.args[0], join(ROOT, "scripts/install/pi.sh"));
+    assert.equal(checks.install.args[0], join(ROOT, "scripts/install/cli.mjs"));
+    assert.deepEqual(checks.install.args.slice(1), ["--target", "pi"]);
   });
 
   it("is pure: repeated calls with the same input are deep-equal", async () => {

@@ -376,9 +376,9 @@ Each step prints an `== ... ==` header and the script aborts on the first failur
 
 | Agent kind | `target_dir` | `installer` |
 |---|---|---|
-| `claude` | `.claude/skills/meerkat-cli` | `scripts/install/claude.sh` |
-| `codex` | `.codex/skills/meerkat-cli` | `scripts/install/codex.sh` |
-| `pi` | `.agents/skills/meerkat-cli` | `scripts/install/pi.sh` |
+| `claude` | `.claude/skills/meerkat-cli` | `scripts/install/cli.mjs` |
+| `codex` | `.codex/skills/meerkat-cli` | `scripts/install/cli.mjs` |
+| `pi` | `.agents/skills/meerkat-cli` | `scripts/install/cli.mjs` |
 
 Each file has the same six keys: `actor_kind`, `label`, `installer`, `target_dir`,
 `skill_entry`, `wrapper`. They are read by a tiny flat-map parser

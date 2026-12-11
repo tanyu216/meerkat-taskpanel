@@ -1,7 +1,7 @@
 # Agent-kind profile: Pi. See docs/maintenance/docker.md § Profiles and docs/ops/install.md.
 actor_kind: pi
 label: Pi
-installer: scripts/install/pi.sh
+installer: scripts/install/cli.mjs
 target_dir: .agents/skills/meerkat-cli
 skill_entry: SKILL.md
 wrapper: scripts/run.mjs

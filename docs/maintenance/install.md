@@ -14,14 +14,14 @@ that drift.
 | What | Where | Rule |
 |---|---|---|
 | Board `.env` | `<program root>/.env` (`MEERKAT_TASKPANEL_ENV_FILE`) | Seeded once on a fresh install (mode `0600`, from `scripts/install/templates/env.example`); an existing file is kept, tokens and deliberate edits included. The one exception is a **retired** key, removed (below). |
-| Per-kind config | `<program root>/.env.<kind>` | Without `--force` an existing file is left alone; with `--force` the template re-renders, and every key the template does not carry (the team list `meerkat-setup` writes, an operator's own key) is re-appended by `keep_unlisted_env_keys`. |
+| Per-kind config | `<program root>/.env.<kind>` | Without `--force` an existing file is left alone; with `--force` the template re-renders, and every key the template does not carry (the team list `meerkat-setup` writes, an operator's own key) is re-appended by `keepUnlistedEnvKeys`. |
 | Board data | `<tree>/.data/` | Created once, mode `0700`; never created-over, never re-chmodded, never pruned (`--force` prunes only `src/`). |
 | Operator data in a skill | `skills/<skill>/roles/`, `skills/<skill>/projects.json` | On a forced reinstall both are moved aside before `rm -rf` and restored after the copy — the installer replaces the skill, not the team's roles or the project map. |
 | Project map | config-root `projects.json` | Never shipped, never overwritten; a legacy skill-beside map is *merged* into it (target wins, unknown keys kept) before the legacy directory goes. |
 | Role record | config-root `roles.json` | Read-only projection: disk is the routing truth, the installer only restores a recorded carrier that vanished from disk. |
 | Human identity | `TASKCTL_HUMAN` | A recorded human name (board `.env`, or the shim's default) is re-read on every run; `--force` never re-derives it from `$USER`, so a reinstall cannot re-sign a person's decisions under a second name. |
 
-Related guard: `strip_env_key` rewrites a config through a temp file that keeps the original
+Related guard: `stripEnvKey` rewrites a config through a temp file that keeps the original
 mode — a `0600` token-bearing `.env` must not become group-readable (the loader refuses it as
 `CONFIG_FILE_INSECURE`) just because a retired key left it.
 
@@ -41,7 +41,7 @@ only after the copy reconciles (below). When the digest changed against the prev
   `meerkat-taskpanel-ping.timer`, `meerkat-taskpanel-continue.service`,
   `meerkat-taskpanel-continue.timer`, and `meerkat-taskpanel.cron`): **not**
   restarted — they read the new code on their next fire.
-- **the local event hub** (no unit): stopped (`stop_local_hub`), so the next `events follow`
+- **the local event hub** (no unit): stopped (`events hub --stop`), so the next `events follow`
   starts one from the new tree.
 
 The lines that bound all of it: **a stopped unit stays stopped**, and an upgrade never loads
@@ -57,7 +57,7 @@ anything that was not already running. The units live per agent kind at
   `projects.json` move first (the map must merge, or the directory is kept), then the
   directory is removed so no old name shadows `meerkat-cli`.
 - Retired team and role skill directories (`meerkat-director`, `jobs`, `linus`, `turing`),
-  removed by `retire_legacy_team_skills` so `loadRoles` never discovers zombie roles;
+  removed by `retireLegacyTeamSkills` so `loadRoles` never discovers zombie roles;
   symlinks are left alone so a linked checkout is never touched.
 - Nothing else. An install never deletes a copy it did not put in this run's target set.
 
@@ -65,11 +65,10 @@ anything that was not already running. The units live per agent kind at
 
 In order, all before the `.env` seed and the first dispatch (a dry run checks nothing):
 
-1. **Dependencies.** The Node floor (`require_node`, builtins only). No other external tool
-   is required by design — the failure paths run on shell builtins alone, so an install can
-   refuse a bad runtime on a bare PATH. There is deliberately **no** coreutils inventory
-   check: the installer is written to degrade, and `test/install/node-check.test.mjs` pins
-   the bare-PATH behavior.
+1. **Dependencies.** The Node floor (`requireNode`, Node builtins only; `install.sh` checks
+   `command -v node` before forwarding to `scripts/install/cli.mjs`). No other external tool
+   is required by design — there is deliberately **no** coreutils inventory check, and
+   `test/install/node-check.test.mjs` pins both the bare-PATH and version-floor behavior.
 2. **Destination paths.** For every selected target: the skills directory
    (`<home>/.claude/skills`, `.codex/skills`, `.agents/skills`, `.gemini/config/skills`,
    `.openclaw/skills`, `.workbuddy/skills`), the server tree (`<home>/.meerkat-taskpanel`),
@@ -99,8 +98,8 @@ Every refusal exits 2 with the remedy named, before anything is written.
   runs before `.install-state.json` is written, so a failed copy leaves the previous digest
   and the next run still sees the change. A digest mismatch fails the server target with
   the file named.
-- **Skills**: `verify_skill_copy` (`scripts/install/_common.sh`) requires the installed
-  skill's `SKILL.md` to be readable *through the destination* after `cp -R` / `ln -s` — the
+- **Skills**: `verifySkillCopy` (`scripts/install/lib/skills.mjs`) requires the installed
+  skill's `SKILL.md` to be readable *through the destination* after the Node copy / link — the
   artifact a partial copy or a dangling link breaks. A mismatch fails that target; `--force`
   re-copies. There is deliberately no per-file hash of the whole skill tree: the source is
   guarded by the skill tests, and this is the failure mode a copy produces.
@@ -108,8 +107,8 @@ Every refusal exits 2 with the remedy named, before anything is written.
 ## The bundled self-test
 
 ```bash
-bash scripts/install/test.sh                 # sandbox, removed on exit
-bash scripts/install/test.sh --prefix <dir>  # your directory, left in place
+node scripts/install/test.mjs                 # sandbox, removed on exit
+node scripts/install/test.mjs --prefix <dir>  # your directory, left in place
 ```
 
 A full `--target all` install into a sandbox prefix, artifact assertions (each board skill
@@ -127,7 +126,7 @@ legs stay in `test/install/**` against fake managers.
 | Port read back from the running system, never derived from config | **Already satisfied** — the guard resolves the live board through the runtime pointer and claims `enabled` only after `/health` answers; the preflight probes, it never trusts the setting. No change. |
 | Occupation preflight | **Closed by this work** — destination paths and the guard's port, before any write. |
 | Reconcile by the actual commit after checkout | **Closed by this work** — the digest is this installer's commit-number analogue; the copy is verified after the write, before it is recorded. |
-| The install script ships its own `.test.sh` | **Closed by this work** — `scripts/install/test.sh`, sandboxed, idempotency included. |
+| The install script ships its own self-test | **Closed by this work** — `scripts/install/test.mjs`, sandboxed, idempotency included. |
 | Upgrade red lines written down | **Closed by this work** — this page, anchored to the code by test. |
 
 Non-goals, recorded: no per-file hashing of skill trees (no observed failure mode); no new

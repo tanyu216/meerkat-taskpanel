@@ -24,8 +24,8 @@ const DOC = join(ROOT, "docs", "maintenance", "install.md");
 const README = join(ROOT, "docs", "README.md");
 
 const doc = readFileSync(DOC, "utf8");
-const installSh = readFileSync(join(ROOT, "install.sh"), "utf8");
-const commonSh = readFileSync(join(ROOT, "scripts", "install", "_common.sh"), "utf8");
+const orchestrator = readFileSync(join(ROOT, "scripts", "install", "lib", "orchestrator.mjs"), "utf8");
+const skillsLib = readFileSync(join(ROOT, "scripts", "install", "lib", "skills.mjs"), "utf8");
 
 /** Every scheduling unit file the installer renders, launchd + systemd + cron. */
 function schedulingUnitNames() {
@@ -54,17 +54,17 @@ describe("docs/maintenance/install.md — the upgrade red lines are anchored (BM
       "roles",
       "projects.json",
       "TASKCTL_HUMAN",
-      "keep_unlisted_env_keys",
+      "keepUnlistedEnvKeys",
       "0700",
       "CONFIG_FILE_INSECURE",
     ]) {
       assert.ok(doc.includes(fact), `the page must name the preserved fact: ${fact}`);
     }
     // The claim must still be true: the installer really keeps these.
-    assert.match(commonSh, /for entry in roles projects\.json/, "install_skill still spares operator data on --force");
-    assert.match(commonSh, /keep_unlisted_env_keys/, "the per-kind config still carries unlisted keys across --force");
-    assert.match(commonSh, /CONFIG_FILE_INSECURE|preserve the mode/, "strip_env_key still preserves the file mode");
-    assert.match(commonSh, /never overwrites an existing one|already exists/, "seed_env_file still never overwrites the board .env");
+    assert.match(skillsLib, /OPERATOR_DATA_ENTRIES = Object\.freeze\(\["roles", "projects\.json"\]\)/, "installSkill still spares operator data on --force");
+    assert.match(orchestrator, /keepUnlistedEnvKeys/, "the per-kind config still carries unlisted keys across --force");
+    assert.match(orchestrator, /chmodSync\(tmp, mode\)/, "stripEnvKey still preserves the file mode");
+    assert.match(orchestrator, /already exists/, "seedEnvFile still never overwrites the board .env");
   });
 
   it("names what restarts on a changed tree, and names every unit", () => {
@@ -78,31 +78,30 @@ describe("docs/maintenance/install.md — the upgrade red lines are anchored (BM
       assert.ok(doc.includes(launcher.name), `the page must name the launcher: ${launcher.name}`);
     }
     // The claim must still be true: restart-if-changed and its limits exist.
-    assert.match(commonSh, /supervisor_restart_if_changed|restart-if-changed/, "the supervisor restart path still exists");
-    assert.match(installSh, /restart_flag="--restart-if-changed"/, "the taskd guard restart path still exists");
-    assert.match(installSh, /stopped unit stays stopped/, "the page's stopped-stays-stopped line is still the installer's own");
-    assert.match(installSh, /stop_local_hub/, "the hub stop step still exists");
+    assert.match(orchestrator, /restart-if-changed/, "the supervisor restart path still exists");
+    assert.match(orchestrator, /--restart-if-changed/, "the taskd guard restart path still exists");
+    assert.match(orchestrator, /"events", "hub", "--stop"/, "the hub stop step still exists");
   });
 
   it("names what an install removes, and the removals still exist", () => {
     assert.ok(doc.includes("MEERKAT_TASKPANEL_PROJECTS_JSON"), "the page must name the one retired key an install strips");
-    assert.match(installSh, /strip_env_key .* MEERKAT_TASKPANEL_PROJECTS_JSON/, "the retired-key strip still exists in install.sh");
-    assert.match(commonSh, /migrate_one_legacy_skill/, "the legacy skill migration still exists");
-    assert.ok(doc.includes("retire_legacy_team_skills"), "the page must name the retired team/role skill cleanup");
-    assert.match(commonSh, /retire_legacy_team_skills/, "the retired team/role skill cleanup still exists in _common.sh");
+    assert.match(orchestrator, /stripEnvKey\(.*, "MEERKAT_TASKPANEL_PROJECTS_JSON"/, "the retired-key strip still exists in orchestrator.mjs");
+    assert.match(skillsLib, /migrateOneLegacySkill/, "the legacy skill migration still exists");
+    assert.ok(doc.includes("retireLegacyTeamSkills"), "the page must name the retired team/role skill cleanup");
+    assert.match(skillsLib, /retireLegacyTeamSkills/, "the retired team/role skill cleanup still exists in skills.mjs");
   });
 
   it("names the preflight, the reconciliation and the bundled self-test", () => {
-    assert.ok(doc.includes("scripts/install/test.sh"), "the page must name the bundled self-test");
+    assert.ok(doc.includes("scripts/install/test.mjs"), "the page must name the bundled self-test");
     assert.ok(doc.includes("port-preflight.mjs"), "the page must name the port preflight helper");
     assert.ok(doc.includes("verifySrcCopy"), "the page must name the server reconciliation");
-    assert.ok(doc.includes("verify_skill_copy"), "the page must name the skill reconciliation");
-    assert.ok(doc.includes("require_node"), "the page must name the dependency preflight");
+    assert.ok(doc.includes("verifySkillCopy"), "the page must name the skill reconciliation");
+    assert.ok(doc.includes("requireNode"), "the page must name the dependency preflight");
     assert.ok(doc.includes(".gemini/config/skills"), "the page must name the antigravity preflight destination");
     // And the named artifacts exist.
     assert.ok(doc.length > 0);
-    assert.match(installSh, /port-preflight\.mjs/, "install.sh still calls the port preflight");
-    assert.match(commonSh, /verify_skill_copy/, "_common.sh still reconciles the skill copy");
+    assert.match(orchestrator, /portPreflight/, "orchestrator.mjs still calls the port preflight");
+    assert.match(skillsLib, /verifySkillCopy/, "skills.mjs still reconciles the skill copy");
   });
 
   it("records the Multica audit disposition for the port-read-back lesson", () => {

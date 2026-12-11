@@ -25,6 +25,7 @@ import test, { after, describe, it } from "node:test";
 
 import {
   installServer,
+  launcherFileName,
   planWebInstall,
   readInstallState,
   srcDigest,
@@ -68,7 +69,7 @@ function sourceRoot({ web = false } = {}) {
 function cpTree(from, to) {
   // `cp -R` semantics without importing cpSync into every helper.
   mkdirSync(to, { recursive: true });
-  for (const name of ["taskd", "taskctl"]) {
+  for (const name of ["taskd", "taskctl", "taskd.cmd", "taskctl.cmd"]) {
     writeFileSync(join(to, name), readFileSync(join(from, name)));
   }
 }
@@ -251,5 +252,47 @@ describe("server-install — reconciliation (BM-18)", () => {
     assert.equal(repaired.ok, true, repaired.error);
     assert.equal(srcDigest(join(dest, "src")), repaired.srcDigest);
     assert.equal(readInstallState(dest)?.srcDigest, repaired.srcDigest);
+  });
+});
+
+describe("installServer: cross-platform launchers (POSIX + Windows .cmd)", () => {
+  it("picks .cmd launcher names on win32 and bare names on POSIX", () => {
+    assert.equal(launcherFileName("taskd", "win32"), "taskd.cmd");
+    assert.equal(launcherFileName("taskctl", "win32"), "taskctl.cmd");
+    assert.equal(launcherFileName("taskd", "darwin"), "taskd");
+    assert.equal(launcherFileName("taskctl", "linux"), "taskctl");
+  });
+
+  it("emits CRLF .cmd launchers for taskd and taskctl when platform is win32", () => {
+    const source = sourceRoot();
+    const dest = join(tempDir("server-win32"), ".meerkat-taskpanel");
+    const result = installServer({
+      root: source,
+      dest,
+      skipWebBuild: true,
+      platform: "win32",
+      node: "C:\\Program Files\\nodejs\\node.exe",
+    });
+
+    assert.equal(result.ok, true, result.error);
+    assert.equal(existsSync(join(dest, "bin", "taskd.cmd")), true, "taskd.cmd must be created on win32");
+    assert.equal(existsSync(join(dest, "bin", "taskctl.cmd")), true, "taskctl.cmd must be created on win32");
+    assert.equal(existsSync(join(dest, "bin", "taskd")), false, "POSIX taskd must not be emitted on win32");
+    assert.equal(existsSync(join(dest, "bin", "taskctl")), false, "POSIX taskctl must not be emitted on win32");
+
+    const taskdCmd = readFileSync(join(dest, "bin", "taskd.cmd"), "utf8");
+    const taskctlCmd = readFileSync(join(dest, "bin", "taskctl.cmd"), "utf8");
+
+    for (const [name, content, entry] of [
+      ["taskd.cmd", taskdCmd, "src\\server\\main.mjs"],
+      ["taskctl.cmd", taskctlCmd, "src\\cli\\index.mjs"],
+    ]) {
+      assert.ok(content.includes("\r\n"), `${name} must use CRLF line endings`);
+      assert.ok(content.includes("%~dp0"), `${name} must resolve root relative to %~dp0`);
+      assert.ok(content.includes("%TASKD_NODE%"), `${name} must honour TASKD_NODE`);
+      assert.ok(content.includes("C:\\Program Files\\nodejs\\node.exe"), `${name} must bake install-time node path`);
+      assert.ok(content.includes(entry), `${name} must point at ${entry}`);
+      assert.ok(!content.includes("{{"), `${name} must have no unrendered template tokens`);
+    }
   });
 });

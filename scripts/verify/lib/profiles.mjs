@@ -162,8 +162,13 @@ export function buildChecks(profile, opts = {}) {
     // covers what a user actually gets.
     MEERKAT_TASKPANEL_LINK: "1",
     MEERKAT_TASKPANEL_FORCE: "1",
-    // Agent-only installs keep the per-kind config out of the checkout.
+    // Agent-only installs keep the per-kind config out of the checkout, and profile
+    // checks must never touch a real OS service manager.
     MEERKAT_TASKPANEL_CONFIG_DIR: join(home, "kind-config"),
+    MEERKAT_TASKPANEL_ENV_FILE: join(home, "kind-config", ".env"),
+    MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
+    MEERKAT_TASKPANEL_SKIP_HUB_STOP: "1",
+    MEERKAT_TASKPANEL_SUPERVISOR: "none",
   };
 
   const assertions = [
@@ -233,6 +238,7 @@ export function buildChecks(profile, opts = {}) {
     }
   }
 
+  const isNodeInstaller = profile.installer.endsWith(".mjs");
   return {
     kind,
     home,
@@ -243,11 +249,17 @@ export function buildChecks(profile, opts = {}) {
     wrapperPath,
     installerPath,
     bundleDir,
-    install: {
-      command: "bash",
-      args: [installerPath],
-      env: installEnv,
-    },
+    install: isNodeInstaller
+      ? {
+          command: process.execPath,
+          args: [installerPath, "--target", kind],
+          env: installEnv,
+        }
+      : {
+          command: "bash",
+          args: [installerPath],
+          env: installEnv,
+        },
     assertions,
   };
 }

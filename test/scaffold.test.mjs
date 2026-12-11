@@ -250,24 +250,26 @@ describe("package manifest", () => {
 });
 
 describe("install.sh", () => {
-  it("documents every --target value and supports --dry-run", async () => {
+  it("install.sh is a thin forwarder to scripts/install/cli.mjs and the Node orchestrator documents every --target", async () => {
     const script = await readFile(join(ROOT, "install.sh"), "utf8");
+    const orchestrator = await readFile(join(ROOT, "scripts/install/lib/orchestrator.mjs"), "utf8");
 
-    for (const target of ["claude", "codex", "pi", "server", "openclaw", "workbuddy", "doubao-gui", "all"]) {
-      assert.ok(script.includes(target), `install.sh must mention target "${target}"`);
+    // Thin backward-compatible shell wrapper delegating to Node ESM.
+    assert.match(script, /scripts\/install\/cli\.mjs/, "install.sh must delegate to scripts/install/cli.mjs");
+    assert.match(script, /command -v node/, "install.sh must fail fast when node is absent");
+
+    for (const target of ["claude", "codex", "pi", "antigravity", "server", "openclaw", "workbuddy", "doubao-gui", "all"]) {
+      assert.ok(orchestrator.includes(target), `orchestrator must mention target "${target}"`);
     }
 
-    assert.match(script, /--target/, "install.sh must accept --target");
-    assert.match(script, /--dry-run/, "install.sh must accept --dry-run");
-    assert.match(script, /--prefix/, "install.sh must accept --prefix");
-    assert.match(script, /--link/, "install.sh must accept --link");
-    assert.match(script, /--force/, "install.sh must accept --force");
-    assert.match(script, /--interactive/, "install.sh must offer the wizard");
-    assert.match(script, /--yes/, "install.sh must let CI skip the wizard");
-    assert.match(script, /_wizard\.sh/, "install.sh must source the wizard helpers");
-
-    // It is a dispatcher: it must delegate to the per-agent-kind installers.
-    assert.match(script, /scripts\/install\/\$target\.sh/);
+    assert.match(orchestrator, /--target/, "installer must accept --target");
+    assert.match(orchestrator, /--dry-run/, "installer must accept --dry-run");
+    assert.match(orchestrator, /--prefix/, "installer must accept --prefix");
+    assert.match(orchestrator, /--link/, "installer must accept --link");
+    assert.match(orchestrator, /--force/, "installer must accept --force");
+    assert.match(orchestrator, /--interactive/, "installer must offer the wizard");
+    assert.match(orchestrator, /--yes/, "installer must let CI skip the wizard");
+    assert.match(orchestrator, /wizard\.mjs/, "installer must import the Node wizard helpers");
   });
 
   it("--dry-run prints destinations and creates nothing", async () => {
@@ -324,29 +326,41 @@ describe("install.sh", () => {
       MEERKAT_TASKPANEL_CONFIG_DIR: join(fakeHome, "kind-config"),
     };
 
-    const first = spawnSync("bash", [join(ROOT, "scripts/install/claude.sh")], {
-      cwd: ROOT,
-      encoding: "utf8",
-      env,
-    });
+    const first = spawnSync(
+      process.execPath,
+      [join(ROOT, "scripts/install/cli.mjs"), "--target", "claude", "--supervisor=none"],
+      {
+        cwd: ROOT,
+        encoding: "utf8",
+        env: { ...env, MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1" },
+      },
+    );
     assert.equal(first.status, 0, first.stderr);
     assert.ok(existsSync(join(dest, "SKILL.md")), "SKILL.md must be installed");
 
     // Re-install without --force is now the desired end state, not an error: it keeps
     // the existing install and reports it (merge, never clobber).
-    const second = spawnSync("bash", [join(ROOT, "scripts/install/claude.sh")], {
-      cwd: ROOT,
-      encoding: "utf8",
-      env,
-    });
+    const second = spawnSync(
+      process.execPath,
+      [join(ROOT, "scripts/install/cli.mjs"), "--target", "claude", "--supervisor=none"],
+      {
+        cwd: ROOT,
+        encoding: "utf8",
+        env: { ...env, MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1" },
+      },
+    );
     assert.equal(second.status, 0, second.stderr);
     assert.match(second.stdout, /already installed/);
 
-    const forced = spawnSync("bash", [join(ROOT, "scripts/install/claude.sh")], {
-      cwd: ROOT,
-      encoding: "utf8",
-      env: { ...env, MEERKAT_TASKPANEL_FORCE: "1" },
-    });
+    const forced = spawnSync(
+      process.execPath,
+      [join(ROOT, "scripts/install/cli.mjs"), "--target", "claude", "--supervisor=none", "--force"],
+      {
+        cwd: ROOT,
+        encoding: "utf8",
+        env: { ...env, MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1" },
+      },
+    );
     assert.equal(forced.status, 0, forced.stderr);
   });
 });

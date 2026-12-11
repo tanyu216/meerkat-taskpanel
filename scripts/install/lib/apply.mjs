@@ -99,7 +99,7 @@ export function writeFileIdempotent(path, content, opts = {}) {
 
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, next);
-  if (executable) chmodSync(path, 0o755);
+  if (executable && process.platform !== "win32") chmodSync(path, 0o755);
   return { status: "written", detail: `wrote ${path}` };
 }
 
@@ -233,8 +233,14 @@ export function mergeSettings(data, opts) {
   if (hooksIsObject) {
     const hooks = out.hooks && typeof out.hooks === "object" ? out.hooks : {};
 
+    const isManagedSessionStart = (cmd) =>
+      typeof cmd === "string" &&
+      (cmd === hookCommand ||
+        (hookCommand.includes("meerkat-taskpanel-session-start.") &&
+          /meerkat-taskpanel-session-start\.(?:sh|mjs)(?:["'])?$/.test(cmd)));
+
     const ours = (entry) =>
-      Array.isArray(entry?.hooks) && entry.hooks.some((h) => h?.type === "command" && h?.command === hookCommand);
+      Array.isArray(entry?.hooks) && entry.hooks.some((h) => h?.type === "command" && isManagedSessionStart(h?.command));
 
     const sessionStart = Array.isArray(hooks.SessionStart) ? hooks.SessionStart : null;
     if (sessionStart === null && hooks.SessionStart !== undefined) {

@@ -167,18 +167,19 @@ describe("kindbundle polish: SessionStart fallback (D4a)", () => {
     const run = runInstall(["--target", "claude", "--agent-name", "alice"], fakeCliEnv(home, bin, join(bin, "log")));
     assert.equal(run.status, 0, run.stderr);
 
-    const hook = join(home, ".claude", "hooks", "meerkat-taskpanel-session-start.sh");
+    const hook = join(home, ".claude", "hooks", "meerkat-taskpanel-session-start.mjs");
     assert.ok(existsSync(hook));
     const text = readFileSync(hook, "utf8");
 
     const shim = join(home, ".claude", "bin", "taskctl");
     // The fallback must point at the shim by absolute path...
-    assert.ok(text.includes(`$shim issue candidates --assignee $name`), text);
-    assert.ok(text.includes(shim), "the absolute shim path must be rendered into the hook");
+    assert.ok(text.includes("${SHIM} issue candidates --assignee ${name}"), text);
+    assert.ok(text.includes(JSON.stringify(shim)), "the absolute shim path must be rendered into the hook");
     // ...and offer the repo CLI when only the shim is missing — with the identity
     // a direct invocation needs (the shim is what would otherwise inject it).
+    assert.ok(text.includes(JSON.stringify(join(ROOT, "src", "cli", "index.mjs"))), text);
     assert.ok(
-      text.includes(`node ${join(ROOT, "src", "cli", "index.mjs")} --actor-kind claude --agent $name issue candidates`),
+      text.includes("node ${CLI} --actor-kind claude --agent ${name} issue candidates"),
       text,
     );
     // It must never print the bare, PATH-dependent form.

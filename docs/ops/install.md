@@ -89,18 +89,61 @@ serves its UI with no build step.
 ### From a source checkout
 
 ```bash
-bash install.sh --target all                # server + the skill for every agent (the default)
-bash install.sh --target claude,server,pi   # server + those two agents
-bash install.sh --target all --no-server    # the agent-kind skills, no server
-bash install.sh --target server             # server runtime + taskctl only
-bash install.sh --target claude             # one agent, no server
-bash install.sh --target openclaw           # personal-assistant skill host (two skills)
+node scripts/install/cli.mjs --target all              # cross-platform pure Node.js (macOS / Linux / Windows)
+bash install.sh --target all                           # POSIX thin wrapper forwarding to scripts/install/cli.mjs
+bash install.sh --target claude,server,pi              # server + those two agents
+bash install.sh --target all --no-server               # the agent-kind skills, no server
+bash install.sh --target server                        # server runtime + taskctl only
+bash install.sh --target claude                        # one agent, no server
+bash install.sh --target openclaw                      # personal-assistant skill host (two skills)
 ```
 
 `all` is every agent **plus** the server; `--no-server` leaves the server out, and an
 explicit comma list selects exactly the targets named. From a checkout, `web/dist` is
 copied if present; if it is absent and `web/node_modules` exists the installer builds it;
 otherwise it warns and installs an API-only server (it never runs `npm ci`).
+
+### Windows (native & WSL2)
+
+The installer (`scripts/install/cli.mjs` and `scripts/install/lib/orchestrator.mjs`) runs
+in pure Node.js ESM with zero external shell dependencies (`bash`, `cp -R`, `ln -s`,
+`stat`, `mktemp` are not used).
+
+**Native Windows (PowerShell / Command Prompt):**
+
+```powershell
+# via npm / npx (recommended)
+npx meerkat-taskpanel
+
+# or from a source checkout
+node scripts/install/cli.mjs --target all
+node scripts/install/cli.mjs --target claude,server --yes
+```
+
+- **Launchers & shims**: `--target server` generates CRLF `.cmd` wrappers at
+  `%USERPROFILE%\.meerkat-taskpanel\bin\taskd.cmd` and `taskctl.cmd`. Each agent kind
+  gets a Windows `taskctl.cmd` shim under `<home>\<agent-dir>\bin\taskctl.cmd` that
+  injects `--agent` and `--actor-kind` before `%*`. Add
+  `%USERPROFILE%\.meerkat-taskpanel\bin` to your user `PATH` (or install globally with
+  `npm install -g meerkat-taskpanel`).
+- **Claude `SessionStart` hook**: Rendered as a cross-platform Node ESM script at
+  `<home>\.claude\hooks\meerkat-taskpanel-session-start.mjs` and registered in
+  `settings.json` as `node "<hook-path>"`, so it works identically on macOS, Linux, and
+  Windows without bash.
+- **`--link` on Windows**: Creates a Windows directory junction (`symlinkSync(..., "junction")`),
+  which requires neither Administrator privileges nor Developer Mode. If junction creation
+  fails on an unsupported filesystem, the installer logs a notice and falls back to a
+  recursive copy automatically.
+- **Doubao GUI profile lookup (`--target doubao-gui`)**: Probes `%APPDATA%\Doubao` and
+  `%LOCALAPPDATA%\Doubao` on Windows (`$XDG_CONFIG_HOME` / `~/.config/{Doubao,doubao}` on
+  Linux; `~/Library/Application Support/Doubao` on macOS).
+
+**WSL2:**
+
+Inside WSL2, run the standard Linux install (`npx meerkat-taskpanel` or `bash install.sh`).
+Keep `~/.meerkat-taskpanel/.data/` and your project repositories on the WSL2 Linux
+filesystem (for example under `~/`) rather than `/mnt/c` — cross-filesystem SQLite WAL
+locking and `fs.watch` events on `/mnt/c` are significantly slower and less reliable.
 
 ### The server tree
 
@@ -309,9 +352,9 @@ adoption and writes nothing.
 The two bundle agent kinds write more than the skill. **Claude** additionally writes
 `~/.claude/settings.json` (merged `env.TASKCTL_AGENT`, `env.TASKCTL_ACTOR_KIND`,
 `env.TASKCTL_HUMAN` + a `SessionStart` hook),
-`~/.claude/hooks/meerkat-taskpanel-session-start.sh`, `~/.claude/commands/{board,claim,deliver}.md`
-and `~/.claude/bin/taskctl`. **Codex** writes `~/.codex/AGENTS.md` (a claim-first snippet),
-the scheduling units under `~/.codex/scheduling/`, and `~/.codex/bin/taskctl`.
+`~/.claude/hooks/meerkat-taskpanel-session-start.mjs`, `~/.claude/commands/{board,claim,deliver}.md`
+and `~/.claude/bin/taskctl` (`taskctl.cmd` on Windows). **Codex** writes `~/.codex/AGENTS.md` (a claim-first snippet),
+the scheduling units under `~/.codex/scheduling/`, and `~/.codex/bin/taskctl` (`taskctl.cmd` on Windows).
 (Their shims are the same file described above — every agent kind gets one.) The bundle writes
 only Claude's `SessionStart` hook; coding-init's branch & worktree step may merge
 `PreToolUse` guard entries (and a Codex `hooks.json` entry) afterward.
@@ -909,7 +952,7 @@ install.sh [--target claude|codex|pi|server|openclaw|workbuddy|doubao-gui|all]
 | `--supervisor-actor-kinds <kind>` | With `--supervisor=enable`, which loop kind is the **primary** (one per machine). The normalized `--target` order, primary first, becomes `MEERKAT_TASKPANEL_AGENT_KIND_ORDER`; a kind the order omits is appended at discovery time, never excluded. |
 | `--supervisor=enable\|disable\|status` | Apply the supervisor action per loop kind. `status` prints the discovered scan set (worker roles + reviewer-lane roles) and the machine view. |
 | `--no-automation` | Skip the Codex scheduling units **and** the `taskd` keepalive guard; the Claude/Pi skill bundles are otherwise unaffected. |
-| `MEERKAT_TASKPANEL_NO_AUTOMATION=1` | The environment form of the `--no-automation` bypass — `install.sh` sets exactly this variable for each agent-kind installer, and `scripts/install/_common.sh` reads it, so a direct installer run honours it too. Internal bypass, not a user option. |
+| `MEERKAT_TASKPANEL_NO_AUTOMATION=1` | The environment form of the `--no-automation` bypass — `scripts/install/lib/orchestrator.mjs` reads it directly, matching `--no-automation`. Internal bypass, not a user option. |
 | `--claim-unassigned=yes\|no` | May the supervisor claim **unassigned** cards (the public pool)? Persisted to `<program root>/.env.<actor-kind>`; overrides the interactive answer. Default `yes`. |
 | `--assignee-only` | Alias for `--claim-unassigned=no`. |
 | `--recover-stale=yes\|no` | Add stale `in_progress` cards to the poll's candidate read (`issue candidates --stale`). The takeover itself is still `issue claim`, decided by the board: the holder after 10 minutes, the card's **assignee** after 6 hours, and anyone else only with `--allow-steal --reason`. Persisted to the per-kind config; default `yes`. |
@@ -937,16 +980,16 @@ bypasses are `--no-automation` (or its environment form
 `MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE=1`. The loop supervisor is also enabled by default,
 but it has a switch (`--supervisor=disable`) and a prompt; the guard has neither.
 
-Before dispatching, `install.sh` requires **Node >= 22** — the engine stores to SQLite
+Before dispatching, the installer requires **Node >= 22** — the engine stores to SQLite
 through the built-in `node:sqlite` module, which the 22.x line is the first to ship. A
 missing or older `node` is a hard error (`exit 2`), so a machine that cannot run the board
-never gets a "successful" install; `--skip-node-check` bypasses the check. The same check
-runs from `scripts/install/_common.sh`, so a direct `scripts/install/<agent-dir>.sh` invocation
-is guarded too.
+never gets a "successful" install; `--skip-node-check` bypasses the check.
 
-`install.sh` is a thin dispatcher: it parses the flags once, then runs
-`scripts/install/<actor-kind>.sh` for each target and prints a per-agent-kind summary. It
-exits non-zero if any agent kind failed, and each failure names the destination and the fix.
+`install.sh` is a backward-compatible thin POSIX wrapper that verifies `node` is on `PATH`
+and forwards straight to `scripts/install/cli.mjs`. All flag parsing, interactive wizard
+prompts, preflight checks, target installs, and summary reporting live in pure Node.js
+(`scripts/install/lib/orchestrator.mjs`). It exits non-zero if any target failed, and each
+failure names the destination and the fix.
 
 ### Idempotence: re-running and `--force`
 
@@ -1020,7 +1063,7 @@ claude plugin marketplace remove meerkat-taskpanel-marketplace
 rm -rf ~/.claude/skills/meerkat-cli ~/.claude/skills/{meerkat-director,meerkat-chat} ~/.claude/skills/{jobs,linus,turing,reviewer,worker} \
        ~/.claude/skills/{meerkat-setup,coding-init} \
        ~/.claude/commands/{board,claim,deliver}.md \
-       ~/.claude/hooks/meerkat-taskpanel-session-start.sh ~/.claude/bin/taskctl \
+       ~/.claude/hooks/meerkat-taskpanel-session-start.mjs ~/.claude/bin/taskctl \
        ~/.claude/scheduling
 # The loop state moved to <config root>/loop (the pre-migration
 # ~/.claude/meerkat-taskpanel is a backup after the one-time migration).
@@ -1257,7 +1300,7 @@ throwaway prefix, artifact assertions, then an idempotent re-run — no service 
 web build, nothing written outside the sandbox:
 
 ```bash
-bash scripts/install/test.sh
+node scripts/install/test.mjs
 ```
 
 What an upgrade preserves, restarts and removes — the red lines — are written down in
@@ -1321,8 +1364,8 @@ The bundle agent kinds write their config, commands and trigger into the same ho
 bundle stays isolated:
 
 ```bash
-bash install.sh --target all --prefix /tmp/tp-home
-MEERKAT_TASKPANEL_TARGET_HOME=/tmp/tp-home bash scripts/install/claude.sh   # env equivalent
+node scripts/install/cli.mjs --target all --prefix /tmp/tp-home
+MEERKAT_TASKPANEL_TARGET_HOME=/tmp/tp-home node scripts/install/cli.mjs --target claude   # env equivalent
 ```
 
 The agent CLIs honour their own config-directory variables, so a fully isolated plugin
