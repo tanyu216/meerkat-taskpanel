@@ -23,6 +23,8 @@
  */
 
 import { spawn } from "node:child_process";
+
+import { prepareSpawn } from "./kind-session.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -410,7 +412,8 @@ async function runBoundedJsonRpc(input, drive) {
 
   let child;
   try {
-    child = spawnFn(bin, args, { env, stdio: ["pipe", "pipe", "pipe"] });
+    const spec = spawnFn === spawn ? prepareSpawn(bin, args, { env }) : { command: bin, args, options: {} };
+    child = spawnFn(spec.command, spec.args, { env, stdio: ["pipe", "pipe", "pipe"], ...spec.options });
   } catch (err) {
     return { ok: false, timedOut: false, error: err?.message ?? String(err) };
   }
@@ -518,7 +521,8 @@ async function runBoundedCommand({ bin, args, env, timeoutMs, spawnFn = spawn })
   const bound = Math.max(10, Number(timeoutMs ?? MODEL_PROBE_TIMEOUT_MS));
   let child;
   try {
-    child = spawnFn(bin, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    const spec = spawnFn === spawn ? prepareSpawn(bin, args, { env }) : { command: bin, args, options: {} };
+    child = spawnFn(spec.command, spec.args, { env, stdio: ["ignore", "pipe", "pipe"], ...spec.options });
   } catch (err) {
     return { ok: false, timedOut: false, stdout: "", error: err?.message ?? String(err) };
   }

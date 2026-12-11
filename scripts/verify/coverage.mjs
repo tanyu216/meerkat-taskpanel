@@ -29,6 +29,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isEntryPoint } from "../../src/foundation/entry-guard.mjs";
+import { npmSpawnSpec } from "../../src/foundation/fs-atomic.mjs";
 import {
   MAX_ATTEMPTS,
   classifyCoverageRun,
@@ -65,10 +66,20 @@ export function runNpmCoverage(options = {}) {
   const {
     cwd = ROOT,
     env = process.env,
-    command = process.platform === "win32" ? "npm.cmd" : "npm",
+    command,
     args = ["run", "test:coverage"],
   } = options;
-  const result = spawnSync(command, args, { cwd, env, encoding: "utf8", maxBuffer: OUTPUT_LIMIT });
+  const spec =
+    command === undefined
+      ? npmSpawnSpec(args, { env })
+      : { command, args, options: {} };
+  const result = spawnSync(spec.command, spec.args, {
+    cwd,
+    env,
+    encoding: "utf8",
+    maxBuffer: OUTPUT_LIMIT,
+    ...spec.options,
+  });
   return {
     status: Number.isInteger(result.status) ? /** @type {number} */ (result.status) : 1,
     output: `${result.stdout ?? ""}${result.stderr ?? ""}`,
