@@ -158,7 +158,12 @@ const LOCAL_LITERALS = Object.freeze([
   {
     file: "web/src/lib/board-enums.js",
     value: "pending",
-    meaning: "the browser mirror's INTAKE_STATUS.PENDING",
+    meaning: "the browser mirror's INTAKE_STATUS.PENDING / LLM_ROUTING_BOOTSTRAP_STATUS.PENDING",
+  },
+  {
+    file: "web/src/lib/board-enums.js",
+    value: "completed",
+    meaning: "the browser mirror's LLM_ROUTING_BOOTSTRAP_STATUS.COMPLETED (0018 / TP-0751); not LEDGER_STATUS.COMPLETED",
   },
 
   // ---- local state vocabularies (a worker phase, a lock reason, a protocol word) -----------
