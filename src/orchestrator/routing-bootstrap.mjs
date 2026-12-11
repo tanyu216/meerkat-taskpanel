@@ -33,6 +33,7 @@ import {
   TASK_KIND,
 } from "../foundation/board-vocabulary.mjs";
 import { BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE } from "../foundation/constants.mjs";
+import { ERROR_CODE } from "../foundation/errors.mjs";
 import {
   LLM_ROUTING_BOOTSTRAP_MAX_ERROR_CHARS,
   LLM_ROUTING_BOOTSTRAP_MAX_RULES,
@@ -848,7 +849,7 @@ export async function processPendingRoutingBootstraps(input) {
       const errMsg = String(completeRes?.error ?? UNKNOWN_VALUE);
       log(`llm bootstrap ${id}: complete rejected (${errMsg})`, { level: "warn" });
       const failReason = clipText(
-        errMsg.includes("ROUTING_RULES_NOT_EMPTY")
+        errMsg.includes(ERROR_CODE.ROUTING_RULES_NOT_EMPTY)
           ? "Routing rules already exist; skipped bootstrap to preserve existing rules."
           : `Could not persist generated rules: ${errMsg}`,
         LLM_ROUTING_BOOTSTRAP_MAX_ERROR_CHARS,
