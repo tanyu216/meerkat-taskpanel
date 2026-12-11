@@ -105,7 +105,7 @@ lock left by a dead process is removed automatically on the next start (or by ha
 `SIGTERM` / `SIGINT` is the graceful stop on POSIX, and it is **bounded**. On Windows (where
 `SIGTERM` terminates the process immediately without running signal handlers), the daemon also
 watches a cooperative control file (`<dataDir>/taskd.shutdown`, managed by
-`src/foundation/graceful-shutdown.mjs`) that triggers the exact same bounded close path. The
+`src/foundation/shutdown-control.mjs`) that triggers the exact same bounded close path. The
 daemon releases the database (no `-wal` is left), removes its runtime pointer, releases the lock
 and exits 0.
 The exit code is derived from the close: a close that throws still removes the pointer and
