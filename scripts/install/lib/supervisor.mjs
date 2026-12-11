@@ -37,7 +37,7 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { LOOP_ACTOR_KINDS } from "../../../src/foundation/actor-kinds.mjs";
@@ -71,7 +71,7 @@ export const ACTIONS = Object.freeze(["enable", "disable", "status"]);
  */
 export const INTERNAL_ACTIONS = Object.freeze(["machine-status", "restart-if-changed", "relocate-state"]);
 /** The mechanisms `--scheduler` may name, plus `auto` (this platform's one). */
-export const SCHEDULERS = Object.freeze(["auto", "launchd", "systemd", "cron"]);
+export const SCHEDULERS = Object.freeze(["auto", "launchd", "systemd", "cron", "schtasks"]);
 /**
  * Actions that start, stop or reload a job in the **machine's** service domain. None of
  * them may run from an install root that is not the login user's home (TP-0541).
@@ -357,6 +357,47 @@ export function supervisorLabel(agent, actorKind, unit) {
 }
 
 /**
+ * The Windows Task Scheduler task-name stem for one agent kind —
+ * `MeerkatTaskPanel.<agent>.<actor-kind>`. Flat root-folder names avoid
+ * Task Scheduler subfolder creation permissions so standard users need no UAC.
+ *
+ * @param {string} agent
+ * @param {string} actorKind
+ */
+export function supervisorSchtaskBase(agent, actorKind) {
+  return `MeerkatTaskPanel.${agent}.${actorKind}`;
+}
+
+/**
+ * The Windows Task Scheduler task name for one supervisor unit
+ * (`MeerkatTaskPanel.<agent>.<actor-kind>.<session|ping|continue|subscribe>`).
+ *
+ * @param {string} agent
+ * @param {string} actorKind
+ * @param {string} unit
+ */
+export function supervisorSchtaskName(agent, actorKind, unit) {
+  return `${supervisorSchtaskBase(agent, actorKind)}.${unit}`;
+}
+
+/**
+ * Convert an interval in seconds to a Windows Task Scheduler ISO-8601 duration
+ * (`PT1M`, `PT10M`, `PT90S`). Task Scheduler enforces a 1-minute repetition floor.
+ *
+ * @param {number|string} seconds
+ * @param {{minSeconds?: number}} [options]
+ * @returns {string}
+ */
+export function isoDurationFromSeconds(seconds, options = {}) {
+  const minSeconds = Number.isFinite(options.minSeconds) && options.minSeconds > 0 ? options.minSeconds : 60;
+  const parsed = Number.parseInt(String(seconds ?? ""), 10);
+  const clamped = Number.isFinite(parsed) && parsed > 0 ? Math.max(minSeconds, parsed) : minSeconds;
+  if (clamped % 3600 === 0) return `PT${clamped / 3600}H`;
+  if (clamped % 60 === 0) return `PT${clamped / 60}M`;
+  return `PT${clamped}S`;
+}
+
+/**
  * `auto` means this platform's native mechanism; anything else is taken verbatim.
  *
  * @param {string} requested
@@ -369,22 +410,40 @@ export function resolveScheduler(requested, platform) {
   }
   if (platform === "darwin") return "launchd";
   if (platform === "linux") return "systemd";
+  if (platform === "win32") return "schtasks";
   return "cron";
 }
 
 /**
- * The login user's home as the operating system's **account database** has it, for `uid`.
+ * The login user's home as the operating system's **account database** has it, for `uid`
+ * (or the Windows user profile on `win32`).
  *
  * Never `$HOME`: an install may be pointed at a temporary or alternate home by its caller,
  * and the supervisor's service domain is the *login user's* — a launchd label is global
- * inside `gui/<uid>`, and `systemd --user` and the user's crontab are the login session's.
+ * inside `gui/<uid>`, `systemd --user` and the user's crontab are the login session's,
+ * and Windows Task Scheduler tasks belong to the current logon session.
  * `null` when the machine cannot answer; the caller fails closed.
  *
- * @param {{platform?: string, uid?: number|null, run?: typeof spawnSync}} [options]
+ * @param {{platform?: string, uid?: number|null, env?: NodeJS.ProcessEnv, homedir?: () => string, run?: typeof spawnSync}} [options]
  * @returns {string|null}
  */
 export function realLoginHome(options = {}) {
   const platform = options.platform ?? process.platform;
+  if (platform === "win32") {
+    const env = options.env ?? process.env;
+    const profile = typeof env.USERPROFILE === "string" ? env.USERPROFILE.trim() : "";
+    if (profile !== "") return profile;
+    const homeDrive = typeof env.HOMEDRIVE === "string" ? env.HOMEDRIVE.trim() : "";
+    const homePath = typeof env.HOMEPATH === "string" ? env.HOMEPATH.trim() : "";
+    if (homeDrive !== "" && homePath !== "") return `${homeDrive}${homePath}`;
+    const readHome = typeof options.homedir === "function" ? options.homedir : homedir;
+    try {
+      const fallback = readHome();
+      return typeof fallback === "string" && fallback.trim() !== "" ? fallback.trim() : null;
+    } catch {
+      return null;
+    }
+  }
   const uid = options.uid ?? process.getuid?.() ?? null;
   const run = options.run ?? spawnSync;
   if (uid === null) return null;
@@ -416,20 +475,23 @@ export function realLoginHome(options = {}) {
  * login home deliberately lives elsewhere. An unresolved account record refuses rather
  * than guesses: this gate exists because getting it wrong takes the real loop down.
  *
- * @param {{installRoot?: string|null, realHome?: string|null, allowNonLogin?: boolean}} options
+ * @param {{installRoot?: string|null, realHome?: string|null, allowNonLogin?: boolean, platform?: string}} options
  * @returns {{allowed: boolean, reason: string}}
  */
-export function installRootVerdict({ installRoot, realHome, allowNonLogin = false }) {
+export function installRootVerdict({ installRoot, realHome, allowNonLogin = false, platform = process.platform }) {
   if (allowNonLogin) return { allowed: true, reason: "" };
-  const root = typeof installRoot === "string" && installRoot.trim() !== "" ? resolve(installRoot) : null;
+  const resolveForPlatform = platform === "win32" ? win32.resolve : resolve;
+  const root =
+    typeof installRoot === "string" && installRoot.trim() !== "" ? resolveForPlatform(installRoot.trim()) : null;
   if (root === null) {
     return { allowed: false, reason: "the install root could not be determined" };
   }
   if (typeof realHome !== "string" || realHome.trim() === "") {
     return { allowed: false, reason: "the login user's home could not be resolved from the account database" };
   }
-  const home = resolve(realHome);
-  if (home !== root) {
+  const home = resolveForPlatform(realHome.trim());
+  const same = platform === "win32" ? home.toLowerCase() === root.toLowerCase() : home === root;
+  if (!same) {
     return { allowed: false, reason: `the install root ${root} is not the login user's home ${home}` };
   }
   return { allowed: true, reason: "" };
@@ -537,6 +599,11 @@ export function supervisorPaths(options) {
       kind,
       label: supervisorLabel(options.agent, options.actorKind, kind),
       plist: join(agentBase, "scheduling", "launchd", `com.meerkat-taskpanel.${kind}.plist`),
+    })),
+    schtasks: KINDS.map((kind) => ({
+      kind,
+      taskName: supervisorSchtaskName(options.agent, options.actorKind, kind),
+      xml: join(agentBase, "scheduling", "schtasks", `meerkat-taskpanel-${kind}.xml`),
     })),
     systemdSrcDir: join(agentBase, "scheduling", "systemd"),
     systemdUnitDir: systemdUserDir(env, home),
@@ -1145,12 +1212,290 @@ export function cronMechanism({ paths, run }) {
   };
 }
 
+/** Escape XML special characters for Task Scheduler XML nodes. */
+function escapeXml(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/**
+ * Extract normalized `<Command>` and `<Arguments>` from a Windows Task Scheduler
+ * XML document, or `null` when either tag cannot be read.
+ *
+ * @param {string} xmlText
+ * @returns {{command: string, args: string}|null}
+ */
+export function schtasksExecSpec(xmlText) {
+  if (typeof xmlText !== "string" || xmlText.trim() === "") return null;
+  const cmdMatch = /<Command>([\s\S]*?)<\/Command>/i.exec(xmlText);
+  const argsMatch = /<Arguments>([\s\S]*?)<\/Arguments>/i.exec(xmlText);
+  if (cmdMatch === null || argsMatch === null) return null;
+  return {
+    command: unescapeXml(cmdMatch[1]).trim(),
+    args: unescapeXml(argsMatch[1]).trim().replace(/\s+/g, " "),
+  };
+}
+
+/**
+ * Compare the rendered Task Scheduler XML on disk against `schtasks /Query /XML` output.
+ *
+ * @param {string} xmlPath
+ * @param {string} queryXml
+ * @returns {"same"|"changed"|"unknown"}
+ */
+export function schtasksDefinitionDrift(xmlPath, queryXml) {
+  let renderedText;
+  try {
+    renderedText = readFileSync(xmlPath, "utf8");
+  } catch {
+    return "unknown";
+  }
+  const rendered = schtasksExecSpec(renderedText);
+  const loaded = schtasksExecSpec(queryXml);
+  if (rendered === null || loaded === null) return "unknown";
+  return rendered.command === loaded.command && rendered.args === loaded.args ? "same" : "changed";
+}
+
+/**
+ * Render a user-mode Windows Task Scheduler XML definition for one supervisor unit
+ * (`session`, `ping`, `continue`, or `subscribe`).
+ *
+ * @param {{
+ *   kind: "session"|"ping"|"continue"|"subscribe",
+ *   agent: string,
+ *   actorKind: string,
+ *   node: string,
+ *   cli: string,
+ *   log: string,
+ *   stateDir: string,
+ *   configDir: string,
+ *   notify?: string|null,
+ *   pingInterval?: number,
+ *   continueInterval?: number,
+ * }} spec
+ * @returns {string}
+ */
+export function schtasksUnitXml(spec) {
+  const { kind, agent, actorKind, node, cli, log, stateDir, configDir, notify = null } = spec;
+  const isDaemon = kind === "session" || kind === "subscribe";
+  const descriptions = {
+    session: `Meerkat TaskPanel resident session pool (${agent} / ${actorKind})`,
+    ping: `Meerkat TaskPanel ping clock (${agent} / ${actorKind})`,
+    continue: `Meerkat TaskPanel continue clock (${agent} / ${actorKind})`,
+    subscribe: `Meerkat TaskPanel event subscriber (${agent} / ${actorKind})`,
+  };
+  let args;
+  if (kind === "session") {
+    args = `"${cli}" pool --actor-kind ${actorKind} --agent ${agent} --log "${log}" --state-dir "${stateDir}"${notify ? ` --notify "${notify}"` : ""}`;
+  } else if (kind === "subscribe") {
+    args = `"${cli}" subscribe --actor-kind ${actorKind} --agent ${agent} --log "${log}" --state-dir "${stateDir}"`;
+  } else if (kind === "ping") {
+    args = `"${cli}" run --ping-once --actor-kind ${actorKind} --agent ${agent} --log "${log}" --state-dir "${stateDir}"`;
+  } else {
+    args = `"${cli}" run --continue-once --actor-kind ${actorKind} --agent ${agent} --log "${log}" --state-dir "${stateDir}"${notify ? ` --notify "${notify}"` : ""}`;
+  }
+  const intervalIso =
+    kind === "ping"
+      ? isoDurationFromSeconds(spec.pingInterval ?? 60)
+      : kind === "continue"
+        ? isoDurationFromSeconds(spec.continueInterval ?? 600)
+        : null;
+  const triggerXml = isDaemon
+    ? [
+        "    <LogonTrigger>",
+        "      <Enabled>true</Enabled>",
+        "    </LogonTrigger>",
+      ].join("\n")
+    : [
+        "    <LogonTrigger>",
+        "      <Enabled>true</Enabled>",
+        "      <Repetition>",
+        `        <Interval>${intervalIso}</Interval>`,
+        "        <StopAtDurationEnd>false</StopAtDurationEnd>",
+        "      </Repetition>",
+        "    </LogonTrigger>",
+      ].join("\n");
+  const limitXml = isDaemon ? "PT0S" : kind === "ping" ? "PT5M" : "PT10M";
+  const restartBlock = isDaemon
+    ? [
+        "    <RestartOnFailure>",
+        "      <Interval>PT1M</Interval>",
+        "      <Count>999</Count>",
+        "    </RestartOnFailure>",
+      ].join("\n")
+    : null;
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    "  <RegistrationInfo>",
+    `    <Description>${escapeXml(descriptions[kind] ?? descriptions.continue)}</Description>`,
+    "  </RegistrationInfo>",
+    "  <Triggers>",
+    triggerXml,
+    "  </Triggers>",
+    "  <Principals>",
+    '    <Principal id="Author">',
+    "      <LogonType>InteractiveToken</LogonType>",
+    "      <RunLevel>LeastPrivilege</RunLevel>",
+    "    </Principal>",
+    "  </Principals>",
+    "  <Settings>",
+    "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
+    "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
+    "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
+    "    <AllowHardTerminate>true</AllowHardTerminate>",
+    "    <StartWhenAvailable>true</StartWhenAvailable>",
+    "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>",
+    "    <IdleSettings>",
+    "      <StopOnIdleEnd>false</StopOnIdleEnd>",
+    "      <RestartOnIdle>false</RestartOnIdle>",
+    "    </IdleSettings>",
+    "    <AllowStartOnDemand>true</AllowStartOnDemand>",
+    "    <Enabled>true</Enabled>",
+    "    <Hidden>true</Hidden>",
+    "    <RunOnlyIfIdle>false</RunOnlyIfIdle>",
+    "    <WakeToRun>false</WakeToRun>",
+    `    <ExecutionTimeLimit>${limitXml}</ExecutionTimeLimit>`,
+    "    <Priority>7</Priority>",
+    ...(restartBlock ? [restartBlock] : []),
+    "  </Settings>",
+    '  <Actions Context="Author">',
+    "    <Exec>",
+    `      <Command>${escapeXml(node)}</Command>`,
+    `      <Arguments>${escapeXml(args)}</Arguments>`,
+    `      <WorkingDirectory>${escapeXml(configDir)}</WorkingDirectory>`,
+    "    </Exec>",
+    "  </Actions>",
+    "</Task>",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Windows Task Scheduler (`schtasks /Create /XML`, user-mode, no UAC).
+ *
+ * @param {{paths: ReturnType<typeof supervisorPaths>, run: typeof spawnSync}} options
+ */
+export function schtasksMechanism({ paths, run }) {
+  const missingTask = (stderr) => /cannot find the file specified|does not exist|not found|cannot find/i.test(stderr);
+
+  return {
+    name: "schtasks",
+    unitsReport: `${supervisorSchtaskBase(paths.agent, paths.actorKind)}.session,.ping,.continue,.subscribe`,
+
+    plan() {
+      return paths.schtasks.flatMap((unit) => {
+        const steps = [`schtasks /Create /TN "${unit.taskName}" /XML "${unit.xml}" /F`];
+        if (unit.kind === "session" || unit.kind === "subscribe") {
+          steps.push(`schtasks /Run /TN "${unit.taskName}"`);
+        }
+        return steps;
+      });
+    },
+
+    probe() {
+      const states = paths.schtasks.map((unit) => ({
+        unit: unit.taskName,
+        loaded: runStep({ command: "schtasks", args: ["/Query", "/TN", unit.taskName, "/XML"] }, run).ok,
+      }));
+      return { loaded: states.every((state) => state.loaded), units: states };
+    },
+
+    enable() {
+      let allAlready = true;
+      const reloaded = [];
+      const uncompared = [];
+      for (const unit of paths.schtasks) {
+        const queried = runStep({ command: "schtasks", args: ["/Query", "/TN", unit.taskName, "/XML"] }, run);
+        if (queried.missing) {
+          return { ok: false, reason: "schtasks is not available on this machine" };
+        }
+        if (queried.ok) {
+          const drift = schtasksDefinitionDrift(unit.xml, queried.stdout);
+          if (drift === "same") continue;
+          if (drift === "unknown") {
+            uncompared.push(unit.taskName);
+            allAlready = false;
+            continue;
+          }
+          runStep({ command: "schtasks", args: ["/End", "/TN", unit.taskName] }, run);
+          allAlready = false;
+          reloaded.push(unit.taskName);
+        } else {
+          allAlready = false;
+        }
+
+        const created = runStep(
+          { command: "schtasks", args: ["/Create", "/TN", unit.taskName, "/XML", unit.xml, "/F"] },
+          run,
+        );
+        if (created.missing) {
+          return { ok: false, reason: "schtasks is not available on this machine" };
+        }
+        if (!created.ok) {
+          return { ok: false, reason: `schtasks exited ${created.status}: ${firstLine(created.stderr)}` };
+        }
+        if (unit.kind === "session" || unit.kind === "subscribe") {
+          const started = runStep({ command: "schtasks", args: ["/Run", "/TN", unit.taskName] }, run);
+          if (!started.ok) {
+            return { ok: false, reason: `schtasks /Run exited ${started.status}: ${firstLine(started.stderr)}` };
+          }
+        }
+      }
+      return { ok: true, already: allAlready, reloaded, uncompared };
+    },
+
+    disable() {
+      let removed = false;
+      for (const unit of paths.schtasks) {
+        runStep({ command: "schtasks", args: ["/End", "/TN", unit.taskName] }, run);
+        const outcome = runStep({ command: "schtasks", args: ["/Delete", "/TN", unit.taskName, "/F"] }, run);
+        if (outcome.ok) {
+          removed = true;
+          continue;
+        }
+        if (outcome.missing || missingTask(outcome.stderr)) continue;
+        return { ok: false, reason: `schtasks exited ${outcome.status}: ${firstLine(outcome.stderr)}` };
+      }
+      return { ok: true, already: !removed };
+    },
+
+    restartLoaded() {
+      const restarted = [];
+      for (const unit of paths.schtasks) {
+        if (unit.kind !== "session" && unit.kind !== "subscribe") continue;
+        const queried = runStep({ command: "schtasks", args: ["/Query", "/TN", unit.taskName, "/XML"] }, run);
+        if (!queried.ok) continue;
+        if (schtasksDefinitionDrift(unit.xml, queried.stdout) === "changed") {
+          return {
+            ok: true,
+            restarted: [],
+            reason:
+              "the loaded unit's definition changed (state dir or flags); run meerkat-taskpanel --supervisor=enable to reload it",
+          };
+        }
+        runStep({ command: "schtasks", args: ["/End", "/TN", unit.taskName] }, run);
+        const outcome = runStep({ command: "schtasks", args: ["/Run", "/TN", unit.taskName] }, run);
+        if (!outcome.ok) {
+          return { ok: false, reason: `schtasks /Run exited ${outcome.status}: ${firstLine(outcome.stderr)}` };
+        }
+        restarted.push(unit.kind);
+      }
+      return { ok: true, restarted };
+    },
+  };
+}
+
 /** The mechanisms this module can act on, keyed by name (built fresh: they close over `run`). */
 export function mechanisms(context) {
   return {
     launchd: launchdMechanism(context),
     systemd: systemdMechanism(context),
     cron: cronMechanism(context),
+    schtasks: schtasksMechanism(context),
   };
 }
 
@@ -1177,6 +1522,7 @@ export function mechanisms(context) {
  */
 export function machineStatus(options = {}) {
   const home = options.home ?? homedir();
+  const platform = options.platform ?? process.platform;
   // The installer's own default (`agentName()` in `orchestrator.mjs`); an empty flag must not
   // build a label with an empty segment, which would match nothing.
   const agent = options.agent || "Worker";
@@ -1199,18 +1545,19 @@ export function machineStatus(options = {}) {
       legacyStateDir: options.legacyStateDir,
     });
 
+  const perKindMechanisms = platform === "win32" ? ["schtasks"] : ["launchd", "cron"];
   const kinds = LOOP_KINDS.map((kind) => {
     const all = mechanisms({ paths: pathsFor(kind), uid, run });
-    const loaded = ["launchd", "cron"]
-      .filter((name) => all[name].probe().loaded);
+    const loaded = perKindMechanisms.filter((name) => all[name].probe().loaded);
     return { kind, mechanisms: loaded, loaded: loaded.length > 0 };
   });
 
-  // systemd: one set of machine-wide unit names. Probe it once, then read the kind back from
+  // systemd: one set of machine-wide unit names. Probe it once on POSIX, then read the kind back from
   // the installed definition (the file systemd loads); an unreadable unit leaves the kind
   // unknown rather than inventing one.
   const systemdPaths = pathsFor(LOOP_KINDS[0]);
-  const systemdLoaded = mechanisms({ paths: systemdPaths, uid, run }).systemd.probe().loaded;
+  const systemdLoaded =
+    platform === "win32" ? false : mechanisms({ paths: systemdPaths, uid, run }).systemd.probe().loaded;
   let systemdKind = null;
   if (systemdLoaded) {
     try {
@@ -1324,7 +1671,7 @@ function relocateLegacyState(options) {
   if (!anyState) return { ok: true, moved: false, reason: "no legacy loop state" };
 
   const uid = process.getuid?.() ?? null;
-  const report = machineStatus({ home, agent: paths.agent, env: paths.env, run, uid });
+  const report = machineStatus({ home, agent: paths.agent, env: paths.env, run, uid, platform: options.platform });
   const loadedKinds = report.kinds.filter((entry) => entry.loaded).map((entry) => entry.kind);
   // The state is board-level now, so the source may sit under any actor kind. A
   // loaded unit's directory is the live one; several leftovers are the
@@ -1394,8 +1741,9 @@ export function runSupervisorAction(options) {
   if (GUARDED_ACTIONS.has(action)) {
     const verdict = installRootVerdict({
       installRoot: options.installRoot ?? paths.installHome ?? dirname(paths.agentBase),
-      realHome: options.realHome !== undefined ? options.realHome : realLoginHome({ platform, uid, run }),
+      realHome: options.realHome !== undefined ? options.realHome : realLoginHome({ platform, uid, env: paths.env, run }),
       allowNonLogin: options.allowNonLoginHome === true,
+      platform,
     });
     if (!verdict.allowed) {
       for (const line of loginHomeRefusalLines(paths, action, verdict)) log(line);
@@ -1406,11 +1754,12 @@ export function runSupervisorAction(options) {
   const withUnits = (mechanism) =>
     `kind=${paths.actorKind}, scheduler=${mechanism.name}, units=${mechanism.unitsReport}`;
   const all = mechanisms({ paths, uid, run });
+  const autoMechanisms = platform === "win32" ? ["schtasks"] : ["launchd", "systemd", "cron"];
 
   // An internal, read-only variant of `status`: report only whether a mechanism has this
   // kind's units loaded, for an install that just rewrote them. No daemon action.
   if (action === "status" && options.staleOnly) {
-    const names = scheduler === "auto" ? ["launchd", "systemd", "cron"] : [requested];
+    const names = scheduler === "auto" ? autoMechanisms : [requested];
     for (const name of names) {
       if (!all[name].probe().loaded) continue;
       for (const line of staleWarningLines(paths, name, platform)) log(line);
@@ -1459,7 +1808,7 @@ export function runSupervisorAction(options) {
         ? `supervisor:   scan set: ${scan.agents.join(",")} (discovered worker and reviewer roles)`
         : "supervisor:   scan set: none — no role skill is installed (run meerkat-setup)",
     );
-    const names = scheduler === "auto" ? ["launchd", "systemd", "cron"] : [requested];
+    const names = scheduler === "auto" ? autoMechanisms : [requested];
     let subscribeUnitLoaded = null;
     for (const name of names) {
       const probe = all[name].probe();
@@ -1533,7 +1882,8 @@ export function runSupervisorAction(options) {
   // leave two racing for the same cards. Only this module's own labels / unit names /
   // marker block are touched, and a take-down that did not happen is said so — a silent
   // failure here would leave exactly the double-load this is meant to prevent.
-  for (const name of ["launchd", "systemd", "cron"]) {
+  const otherMechanisms = platform === "win32" ? ["schtasks"] : ["launchd", "systemd", "cron"];
+  for (const name of otherMechanisms) {
     if (name === requested) continue;
     const other = all[name];
     if (!other.probe().loaded) continue;
@@ -1550,9 +1900,10 @@ export function runSupervisorAction(options) {
 
   // One loop supervisor per machine: take any *other* loaded loop kind down first so
   // switching primary kind never leaves two supervisors racing for the same cards.
-  // Per-kind schedulers are launchd and cron; systemd is machine-wide and already
-  // replaced in place above, so avoid probing systemd before `daemon-reload`.
+  // Per-kind schedulers are launchd/cron on POSIX and schtasks on Windows; systemd is
+  // machine-wide and already replaced in place above, so avoid probing systemd before `daemon-reload`.
   const machineHome = paths.installHome ?? dirname(paths.agentBase);
+  const siblingMechanisms = platform === "win32" ? ["schtasks"] : ["launchd", "cron"];
   for (const kind of LOOP_KINDS) {
     if (kind === paths.actorKind) continue;
     const siblingPaths = supervisorPaths({
@@ -1564,7 +1915,7 @@ export function runSupervisorAction(options) {
       stateDir: paths.stateDir,
     });
     const siblingAll = mechanisms({ paths: siblingPaths, uid, run });
-    for (const name of ["launchd", "cron"]) {
+    for (const name of siblingMechanisms) {
       const other = siblingAll[name];
       if (!other.probe().loaded) continue;
       const taken = other.disable();
@@ -1629,7 +1980,7 @@ export function runSupervisorAction(options) {
 
 const USAGE = `Usage: node scripts/install/lib/supervisor.mjs <enable|disable|status|restart-if-changed> --actor-kind <kind> \\
          --agent <name> --agent-base <dir> [--config <file>] \\
-         [--scheduler auto|launchd|systemd|cron] [--dry-run] [--allow-non-login-home]
+         [--scheduler auto|launchd|systemd|cron|schtasks] [--dry-run] [--allow-non-login-home]
 
 Loads, unloads or reports one loop agent kind's supervisor units — the opt-in path
 docs/scheduling.md defines. \`restart-if-changed\` re-runs the session/subscribe

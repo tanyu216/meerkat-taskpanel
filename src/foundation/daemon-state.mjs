@@ -114,53 +114,106 @@ export function pidAlive(pid) {
 const startTokens = new Map();
 
 /**
+ * Format the platform-appropriate command to stop a process by PID.
+ *
+ * @param {number|string} pid
+ * @param {{platform?: string, force?: boolean}} [options]
+ * @returns {string}
+ */
+export function stopProcessCommand(pid, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const force = options.force === true;
+  if (platform === "win32") return `taskkill /PID ${pid} /F`;
+  return force ? `kill -9 ${pid}` : `kill ${pid}`;
+}
+
+/**
  * The platform's start token for `pid`, or `null` when it cannot be read.
  *
  * A pid is reused by the OS, so "the pid exists" is not the same process as the
  * one a lock recorded. The token is a fact that survives the pid: Linux's
- * `/proc/<pid>/stat` field 22 (starttime) and macOS's `ps -o lstart=` both
- * change when the pid is reused. Cached per pid for a few seconds because it is
- * read from a syscall or a child process, and liveness is checked often.
+ * `/proc/<pid>/stat` field 22 (starttime), macOS's `ps -o lstart=`, and
+ * Windows's process `StartTime.ToFileTimeUtc()` all change when the pid is
+ * reused. Cached per pid for a few seconds because it is read from a syscall
+ * or a child process, and liveness is checked often.
  *
  * @param {unknown} pid
+ * @param {{platform?: string, execFileSync?: typeof execFileSync, readFileSync?: typeof readFileSync, noCache?: boolean}} [options]
  * @returns {string|null}
  */
-export function processStartToken(pid) {
+export function processStartToken(pid, options = {}) {
   if (!Number.isInteger(pid) || pid <= 1) return null;
+  const useCache =
+    options.noCache !== true &&
+    options.platform === undefined &&
+    options.execFileSync === undefined &&
+    options.readFileSync === undefined;
   const now = Date.now();
-  const cached = startTokens.get(pid);
-  if (cached !== undefined && now - cached.at <= START_TOKEN_CACHE_MS) return cached.token;
-  const token = readStartToken(pid);
-  startTokens.set(pid, { token, at: now });
+  if (useCache) {
+    const cached = startTokens.get(pid);
+    if (cached !== undefined && now - cached.at <= START_TOKEN_CACHE_MS) return cached.token;
+  }
+  const token = readStartToken(pid, options);
+  if (useCache) startTokens.set(pid, { token, at: now });
   return token;
 }
 
 /**
+ * Read the OS process-creation fingerprint for `pid`, or `null` when unavailable.
+ *
+ * Exported so tests can exercise the platform branches (Linux `/proc`, macOS
+ * `ps`, Windows PowerShell `StartTime.ToFileTimeUtc()`) at the external OS
+ * boundary without spawning real cross-platform binaries.
+ *
  * @param {number} pid
+ * @param {{platform?: string, execFileSync?: typeof execFileSync, readFileSync?: typeof readFileSync}} [options]
  * @returns {string|null}
  */
-function readStartToken(pid) {
+export function readStartToken(pid, options = {}) {
+  if (!Number.isInteger(pid) || pid <= 1) return null;
+  const platform = options.platform ?? process.platform;
+  const execFile = typeof options.execFileSync === "function" ? options.execFileSync : execFileSync;
+  const readFile = typeof options.readFileSync === "function" ? options.readFileSync : readFileSync;
   try {
-    if (process.platform === "linux") {
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    if (platform === "linux") {
+      const stat = readFile(`/proc/${pid}/stat`, "utf8");
       // Field 2 (`comm`) may contain spaces and parentheses; the fields after
       // the final `)` start at field 3, so starttime (field 22) is index 19.
       const end = stat.lastIndexOf(")");
       if (end === -1) return null;
       return stat.slice(end + 2).trim().split(/\s+/)[19] ?? null;
     }
-    if (process.platform === "darwin") {
-      const out = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+    if (platform === "darwin") {
+      const out = execFile("ps", ["-o", "lstart=", "-p", String(pid)], {
         encoding: "utf8",
         timeout: 1_000,
         stdio: ["ignore", "pipe", "ignore"],
         env: { ...process.env, LC_ALL: "C", LANG: "C" },
       });
-      const token = out.trim();
+      const token = String(out ?? "").trim();
       return token === "" ? null : token;
     }
+    if (platform === "win32") {
+      const out = execFile(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToFileTimeUtc()`,
+        ],
+        {
+          encoding: "utf8",
+          timeout: 2_000,
+          stdio: ["ignore", "pipe", "ignore"],
+          windowsHide: true,
+        },
+      );
+      const token = String(out ?? "").trim();
+      return /^\d+$/.test(token) ? token : null;
+    }
   } catch {
-    // Gone, unreadable, or no `ps`: the caller degrades to pid-only liveness.
+    // Gone, unreadable, or helper unavailable: the caller degrades to pid-only liveness.
   }
   return null;
 }
@@ -174,14 +227,15 @@ function readStartToken(pid) {
  *
  * @param {unknown} pid
  * @param {unknown} token
- * @param {{isAlive?: (pid: number) => boolean}} [options]
+ * @param {{isAlive?: (pid: number) => boolean, startToken?: (pid: number) => string|null}} [options]
  * @returns {boolean}
  */
 export function pidMatches(pid, token, options = {}) {
   const isAlive = typeof options.isAlive === "function" ? options.isAlive : pidAlive;
   if (!isAlive(pid)) return false;
   if (token === null || token === undefined || token === "") return true;
-  const current = processStartToken(pid);
+  const readToken = typeof options.startToken === "function" ? options.startToken : processStartToken;
+  const current = readToken(pid);
   if (current === null) return true;
   return String(current) === String(token);
 }

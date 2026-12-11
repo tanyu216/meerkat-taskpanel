@@ -22,6 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
+import { buildNotificationSpec, dispatchNotification } from "../../scripts/install/templates/notify.mjs";
 
 const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarness({
   prefix: "meerkat-taskpanel-sched-",
@@ -62,6 +63,10 @@ function scheduledPaths(home, agentDir, kind) {
     subscribeService: join(base, "scheduling", "systemd", "meerkat-taskpanel-subscribe.service"),
     sessionService: join(base, "scheduling", "systemd", "meerkat-taskpanel-session.service"),
     cron: join(base, "scheduling", "cron", "meerkat-taskpanel.cron"),
+    pingSchtasks: join(base, "scheduling", "schtasks", "meerkat-taskpanel-ping.xml"),
+    continueSchtasks: join(base, "scheduling", "schtasks", "meerkat-taskpanel-continue.xml"),
+    subscribeSchtasks: join(base, "scheduling", "schtasks", "meerkat-taskpanel-subscribe.xml"),
+    sessionSchtasks: join(base, "scheduling", "schtasks", "meerkat-taskpanel-session.xml"),
   };
 }
 
@@ -268,6 +273,64 @@ describe("install.sh: scheduling units", () => {
       readFileSync(join(configDir, "logs", "alerts.log"), "utf8").includes("not json at all"),
       "even unreadable input is appended before the exit",
     );
+  });
+
+  it("dispatches desktop notifications by platform (darwin, linux, win32) and degrades silently when unavailable", () => {
+    const mac = buildNotificationSpec("darwin", { title: "sla_breach", body: "card TP-1 overdue" });
+    assert.equal(mac.command, "/usr/bin/osascript");
+    assert.equal(mac.args[0], "-e");
+    assert.match(mac.args[1], /display notification "card TP-1 overdue" with title "Meerkat" subtitle "sla_breach"/);
+
+    const linux = buildNotificationSpec("linux", { title: "sla_breach", body: "card TP-1 overdue" });
+    assert.equal(linux.command, "notify-send");
+    assert.deepEqual(linux.args, ["--app-name=Meerkat", "--", "Meerkat: sla_breach", "card TP-1 overdue"]);
+
+    const win = buildNotificationSpec("win32", { title: "sla <breach>", body: "card & alert", env: { PATH: "C:\\Windows" } });
+    assert.equal(win.command, "powershell.exe");
+    assert.ok(win.args.includes("-NoProfile"));
+    assert.ok(win.args.includes("-WindowStyle"));
+    assert.equal(win.options.windowsHide, true);
+    assert.equal(win.options.env.MEERKAT_NOTIFY_TITLE, "sla <breach>");
+    assert.equal(win.options.env.MEERKAT_NOTIFY_BODY, "card & alert");
+    assert.match(win.args.at(-1), /ToastNotificationManager/);
+    assert.match(win.args.at(-1), /SecurityElement\]::Escape/);
+
+    assert.equal(buildNotificationSpec("freebsd", { title: "t", body: "b" }), null);
+
+    // Mocked spawn confirms dispatch on all 3 platforms and silent degradation on error/ENOENT.
+    const seen = [];
+    for (const platform of ["darwin", "linux", "win32"]) {
+      const ok = dispatchNotification({
+        platform,
+        title: "t",
+        body: "b",
+        spawn: (command, args, options) => {
+          seen.push({ platform, command, args, options });
+          return { status: 0, error: null };
+        },
+      });
+      assert.equal(ok.dispatched, true, platform);
+    }
+    assert.deepEqual(seen.map((s) => s.command), ["/usr/bin/osascript", "notify-send", "powershell.exe"]);
+
+    const missing = dispatchNotification({
+      platform: "linux",
+      title: "t",
+      body: "b",
+      spawn: () => ({ status: null, error: Object.assign(new Error("ENOENT"), { code: "ENOENT" }) }),
+    });
+    assert.equal(missing.dispatched, false);
+
+    const throwing = dispatchNotification({
+      platform: "win32",
+      title: "t",
+      body: "b",
+      spawn: () => {
+        throw new Error("powershell unavailable");
+      },
+    });
+    assert.equal(throwing.dispatched, false);
+    assert.equal(dispatchNotification({ platform: "freebsd", title: "t", body: "b" }).dispatched, false);
   });
 
   it("orders the taskd guard between the server and the agent kind's units (TP-0549)", () => {

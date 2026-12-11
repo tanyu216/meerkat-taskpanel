@@ -941,4 +941,48 @@ describe("cross-platform spawn preparation (Windows .cmd/.bat)", () => {
     assert.deepEqual(spec.args, ["app-server"]);
     assert.deepEqual(spec.options, { windowsHide: true });
   });
+
+  it("interruptWithSignal on win32 closes stdin first and waits for exit after escalation", async () => {
+    // Cooperative child exits cleanly on stdin EOF without requiring force-kill.
+    const cooperativeCalls = [];
+    const cooperativeCtx = {
+      closed: false,
+      exited: false,
+      inFlight: true,
+      endStdin() {
+        cooperativeCalls.push("endStdin");
+        setTimeout(() => {
+          cooperativeCtx.inFlight = false;
+          cooperativeCtx.exited = true;
+        }, 15);
+      },
+      kill(sig) {
+        cooperativeCalls.push(`kill:${sig}`);
+      },
+    };
+    await interruptWithSignal(cooperativeCtx, { platform: "win32", graceMs: 150 });
+    assert.deepEqual(cooperativeCalls, ["endStdin"]);
+    assert.equal(cooperativeCtx.exited, true);
+
+    // Uncooperative child ignores stdin EOF -> escalates to SIGTERM and waits for exit before resolving.
+    const hungCalls = [];
+    const hungCtx = {
+      closed: false,
+      exited: false,
+      inFlight: true,
+      endStdin() {
+        hungCalls.push("endStdin");
+      },
+      kill(sig) {
+        hungCalls.push(`kill:${sig}`);
+        setTimeout(() => {
+          hungCtx.exited = true;
+          hungCtx.closed = true;
+        }, 30);
+      },
+    };
+    await interruptWithSignal(hungCtx, { platform: "win32", graceMs: 30, exitWaitMs: 300 });
+    assert.deepEqual(hungCalls, ["endStdin", "kill:SIGTERM"]);
+    assert.equal(hungCtx.exited, true, "interruptWithSignal must wait for child exit after win32 kill");
+  });
 });

@@ -21,8 +21,10 @@ import {
   createDispatchScheduler,
   followArgs,
   nextBackoff,
+  runOnce,
   runSubscribe,
 } from "../../src/orchestrator/subscribe.mjs";
+import { shutdownControlPath, writeShutdownRequest } from "../../src/foundation/shutdown-control.mjs";
 
 const activity = (event, overrides = {}) => ({
   event,
@@ -928,5 +930,39 @@ describe("the loop consumes the local event hub", () => {
       "--after",
       "12",
     ]);
+  });
+
+  it("stops runOnce gracefully when a matching shutdown control file arrives", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "tp-subscribe-stop-"));
+    try {
+      const code = await runOnce(
+        { agents: ["linus"], state: join(stateDir, "supervisor.state.json"), sseIdleMs: 1_000 },
+        {},
+        {
+          stateDir,
+          shutdownPollMs: 15,
+          dispatchEnabled: false,
+          loopConfig: { continueEnabled: false, eventContinueEnabled: false },
+          log: () => {},
+          writeSubscribeState: () => {},
+          streamEvents: async ({ signal }) => {
+            writeShutdownRequest(shutdownControlPath(stateDir, "subscribe"), {
+              pid: process.pid,
+              reason: "win32_stop",
+            });
+            await new Promise((resolve) => {
+              if (signal.aborted) return resolve();
+              signal.addEventListener("abort", resolve, { once: true });
+            });
+            return { reason: "aborted" };
+          },
+          runContinue: async () => {},
+          sleep: async () => {},
+        },
+      );
+      assert.equal(code, 0);
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+    }
   });
 });

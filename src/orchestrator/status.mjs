@@ -32,9 +32,10 @@ import { fileURLToPath } from "node:url";
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { CLI_EXIT, UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
-import { pidMatches } from "../foundation/daemon-state.mjs";
+import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { sampleCpuPctMs } from "../foundation/host-cpu.mjs";
+import { requestGracefulShutdown } from "../foundation/shutdown-control.mjs";
 import {
   CONTROL_MODE,
   DEFAULT_CPU_PAUSE_PCT,
@@ -130,48 +131,69 @@ function defaultRun(command, args) {
 }
 
 /**
- * Unit load state, all three mechanisms. A missing binary or manager is
- * "not loaded", never an error.
+ * Unit load state, dispatched by platform so no cross-platform service manager
+ * is probed unnecessarily:
+ *   - macOS (`darwin`): `launchctl`
+ *   - Linux (`linux`): `systemctl --user` and `crontab`
+ *   - Windows (`win32`): `schtasks`
+ *   - Other POSIX: `crontab`
+ *
+ * A missing binary or manager is "not loaded", never an error.
  *
  * @param {object} opts
- * @param {{run?: (command: string, args: string[]) => object}} [deps]
+ * @param {{run?: (command: string, args: string[]) => object, platform?: string, uid?: number}} [deps]
  */
 export function probeUnits(opts, deps = {}) {
   const run = deps.run ?? defaultRun;
+  const platform = deps.platform ?? process.platform;
   const agent = Array.isArray(opts.agents) && opts.agents.length > 0 ? opts.agents[0] : "agent";
   const kind = opts.actorKind ?? "claude";
-  const uid = process.getuid?.() ?? 0;
+  const uid = deps.uid ?? process.getuid?.() ?? 0;
   const agentDirName = AGENT_DIRS[kind] ?? AGENT_DIRS.claude;
   const marker = `# >>> meerkat-taskpanel (~/${agentDirName}) >>>`;
 
-  const label = (unit) => `com.meerkat-taskpanel.${agent}.${kind}.${unit}`;
-  const launchdUnits = {};
-  for (const unit of UNITS) {
-    launchdUnits[unit] = run("launchctl", ["print", `gui/${uid}/${label(unit)}`]).status === 0;
-  }
+  const launchdUnits = Object.fromEntries(UNITS.map((unit) => [unit, false]));
+  const systemdUnits = Object.fromEntries(UNITS.map((unit) => [unit, false]));
+  const schtasksUnits = Object.fromEntries(UNITS.map((unit) => [unit, false]));
+  let cronBlock = false;
 
-  const systemdNames = {
-    session: "meerkat-taskpanel-session.service",
-    ping: "meerkat-taskpanel-ping.timer",
-    continue: "meerkat-taskpanel-continue.timer",
-    subscribe: "meerkat-taskpanel-subscribe.service",
-  };
-  const systemdUnits = {};
-  for (const [unit, name] of Object.entries(systemdNames)) {
-    systemdUnits[unit] = run("systemctl", ["--user", "is-enabled", name]).status === 0;
+  if (platform === "darwin") {
+    const label = (unit) => `com.meerkat-taskpanel.${agent}.${kind}.${unit}`;
+    for (const unit of UNITS) {
+      launchdUnits[unit] = run("launchctl", ["print", `gui/${uid}/${label(unit)}`]).status === 0;
+    }
+  } else if (platform === "linux") {
+    const systemdNames = {
+      session: "meerkat-taskpanel-session.service",
+      ping: "meerkat-taskpanel-ping.timer",
+      continue: "meerkat-taskpanel-continue.timer",
+      subscribe: "meerkat-taskpanel-subscribe.service",
+    };
+    for (const [unit, name] of Object.entries(systemdNames)) {
+      systemdUnits[unit] = run("systemctl", ["--user", "is-enabled", name]).status === 0;
+    }
+    const crontab = run("crontab", ["-l"]);
+    cronBlock = crontab.status === 0 && String(crontab.stdout ?? "").includes(marker);
+  } else if (platform === "win32") {
+    for (const unit of UNITS) {
+      const taskName = `MeerkatTaskPanel.${agent}.${kind}.${unit}`;
+      schtasksUnits[unit] = run("schtasks", ["/Query", "/TN", taskName]).status === 0;
+    }
+  } else {
+    const crontab = run("crontab", ["-l"]);
+    cronBlock = crontab.status === 0 && String(crontab.stdout ?? "").includes(marker);
   }
-
-  const crontab = run("crontab", ["-l"]);
-  const cronBlock = crontab.status === 0 && String(crontab.stdout ?? "").includes(marker);
 
   const any = (units) => Object.values(units).some(Boolean);
   return {
     agent,
     kind,
+    platform,
     launchd: { loaded: launchdUnits, any: any(launchdUnits) },
     systemd: { loaded: systemdUnits, any: any(systemdUnits) },
     cron: { loaded: { block: cronBlock }, any: cronBlock },
-    any: any(launchdUnits) || any(systemdUnits) || cronBlock,
+    schtasks: { loaded: schtasksUnits, any: any(schtasksUnits) },
+    any: any(launchdUnits) || any(systemdUnits) || cronBlock || any(schtasksUnits),
   };
 }
 
@@ -351,6 +373,7 @@ export async function takeOver(opts, deps = {}) {
   const record = {
     version: 1,
     poolPid: child.pid,
+    pidStart: processStartToken(child.pid),
     controlMode: CONTROL_MODE.EXTERNAL,
     startedAt: new Date(now()).toISOString(),
     log: opts.log,
@@ -388,6 +411,7 @@ export async function stopSupervisor(opts, deps = {}) {
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal));
+  const platform = deps.platform ?? process.platform;
   const path = recordPath(opts);
   const record = readJson(path);
   if (record === null || !Number.isInteger(record.poolPid)) {
@@ -396,6 +420,28 @@ export async function stopSupervisor(opts, deps = {}) {
   if (!isAlive(record.poolPid)) {
     rmSync(path, { force: true });
     return { ok: true, already: true, poolPid: record.poolPid };
+  }
+  if (platform === "win32") {
+    const outcome = await requestGracefulShutdown({
+      dir: dirname(String(opts.state)),
+      name: "session",
+      pid: record.poolPid,
+      pidStart: record.pidStart ?? null,
+      reason: "supervisor_stop",
+      timeoutMs: deps.waitMs ?? 15_000,
+      killTimeoutMs: deps.killWaitMs ?? 2_000,
+      pollMs: deps.pollMs ?? 200,
+      platform: "win32",
+      isAlive,
+      kill,
+      sleep,
+      now,
+    });
+    if (!outcome.ok) {
+      return { ok: false, reason: outcome.reason ?? `pid ${record.poolPid} did not stop` };
+    }
+    rmSync(path, { force: true });
+    return { ok: true, poolPid: record.poolPid, method: outcome.method };
   }
   try {
     kill(record.poolPid, "SIGTERM");
@@ -419,11 +465,18 @@ function humanReport(report) {
     : report.pool.starting
       ? `starting (lock pid ${report.pool.lockPid ?? "?"})`
       : `not running (${report.pool.reason})`;
-  const units = [
-    ...Object.entries(report.units.launchd.loaded).map(([u, v]) => `launchd:${u}=${v ? "loaded" : "not loaded"}`),
-    ...Object.entries(report.units.systemd.loaded).map(([u, v]) => `systemd:${u}=${v ? "enabled" : "not enabled"}`),
-    `cron:block=${report.units.cron.any ? "present" : "absent"}`,
-  ].join(", ");
+  const unitParts =
+    report.units.platform === "win32"
+      ? Object.entries(report.units.schtasks?.loaded ?? {}).map(
+          ([u, v]) => `schtasks:${u}=${v ? "loaded" : "not loaded"}`,
+        )
+      : report.units.platform === "darwin"
+        ? Object.entries(report.units.launchd.loaded).map(([u, v]) => `launchd:${u}=${v ? "loaded" : "not loaded"}`)
+        : [
+            ...Object.entries(report.units.systemd.loaded).map(([u, v]) => `systemd:${u}=${v ? "enabled" : "not enabled"}`),
+            `cron:block=${report.units.cron.any ? "present" : "absent"}`,
+          ];
+  const units = unitParts.join(", ");
   const workerRecords = Object.values(report.pool.workers ?? {});
   const runningCount = workerRecords.filter((record) => workerRecordIsRunning(record)).length;
   // A card session is a worker or a reviewer; the split says which lane is

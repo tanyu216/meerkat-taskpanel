@@ -20,7 +20,7 @@ import { after, describe, it } from "node:test";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 import { QUEUE_FILES } from "../../src/orchestrator/queue.mjs";
 
-import { ACTIONS, LOOP_KINDS, SCHEDULERS, cronBlock, cronContentLines, cronMarkers, installRootVerdict, lingerState, machineStatus, poolReport, realLoginHome, resolveScheduler, scanSetFromConfig, stripBlock, subscribeReport, subscribeStatusLine, supervisorBase, supervisorLabel, supervisorPaths } from "../../scripts/install/lib/supervisor.mjs";
+import { ACTIONS, LOOP_KINDS, SCHEDULERS, cronBlock, cronContentLines, cronMarkers, installRootVerdict, isoDurationFromSeconds, lingerState, machineStatus, poolReport, realLoginHome, resolveScheduler, runSupervisorAction, scanSetFromConfig, schtasksDefinitionDrift, schtasksMechanism, schtasksUnitXml, stripBlock, subscribeReport, subscribeStatusLine, supervisorBase, supervisorLabel, supervisorPaths, supervisorSchtaskBase, supervisorSchtaskName } from "../../scripts/install/lib/supervisor.mjs";
 import { defaultKindOrder, supervisorActorKindsValue, supervisorValue } from "../../scripts/install/lib/orchestrator.mjs";
 import { createLineReader } from "../../scripts/install/lib/wizard.mjs";
 
@@ -175,13 +175,15 @@ describe("supervisor: the scheduler and the identifiers", () => {
   it("`auto` is this platform's native mechanism, and an explicit one is taken verbatim", () => {
     assert.equal(resolveScheduler("auto", "darwin"), "launchd");
     assert.equal(resolveScheduler("auto", "linux"), "systemd");
-    // Everything else — Windows, a BSD, cygwin — falls back to the portable one.
-    for (const platform of ["win32", "freebsd", "aix"]) {
+    assert.equal(resolveScheduler("auto", "win32"), "schtasks");
+    // Other POSIX systems fall back to the portable one.
+    for (const platform of ["freebsd", "aix"]) {
       assert.equal(resolveScheduler("auto", platform), "cron");
     }
     assert.equal(resolveScheduler("", "darwin"), "launchd", "an empty request means auto");
     assert.equal(resolveScheduler(undefined, "linux"), "systemd");
-    for (const requested of ["launchd", "systemd", "cron"]) {
+    assert.equal(resolveScheduler("", "win32"), "schtasks");
+    for (const requested of ["launchd", "systemd", "cron", "schtasks"]) {
       assert.equal(resolveScheduler(requested, "darwin"), requested, "an explicit choice always wins");
     }
   });
@@ -200,7 +202,7 @@ describe("supervisor: the scheduler and the identifiers", () => {
     // `none` is the installer's "leave it alone" spelling: _common.sh resolves it to an
     // empty request, so it never reaches the helper.
     assert.deepEqual([...ACTIONS], ["enable", "disable", "status"]);
-    assert.deepEqual([...SCHEDULERS], ["auto", "launchd", "systemd", "cron"]);
+    assert.deepEqual([...SCHEDULERS], ["auto", "launchd", "systemd", "cron", "schtasks"]);
     assert.deepEqual([...LOOP_KINDS], ["claude", "codex", "pi", "antigravity"]);
     assert.ok(!LOOP_KINDS.includes("openclaw"), "openclaw is an actor identity, not a loop kind");
   });
@@ -327,6 +329,213 @@ describe("supervisor: the login-home guard", () => {
     const unresolved = installRootVerdict({ installRoot: "/tmp/meerkat", realHome: null });
     assert.equal(unresolved.allowed, false, "an unanswerable account database refuses, never guesses");
     assert.match(unresolved.reason, /could not be resolved/);
+  });
+
+  it("resolves the Windows login home from USERPROFILE / HOMEDRIVE+HOMEPATH / homedir and compares case-insensitively", () => {
+    assert.equal(
+      realLoginHome({ platform: "win32", uid: null, env: { USERPROFILE: "C:\\Users\\Alice" } }),
+      "C:\\Users\\Alice",
+    );
+    assert.equal(
+      realLoginHome({ platform: "win32", uid: null, env: { HOMEDRIVE: "C:", HOMEPATH: "\\Users\\Bob" } }),
+      "C:\\Users\\Bob",
+    );
+    assert.equal(
+      realLoginHome({ platform: "win32", uid: null, env: {}, homedir: () => "C:\\Users\\Carol" }),
+      "C:\\Users\\Carol",
+    );
+    assert.equal(
+      realLoginHome({ platform: "win32", uid: null, env: {}, homedir: () => "" }),
+      null,
+      "empty Windows home still fails closed",
+    );
+    assert.equal(
+      installRootVerdict({
+        installRoot: "c:\\users\\alice\\",
+        realHome: "C:\\Users\\Alice",
+        platform: "win32",
+      }).allowed,
+      true,
+    );
+    assert.equal(
+      installRootVerdict({
+        installRoot: "C:\\Temp\\meerkat",
+        realHome: "C:\\Users\\Alice",
+        platform: "win32",
+      }).allowed,
+      false,
+    );
+  });
+});
+
+describe("supervisor: Windows Task Scheduler (schtasks /Create /XML)", () => {
+  it("renders user-mode XML definitions with IgnoreNew, battery-safe, hidden, and no UAC elevation", () => {
+    assert.equal(supervisorSchtaskBase("alice", "claude"), "MeerkatTaskPanel.alice.claude");
+    assert.equal(supervisorSchtaskName("alice", "claude", "session"), "MeerkatTaskPanel.alice.claude.session");
+    assert.equal(isoDurationFromSeconds(60), "PT1M");
+    assert.equal(isoDurationFromSeconds(600), "PT10M");
+    assert.equal(isoDurationFromSeconds(30), "PT1M", "enforces Task Scheduler 1-minute repetition floor");
+    assert.equal(isoDurationFromSeconds(90), "PT90S");
+
+    const sessionXml = schtasksUnitXml({
+      kind: "session",
+      agent: "alice",
+      actorKind: "claude",
+      node: "C:\\Program Files\\nodejs\\node.exe",
+      cli: "C:\\Users\\alice\\.meerkat-taskpanel\\src\\cli\\index.mjs",
+      log: "C:\\Users\\alice\\.meerkat-taskpanel\\logs\\supervisor.log",
+      stateDir: "C:\\Users\\alice\\.meerkat-taskpanel\\loop",
+      configDir: "C:\\Users\\alice\\.meerkat-taskpanel",
+      notify: "C:\\Users\\alice\\.meerkat-taskpanel\\notify.mjs",
+    });
+    assert.match(sessionXml, /<LogonType>InteractiveToken<\/LogonType>/);
+    assert.match(sessionXml, /<RunLevel>LeastPrivilege<\/RunLevel>/);
+    assert.match(sessionXml, /<MultipleInstancesPolicy>IgnoreNew<\/MultipleInstancesPolicy>/);
+    assert.match(sessionXml, /<DisallowStartIfOnBatteries>false<\/DisallowStartIfOnBatteries>/);
+    assert.match(sessionXml, /<StopIfGoingOnBatteries>false<\/StopIfGoingOnBatteries>/);
+    assert.match(sessionXml, /<Hidden>true<\/Hidden>/);
+    assert.match(sessionXml, /<ExecutionTimeLimit>PT0S<\/ExecutionTimeLimit>/);
+    assert.match(sessionXml, /<RestartOnFailure>/);
+    assert.match(sessionXml, /<Command>C:\\Program Files\\nodejs\\node\.exe<\/Command>/);
+    assert.match(sessionXml, /pool --actor-kind claude --agent alice/);
+
+    const pingXml = schtasksUnitXml({
+      kind: "ping",
+      agent: "alice",
+      actorKind: "claude",
+      node: "C:\\Program Files\\nodejs\\node.exe",
+      cli: "C:\\Users\\alice\\R&D\\cli.mjs",
+      log: "C:\\Users\\alice\\logs\\supervisor.log",
+      stateDir: "C:\\Users\\alice\\loop",
+      configDir: "C:\\Users\\alice",
+      pingInterval: 60,
+    });
+    assert.match(pingXml, /<Interval>PT1M<\/Interval>/);
+    assert.match(pingXml, /R&amp;D\\cli\.mjs/, "XML special characters in paths are escaped");
+    assert.doesNotMatch(pingXml, /<RestartOnFailure>/);
+  });
+
+  it("plans, enables idempotently, reloads on drift, restarts loaded daemons, probes and disables via schtasks", () => {
+    const home = makeTempDir();
+    const agentBase = join(home, ".claude");
+    const paths = supervisorPaths({
+      agentBase,
+      agent: "alice",
+      actorKind: "claude",
+      env: { TP_CONFIG_DIR: join(home, ".meerkat-taskpanel") },
+      home,
+    });
+    mkdirSync(join(agentBase, "scheduling", "schtasks"), { recursive: true });
+    for (const unit of paths.schtasks) {
+      writeFileSync(
+        unit.xml,
+        schtasksUnitXml({
+          kind: unit.kind,
+          agent: "alice",
+          actorKind: "claude",
+          node: "C:\\node\\node.exe",
+          cli: "C:\\tp\\cli.mjs",
+          log: paths.log,
+          stateDir: paths.stateDir,
+          configDir: paths.configRoot,
+          notify: join(paths.configRoot, "notify.mjs"),
+        }),
+        "utf8",
+      );
+    }
+
+    const tasks = new Map();
+    const calls = [];
+    const run = (command, args) => {
+      calls.push([command, ...args]);
+      if (command !== "schtasks") return { status: 1, stdout: "", stderr: "unexpected", error: null };
+      const verb = args[0];
+      const tnIdx = args.indexOf("/TN");
+      const tn = tnIdx !== -1 ? args[tnIdx + 1] : "";
+      if (verb === "/Query") {
+        if (!tasks.has(tn)) return { status: 1, stdout: "", stderr: "ERROR: The system cannot find the file specified.", error: null };
+        return { status: 0, stdout: tasks.get(tn), stderr: "", error: null };
+      }
+      if (verb === "/Create") {
+        const xmlIdx = args.indexOf("/XML");
+        tasks.set(tn, readFileSync(args[xmlIdx + 1], "utf8"));
+        return { status: 0, stdout: "SUCCESS", stderr: "", error: null };
+      }
+      if (verb === "/Run" || verb === "/End") {
+        return { status: tasks.has(tn) ? 0 : 1, stdout: "", stderr: "", error: null };
+      }
+      if (verb === "/Delete") {
+        if (!tasks.has(tn)) return { status: 1, stdout: "", stderr: "ERROR: The system cannot find the file specified.", error: null };
+        tasks.delete(tn);
+        return { status: 0, stdout: "SUCCESS", stderr: "", error: null };
+      }
+      return { status: 1, stdout: "", stderr: "unknown", error: null };
+    };
+
+    const mech = schtasksMechanism({ paths, run });
+    const planLines = mech.plan();
+    assert.ok(planLines.some((l) => l.includes('schtasks /Create /TN "MeerkatTaskPanel.alice.claude.session" /XML')));
+    assert.ok(planLines.some((l) => l.includes('schtasks /Run /TN "MeerkatTaskPanel.alice.claude.session"')));
+    assert.equal(mech.probe().loaded, false);
+
+    // First enable creates all 4 tasks and starts session + subscribe.
+    const first = mech.enable();
+    assert.equal(first.ok, true);
+    assert.equal(first.already, false);
+    assert.equal(mech.probe().loaded, true);
+
+    // Repeat enable with unchanged XML is an idempotent no-op.
+    const createsBefore = calls.filter((c) => c[1] === "/Create").length;
+    const second = mech.enable();
+    assert.equal(second.ok, true);
+    assert.equal(second.already, true);
+    assert.equal(calls.filter((c) => c[1] === "/Create").length, createsBefore);
+
+    // Drift on one unit reloads only the drifted unit.
+    const sessionUnit = paths.schtasks.find((u) => u.kind === "session");
+    assert.equal(schtasksDefinitionDrift(sessionUnit.xml, tasks.get(sessionUnit.taskName)), "same");
+    writeFileSync(
+      sessionUnit.xml,
+      readFileSync(sessionUnit.xml, "utf8").replace("--agent alice", "--agent bob"),
+      "utf8",
+    );
+    assert.equal(schtasksDefinitionDrift(sessionUnit.xml, tasks.get(sessionUnit.taskName)), "changed");
+    const reloaded = mech.enable();
+    assert.equal(reloaded.ok, true);
+    assert.deepEqual(reloaded.reloaded, [sessionUnit.taskName]);
+
+    // Restart loaded long-lived daemons only (session + subscribe).
+    const restarted = mech.restartLoaded();
+    assert.equal(restarted.ok, true);
+    assert.deepEqual(restarted.restarted, ["session", "subscribe"]);
+
+    // machineStatus on win32 probes only schtasks and finds claude loaded.
+    const status = machineStatus({ home, agent: "alice", env: { USERPROFILE: home }, run, platform: "win32" });
+    assert.deepEqual(status.loadedKinds, ["claude"]);
+
+    // Disable removes all 4 tasks; second disable is idempotent.
+    const dis1 = mech.disable();
+    assert.equal(dis1.ok, true);
+    assert.equal(dis1.already, false);
+    assert.equal(mech.probe().loaded, false);
+    const dis2 = mech.disable();
+    assert.equal(dis2.ok, true);
+    assert.equal(dis2.already, true);
+
+    // runSupervisorAction honors win32 auto-scheduler and login-home check.
+    const logs = [];
+    const code = runSupervisorAction({
+      action: "enable",
+      scheduler: "auto",
+      paths,
+      platform: "win32",
+      installRoot: home,
+      realHome: home,
+      run,
+      log: (line) => logs.push(line),
+    });
+    assert.equal(code, 0, logs.join("\n"));
+    assert.ok(logs.some((l) => l.includes("scheduler=schtasks")));
   });
 });
 

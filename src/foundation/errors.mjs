@@ -29,6 +29,18 @@ function spec(http, message, hint = null) {
   return Object.freeze(hint === null ? { http, message } : { http, message, hint });
 }
 
+/**
+ * Platform-appropriate guidance for stopping a running `taskd` process.
+ *
+ * @param {string} [platform]
+ * @returns {string}
+ */
+export function boardAlreadyRunningFix(platform = typeof process === "object" ? process.platform : "linux") {
+  return platform === "win32"
+    ? "stop the running taskd (taskkill /PID <pid> /F), or point TASKD_DATA_DIR at another directory"
+    : "stop the running taskd (SIGTERM), or point TASKD_DATA_DIR at another directory";
+}
+
 export const ERROR_CODES = Object.freeze({
   // ---- Report entity + delivery gate (card acceptance: A6/A7/A8) -------------
   REPORT_REQUIRED: spec(
@@ -253,7 +265,7 @@ export const ERROR_CODES = Object.freeze({
   // R1: one `taskd` owns a data directory. A second instance is refused rather
   // than allowed to fight over the runtime pointer.
   BOARD_ALREADY_RUNNING: spec(409, "Another taskd already owns this data directory.", {
-    fix: "stop the running taskd (SIGTERM), or point TASKD_DATA_DIR at another directory",
+    fix: boardAlreadyRunningFix(),
   }),
   VALIDATION_FAILED: spec(400, "Input failed validation."),
   ID_CONFLICT: spec(409, "Record already exists."),

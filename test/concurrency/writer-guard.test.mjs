@@ -82,14 +82,25 @@ describe("concurrency/writer-guard — one writer per data directory", () => {
     // The holder is this very process, so it is demonstrably alive: a second
     // start must be refused, and the refusal must name the holder.
     assert.throws(
-      () => acquireWriterLock(dir, { pid: deadPid() }),
+      () => acquireWriterLock(dir, { pid: deadPid(), platform: "darwin" }),
       (err) => {
         assert.equal(err.code, "BOARD_ALREADY_RUNNING");
         assert.equal(err.http, 409);
         assert.equal(err.details.pid, process.pid, "the message names who to stop");
+        assert.match(err.hint.fix, new RegExp(`kill ${process.pid}`));
         return true;
       },
       "one data directory cannot have two live owners",
+    );
+
+    assert.throws(
+      () => acquireWriterLock(dir, { pid: deadPid(), platform: "win32" }),
+      (err) => {
+        assert.equal(err.code, "BOARD_ALREADY_RUNNING");
+        assert.match(err.hint.fix, new RegExp(`taskkill /PID ${process.pid} /F`));
+        return true;
+      },
+      "win32 writer-lock refusal names taskkill",
     );
 
     assert.equal(first.release(), true);

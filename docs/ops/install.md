@@ -519,7 +519,7 @@ per-command identity flag (`taskctl run --actor-kind claude|codex|pi`). A kind o
 
 **One entry point, four actions.** `--supervisor=enable|disable|status|none` (aliases
 `--enable-supervisor`, `--disable-supervisor`, `--supervisor-status`), with
-`--scheduler auto|launchd|systemd|cron` choosing the mechanism — there is no second script
+`--scheduler auto|launchd|systemd|cron|schtasks` choosing the mechanism — there is no second script
 to remember. Non-interactive callers use
 `MEERKAT_TASKPANEL_SUPERVISOR=enable|disable|status|none` instead of the flag (an explicit
 flag wins), the same precedence style as `MEERKAT_TASKPANEL_CLAIM_UNASSIGNED`.
@@ -936,7 +936,7 @@ install.sh [--target claude|codex|pi|server|openclaw|workbuddy|doubao-gui|all]
            [--workflow=yes|no] [--reviewer <agent>]
            [--ping-interval <sec>] [--continue-interval <sec>] [--continue=yes|no]
            [--supervisor=enable|disable|status] [--supervisor-actor-kinds <list>]
-           [--scheduler auto|launchd|systemd|cron]
+           [--scheduler auto|launchd|systemd|cron|schtasks]
            [--link] [--force] [--dry-run] [--skip-node-check] [--skip-web-build]
            [-i|--interactive] [--yes|--non-interactive] [-h|--help]
 ```
@@ -963,7 +963,7 @@ install.sh [--target claude|codex|pi|server|openclaw|workbuddy|doubao-gui|all]
 | `--continue=yes\|no` | Enable the continue turn. Persisted to the per-kind config; default `yes`. `no` keeps the ping clock but discovers no work until a human runs the poll entry. |
 | `--supervisor=enable\|disable\|status\|none` | Control of the supervisor **daemon** (the units above): `enable` loads/enables it and is the **default**; `disable` unloads/removes it; `status` prints each agent kind's load state, platform and discovered scan set (worker roles + reviewer-lane roles), plus a machine-level view of every loaded loop kind, and changes nothing; `none` writes the units and prints the load command without loading anything (the old plain install). Aliases: `--enable-supervisor`, `--disable-supervisor`, `--supervisor-status`. See [The supervisor: enabled by default](#the-supervisor-enabled-by-default). |
 | `--supervisor-actor-kinds <list>` | Which loop agent kinds the `--supervisor` action applies to — a comma list ⊆ `{claude,codex,pi,antigravity}`. For `enable` it must name exactly one kind (the primary kind); listing several is refused because one supervisor already holds every kind. `disable`/`status` default to every loop kind in `--target` and accept a narrowing list. A kind outside `--target` is named and dropped. Not `--actor-kind`: that is the loop's per-command identity flag. Any other kind is **rejected** (reason on stderr, exit 2). |
-| `--scheduler <auto\|launchd\|systemd\|cron>` | Which mechanism the `--supervisor` action acts on (default `auto`: launchd on macOS, systemd on Linux, cron elsewhere). Only one mechanism may be loaded per agent kind — see [`scheduling.md §The supervisor: enabled by default`](../scheduling.md#the-supervisor-enabled-by-default). |
+| `--scheduler <auto\|launchd\|systemd\|cron\|schtasks>` | Which mechanism the `--supervisor` action acts on (default `auto`: launchd on macOS, systemd on Linux, schtasks on Windows, cron elsewhere). Only one mechanism may be loaded per agent kind — see [`scheduling.md §The supervisor: enabled by default`](../scheduling.md#the-supervisor-enabled-by-default). |
 | `MEERKAT_TASKPANEL_SUPERVISOR=enable\|disable\|status\|none` | The non-interactive form of `--supervisor` (an explicit flag wins; default `enable`) — the same precedence style as `MEERKAT_TASKPANEL_CLAIM_UNASSIGNED`. |
 | `--link` | Symlink the **board** skill instead of copying it — edits to the repo take effect immediately. Recommended for a checkout. The director, chat console and role skills are always copied (standalone docs + decisions), and a personal-assistant skill host is always copied. For `--target server` it only warns: the runtime tree is always copied, because it must survive the checkout and the npx cache. |
 | `--force` | The **only** way to overwrite. Without it, an existing destination is left untouched (merge, never clobber) and the installer prints a `left unchanged — use --force to overwrite` notice, so a re-run is safe, idempotent, and exits 0. With it, managed files and managed config keys are re-rendered from the current flags — but operator data is kept: an installed `roles/` directory, an existing config-root `projects.json`, config keys the template does not carry, and the server `.env` / `.data`. An old skill-beside map is migrated into the config root rather than kept beside the skill. |
