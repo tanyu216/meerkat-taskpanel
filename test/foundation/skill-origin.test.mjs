@@ -102,6 +102,10 @@ describe("skill-origin — the ledger shape", () => {
       ["type", entry({ origin: { type: "svn", url: "https://x" } })],
       ["url", entry({ origin: { type: "git", url: "" } })],
       ["path escape", entry({ origin: { type: "git", url: "https://x", path: "../escape" } })],
+      ["path backslash escape", entry({ origin: { type: "git", url: "https://x", path: "a\\..\\escape" } })],
+      ["path backslash root", entry({ origin: { type: "git", url: "https://x", path: "\\windows\\system32" } })],
+      ["path drive letter", entry({ origin: { type: "git", url: "https://x", path: "C:/skills/foo" } })],
+      ["path drive relative", entry({ origin: { type: "git", url: "https://x", path: "C:foo" } })],
       ["hash", entry({ hash: "deadbeef" })],
       ["recorded_at", entry({ recorded_at: "yesterday" })],
       ["refreshed_at", entry({ refreshed_at: 17 })],
@@ -111,6 +115,30 @@ describe("skill-origin — the ledger shape", () => {
       assert.equal(result.ok, false, `${label} must refuse`);
       assert.equal(result.code, "schema", label);
     }
+  });
+
+  it("accepts Windows absolute dir and rejects drive-relative dir when platform is win32", () => {
+    const winOk = normalizeSkillOriginLedger(
+      doc([entry({ dir: "C:\\Users\\tester\\.claude\\skills\\some-skill" })]),
+      { platform: "win32" },
+    );
+    assert.equal(winOk.ok, true);
+    assert.equal(winOk.ledger.skills[0].dir, "C:\\Users\\tester\\.claude\\skills\\some-skill");
+
+    const winDriveRel = normalizeSkillOriginLedger(
+      doc([entry({ dir: "C:relative\\skill" })]),
+      { platform: "win32" },
+    );
+    assert.equal(winDriveRel.ok, false);
+
+    const winWriteOk = normalizeSkillOriginWrite(
+      {
+        schema: SKILL_ORIGIN_WRITE_SCHEMA,
+        records: [{ name: "some-skill", dir: "D:\\skills\\some-skill", origin: { type: "git", url: "https://x/y.git" }, hash: HASH_A }],
+      },
+      { platform: "win32" },
+    );
+    assert.equal(winWriteOk.ok, true);
   });
 
   it("bounds the skill count", () => {

@@ -248,6 +248,13 @@ describe("cli/export", () => {
       assert.equal(current.status, 0, current.stderr);
       assert.equal(dataOf(current).up_to_date, true);
 
+      // Convert line endings to CRLF: `--check` treats it as up to date.
+      const cardPath = join(out, "DEMO-0001.md");
+      writeFileSync(cardPath, readFileSync(cardPath, "utf8").replace(/\n/g, "\r\n"), "utf8");
+      const crlfCheck = run(["export", "md", "--out", out, "--check", "--json"]);
+      assert.equal(crlfCheck.status, 0, crlfCheck.stderr);
+      assert.equal(dataOf(crlfCheck).up_to_date, true);
+
       // Tamper with one card: it is now stale, and `--check` does not fix it.
       writeFileSync(join(out, "DEMO-0002.md"), "stale\n");
       const stale = run(["export", "md", "--out", out, "--check", "--json"]);

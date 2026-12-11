@@ -33,6 +33,8 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { pathsEqual } from "./fs-atomic.mjs";
+
 /**
  * The canonical, symlink-free form of `path`.
  *
@@ -61,9 +63,10 @@ export function canonicalPath(path) {
  * @param {string} [argv1] the invoked path; defaults to the live `process.argv[1]`
  * @returns {boolean}
  */
-export function isEntryPoint(moduleUrl, argv1 = process.argv[1]) {
+export function isEntryPoint(moduleUrl, argv1 = process.argv[1], options = {}) {
   // `undefined` (a REPL, or `node -e`) is the real case; the broader `typeof` also refuses a
   // stray `null`/number rather than letting it reach `realpathSync` and throw.
   if (typeof argv1 !== "string") return false;
-  return canonicalPath(argv1) === canonicalPath(fileURLToPath(moduleUrl));
+  const platform = options.platform ?? process.platform;
+  return pathsEqual(canonicalPath(argv1), canonicalPath(fileURLToPath(moduleUrl)), platform);
 }

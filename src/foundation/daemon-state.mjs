@@ -22,6 +22,8 @@ import {
   writeFileSync,
 } from "node:fs";
 
+import { renameSyncWithRetry } from "./fs-atomic.mjs";
+
 /** A lock older than this belongs to a start that died; it may be reclaimed. */
 export const LOCK_STALE_MS = 60_000;
 
@@ -29,8 +31,10 @@ export const LOCK_STALE_MS = 60_000;
 const START_TOKEN_CACHE_MS = 5_000;
 
 /** Create a directory only this user can read or traverse. */
-export function ensurePrivateDir(dir) {
+export function ensurePrivateDir(dir, options = {}) {
+  const platform = options.platform ?? process.platform;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (platform === "win32") return;
   try {
     chmodSync(dir, 0o700);
   } catch {
@@ -59,6 +63,7 @@ export function readJsonFile(path) {
  *   external filesystem; production passes nothing.
  */
 export function writeJsonFile(path, value, fs = {}) {
+  const platform = fs.platform ?? process.platform;
   const fsync = typeof fs.fsyncSync === "function" ? fs.fsyncSync : fsyncSync;
   const rename = typeof fs.renameSync === "function" ? fs.renameSync : renameSync;
   const temp = `${path}.${process.pid}.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}.tmp`;
@@ -70,12 +75,13 @@ export function writeJsonFile(path, value, fs = {}) {
     } finally {
       closeSync(fd);
     }
-    rename(temp, path);
+    renameSyncWithRetry(temp, path, { platform, rename, sleep: fs.sleepSync });
   } finally {
     // A failed write or publish must not leave a temp file behind; after a
     // successful rename this is a no-op.
     rmSync(temp, { force: true });
   }
+  if (platform === "win32") return;
   try {
     chmodSync(path, 0o600);
   } catch {

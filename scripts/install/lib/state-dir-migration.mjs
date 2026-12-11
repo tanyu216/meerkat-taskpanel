@@ -32,9 +32,10 @@ import {
   chmodSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 
 import { pidAlive, pidMatches } from "../../../src/foundation/daemon-state.mjs";
+import { normalizePathForCompare, renameSyncWithRetry } from "../../../src/foundation/fs-atomic.mjs";
 import { QUEUE_FILES, STATE_FILES } from "../../../src/foundation/loop-state.mjs";
 import { hasLoopState } from "../../../src/foundation/state-dir.mjs";
 
@@ -199,7 +200,7 @@ function copyEntry(from, to, name) {
   }
   if (!info.isFile()) return;
   copyFileSync(source, dest);
-  chmodSync(dest, 0o600);
+  if (process.platform !== "win32") chmodSync(dest, 0o600);
 }
 
 /**
@@ -228,6 +229,24 @@ function sanitizeSessions(file) {
 }
 
 /**
+ * Whether either resolved directory is nested inside the other.
+ *
+ * @param {string} from
+ * @param {string} to
+ * @param {{platform?: string, sep?: string}} [options]
+ * @returns {boolean}
+ */
+export function isNestedDir(from, to, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const pathSep = options.sep ?? (platform === "win32" ? "\\" : sep);
+  const a = normalizePathForCompare(from, platform);
+  const b = normalizePathForCompare(to, platform);
+  const prefixA = a.endsWith(pathSep) ? a : `${a}${pathSep}`;
+  const prefixB = b.endsWith(pathSep) ? b : `${b}${pathSep}`;
+  return a.startsWith(prefixB) || b.startsWith(prefixA);
+}
+
+/**
  * Move one legacy state directory to the new location.
  *
  * @param {{from: string, to: string, dryRun?: boolean, now?: () => number, log?: (line: string) => void, isAlive?: (pid: number) => boolean}} input
@@ -241,7 +260,7 @@ export function migrateLoopState(input) {
 
   if (from === to) return { ok: true, moved: false, reason: "source and target are the same", backup: null };
   if (!hasLegacyState(from)) return { ok: true, moved: false, reason: "no legacy loop state", backup: null };
-  if (from.startsWith(`${to}${"/"}`) || to.startsWith(`${from}${"/"}`)) {
+  if (isNestedDir(from, to)) {
     return { ok: false, moved: false, reason: "source and target are nested", backup: null };
   }
   const live = liveHolders(from, { isAlive: input.isAlive });
@@ -278,11 +297,11 @@ export function migrateLoopState(input) {
     sanitizeSessions(join(tmp, QUEUE_FILES.sessions));
     const idFile = join(tmp, STATE_FILES.loopId);
     if (!existsSync(idFile)) writeFileSync(idFile, `${randomUUID()}\n`, { encoding: "utf8", mode: 0o600 });
-    chmodSync(tmp, 0o700);
-    renameSync(tmp, to);
+    if (process.platform !== "win32") chmodSync(tmp, 0o700);
+    renameSyncWithRetry(tmp, to);
     // Keep the old directory as a rollback copy; the source path disappears only
     // after the copy is committed.
-    renameSync(from, backup);
+    renameSyncWithRetry(from, backup);
     log(`relocate-state: moved ${from} -> ${to}; backup at ${backup}`);
     return { ok: true, moved: true, reason: null, backup };
   } catch (error) {

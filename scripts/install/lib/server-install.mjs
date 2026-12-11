@@ -24,6 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
 import { isEntryPoint } from "../../../src/foundation/entry-guard.mjs";
+import { npmSpawnSpec } from "../../../src/foundation/fs-atomic.mjs";
 import { render, writeFileIdempotent } from "./apply.mjs";
 
 /** Files copied beside `src/` for metadata and licenses. */
@@ -282,7 +283,7 @@ export function installServer(input) {
     const dataDir = join(tree, ".data");
     if (!existsSync(dataDir)) {
       mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-      chmodSync(dataDir, 0o700);
+      if (process.platform !== "win32") chmodSync(dataDir, 0o700);
       log(`created ${dataDir} (0700)`);
     }
 
@@ -293,10 +294,12 @@ export function installServer(input) {
     });
     if (web.action === "build") {
       log(`building web/dist in ${web.cwd}`);
-      const built = spawnSync("npm", ["run", "build"], {
+      const npmSpec = npmSpawnSpec(["run", "build"]);
+      const built = spawnSync(npmSpec.command, npmSpec.args, {
         cwd: web.cwd,
         encoding: "utf8",
         env: process.env,
+        ...npmSpec.options,
       });
       if (built.status === 0 && existsSync(join(source.webDist, "index.html"))) {
         web = { action: "copy", source: source.webDist };

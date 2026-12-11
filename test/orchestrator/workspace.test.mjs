@@ -3230,3 +3230,54 @@ describe("orchestrator/workspace — real git", () => {
     }
   });
 });
+
+describe("removeDirectoryLink — Windows junction fallback", () => {
+  it("falls back to rmdirSync when unlinkSync fails on a Windows directory junction", () => {
+    const calls = [];
+    const removed = ws.removeDirectoryLink("C:\\repo\\web\\node_modules", {
+      unlinkSync: (p) => {
+        calls.push(["unlink", p]);
+        const err = new Error("EPERM");
+        err.code = "EPERM";
+        throw err;
+      },
+      rmdirSync: (p) => {
+        calls.push(["rmdir", p]);
+      },
+      rmSync: () => {
+        calls.push(["rm"]);
+      },
+    });
+    assert.equal(removed, true);
+    assert.deepEqual(calls, [
+      ["unlink", "C:\\repo\\web\\node_modules"],
+      ["rmdir", "C:\\repo\\web\\node_modules"],
+    ]);
+  });
+
+  it("falls back to rmSync when both unlinkSync and rmdirSync fail, and returns false if all fail", () => {
+    const calls = [];
+    const ok = ws.removeDirectoryLink("link", {
+      unlinkSync: () => {
+        calls.push("unlink");
+        throw new Error("EPERM");
+      },
+      rmdirSync: () => {
+        calls.push("rmdir");
+        throw new Error("EINVAL");
+      },
+      rmSync: () => {
+        calls.push("rm");
+      },
+    });
+    assert.equal(ok, true);
+    assert.deepEqual(calls, ["unlink", "rmdir", "rm"]);
+
+    const failed = ws.removeDirectoryLink("link", {
+      unlinkSync: () => { throw new Error("fail"); },
+      rmdirSync: () => { throw new Error("fail"); },
+      rmSync: () => { throw new Error("fail"); },
+    });
+    assert.equal(failed, false);
+  });
+});

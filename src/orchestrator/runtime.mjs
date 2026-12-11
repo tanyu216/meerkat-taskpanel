@@ -19,7 +19,6 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -35,6 +34,7 @@ import {
 } from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
+import { renameSyncWithRetry } from "../foundation/fs-atomic.mjs";
 import { STOP_DRAIN_MS, wedgeKillAction } from "../foundation/loop-state.mjs";
 import { probeHealth } from "../foundation/transport/autostart.mjs";
 import { readPointer } from "../foundation/transport/runtime.mjs";
@@ -123,7 +123,7 @@ export function saveRegistry(path, registry) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(registry, null, 2)}\n`);
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 // ---------------------------------------------------------------------------
@@ -154,7 +154,7 @@ export function saveSubscribeState(path, state) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 /**
@@ -547,7 +547,7 @@ export function saveLastOk(path, { mechanism, at, actor = null, periodSeconds = 
     tmp,
     `${JSON.stringify({ mechanism, last_ok: at, mechanism_actor: actor, cadence_period_min: periodSeconds === null ? null : periodSeconds / 60 }, null, 2)}\n`,
   );
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 /** The peer's last-successful-run marker, with the cadence it declares. */
@@ -1006,7 +1006,7 @@ export function recordContinuePid(path, pid, startedAt, token = null) {
   const owner = token ?? existing?.token ?? null;
   if (owner !== null) holder.token = owner;
   writeFileSync(tmp, `${JSON.stringify(holder, null, 2)}\n`);
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 /**

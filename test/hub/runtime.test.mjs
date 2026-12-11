@@ -16,11 +16,13 @@ import { after, describe, it } from "node:test";
 
 import {
   acquireLock,
+  ensureHub,
   hubCall,
   hubDir,
   hubHealthy,
   hubKey,
   hubPaths,
+  HUB_PROTOCOL,
   lockIsStale,
   pidAlive,
   readJsonFile,
@@ -302,6 +304,56 @@ describe("hub runtime", () => {
       assert.deepEqual(outcome, { stopped: true, pid: child.pid, reason: "stopped", signal: "SIGTERM" });
       // The pid is still alive: the decision is made by the files it cleared.
       assert.equal(pidAlive(child.pid), true);
+    });
+  });
+
+  describe("ensureHub — detached spawn options", () => {
+    it("spawns the detached hub with windowsHide: true", async () => {
+      const stateDir = tempDir();
+      const env = { ...process.env, XDG_RUNTIME_DIR: stateDir };
+      const url = "http://127.0.0.1:19527";
+      const token = "td_test_token";
+      const paths = hubPaths(url, token, env);
+      const { port } = await listen((socket) => {
+        socket.setEncoding("utf8");
+        let buf = "";
+        socket.on("data", (chunk) => {
+          buf += chunk;
+          let idx;
+          while ((idx = buf.indexOf("\n")) >= 0) {
+            const msg = JSON.parse(buf.slice(0, idx));
+            buf = buf.slice(idx + 1);
+            if (msg.op === "hello") socket.write('{"op":"hello","ok":true}\n');
+            else if (msg.op === "ping") socket.write('{"op":"ping","ok":true}\n');
+          }
+        });
+      });
+
+      let recorded = null;
+      const fakeSpawn = (cmd, args, opts) => {
+        recorded = { cmd, args, opts };
+        writeJsonFile(paths.pointer, {
+          protocol: HUB_PROTOCOL,
+          port,
+          token: "hub_tok",
+          pid: process.pid,
+        });
+        return { unref() {} };
+      };
+
+      const res = await ensureHub({
+        url,
+        token,
+        actorKind: "codex",
+        entry: "scripts/run.mjs",
+        env,
+        waitTimeoutMs: 2_000,
+        spawnFn: fakeSpawn,
+      });
+      assert.equal(res.spawned, true);
+      assert.ok(recorded !== null, "spawnFn should be called");
+      assert.equal(recorded.opts.detached, true);
+      assert.equal(recorded.opts.windowsHide, true);
     });
   });
 });

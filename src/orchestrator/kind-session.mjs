@@ -26,10 +26,12 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, resolve, win32 } from "node:path";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import { isWindowsBatchCommand, prepareWin32BatchSpawn } from "../foundation/fs-atomic.mjs";
 import { DEFAULT_TURN_IDLE_MS, DEFAULT_TURN_TOOL_MS } from "../foundation/loop-state.mjs";
+import { resolveCommand } from "./platforms.mjs";
 import { RESUME_REJECTED, isResumeRejectedState } from "./resume-lifecycle.mjs";
 import {
   CAPABILITY_REASON,
@@ -776,6 +778,86 @@ function createSessionHarness({
 }
 
 /**
+ * Extract the Node.js script target from a standard npm/cmd-shim `.cmd` wrapper.
+ *
+ * Running the underlying JS entry with `process.execPath` avoids `cmd.exe`
+ * entirely — preserving multi-line arguments (such as `--append-system-prompt`)
+ * that `cmd.exe` cannot carry safely.
+ *
+ * @param {string} cmdFile
+ * @param {{readFile?: typeof readFileSync, exists?: typeof existsSync, platform?: string}} [options]
+ * @returns {string|null}
+ */
+export function extractNpmCmdTarget(cmdFile, options = {}) {
+  const readFile = typeof options.readFile === "function" ? options.readFile : readFileSync;
+  const exists = typeof options.exists === "function" ? options.exists : existsSync;
+  const platform = options.platform ?? process.platform;
+  let content;
+  try {
+    content = String(readFile(cmdFile, "utf8"));
+  } catch {
+    return null;
+  }
+  const match = /"%_prog%"\s+"%dp0%\\([^"]+\.(?:[cm]?js))"\s+%\*/i.exec(content)
+    ?? /"?%dp0%\\([^"]+\.(?:[cm]?js))"?\s+%\*/i.exec(content);
+  if (match === null) return null;
+  const rel = match[1];
+  const baseDir = platform === "win32" ? win32.dirname(cmdFile) : dirname(cmdFile);
+  const target = platform === "win32" ? win32.resolve(baseDir, rel) : resolve(baseDir, rel.replace(/\\/g, "/"));
+  return exists(target) ? target : null;
+}
+
+/**
+ * Resolve and prepare child spawn arguments across POSIX and Windows.
+ *
+ * On Windows, bare command names are resolved via `PATHEXT`; `.cmd`/`.bat`
+ * wrappers either invoke their underlying npm Node entrypoint directly or fall
+ * back to `ComSpec /d /s /c` with safe argument quoting and `windowsHide: true`.
+ *
+ * @param {string} bin
+ * @param {readonly string[]} args
+ * @param {{
+ *   env?: NodeJS.ProcessEnv,
+ *   platform?: string,
+ *   resolveBin?: typeof resolveCommand,
+ *   nodeExecPath?: string,
+ *   readFile?: typeof readFileSync,
+ *   exists?: typeof existsSync,
+ * }} [options]
+ * @returns {{command: string, args: string[], options: Record<string, unknown>}}
+ */
+export function prepareSpawn(bin, args = [], options = {}) {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  if (platform !== "win32") {
+    return { command: bin, args: [...args], options: {} };
+  }
+  const resolveBin = typeof options.resolveBin === "function" ? options.resolveBin : resolveCommand;
+  const nodeExecPath = options.nodeExecPath ?? process.execPath;
+  const resolved = resolveBin(bin, { env, platform }) ?? bin;
+  if (isWindowsBatchCommand(resolved)) {
+    const jsTarget = extractNpmCmdTarget(resolved, {
+      readFile: options.readFile,
+      exists: options.exists,
+      platform,
+    });
+    if (jsTarget !== null) {
+      return {
+        command: nodeExecPath,
+        args: [jsTarget, ...args],
+        options: { windowsHide: true },
+      };
+    }
+    return prepareWin32BatchSpawn(resolved, args, { env });
+  }
+  return {
+    command: resolved,
+    args: [...args],
+    options: { windowsHide: true },
+  };
+}
+
+/**
  * Managed child-process stdio transport with EPIPE protection and structured exit metadata.
  */
 function createStdioProcess({
@@ -793,10 +875,16 @@ function createStdioProcess({
   onExit,
 }) {
   let exited = false;
-  const spawnOptions = { env, stdio: ["pipe", "pipe", "pipe"] };
+  const prepared = prepareSpawn(bin, args, { env });
+  const spawnOptions = {
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+    ...prepared.options,
+  };
   if (typeof cwd === "string" && cwd !== "") spawnOptions.cwd = cwd;
 
-  const child = spawn(bin, args, spawnOptions);
+  const child = spawn(prepared.command, prepared.args, spawnOptions);
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
   child.stdout.on("data", lineSplitter(onLine));

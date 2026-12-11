@@ -18,7 +18,7 @@
  */
 
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -163,10 +163,21 @@ export function resolveRuntimePointerPath(options = {}) {
   const home = options.home ?? homedir();
 
   const override = env[RUNTIME_POINTER_ENV];
-  if (typeof override === "string" && override.trim() !== "") return resolve(override);
+  if (typeof override === "string" && override.trim() !== "") {
+    return platform === "win32" ? win32.resolve(override) : resolve(override);
+  }
 
   if (platform === "darwin") {
     return join(home, "Library", "Application Support", "MeerkatTaskPanel", "runtime.json");
+  }
+
+  if (platform === "win32") {
+    const local = env.LOCALAPPDATA?.trim();
+    const base =
+      typeof local === "string" && local !== ""
+        ? win32.resolve(local)
+        : win32.join(home, "AppData", "Local");
+    return win32.join(base, "meerkat-taskpanel", "runtime.json");
   }
 
   const xdg = env.XDG_STATE_HOME;

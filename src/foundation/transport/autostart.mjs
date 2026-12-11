@@ -159,6 +159,7 @@ export async function spawnTaskd(options) {
   try {
     child = spawnFn(process.execPath, [serverEntry()], {
       detached: true,
+      windowsHide: true,
       stdio: ["ignore", "ignore", "ignore"],
       env: childEnv,
     });

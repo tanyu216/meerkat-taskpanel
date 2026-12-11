@@ -12,6 +12,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -25,6 +26,7 @@ import { describe, it } from "node:test";
 
 import { DIRECTOR_SKILL_NAME } from "../../src/foundation/constants.mjs";
 import {
+  isPathInsideRoot,
   loadRoles,
   renderRoutingTable,
   roleVariant,
@@ -638,5 +640,63 @@ describe("skill fingerprint", () => {
     } finally {
       f.cleanup();
     }
+  });
+
+  it("hashes files in deterministic UTF-16 code-point order rather than locale order", () => {
+    const f = fixture();
+    try {
+      const dir = join(f.base, "codepoint-skill");
+      mkdirSync(dir, { recursive: true });
+      // In UTF-16 code-point order: "B.md" (0x42) < "_a.md" (0x5F) < "a.md" (0x61).
+      // en-US localeCompare sorts "_a.md", "a.md", "B.md" differently.
+      writeFileSync(join(dir, "a.md"), "alpha\n", "utf8");
+      writeFileSync(join(dir, "B.md"), "beta\n", "utf8");
+      writeFileSync(join(dir, "_a.md"), "under\n", "utf8");
+
+      const expected = createHash("sha256");
+      for (const [rel, body] of [
+        ["B.md", "beta\n"],
+        ["_a.md", "under\n"],
+        ["a.md", "alpha\n"],
+      ]) {
+        expected.update(rel);
+        expected.update("\0");
+        expected.update(body);
+        expected.update("\0");
+      }
+
+      assert.equal(skillFingerprint(dir), expected.digest("hex"));
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  it("compares resolved role paths case-insensitively on win32/darwin and rejects sibling escapes", () => {
+    assert.equal(
+      isPathInsideRoot("C:\\Users\\tester\\Skills\\dev", "c:\\users\\tester\\skills\\dev\\SKILL.md", {
+        platform: "win32",
+      }),
+      true,
+    );
+    assert.equal(
+      isPathInsideRoot("C:\\Users\\tester\\Skills\\dev", "C:\\Users\\tester\\Skills\\dev2\\SKILL.md", {
+        platform: "win32",
+      }),
+      false,
+    );
+    assert.equal(
+      isPathInsideRoot("/tmp/Skills/dev", "/tmp/skills/dev/SKILL.md", {
+        platform: "darwin",
+        sep: "/",
+      }),
+      true,
+    );
+    assert.equal(
+      isPathInsideRoot("/tmp/Skills/dev", "/tmp/skills/dev/SKILL.md", {
+        platform: "linux",
+        sep: "/",
+      }),
+      false,
+    );
   });
 });
