@@ -18,6 +18,7 @@ import {
   backoffDelay,
   detailRefetch,
   invalidatesAgentsSummary,
+  invalidatesLlmRouting,
   invalidatesWaitingPayload,
   isKnownEvent,
   resyncQuery,
@@ -162,5 +163,12 @@ describe("web/events — the reconnect ladder (T-20261014-213238)", () => {
     // import the server's constant; this is the one place the two meet, and it
     // is a test rather than a comment precisely so a rename cannot half-land.
     assert.equal(SHUTDOWN_EVENT, SSE_SHUTDOWN_EVENT);
+  });
+
+  it("flags llm_routing.updated for routing sync without triggering a board reload (TP-0750)", () => {
+    assert.equal(isKnownEvent("llm_routing.updated"), true);
+    assert.equal(tasklessNeedsReload("llm_routing.updated"), false);
+    assert.equal(invalidatesLlmRouting("llm_routing.updated"), true);
+    assert.equal(invalidatesLlmRouting("task_updated"), false);
   });
 });

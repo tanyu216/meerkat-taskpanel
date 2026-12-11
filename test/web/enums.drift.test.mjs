@@ -42,6 +42,11 @@ import {
   HUMAN_KIND as WEB_HUMAN_KIND,
   INTAKE_STATUS,
   INTAKE_STATUSES,
+  LLM_MODEL_ACTOR_KINDS,
+  LLM_MODEL_SOURCE,
+  LLM_MODEL_SOURCES,
+  LLM_ROUTING_TARGET_AUTO,
+  LLM_ROUTING_TARGET_KINDS,
   NON_TERMINAL_STATUSES,
   PRIORITIES as WEB_PRIORITIES,
   PRIORITY,
@@ -154,5 +159,13 @@ describe("web/enums.drift — the browser's copies of the board's closed sets", 
 
   it("names the evolution evaluation word the domain stores", () => {
     assert.equal(WEB_EVOLUTION_EVALUATION_REVIEW, EVOLUTION_EVALUATION_REVIEW);
+  });
+
+  it("mirrors the LLM routing vocabularies (0017 / ADR 0055)", () => {
+    assert.deepEqual({ ...LLM_MODEL_SOURCE }, { ...boardVocabulary.LLM_MODEL_SOURCE });
+    assert.deepEqual([...LLM_MODEL_SOURCES], [...boardVocabulary.LLM_MODEL_SOURCES]);
+    assert.deepEqual([...LLM_MODEL_ACTOR_KINDS], [...boardVocabulary.LLM_MODEL_ACTOR_KINDS]);
+    assert.equal(LLM_ROUTING_TARGET_AUTO, boardVocabulary.LLM_ROUTING_TARGET_AUTO);
+    assert.deepEqual([...LLM_ROUTING_TARGET_KINDS], [...boardVocabulary.LLM_ROUTING_TARGET_KINDS]);
   });
 });
