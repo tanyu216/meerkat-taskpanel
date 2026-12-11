@@ -18,10 +18,18 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { after, describe, it } from "node:test";
+import {
+  IS_WINDOWS,
+  assertPosixMode,
+  chmodPosix,
+  createDirLink,
+  prependPath,
+  writeFakeCli,
+} from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
 import { mergeSettings } from "../../scripts/install/lib/apply.mjs";
@@ -63,7 +71,7 @@ function snapshotTree(dir) {
 }
 
 function isExecutable(path) {
-  return (statSync(path).mode & 0o111) !== 0;
+  return IS_WINDOWS ? existsSync(path) : (statSync(path).mode & 0o111) !== 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -298,7 +306,7 @@ describe("agent bundle: claude", () => {
  * writes that tool's actor identity. The install adopts it — backup, then its own
  * shim — but only inside the home it was told to install into.
  */
-describe("install.sh: adopts a foreign taskctl on PATH", () => {
+describe("install.sh: adopts a foreign taskctl on PATH", { skip: IS_WINDOWS }, () => {
   const FOREIGN = "#!/usr/bin/env bash\n# deployed by another tool\n# taskctl shim\nexec node /elsewhere/cli.mjs \"$@\"\n";
 
   /** Put a file on PATH ahead of everything else, and return the env for it. */
@@ -307,8 +315,8 @@ describe("install.sh: adopts a foreign taskctl on PATH", () => {
     mkdirSync(bin, { recursive: true });
     const shim = join(bin, "taskctl");
     writeFileSync(shim, body, "utf8");
-    chmodSync(shim, 0o755);
-    return { shim, env: agentEnv(home, { PATH: `${bin}:${process.env.PATH}` }) };
+    chmodPosix(shim, 0o755);
+    return { shim, env: agentEnv(home, { PATH: prependPath(bin) }) };
   }
 
   function backupsOf(shim) {
@@ -337,10 +345,10 @@ describe("install.sh: adopts a foreign taskctl on PATH", () => {
     const home = makeTempDir();
     const outside = makeTempDir();
     writeFileSync(join(outside, "taskctl"), FOREIGN, "utf8");
-    chmodSync(join(outside, "taskctl"), 0o755);
+    chmodPosix(join(outside, "taskctl"), 0o755);
 
     const run = runInstall(["--target", "claude", "--agent-name", "alice"], agentEnv(home, {
-      PATH: `${outside}:${process.env.PATH}`,
+      PATH: prependPath(outside),
     }));
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /outside .*left alone/);
@@ -613,7 +621,7 @@ describe("agent bundle: legacy board-skill directory", () => {
       JSON.stringify({ projects: [{ project: "Elsewhere", local_path: "/tmp/elsewhere" }] }),
     );
     mkdirSync(join(home, ".claude", "skills"), { recursive: true });
-    symlinkSync(join(checkout, "skills", "meerkat-cli"), join(home, ".claude", "skills", "meerkat-cli"));
+    createDirLink(join(checkout, "skills", "meerkat-cli"), join(home, ".claude", "skills", "meerkat-cli"));
 
     const result = runInstall(["--target", "claude"], agentEnv(home));
     assert.equal(result.status, 0, result.stderr);
@@ -635,7 +643,7 @@ describe("agent bundle: legacy board-skill directory", () => {
     mkdirSync(join(checkout, "roles"), { recursive: true });
     writeFileSync(join(checkout, "projects.json"), '{"projects":[]}');
     mkdirSync(dirname(legacy), { recursive: true });
-    symlinkSync(checkout, legacy);
+    createDirLink(checkout, legacy);
 
     const result = runInstall(["--target", "claude"], agentEnv(home));
     assert.equal(result.status, 0, result.stderr);
@@ -750,12 +758,12 @@ describe("agent bundle: retired project-map key", () => {
       shared,
       "TASKD_TOKEN=td_abcdefghijklmnopqrstuvwxyz\nMEERKAT_TASKPANEL_PROJECTS_JSON=/tmp/old.json\n",
     );
-    chmodSync(shared, 0o600);
+    chmodPosix(shared, 0o600);
 
     const result = runInstall(["--target", "claude"], agentEnv(home, { MEERKAT_TASKPANEL_ENV_FILE: shared }));
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(readFileSync(shared, "utf8"), /PROJECTS_JSON/);
-    assert.equal(statSync(shared).mode & 0o777, 0o600, "the token file must stay owner-only");
+    assertPosixMode(shared, 0o600, "the token file must stay owner-only");
   });
 
   it("does not resurrect the key from a per-kind file on a forced rewrite", () => {
@@ -910,9 +918,10 @@ describe("agent bundle: --force preserves operator data", () => {
 
     const settings = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
     assert.equal(settings.env.TASKCTL_HUMAN, "Terry");
+    const shimPath = join(home, ".claude", "bin", IS_WINDOWS ? "taskctl.cmd" : "taskctl");
     assert.match(
-      readFileSync(join(home, ".claude", "bin", "taskctl"), "utf8"),
-      /TASKCTL_HUMAN:-Terry\}/,
+      readFileSync(shimPath, "utf8"),
+      IS_WINDOWS ? /TASKCTL_HUMAN=Terry/ : /TASKCTL_HUMAN:-Terry\}/,
       "the shim's baked default is the same record",
     );
   });
@@ -1007,11 +1016,15 @@ describe("cross-platform shims and Node SessionStart hook", () => {
     assert.equal(run.status, 0, run.stderr);
 
     const hook = join(home, ".claude", "hooks", "meerkat-taskpanel-session-start.mjs");
-    const shim = join(home, ".claude", "bin", "taskctl");
+    const shimDir = join(home, ".claude", "bin");
+    const shim = join(shimDir, IS_WINDOWS ? "taskctl.cmd" : "taskctl");
 
     // 1. Replace shim with a fast fake that prints one candidate line and echoes args.
-    writeFileSync(shim, '#!/usr/bin/env bash\necho "TP-0001 ready ($*)"\n', "utf8");
-    chmodSync(shim, 0o755);
+    writeFakeCli(
+      shimDir,
+      "taskctl",
+      'process.stdout.write(`TP-0001 ready (${process.argv.slice(2).join(" ")})\\n`);',
+    );
 
     const okRun = spawnSync(process.execPath, [hook], {
       encoding: "utf8",
@@ -1024,8 +1037,11 @@ describe("cross-platform shims and Node SessionStart hook", () => {
     assert.match(okRun.stdout, /-- the eight rules --/);
 
     // 2. Failing shim must never make the SessionStart hook fail (non-fatal contract).
-    writeFileSync(shim, '#!/usr/bin/env bash\necho "board unavailable" >&2\nexit 1\n', "utf8");
-    chmodSync(shim, 0o755);
+    writeFakeCli(
+      shimDir,
+      "taskctl",
+      'process.stderr.write("board unavailable\\n"); process.exit(1);',
+    );
 
     const failShimRun = spawnSync(process.execPath, [hook], { encoding: "utf8" });
     assert.equal(failShimRun.status, 0, "hook must stay exit 0 when shim fails");
@@ -1033,7 +1049,11 @@ describe("cross-platform shims and Node SessionStart hook", () => {
     assert.match(failShimRun.stdout, /-- the eight rules --/);
 
     // 3. Missing/non-executable shim prints the PATH-independent fallback with absolute paths.
-    chmodSync(shim, 0o644);
+    if (IS_WINDOWS) {
+      rmSync(shim, { force: true });
+    } else {
+      chmodPosix(shim, 0o644);
+    }
     const cleanEnv = { ...process.env };
     delete cleanEnv.TASKCTL_AGENT;
     const missingRun = spawnSync(process.execPath, [hook], { encoding: "utf8", env: cleanEnv });

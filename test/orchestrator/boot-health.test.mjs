@@ -126,7 +126,7 @@ describe("boot-health — the process lifecycle", () => {
   it("arms the record at start, preserving the previous streak", () => {
     const h = harness({ bootFailures: 2, lastCrash: iso(NOW - 10), starts: [iso(NOW - 20)] });
     assert.equal(h.writes.length, 1);
-    assert.equal(h.writes[0].path, "/state/supervisor.health.json");
+    assert.equal(h.writes[0].path, join("/state", "supervisor.health.json"));
     const record = h.writes[0].value;
     assert.equal(record.startedAt, iso(NOW));
     assert.equal(record.pid, 4242);

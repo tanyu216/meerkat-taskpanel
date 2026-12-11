@@ -200,13 +200,44 @@ jobs:
       - name: Run verification inside the container
         run: docker run --rm meerkat-taskpanel:verify bash docker/verify-in-container.sh
 
+  # Lightweight native verification on macOS and Windows: installer self-test,
+  # offline tarball pack/install/boot, and the core cross-platform test subset.
+  # Linux (`check` + `docker`) remains the authoritative full gate (coverage
+  # floors, frontend bundle build, web DOM tests, and container e2e).
+  cross-platform:
+    name: cross-platform (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: Installer self-test
+        run: node scripts/install/test.mjs
+
+      # `web/dist` is built only in the Linux `docker` job and is gitignored.
+      # `--stub-web-dist` stages a minimal HTML shell for native tarball-install
+      # verification and removes both the stub and packed tarball before exiting.
+      - name: Offline tarball install and boot
+        run: node scripts/verify/tarball-install.mjs --stub-web-dist
+
+      - name: Core cross-platform tests
+        run: node scripts/verify/cross-platform-tests.mjs
+
   # The single required status check. `if: always()` is load-bearing: without it a
   # failed dependency would skip this job, and a skipped required check is exactly
   # the silent-green case the aggregation exists to prevent.
   ci-success:
     name: ci-success
     if: always()
-    needs: [check, docker, contract, paths, signposts]
+    needs: [check, docker, cross-platform, contract, paths, signposts]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

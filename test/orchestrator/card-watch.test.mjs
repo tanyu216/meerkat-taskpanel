@@ -9,6 +9,7 @@
  */
 
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
@@ -32,11 +33,11 @@ const HUB = { pointer: { port: 4321, token: "hub-token" }, token: "hub-token", u
 describe("orchestrator/card-watch — the request", () => {
   it("builds the card-and-original paths under one target directory", () => {
     assert.deepEqual(briefCards("/work", "PROJ-0002"), [
-      { ref: "PROJ-0002", out: "/work/.meerkat/PROJ-0002/card.md" },
+      { ref: "PROJ-0002", out: join("/work", ".meerkat", "PROJ-0002", "card.md") },
     ]);
     assert.deepEqual(briefCards("/work", "PROJ-0002", "PROJ-0001"), [
-      { ref: "PROJ-0002", out: "/work/.meerkat/PROJ-0002/card.md" },
-      { ref: "PROJ-0001", out: "/work/.meerkat/PROJ-0001/card.md" },
+      { ref: "PROJ-0002", out: join("/work", ".meerkat", "PROJ-0002", "card.md") },
+      { ref: "PROJ-0001", out: join("/work", ".meerkat", "PROJ-0001", "card.md") },
     ]);
   });
 

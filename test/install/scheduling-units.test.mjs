@@ -17,11 +17,12 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 import { loadRoles } from "../../src/foundation/roles.mjs";
+import { IS_POSIX, prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 import { buildNotificationSpec, dispatchNotification } from "../../scripts/install/templates/notify.mjs";
 
@@ -34,14 +35,11 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 after(cleanup);
 
 function makeFakeCli(binDir, name) {
-  const dest = join(binDir, name);
-  writeFileSync(dest, `#!/usr/bin/env bash\nexit 0\n`, "utf8");
-  chmodSync(dest, 0o755);
-  return dest;
+  return writeFakeCli(binDir, name, "process.exit(0);");
 }
 
 function installEnv(home, bin) {
-  return { ...process.env, MEERKAT_TASKPANEL_TARGET_HOME: home, PATH: `${bin}:${process.env.PATH}` };
+  return { ...process.env, MEERKAT_TASKPANEL_TARGET_HOME: home, PATH: prependPath(bin) };
 }
 
 // The taskd keepalive guard is skipped: it loads a real OS unit on install, and these
@@ -83,7 +81,7 @@ describe("install.sh: scheduling units", () => {
     makeFakeCli(bin, "claude");
     const run = runInstall(
       ["--target", "claude", "--prefix", home, "--dry-run"],
-      { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      { ...process.env, PATH: prependPath(bin) },
     );
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /scheduling[\\/]launchd[\\/]com\.meerkat-taskpanel\.ping\.plist/);
@@ -295,7 +293,9 @@ describe("install.sh: scheduling units", () => {
       notifier.includes(join(configDir, "logs", "alerts.log")),
       "the notifier appends to the config root's alerts.log",
     );
-    assert.ok(statSync(notifierPath).mode & 0o111, "the notifier must be executable (a unit runs it by path)");
+    if (IS_POSIX) {
+      assert.ok(statSync(notifierPath).mode & 0o111, "the notifier must be executable (a unit runs it by path)");
+    }
 
     // The loop's state directory exists even though no body is copied into it.
     assert.ok(existsSync(stateDir), "the state directory must exist after install");
@@ -851,7 +851,7 @@ describe("install.sh: the team skills' distribution", () => {
     makeFakeCli(bin, "claude");
     const run = runInstall(
       ["--target", "claude", "--prefix", home, "--dry-run"],
-      { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      { ...process.env, PATH: prependPath(bin) },
     );
     assert.equal(run.status, 0, run.stderr);
     assert.ok(

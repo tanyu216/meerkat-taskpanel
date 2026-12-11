@@ -28,6 +28,7 @@ import {
 } from "../../src/server/access-config.mjs";
 import { createTaskd } from "../../src/server/index.mjs";
 import { loadEnvFile } from "../../src/foundation/env-config.mjs";
+import { assertPosixMode } from "../helpers/cross-platform.mjs";
 import { ALLOW_CIDRS_ENV } from "../../src/foundation/constants.mjs";
 
 const tempDirs = [];
@@ -175,7 +176,7 @@ describe("server/access — the HTTP surface", () => {
     const text = readFileSync(envFile, "utf8");
     assert.match(text, /^TASKD_ALLOW_LIST_ENABLED=true$/m);
     assert.match(text, /^TASKD_ALLOW_CIDRS=10\.0\.0\.0\/8$/m);
-    assert.equal(statSync(envFile).mode & 0o777, 0o600);
+    assertPosixMode(envFile, 0o600);
 
     // The running policy took effect without a restart.
     const meta = dataOf(await call(first, "GET", "/meta"));

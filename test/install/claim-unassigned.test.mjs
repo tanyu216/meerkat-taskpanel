@@ -13,10 +13,11 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
+import { prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 import { claimUnassignedValue } from "../../scripts/install/lib/orchestrator.mjs";
 import { createLineReader } from "../../scripts/install/lib/wizard.mjs";
@@ -31,10 +32,7 @@ after(cleanup);
 
 /** An executable fake agent CLI that does nothing and exits 0. */
 function makeFakeCli(binDir, name) {
-  const dest = join(binDir, name);
-  writeFileSync(dest, `#!/usr/bin/env bash\nexit 0\n`, "utf8");
-  chmodSync(dest, 0o755);
-  return dest;
+  return writeFakeCli(binDir, name, "process.exit(0);");
 }
 
 /** An environment that sees fake agent CLIs and installs into an isolated home. */
@@ -45,7 +43,7 @@ function installEnv(home, bin) {
     // The taskd guard loads a real OS unit on install; its own cases live in
     // `taskd-guard.test.mjs`. This is the contract's test-only bypass.
     MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
-    PATH: `${bin}:${process.env.PATH}`,
+    PATH: prependPath(bin),
   };
 }
 
@@ -119,7 +117,7 @@ describe("install.sh: claim-unassigned flags and persisted config", () => {
     makeFakeCli(bin, "claude");
     const run = runInstall(
       ["--target", "claude", "--prefix", home, "--claim-unassigned=maybe"],
-      { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      { ...process.env, PATH: prependPath(bin) },
     );
     assert.equal(run.status, 2);
     assert.match(run.stderr, /--claim-unassigned/);
@@ -132,7 +130,7 @@ describe("install.sh: claim-unassigned flags and persisted config", () => {
     makeFakeCli(bin, "claude");
     const run = runInstall(
       ["--target", "claude", "--prefix", home, "--dry-run"],
-      { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      { ...process.env, PATH: prependPath(bin) },
     );
     assert.equal(run.status, 0, run.stderr);
     assert.equal(existsSync(join(home, ".claude")), false);
@@ -214,7 +212,7 @@ describe("install.sh: the workflow config", () => {
     for (const flag of ["--workflow=maybe", "--recover-stale=sometimes"]) {
       const run = runInstall(["--target", "claude", "--prefix", home, flag], {
         ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
+        PATH: prependPath(bin),
       });
       assert.equal(run.status, 2, `${flag} must be a usage error`);
       assert.match(run.stderr, flag.startsWith("--workflow") ? /--workflow/ : /--recover-stale/);
@@ -304,7 +302,7 @@ describe("install.sh: the scheduler's two clocks", () => {
     for (const flag of ["--ping-interval=0", "--continue-interval=abc", "--continue=maybe"]) {
       const run = runInstall(["--target", "claude", "--prefix", home, flag], {
         ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
+        PATH: prependPath(bin),
       });
       assert.equal(run.status, 2, `${flag} must be a usage error`);
       assert.equal(existsSync(join(home, ".claude")), false);

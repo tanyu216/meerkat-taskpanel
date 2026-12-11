@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 
 import { SKILL_ORIGIN_FILENAME, SKILL_ORIGIN_SCHEMA } from "../../src/foundation/skill-origin.mjs";
@@ -49,11 +49,11 @@ describe("skill-origin-file — the path", () => {
   it("lands at the config root, relocated by MEERKAT_TASKPANEL_CONFIG_DIR", () => {
     assert.equal(
       defaultSkillOriginPath({}, { root: "/program-root" }),
-      join("/program-root", SKILL_ORIGIN_FILENAME),
+      join(resolve("/program-root"), SKILL_ORIGIN_FILENAME),
     );
     assert.equal(
       defaultSkillOriginPath({ MEERKAT_TASKPANEL_CONFIG_DIR: "/elsewhere" }, { cwd: "/" }),
-      join("/elsewhere", SKILL_ORIGIN_FILENAME),
+      join(resolve("/elsewhere"), SKILL_ORIGIN_FILENAME),
     );
   });
 });

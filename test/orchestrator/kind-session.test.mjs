@@ -9,10 +9,12 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+
+import { writeFakeCli } from "../helpers/cross-platform.mjs";
 
 import {
   RESUME_VERDICT,
@@ -39,10 +41,7 @@ function makeTempDir() {
 }
 
 function makeFakeCli(dir, name, body) {
-  const file = join(dir, name);
-  writeFileSync(file, `#!/usr/bin/env node\n${body}\n`, "utf8");
-  chmodSync(file, 0o755);
-  return file;
+  return writeFakeCli(dir, name, body);
 }
 
 after(() => {

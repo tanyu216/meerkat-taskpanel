@@ -32,6 +32,7 @@ import { join } from "node:path";
 
 import { kindCommands } from "../foundation/actor-kinds.mjs";
 import { LLM_MODEL_ACTOR_KINDS } from "../foundation/board-vocabulary.mjs";
+import { prepareSpawn } from "./kind-session.mjs";
 import { BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import {
   CARD_DIGEST_MAX_ACCEPTANCE_CHARS,
@@ -414,7 +415,8 @@ async function invokeOneShotZeroTool({ bin, args, cwd, env, prompt, timeoutMs, s
   const bound = Math.max(10, Number(timeoutMs ?? SEMANTIC_ROUTER_TIMEOUT_MS));
   let child;
   try {
-    child = spawnFn(bin, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    const spec = spawnFn === spawn ? prepareSpawn(bin, args, { env }) : { command: bin, args, options: {} };
+    child = spawnFn(spec.command, spec.args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], ...spec.options });
   } catch (err) {
     return { ok: false, timedOut: false, error: err?.message ?? String(err) };
   }
@@ -466,10 +468,13 @@ async function invokeCodexZeroTool({ bin, cwd, env, systemPrompt, userPrompt, ti
   const bound = Math.max(10, Number(timeoutMs ?? SEMANTIC_ROUTER_TIMEOUT_MS));
   let child;
   try {
-    child = spawnFn(bin, ["app-server", "--listen", "stdio://"], {
+    const rpcArgs = ["app-server", "--listen", "stdio://"];
+    const spec = spawnFn === spawn ? prepareSpawn(bin, rpcArgs, { env }) : { command: bin, args: rpcArgs, options: {} };
+    child = spawnFn(spec.command, spec.args, {
       cwd,
       env,
       stdio: ["pipe", "pipe", "pipe"],
+      ...spec.options,
     });
   } catch (err) {
     return { ok: false, timedOut: false, error: err?.message ?? String(err) };
@@ -606,10 +611,13 @@ async function invokeAntigravityZeroTool({ bin, cwd, env, systemPrompt, userProm
   let child;
   try {
     // Deliberately omit `--dangerously-skip-permissions` and cancel every permission prompt.
-    child = spawnFn(bin, ["acp", "--stdio"], {
+    const acpArgs = ["acp", "--stdio"];
+    const spec = spawnFn === spawn ? prepareSpawn(bin, acpArgs, { env }) : { command: bin, args: acpArgs, options: {} };
+    child = spawnFn(spec.command, spec.args, {
       cwd,
       env,
       stdio: ["pipe", "pipe", "pipe"],
+      ...spec.options,
     });
   } catch (err) {
     return { ok: false, timedOut: false, error: err?.message ?? String(err) };

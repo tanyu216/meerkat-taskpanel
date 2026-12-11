@@ -7,7 +7,8 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodPosix } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -110,7 +111,7 @@ out({});
 `,
     "utf8",
   );
-  chmodSync(script, 0o755);
+  chmodPosix(script, 0o755);
   return {
     cli: script,
     readCalls: () =>

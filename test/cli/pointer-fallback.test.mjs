@@ -28,6 +28,7 @@ import test, { after, describe, it } from "node:test";
 
 import { ensureBoard, probeHealth, readPointer } from "../../src/foundation/transport/runtime.mjs";
 import { resolveRuntimePointerPath } from "../../src/foundation/runtime-locator.mjs";
+import { requestGracefulShutdown } from "../../src/foundation/shutdown-control.mjs";
 import {
   baseEnv,
   cleanupTempDirs,
@@ -304,18 +305,11 @@ async function startUnhealthyBoard() {
 async function stopSpawned(started) {
   const pid = started?.pointer?.pid;
   if (typeof pid !== "number") return;
-  try {
-    process.kill(pid, "SIGTERM");
-  } catch {
-    /* already gone */
-  }
-  await waitUntil(() => {
-    try {
-      process.kill(pid, 0);
-      return false;
-    } catch {
-      return true;
-    }
+  await requestGracefulShutdown({
+    dir: started?.pointer?.dataDir ?? null,
+    name: "taskd",
+    pid,
+    timeoutMs: 5_000,
   });
 }
 

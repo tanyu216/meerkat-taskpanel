@@ -19,7 +19,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -32,6 +31,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
+
+import { chmodPosix, prependPath, skipOnWindows, writeFakeCli } from "../helpers/cross-platform.mjs";
 
 import { readOpenQuestions, readPendingIntake } from "../../src/orchestrator/board.mjs";
 import { TASK_GC_META_FILE } from "../../src/foundation/card-brief.mjs";
@@ -815,7 +816,7 @@ describe("ping and continue entries", () => {
       "--repo", dir, "--state", join(dir, "state.json"),
       "--log", join(dir, "log"), "--continue-state", join(dir, "continue.state.json"),
       "--dry-run",
-    ], { TP_FAKE_CLAUDE: record, PATH: `${bin}:${process.env.PATH}` });
+    ], { TP_FAKE_CLAUDE: record, PATH: prependPath(bin) });
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stderr, /tick: would run patrol → workflow → poll on claude/);
     assert.equal(existsSync(record), false, "dry-run spawns no agent");
@@ -3367,12 +3368,13 @@ describe("the resident poll dispatch", () => {
 describe("the tick runs the passes in-process", () => {
   function fakeClaude(dir) {
     const bin = join(dir, "bin");
-    mkdirSync(bin, { recursive: true });
     const record = join(dir, "args.txt");
-    const script = join(bin, "claude");
-    writeFileSync(script, '#!/bin/sh\nprintf "%s\\n" "$@" > "$TP_FAKE_CLAUDE"\n', "utf8");
-    chmodSync(script, 0o755);
-    return { bin, record, env: { TP_FAKE_CLAUDE: record, PATH: `${bin}:${process.env.PATH}` } };
+    writeFakeCli(
+      bin,
+      "claude",
+      'import { writeFileSync } from "node:fs";\nwriteFileSync(process.env.TP_FAKE_CLAUDE, process.argv.slice(2).join("\\n") + "\\n", "utf8");',
+    );
+    return { bin, record, env: { TP_FAKE_CLAUDE: record, PATH: prependPath(bin) } };
   }
 
   function tickArgs(dir, extra = []) {
@@ -4270,7 +4272,8 @@ describe("continue — a failed pass is one record, not a dead tick (TP-0335 mat
     assert.equal(existsSync(join(dir, "continue.state.json")), false);
   });
 
-  it("B5 · one IO failure on the ping tick is one record and the next tick prunes", () => {
+  it("B5 · one IO failure on the ping tick is one record and the next tick prunes", (t) => {
+    if (skipOnWindows(t)) return;
     const base = tempDir("tp-ping-io-");
     const stateDir = join(base, "state");
     mkdirSync(stateDir, { recursive: true });
@@ -4305,12 +4308,12 @@ describe("continue — a failed pass is one record, not a dead tick (TP-0335 mat
       );
 
     // The one IO failure: the registry write cannot happen.
-    chmodSync(stateDir, 0o555);
+    chmodPosix(stateDir, 0o555);
     let first;
     try {
       first = run();
     } finally {
-      chmodSync(stateDir, 0o755);
+      chmodPosix(stateDir, 0o755);
     }
     assert.equal(first.status, 1, first.stderr);
     assert.match(first.stderr, /ping error/);

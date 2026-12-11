@@ -43,6 +43,7 @@ import { after, test } from "node:test";
 import { acquireWriterLock, readRuntimePointer } from "../../src/core/index.mjs";
 import { agentPaths } from "../../src/foundation/agent-paths.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
+import { stopChildGracefully } from "../helpers/cross-platform.mjs";
 import { SESSION_LOCK_FILE } from "../../src/foundation/loop-state.mjs";
 import {
   DIRECTOR_SKILL_NAME,
@@ -806,8 +807,13 @@ test("10. the external restarter brings taskd back inside the declared window, a
     const response = await fetch(`${pointer.url}/health`);
     assert.equal((await response.json()).data.status, "ok");
   } finally {
-    restarted.child.kill("SIGTERM");
-    const stopped = await waitExit(restarted.child, 10_000);
+    const exitPromise = waitExit(restarted.child, 10_000);
+    await stopChildGracefully(restarted.child, {
+      shutdownDir: dir,
+      shutdownName: "taskd",
+      timeoutMs: 10_000,
+    });
+    const stopped = await exitPromise;
     assert.equal(stopped.code, 0, "the restarted board stops cleanly");
   }
 
@@ -993,8 +999,13 @@ test("11. the external restarter brings the supervisor pool back; lock, rows and
     assert.equal(isProcessAlive(restarted.child.pid), true, "the refusal left the live pool alone");
     assert.equal(JSON.parse(readFileSync(lockPath, "utf8")).pid, restarted.child.pid);
   } finally {
-    restarted.child.kill("SIGTERM");
-    const stopped = await waitExit(restarted.child, 10_000);
+    const exitPromise = waitExit(restarted.child, 10_000);
+    await stopChildGracefully(restarted.child, {
+      shutdownDir: dirname(sessionStatePath),
+      shutdownName: "session",
+      timeoutMs: 10_000,
+    });
+    const stopped = await exitPromise;
     assert.equal(stopped.code, 0, "the restarted pool stops cleanly");
   }
   assert.equal(existsSync(lockPath), false, "a clean pool stop releases its lock");

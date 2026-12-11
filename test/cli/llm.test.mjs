@@ -3,11 +3,12 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
 
 import { ERROR_CODE } from "../../src/foundation/errors.mjs";
+import { prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { cleanupTempDirs, dataOf, errorOf, withCli } from "./helpers/cli-harness.mjs";
 
 after(cleanupTempDirs);
@@ -180,22 +181,16 @@ describe("cli/llm — models list|sync and rules list|set", () => {
       const homeDir = join(dataDir, "fake-home");
       mkdirSync(binDir, { recursive: true });
       mkdirSync(homeDir, { recursive: true });
-      const fakeClaude = join(binDir, "claude");
-      writeFileSync(
-        fakeClaude,
-        `#!/usr/bin/env node
-process.stdout.write(JSON.stringify({
+      writeFakeCli(
+        binDir,
+        "claude",
+        `process.stdout.write(JSON.stringify({
   type: "result",
   result: JSON.stringify({ decisions: [{ card: ${JSON.stringify(taskCard.identifier)}, rule_id: "r-arch", reason: "Involves lock state machine" }] }),
-}) + "\\n");
-`,
-        "utf8",
+}) + "\\n");`,
       );
-      chmodSync(fakeClaude, 0o755);
-      const fakeCodex = join(binDir, "codex");
-      writeFileSync(fakeCodex, "#!/usr/bin/env node\n", "utf8");
-      chmodSync(fakeCodex, 0o755);
-      const env = { PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` };
+      writeFakeCli(binDir, "codex", "");
+      const env = { PATH: prependPath(binDir) };
 
       // 1. Pure-tag 0 ms match on Turing's card (no LLM needed)
       const pure = dataOf(
@@ -464,19 +459,14 @@ process.stdout.write(JSON.stringify({
 
       // Semantic candidate + pure-tag fallback rule behind it, rendered in human mode (covers fallback_rule & reason line)
       const binDir = join(dataDir, "sem-bin");
-      mkdirSync(binDir, { recursive: true });
-      const fakeClaude = join(binDir, "claude");
-      writeFileSync(
-        fakeClaude,
-        `#!/usr/bin/env node
-process.stdout.write(JSON.stringify({
+      writeFakeCli(
+        binDir,
+        "claude",
+        `process.stdout.write(JSON.stringify({
   type: "result",
   result: JSON.stringify({ decisions: [{ card: ${JSON.stringify(workerCard.identifier)}, rule_id: "r-sem", reason: "Matches semantic condition" }] }),
-}) + "\\n");
-`,
-        "utf8",
+}) + "\\n");`,
       );
-      chmodSync(fakeClaude, 0o755);
       dataOf(
         run(["llm", "rules", "set", "--file", "-", "--json"], {
           input: JSON.stringify([
@@ -499,14 +489,14 @@ process.stdout.write(JSON.stringify({
       const semJson = dataOf(
         run(
           ["llm", "match", workerCard.identifier, "--kind", "claude", "--home", homeDir, "--no-cache", "--json"],
-          { env: { PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` } },
+          { env: { PATH: prependPath(binDir) } },
         ),
       );
       assert.equal(semJson.prefilter.fallback_rule, "r-fallback");
       assert.equal(semJson.decision.routing_rule_id, "r-sem");
       const semHuman = run(
         ["llm", "match", workerCard.identifier, "--kind", "claude", "--home", homeDir, "--no-cache"],
-        { env: { PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` } },
+        { env: { PATH: prependPath(binDir) } },
       );
       assert.equal(semHuman.status, 0);
       assert.match(semHuman.stdout, /reason: Matches semantic condition/);
@@ -574,11 +564,10 @@ process.stdout.write(JSON.stringify({
       );
       writeFileSync(join(rolesDir, "developer", "SKILL.md"), "---\nname: developer\n---\nDev\n", "utf8");
 
-      const fakeClaude = join(binDir, "claude");
-      writeFileSync(
-        fakeClaude,
-        `#!${process.execPath}
-process.stdout.write(JSON.stringify({
+      writeFakeCli(
+        binDir,
+        "claude",
+        `process.stdout.write(JSON.stringify({
   type: "result",
   result: JSON.stringify({
     rules: [
@@ -602,11 +591,8 @@ process.stdout.write(JSON.stringify({
       }
     ]
   })
-}) + "\\n");
-`,
-        "utf8",
+}) + "\\n");`,
       );
-      chmodSync(fakeClaude, 0o755);
       const env = { PATH: binDir };
 
       // 1. Dry-run previews filtered rules (both JSON and human output) without touching board
@@ -729,10 +715,7 @@ process.stdout.write(JSON.stringify({
 
       // 6. `run --dry-run` surfaces VALIDATION_FAILED cleanly when primary agent returns invalid output
       const badBinDir = join(dataDir, "bad-boot-bin");
-      mkdirSync(badBinDir, { recursive: true });
-      const badClaude = join(badBinDir, "claude");
-      writeFileSync(badClaude, `#!${process.execPath}\nprocess.stdout.write('not json');\n`, "utf8");
-      chmodSync(badClaude, 0o755);
+      writeFakeCli(badBinDir, "claude", "process.stdout.write('not json');");
       const badEnv = { PATH: badBinDir };
       assert.equal(
         errorOf(
@@ -770,11 +753,10 @@ process.stdout.write(JSON.stringify({
       );
       writeFileSync(join(rolesDir, "developer", "SKILL.md"), "---\nname: developer\n---\nDev\n", "utf8");
 
-      const fakeClaude = join(binDir, "claude");
-      writeFileSync(
-        fakeClaude,
-        `#!${process.execPath}
-process.stdout.write(JSON.stringify({
+      writeFakeCli(
+        binDir,
+        "claude",
+        `process.stdout.write(JSON.stringify({
   type: "result",
   result: JSON.stringify({
     rules: [
@@ -789,11 +771,8 @@ process.stdout.write(JSON.stringify({
       }
     ]
   })
-}) + "\\n");
-`,
-        "utf8",
+}) + "\\n");`,
       );
-      chmodSync(fakeClaude, 0o755);
 
       // Isolate PATH to only our fake claude binary so no host CLIs interfere
       const coldRes = run(

@@ -15,7 +15,8 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, describe, it } from "node:test";
@@ -88,12 +89,14 @@ function fakeServiceManagers(home) {
   const bin = join(home, "fake-bin");
   const marker = join(home, "service-manager-called");
   mkdirSync(bin, { recursive: true });
-  for (const tool of ["launchctl", "systemctl", "crontab"]) {
-    const file = join(bin, tool);
-    writeFileSync(file, `#!/bin/sh\nprintf '%s %s\\n' "${tool}" "$*" >> "${marker}"\n`);
-    chmodSync(file, 0o755);
+  for (const tool of ["launchctl", "systemctl", "crontab", "schtasks"]) {
+    writeFakeCli(
+      bin,
+      tool,
+      `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(marker)}, ${JSON.stringify(tool)} + " " + process.argv.slice(2).join(" ") + "\\n", "utf8");`,
+    );
   }
-  return { marker, env: { PATH: `${bin}:${process.env.PATH}` } };
+  return { marker, env: { PATH: prependPath(bin) } };
 }
 
 describe("install.sh: personal-assistant skill hosts", () => {

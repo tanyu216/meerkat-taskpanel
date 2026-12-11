@@ -8,7 +8,7 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -19,6 +19,7 @@ import {
   isKindAvailable,
   resolveCommand,
 } from "../../src/orchestrator/platforms.mjs";
+import { chmodPosix, joinPathEntries, skipOnWindows, writeFakeCli } from "../helpers/cross-platform.mjs";
 
 const tempDirs = [];
 function makeTempDir() {
@@ -32,31 +33,32 @@ after(() => {
 });
 
 describe("platforms — POSIX CLI discovery", () => {
-  it("finds executable regular files on PATH and ignores directories with the same name", () => {
+  it("finds executable regular files on PATH and ignores directories with the same name", (t) => {
+    if (skipOnWindows(t, "real-FS POSIX X_OK and colon-delimited PATH discovery")) return;
     const base = makeTempDir();
     const binA = join(base, "binA");
     const binB = join(base, "binB");
     mkdirSync(join(binA, "claude"), { recursive: true });
     mkdirSync(binB, { recursive: true });
 
-    const realBin = join(binB, "claude");
-    writeFileSync(realBin, "#!/bin/sh\nexit 0\n", "utf8");
-    chmodSync(realBin, 0o755);
+    const realBin = writeFakeCli(binB, "claude", "process.exit(0);");
+    const pathEnv = joinPathEntries([binA, binB], { delimiter: ":" });
 
     const resolved = resolveCommand("claude", {
       platform: "linux",
-      env: { PATH: `${binA}:${binB}` },
+      env: { PATH: pathEnv },
     });
     assert.equal(resolved, realBin);
-    assert.equal(isKindAvailable("claude", { platform: "linux", env: { PATH: `${binA}:${binB}` } }), true);
+    assert.equal(isKindAvailable("claude", { platform: "linux", env: { PATH: pathEnv } }), true);
     assert.equal(isKindAvailable("claude", { platform: "linux", env: { PATH: binA } }), false);
   });
 
-  it("ignores non-executable files on POSIX", () => {
+  it("ignores non-executable files on POSIX", (t) => {
+    if (skipOnWindows(t, "POSIX executable permission bit is not enforced on win32")) return;
     const dir = makeTempDir();
     const nonExec = join(dir, "codex");
     writeFileSync(nonExec, "not executable\n", "utf8");
-    chmodSync(nonExec, 0o644);
+    chmodPosix(nonExec, 0o644);
 
     assert.equal(resolveCommand("codex", { platform: "linux", env: { PATH: dir } }), null);
   });

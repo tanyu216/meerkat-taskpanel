@@ -102,7 +102,11 @@ describe("skill catalog — roots and resolution", () => {
     const dir = fixture(t);
     const home = join(dir, "home");
     const skillDir = skill(join(home, ".claude", "skills"), "linked");
-    symlinkSync(skillDir, join(home, ".claude", "skills", "alias"));
+    symlinkSync(
+      skillDir,
+      join(home, ".claude", "skills", "alias"),
+      process.platform === "win32" ? "junction" : undefined,
+    );
     const catalog = buildSkillCatalog({ home, cwd: dir, actorKind: "claude" });
 
     assert.equal(catalog.count, 1, "one real skill is one entry");
@@ -217,6 +221,51 @@ describe("skill catalog — the pure command helpers", () => {
     assert.deepEqual(skillDocumentPathsInCommand("cat README.md && cat SKILL.md"), ["SKILL.md"]);
     assert.deepEqual(skillDocumentPathsInCommand(""), []);
     assert.deepEqual(skillDocumentPathsInCommand(undefined), []);
+  });
+
+  it("recognises Windows backslash paths and common Windows file-reading commands", () => {
+    assert.equal(isSkillDocumentPath("C:\\Users\\me\\.claude\\skills\\developer\\SKILL.md"), true);
+    assert.equal(isSkillDocumentPath("skills\\developer\\SKILL.md"), true);
+    assert.equal(isSkillDocumentPath("C:\\Users\\me\\README.md"), false);
+
+    assert.deepEqual(
+      skillDocumentPathsInCommand("type C:\\Users\\me\\.claude\\skills\\developer\\SKILL.md"),
+      ["C:\\Users\\me\\.claude\\skills\\developer\\SKILL.md"],
+    );
+    assert.deepEqual(
+      skillDocumentPathsInCommand("Get-Content \"C:\\Users\\my user\\.claude\\skills\\developer\\SKILL.md\""),
+      ["C:\\Users\\my user\\.claude\\skills\\developer\\SKILL.md"],
+    );
+    assert.deepEqual(
+      skillDocumentPathsInCommand("gc -Raw C:\\repo\\skills\\tdd\\SKILL.md"),
+      ["C:\\repo\\skills\\tdd\\SKILL.md"],
+    );
+    assert.deepEqual(
+      skillDocumentPathsInCommand("more skills\\tdd\\SKILL.md"),
+      ["skills\\tdd\\SKILL.md"],
+    );
+    assert.deepEqual(
+      skillDocumentPathsInCommand("\"C:\\Program Files\\Git\\usr\\bin\\cat.exe\" C:\\repo\\skills\\tdd\\SKILL.md"),
+      ["C:\\repo\\skills\\tdd\\SKILL.md"],
+    );
+    assert.deepEqual(
+      skillDocumentPathsInCommand("C:\\Git\\usr\\bin\\cat.exe C:\\repo\\skills\\tdd\\SKILL.md"),
+      ["C:\\repo\\skills\\tdd\\SKILL.md"],
+    );
+    assert.deepEqual(
+      skillDocumentPathsInCommand("cd C:\\repo & TYPE skills\\dev\\SKILL.md\r\n"),
+      ["skills\\dev\\SKILL.md"],
+    );
+    assert.deepEqual(
+      skillDocumentPathsInCommand("type C:\\Windows\\win.ini > C:\\repo\\skills\\foo\\SKILL.md"),
+      [],
+      "output redirection target on Windows must not count as a read",
+    );
+    assert.deepEqual(
+      skillDocumentPathsInCommand("dir C:\\repo\\skills\\foo\\SKILL.md"),
+      [],
+      "non-reader Windows command must not count as a load",
+    );
   });
 });
 

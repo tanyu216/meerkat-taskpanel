@@ -17,7 +17,8 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodPosix, skipOnWindows } from "../helpers/cross-platform.mjs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
@@ -513,16 +514,17 @@ describe("cli/project map — the local writer", () => {
   });
 
   it("reports a read-only config root as PROJECT_MAP_UNWRITABLE", (t) => {
+    if (skipOnWindows(t)) return;
     if (process.getuid?.() === 0) return t.skip("root ignores mode bits");
     const { configDir, env } = emptyConfig();
-    chmodSync(configDir, 0o500);
+    chmodPosix(configDir, 0o500);
     try {
       const result = runCli(["project", "map", "set", "demo", "--local-path", makeTarget(), "--json"], { env });
       assert.equal(result.status, 1, result.stdout);
       assert.equal(errorOf(result).code, "PROJECT_MAP_UNWRITABLE");
       assert.equal(existsSync(join(configDir, "projects.json")), false);
     } finally {
-      chmodSync(configDir, 0o700);
+      chmodPosix(configDir, 0o700);
     }
   });
 

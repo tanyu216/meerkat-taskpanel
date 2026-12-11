@@ -20,7 +20,8 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { IS_WINDOWS, chmodPosix, prependPath } from "../helpers/cross-platform.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
@@ -148,7 +149,7 @@ function fakeManager() {
   for (const [name, body] of Object.entries(scripts)) {
     const path = join(dir, name);
     writeFileSync(path, body, "utf8");
-    chmodSync(path, 0o755);
+    chmodPosix(path, 0o755);
   }
 
   return {
@@ -192,7 +193,7 @@ function installEnv(home, manager, extra = {}) {
     // to the directory this suite asserts; a case that wants to exercise the variable
     // passes its own through `extra`.
     XDG_CONFIG_HOME: join(home, ".config"),
-    PATH: `${manager.dir}:${process.env.PATH}`,
+    PATH: prependPath(manager.dir),
     ...manager.env,
     ...extra,
   };
@@ -208,7 +209,7 @@ function fakeLoginHome(manager, home) {
   if (process.platform === "darwin") {
     const path = join(manager.dir, "dscl");
     writeFileSync(path, `#!/usr/bin/env bash\nprintf 'NFSHomeDirectory: ${home}\\n'\n`, "utf8");
-    chmodSync(path, 0o755);
+    chmodPosix(path, 0o755);
     return;
   }
   const path = join(manager.dir, "getent");
@@ -222,7 +223,7 @@ function fakeLoginHome(manager, home) {
     ].join("\n"),
     "utf8",
   );
-  chmodSync(path, 0o755);
+  chmodPosix(path, 0o755);
 }
 
 /** Every line the fake manager was asked to run. */
@@ -450,7 +451,7 @@ describe("install.sh: the supervisor flag surface", () => {
 // 2 — launchd (macOS)
 // ---------------------------------------------------------------------------
 
-describe("install.sh: enable — launchd", () => {
+describe("install.sh: enable — launchd", { skip: IS_WINDOWS }, () => {
   it("bootstraps both units and reports kind / scheduler / units", () => {
     const home = makeTempDir();
     const manager = fakeManager();
@@ -773,7 +774,7 @@ describe("install.sh: enable — launchd", () => {
 // 3 — systemd --user (Linux)
 // ---------------------------------------------------------------------------
 
-describe("install.sh: enable — systemd", () => {
+describe("install.sh: enable — systemd", { skip: IS_WINDOWS }, () => {
   it("copies the units, reloads, then enables --now — and warns that lingering is off", () => {
     const home = makeTempDir();
     const manager = fakeManager();
@@ -891,7 +892,7 @@ describe("install.sh: enable — systemd", () => {
 // 4 — cron (the portable fallback)
 // ---------------------------------------------------------------------------
 
-describe("install.sh: enable — cron", () => {
+describe("install.sh: enable — cron", { skip: IS_WINDOWS }, () => {
   it("installs a managed marker block, keeping whatever was already in the crontab", () => {
     const home = makeTempDir();
     const manager = fakeManager();
@@ -1011,7 +1012,7 @@ describe("install.sh: enable — cron", () => {
 // 5 — --dry-run, per-agent-kind selection, and the openclaw exclusion
 // ---------------------------------------------------------------------------
 
-describe("install.sh: --dry-run and per-agent-kind selection", () => {
+describe("install.sh: --dry-run and per-agent-kind selection", { skip: IS_WINDOWS }, () => {
   it("--dry-run prints the exact commands it would run, for every mechanism, and changes nothing", () => {
     const cases = [
       ["launchd", new RegExp(`^supervisor: would run: launchctl bootstrap gui/${UID} .*com\\.meerkat-taskpanel\\.ping\\.plist$`, "m")],
@@ -1102,7 +1103,7 @@ describe("install.sh: --dry-run and per-agent-kind selection", () => {
 // 9 — a rewrite over units a service manager already has loaded
 // ---------------------------------------------------------------------------
 
-describe("install.sh: a reinstall that leaves the daemon alone tells the truth about loaded units", () => {
+describe("install.sh: a reinstall that leaves the daemon alone tells the truth about loaded units", { skip: IS_WINDOWS }, () => {
   const LABELS = ["session", "ping", "continue", "subscribe"].map(
     (unit) => `com.meerkat-taskpanel.Worker.claude.${unit}`,
   );
@@ -1185,7 +1186,7 @@ describe("install.sh: a reinstall that leaves the daemon alone tells the truth a
 // 6 — one loop supervisor per machine
 // ---------------------------------------------------------------------------
 
-describe("install.sh: one loop supervisor per machine", () => {
+describe("install.sh: one loop supervisor per machine", { skip: IS_WINDOWS }, () => {
   const bootstraps = (manager) => calls(manager).filter((line) => line.startsWith("launchctl bootstrap"));
 
   it("--target all --supervisor=enable loads the FIRST loop kind only (claude), and says how to add more", () => {
@@ -1316,7 +1317,7 @@ describe("install.sh: one loop supervisor per machine", () => {
   });
 });
 
-describe("install.sh: enable — systemd reload", () => {
+describe("install.sh: enable — systemd reload", { skip: IS_WINDOWS }, () => {
   it("restarts an enabled unit whose file changed, instead of only daemon-reloading it", () => {
     const home = makeTempDir();
     const manager = fakeManager();
@@ -1341,7 +1342,7 @@ describe("install.sh: enable — systemd reload", () => {
   });
 });
 
-describe("install.sh: reload after a take-down race", () => {
+describe("install.sh: reload after a take-down race", { skip: IS_WINDOWS }, () => {
   it("retries a bootstrap the manager refused while the old job was still going away", () => {
     // The live failure: `bootout` returns before the job is gone, and the bootstrap that
     // follows answers "5: Input/output error" — the same text as a missing GUI session.
@@ -1376,7 +1377,7 @@ describe("install.sh: reload after a take-down race", () => {
 //      must never touch the real machine's service domain
 // ---------------------------------------------------------------------------
 
-describe("install.sh: the login-home guard", () => {
+describe("install.sh: the login-home guard", { skip: IS_WINDOWS }, () => {
   it("a plain install from a non-login home refuses to enable — zero manager calls", () => {
     // The 2026-12-01 outage: a verification run with HOME and --prefix both a temp dir
     // left the supervisor default (enable), which booted out the real gui/<uid> job by

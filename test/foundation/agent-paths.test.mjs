@@ -6,7 +6,7 @@
  */
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test, { describe, it } from "node:test";
 
 import {
@@ -79,7 +79,7 @@ describe("loopLogPath — one loop log, under the config root", () => {
 
 describe("resolveConfigDir — one machine-local config directory", () => {
   it("uses the injected program root", () => {
-    assert.equal(resolveConfigDir({ root: "/opt/tree", env: {} }), "/opt/tree");
+    assert.equal(resolveConfigDir({ root: "/opt/tree", env: {} }), resolve("/opt/tree"));
   });
 
   it("lets MEERKAT_TASKPANEL_CONFIG_DIR replace the program root", () => {
@@ -88,21 +88,21 @@ describe("resolveConfigDir — one machine-local config directory", () => {
         root: "/opt/tree",
         env: { [CONFIG_DIR_ENV]: "/srv/tp-config" },
       }),
-      "/srv/tp-config",
+      resolve("/srv/tp-config"),
     );
   });
 
   it("resolves a relative override against cwd", () => {
     assert.equal(
       resolveConfigDir({ root: "/opt/tree", env: { [CONFIG_DIR_ENV]: "config" }, cwd: "/work" }),
-      "/work/config",
+      resolve("/work", "config"),
     );
   });
 
   it("falls back to the program root for a blank override", () => {
     assert.equal(
       resolveConfigDir({ root: "/opt/tree", env: { [CONFIG_DIR_ENV]: "   " } }),
-      "/opt/tree",
+      resolve("/opt/tree"),
     );
   });
 });
@@ -112,7 +112,7 @@ describe("resolveKindConfigPath — one config per actor kind at the config root
     for (const kind of ["claude", "codex", "pi"]) {
       assert.equal(
         resolveKindConfigPath({ actorKind: kind, root: "/opt/tree", env: {} }),
-        join("/opt/tree", `.env.${kind}`),
+        join(resolve("/opt/tree"), `.env.${kind}`),
       );
     }
   });
@@ -124,7 +124,7 @@ describe("resolveKindConfigPath — one config per actor kind at the config root
         root: "/opt/tree",
         env: { [CONFIG_DIR_ENV]: "/srv/tp-config" },
       }),
-      join("/srv/tp-config", ".env.codex"),
+      join(resolve("/srv/tp-config"), ".env.codex"),
     );
   });
 
@@ -136,18 +136,18 @@ describe("resolveKindConfigPath — one config per actor kind at the config root
         env: { [CONFIG_DIR_ENV]: "config" },
         cwd: "/work",
       }),
-      join("/work", "config", ".env.pi"),
+      join(resolve("/work", "config"), ".env.pi"),
     );
   });
 
   it("accepts any safe kind token, not just the installed three", () => {
     assert.equal(
       resolveKindConfigPath({ actorKind: "system", root: "/opt/tree", env: {} }),
-      join("/opt/tree", ".env.system"),
+      join(resolve("/opt/tree"), ".env.system"),
     );
     assert.equal(
       resolveKindConfigPath({ actorKind: "openclaw", root: "/opt/tree", env: {} }),
-      join("/opt/tree", ".env.openclaw"),
+      join(resolve("/opt/tree"), ".env.openclaw"),
     );
   });
 

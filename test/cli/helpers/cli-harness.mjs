@@ -23,6 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { baseEnv as cleanBaseEnv } from "../../helpers/base-env.mjs";
+import { stopChildGracefully } from "../../helpers/cross-platform.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 export const CLI = join(ROOT, "src", "cli", "index.mjs");
@@ -122,7 +123,7 @@ export async function startTaskd(options = {}) {
     token,
     child,
     async close() {
-      await stopProcess(child);
+      await stopProcess(child, { shutdownDir: dataDir, shutdownName: "taskd" });
       return { pointerRemoved: existsSync(pointerPath) === false };
     },
   };
@@ -142,14 +143,9 @@ async function pointerIsHealthy(pointerPath) {
   }
 }
 
-/** SIGTERM, wait, then SIGKILL if it will not go. */
-export async function stopProcess(child, { timeoutMs = 5_000 } = {}) {
-  if (child === null || child === undefined || child.exitCode !== null) return;
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-  child.kill("SIGTERM");
-  const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
-  await exited;
-  clearTimeout(timer);
+/** Stop a spawned daemon cleanly across POSIX (SIGTERM) and Windows (control file). */
+export async function stopProcess(child, options = {}) {
+  await stopChildGracefully(child, options);
 }
 
 /** The token `taskd` generated, read straight off the file. */

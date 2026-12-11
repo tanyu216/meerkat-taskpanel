@@ -56,7 +56,7 @@
     "verify:docker": "node scripts/verify/docker.mjs",
     "verify:docker:container": "bash docker/verify-in-container.sh",
     "verify:installed": "node scripts/verify/tarball-install.mjs",
-    "test:coverage": "node --test --test-reporter=tap --experimental-test-coverage --test-coverage-include='src/core/**' --test-coverage-include='src/foundation/**' --test-coverage-include='src/cli/**' --test-coverage-include='src/server/**' --test-coverage-lines=80 --test-coverage-branches=80 --test-coverage-functions=80"
+    "test:coverage": "node scripts/verify/run-coverage.mjs --lines=80 --branches=80 --functions=80"
   },
   "keywords": [
     "task-management",

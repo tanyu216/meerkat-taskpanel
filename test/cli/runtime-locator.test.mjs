@@ -28,23 +28,26 @@ describe("shared/runtime-locator", () => {
   it("derives the repository root from its own location", () => {
     assert.equal(repoRoot(), REPO_ROOT);
     assert.equal(resolveDataDir({ env: {} }), join(repoRoot(), ".data"));
-    assert.equal(resolveDataDir({ env: { TASKD_DATA_DIR: "/tmp/x" } }), "/tmp/x");
+    assert.equal(resolveDataDir({ env: { TASKD_DATA_DIR: "/tmp/x" } }), resolve("/tmp/x"));
   });
 
   it("resolves the database path with TASKD_DB absolute-wins semantics", () => {
     assert.equal(resolveDbPath({ env: {} }), join(repoRoot(), ".data", "board.sqlite"));
-    assert.equal(resolveDbPath({ env: { TASKD_DB: "/tmp/b.sqlite" } }), "/tmp/b.sqlite");
-    assert.equal(resolveDbPath({ env: { TASKD_DB: "other.sqlite" }, dataDir: "/tmp/d" }), "/tmp/d/other.sqlite");
+    assert.equal(resolveDbPath({ env: { TASKD_DB: "/tmp/b.sqlite" } }), resolve("/tmp/b.sqlite"));
+    assert.equal(
+      resolveDbPath({ env: { TASKD_DB: "other.sqlite" }, dataDir: "/tmp/d" }),
+      join(resolve("/tmp/d"), "other.sqlite"),
+    );
   });
 
   it("places the token beside the database", () => {
-    assert.equal(tokenPath("/tmp/d"), "/tmp/d/token");
+    assert.equal(tokenPath("/tmp/d"), join(resolve("/tmp/d"), "token"));
   });
 
   it("honours TASKD_RUNTIME_POINTER over the per-user default", () => {
     assert.equal(
       resolveRuntimePointerPath({ env: { TASKD_RUNTIME_POINTER: "/tmp/rt.json" } }),
-      "/tmp/rt.json",
+      resolve("/tmp/rt.json"),
     );
     assert.equal(
       resolveRuntimePointerPath({ platform: "darwin", home: "/home/tester", env: {} }),

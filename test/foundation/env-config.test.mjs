@@ -8,14 +8,15 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test, { describe, it } from "node:test";
 
 import { loadEnvFile, parseEnvConfig } from "../../src/foundation/env-config.mjs";
 import { resolveEnvFilePath } from "../../src/foundation/runtime-locator.mjs";
 import { resolveToken } from "../../src/foundation/transport/token.mjs";
+import { chmodPosix, skipOnWindows } from "../helpers/cross-platform.mjs";
 
 const TOKEN = `td_${"a".repeat(64)}`;
 
@@ -27,19 +28,19 @@ function tempDir() {
 function writeEnv(dir, text, mode = 0o600) {
   const file = join(dir, ".env");
   writeFileSync(file, text);
-  chmodSync(file, mode);
+  chmodPosix(file, mode);
   return file;
 }
 
 describe("resolveEnvFilePath", () => {
   it("defaults to <root>/.env", () => {
-    assert.equal(resolveEnvFilePath({ root: "/r", env: {} }), join("/r", ".env"));
+    assert.equal(resolveEnvFilePath({ root: "/r", env: {} }), join(resolve("/r"), ".env"));
   });
 
   it("honours MEERKAT_TASKPANEL_ENV_FILE, resolving a relative path against cwd", () => {
     assert.equal(
       resolveEnvFilePath({ root: "/r", env: { MEERKAT_TASKPANEL_ENV_FILE: "custom.env" }, cwd: "/c" }),
-      join("/c", "custom.env"),
+      resolve("/c", "custom.env"),
     );
   });
 });
@@ -215,7 +216,8 @@ describe("loadEnvFile — namespaces and values", () => {
 });
 
 describe("loadEnvFile — tokens", () => {
-  it("refuses an inline token in a group/world-readable file", () => {
+  it("refuses an inline token in a group/world-readable file", (t) => {
+    if (skipOnWindows(t)) return;
     const root = tempDir();
     writeEnv(root, `TASKD_TOKEN=${TOKEN}\n`, 0o644);
     assert.throws(

@@ -22,6 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { after, describe, it } from "node:test";
 
 import { canonicalPath, isEntryPoint } from "../../src/foundation/entry-guard.mjs";
+import { createFileLinkOrSkip } from "../helpers/cross-platform.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const GUARD = join(ROOT, "src", "foundation", "entry-guard.mjs");
@@ -42,12 +43,12 @@ after(() => {
 });
 
 describe("canonicalPath", () => {
-  it("resolves a symlinked path to its target", () => {
+  it("resolves a symlinked path to its target", (t) => {
     const base = makeTempDir();
     const real = join(base, "real.txt");
     writeFileSync(real, "x", "utf8");
     const link = join(base, "link.txt");
-    symlinkSync(real, link);
+    if (!createFileLinkOrSkip(t, real, link)) return;
 
     assert.notEqual(realpathSync(link), link, "fixture precondition: the link must differ from its target");
     assert.equal(canonicalPath(link), real);
@@ -80,11 +81,11 @@ describe("isEntryPoint", () => {
     assert.equal(run.stdout, "false");
   });
 
-  it("is true for this module's own path, and for its symlinked spelling", () => {
+  it("is true for this module's own path, and for its symlinked spelling", (t) => {
     assert.equal(isEntryPoint(SELF_URL, HERE), true, "the canonical path must match");
 
     const link = join(makeTempDir(), "entry-guard-link.mjs");
-    symlinkSync(HERE, link);
+    if (!createFileLinkOrSkip(t, HERE, link)) return;
     assert.notEqual(realpathSync(link), link, "fixture precondition: the invoked path must carry a symlink");
 
     assert.equal(isEntryPoint(SELF_URL, link), true, "a symlinked invocation must still be the entry point");

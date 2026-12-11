@@ -216,12 +216,21 @@ bash install.sh --target claude,server,pi
 
 Run it in a terminal and an interactive wizard walks you through every setting; `--yes` accepts all the defaults without asking. The installer puts the runtime at `~/.meerkat-taskpanel/`: `src/`, the built `web/dist`, `bin/taskd` (`bin\taskd.cmd` on Windows), `bin/taskctl` (`bin\taskctl.cmd` on Windows), one `.env`, the board database under `.data`, and `loop/` for the loop's queue, session records, locks and transcripts. Add `~/.meerkat-taskpanel/bin` (or `%USERPROFILE%\.meerkat-taskpanel\bin` on Windows) to your `PATH`.
 
+#### Platform support matrix
+
+| Platform | Install entry | Launchers & shims | Service manager (`--scheduler`) | Graceful stop | CI verification |
+|---|---|---|---|---|---|
+| **macOS** | `npx meerkat-taskpanel` / `node scripts/install/cli.mjs` / `bash install.sh` | POSIX scripts (`bin/taskd`, `bin/taskctl`, `<agent>/bin/taskctl`) | `launchd` (default) · `cron` | `SIGTERM` / `SIGINT` | `macos-latest` native (`install/test`, `tarball-install`, core suite, release smoke) |
+| **Linux** | `npx meerkat-taskpanel` / `node scripts/install/cli.mjs` / `bash install.sh` | POSIX scripts (`bin/taskd`, `bin/taskctl`, `<agent>/bin/taskctl`) | `systemd --user` (default) · `cron` | `SIGTERM` / `SIGINT` | `ubuntu-latest` authoritative full gate (Node 22/24, 80% coverage, Docker e2e, web DOM, release smoke) |
+| **Windows (native)** | `npx meerkat-taskpanel` / `node scripts/install/cli.mjs` | CRLF `.cmd` wrappers (`bin\taskd.cmd`, `bin\taskctl.cmd`, `<agent>\bin\taskctl.cmd`) | Task Scheduler (`schtasks`, default) | Cooperative `<name>.shutdown` control file | `windows-latest` native (`install/test`, `tarball-install`, core suite, release smoke) |
+| **Windows (WSL2)** | Standard Linux path (`npx meerkat-taskpanel` / `bash install.sh`) | POSIX scripts | `systemd --user` · `cron` | `SIGTERM` / `SIGINT` | Covered via Linux |
+
 #### Windows (native & WSL2)
 
-- **Native Windows (PowerShell / cmd)**: Requires Node >= 22 — no `bash` or Git Bash needed. Run `npx meerkat-taskpanel` (or `node scripts/install/cli.mjs --target all` from a checkout). The installer emits `.cmd` wrappers for `taskd`, `taskctl`, and each agent's `taskctl.cmd` shim, executes Claude's `SessionStart` hook via Node (`meerkat-taskpanel-session-start.mjs`), and uses directory junctions (with automatic copy fallback) for `--link`. Add `%USERPROFILE%\.meerkat-taskpanel\bin` to your user `PATH`.
+- **Native Windows (PowerShell / cmd)**: Requires Node >= 22 — no `bash` or Git Bash needed. Run `npx meerkat-taskpanel` (or `node scripts/install/cli.mjs --target all` from a checkout). The installer emits `.cmd` wrappers for `taskd`, `taskctl`, and each agent's `taskctl.cmd` shim, executes Claude's `SessionStart` hook via Node (`meerkat-taskpanel-session-start.mjs`), registers background scheduling via Windows Task Scheduler (`schtasks`, `--scheduler schtasks`) with cooperative `<name>.shutdown` draining, and uses directory junctions (with automatic copy fallback) for `--link`. Add `%USERPROFILE%\.meerkat-taskpanel\bin` to your user `PATH`.
 - **WSL2**: Runs the standard Linux install (`npx meerkat-taskpanel` or `bash install.sh`). Keep `~/.meerkat-taskpanel/.data/` and your project repos on the WSL2 Linux filesystem (for example under `~/`) rather than `/mnt/c` so SQLite WAL locking and file watching stay fast and reliable.
 
-See [`docs/ops/install.md`](docs/ops/install.md#windows-native--wsl2) for details.
+See [`docs/ops/install.md`](docs/ops/install.md#platform-support-matrix) for details.
 
 | Agent kind | `--target` | Skill directory | Bundle |
 |---|---|---|---|
@@ -287,7 +296,7 @@ Every board write is shown before it is made and recorded `--as-human`: the comm
 ## Scheduling across agent platforms
 
 ```text
-        one supervisor per machine (launchd / systemd / cron)
+        one supervisor per machine (launchd / systemd / cron / schtasks)
              ping 60s · tick 600s · subscribe (early tick)
                                 │
                                 ▼
@@ -328,17 +337,21 @@ Full design: [`docs/scheduling.md`](docs/scheduling.md); the role layer: [`docs/
 Requires **Node >= 22** (the `node:sqlite` era). The engine is runtime zero-dependency and needs no network access — everything under `src/` uses Node builtins only. The one exception is `web/` (Vue 3 + Vite + Tailwind + daisyUI), whose build-time devDependencies the image installs offline from the committed `web/.vendor/npm-cache`; nothing from it reaches the runtime.
 
 ```bash
-node --test                          # run the smoke / contract test suite
-node scripts/verify/manifests.mjs    # validate plugin manifests
-node scripts/verify/skill.mjs        # validate the board skill's SKILL.md frontmatter
-node scripts/build.mjs               # produce dist/
+node scripts/verify/cross-platform-tests.mjs   # core cross-platform suite (macOS / Linux / Windows)
+node scripts/install/test.mjs                  # installer self-test (no bash required)
+node scripts/verify/manifests.mjs              # validate plugin manifests
+node scripts/verify/skill.mjs                  # validate the board skill's SKILL.md frontmatter
+npm run test:coverage                          # 80% line/branch/function floor (cross-platform wrapper)
+node scripts/build.mjs                         # produce dist/
 ```
 
-Or run everything at once:
+Or run the full local verification suite at once:
 
 ```bash
 npm run check
 ```
+
+See [`docs/maintenance/development.md`](docs/maintenance/development.md) for cross-platform host testing, offline `web/` builds, and daemon operations.
 
 **Contributing?** Start with [CONTRIBUTING.md](CONTRIBUTING.md) — it covers the container gate (`npm run verify:docker`), the pull-request flow and the conventions CI enforces. Contributions land under the MIT license.
 

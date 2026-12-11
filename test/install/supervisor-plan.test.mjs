@@ -218,16 +218,18 @@ describe("supervisor: the scheduler and the identifiers", () => {
       home: "/home/op",
     });
 
+    const agentBase = resolve("/home/op/.claude");
+    const configRoot = "/home/op/.meerkat-taskpanel";
     assert.equal(paths.marker, "~/.claude");
     assert.equal(paths.agentDir, ".claude");
     // With no `TP_CLI`, the cron preview names the agent-local shim; the loop's
     // state now lives in the directory beside it.
-    assert.equal(paths.cli, "/home/op/.claude/bin/taskctl");
+    assert.equal(paths.cli, join(agentBase, "bin", "taskctl"));
     assert.equal(paths.cliNeedsNode, false);
     // One log and one state directory, at the config root.
-    assert.equal(paths.log, "/home/op/.meerkat-taskpanel/logs/supervisor.log");
-    assert.equal(paths.stateDir, "/home/op/.meerkat-taskpanel/loop");
-    assert.equal(paths.legacyStateDir, "/home/op/.claude/meerkat-taskpanel");
+    assert.equal(paths.log, join(configRoot, "logs", "supervisor.log"));
+    assert.equal(paths.stateDir, join(configRoot, "loop"));
+    assert.equal(paths.legacyStateDir, join(agentBase, "meerkat-taskpanel"));
 
     // Without the shell's TP_CONFIG_DIR, the config file's own directory is the root:
     // the two can never disagree about where the log lives.
@@ -239,14 +241,14 @@ describe("supervisor: the scheduler and the identifiers", () => {
       home: "/home/op",
       config: "/srv/tp/.env.claude",
     });
-    assert.equal(bare.log, "/srv/tp/logs/supervisor.log");
+    assert.equal(bare.log, join(resolve("/srv/tp"), "logs", "supervisor.log"));
     assert.deepEqual(
       paths.launchd.map((unit) => unit.plist),
       [
-        "/home/op/.claude/scheduling/launchd/com.meerkat-taskpanel.session.plist",
-        "/home/op/.claude/scheduling/launchd/com.meerkat-taskpanel.ping.plist",
-        "/home/op/.claude/scheduling/launchd/com.meerkat-taskpanel.continue.plist",
-        "/home/op/.claude/scheduling/launchd/com.meerkat-taskpanel.subscribe.plist",
+        join(agentBase, "scheduling", "launchd", "com.meerkat-taskpanel.session.plist"),
+        join(agentBase, "scheduling", "launchd", "com.meerkat-taskpanel.ping.plist"),
+        join(agentBase, "scheduling", "launchd", "com.meerkat-taskpanel.continue.plist"),
+        join(agentBase, "scheduling", "launchd", "com.meerkat-taskpanel.subscribe.plist"),
       ],
     );
     assert.deepEqual(paths.launchd.map((unit) => unit.label), [
@@ -256,11 +258,11 @@ describe("supervisor: the scheduler and the identifiers", () => {
       "com.meerkat-taskpanel.alice.claude.subscribe",
     ]);
     // systemd reads the *user's* config directory, which `--prefix` never moves.
-    assert.equal(paths.systemdUnitDir, "/home/op/.config/systemd/user");
+    assert.equal(paths.systemdUnitDir, join("/home/op", ".config", "systemd", "user"));
     assert.equal(
       supervisorPaths({ agentBase: "/p/.codex", agent: "a", actorKind: "codex", env: { XDG_CONFIG_HOME: "/xdg" }, home: "/home/op" })
         .systemdUnitDir,
-      "/xdg/systemd/user",
+      join(resolve("/xdg"), "systemd", "user"),
     );
   });
 });

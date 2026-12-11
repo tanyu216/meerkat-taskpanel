@@ -19,11 +19,13 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
+
+import { skipOnWindows } from "../helpers/cross-platform.mjs";
 
 import { repoRoot } from "../../src/foundation/runtime-locator.mjs";
 
@@ -2830,7 +2832,7 @@ describe("parseArgs — the project map", () => {
       ...ENV,
       MEERKAT_TASKPANEL_CONFIG_DIR: "/maps",
     });
-    assert.equal(opts.projectsJson, join("/maps", "projects.json"));
+    assert.equal(opts.projectsJson, join(resolve("/maps"), "projects.json"));
 
     const plain = parseArgs(["--actor-kind", "pi", "--once"], ENV);
     assert.equal(plain.projectsJson, join(repoRoot(), "projects.json"));
@@ -2845,19 +2847,22 @@ describe("parseArgs — the project map", () => {
 
   it("defaults the SLA ledger beside the state file, and follows a custom one", () => {
     const cfg = { ...ENV, MEERKAT_TASKPANEL_CONFIG_DIR: "/maps" };
-    assert.equal(parseArgs(["--actor-kind", "claude", "--once"], cfg).slaLedger, "/maps/loop/sla-ledger.json");
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], cfg).slaLedger,
+      join(resolve("/maps"), "loop", "sla-ledger.json"),
+    );
     const moved = parseArgs(["--actor-kind", "claude", "--once", "--state", "/tmp/state.json"], ENV);
-    assert.equal(moved.slaLedger, "/tmp/sla-ledger.json", "one directory remembers everything");
+    assert.equal(moved.slaLedger, join("/tmp", "sla-ledger.json"), "one directory remembers everything");
     assert.equal(parseArgs(["--actor-kind", "claude", "--once", "--sla-ledger=/tmp/l.json"], ENV).slaLedger, "/tmp/l.json");
   });
 
   it("defaults the workflow ledger beside the state file, and follows a custom one", () => {
     assert.equal(
       parseArgs(["--actor-kind", "claude", "--once"], { ...ENV, MEERKAT_TASKPANEL_CONFIG_DIR: "/maps" }).workflowLedger,
-      "/maps/loop/workflow-ledger.json",
+      join(resolve("/maps"), "loop", "workflow-ledger.json"),
     );
     const moved = parseArgs(["--actor-kind", "claude", "--once", "--state", "/tmp/state.json"], ENV);
-    assert.equal(moved.workflowLedger, "/tmp/workflow-ledger.json");
+    assert.equal(moved.workflowLedger, join("/tmp", "workflow-ledger.json"));
     assert.equal(
       parseArgs(["--actor-kind", "claude", "--once", "--workflow-ledger=/tmp/w.json"], ENV).workflowLedger,
       "/tmp/w.json",
@@ -3281,7 +3286,7 @@ describe("defaultRepo — the board a supervisor drives", () => {
     const dir = tempDir("meerkat-defaultrepo-agent-");
     const config = join(dir, "meerkat-taskpanel.env");
     writeFileSync(config, "MEERKAT_TASKPANEL_CLAIM_UNASSIGNED=no\nMEERKAT_TASKPANEL_REPO=/checkout/board\n", "utf8");
-    assert.equal(defaultRepo(config, join(dir, "meerkat-taskpanel")), "/checkout/board");
+    assert.equal(defaultRepo(config, join(dir, "meerkat-taskpanel")), resolve("/checkout/board"));
   });
 
   it("falls back to the executor's own directory when nothing is recorded", () => {
@@ -3294,8 +3299,8 @@ describe("defaultRepo — the board a supervisor drives", () => {
   it("lets --repo override both, with --cli following it", () => {
     assert.equal(parseArgs(["--actor-kind", "codex", "--once"], { HOME: "/home/alice" }).repo, REPO);
     const opts = parseArgs(["--actor-kind", "codex", "--once", "--repo", "/tmp/board"], { HOME: "/home/alice" });
-    assert.equal(opts.repo, "/tmp/board");
-    assert.equal(opts.cli, "/tmp/board/src/cli/index.mjs");
+    assert.equal(opts.repo, resolve("/tmp/board"));
+    assert.equal(opts.cli, join(resolve("/tmp/board"), "src", "cli", "index.mjs"));
   });
 });
 
@@ -3475,7 +3480,7 @@ describe("the scheduler's two clocks", () => {
 
   it("places the continue lock beside the state file, never inside it", () => {
     const opts = parseArgs(["--actor-kind", "claude", "--state", "/tmp/state.json"], ENV);
-    assert.equal(opts.continueState, "/tmp/continue.state.json");
+    assert.equal(opts.continueState, join("/tmp", "continue.state.json"));
     assert.notEqual(opts.continueState, opts.state);
   });
 });
@@ -3501,7 +3506,8 @@ async function waitUntil(predicate, ms = 3_000) {
 }
 
 describe("the ping is the pool's single kill authority", () => {
-  it("SIGTERMs once, then SIGKILLs a pool that survives, and acts no further", async () => {
+  it("SIGTERMs once, then SIGKILLs a pool that survives, and acts no further", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
     const dir = mkdtempSync(join(tmpdir(), "tp-ping-kill-"));
     // A SIGTERM-trapping pool: the blocked-pool case the second signal exists for.
     const child = spawn(
@@ -3644,7 +3650,7 @@ describe("the resident session pool surface", () => {
       ],
       ENV,
     );
-    assert.equal(flagged.sessionState, "/tmp/sessions.json");
+    assert.equal(flagged.sessionState, resolve("/tmp/sessions.json"));
     assert.equal(flagged.sessionMaxAgeMs, 3_600_000);
     assert.equal(flagged.sessionPollMs, 250);
     assert.equal(flagged.sessionPoolMax, 3);
@@ -3981,17 +3987,17 @@ describe("parseArgs — the writer identity and roles root", () => {
       ["--actor-kind", "claude", "--home", "/h", "--roles-dir", "/team"],
       {},
     );
-    assert.equal(flag.rolesDir, "/team");
+    assert.equal(flag.rolesDir, resolve("/team"));
     const env = parseArgs(
       ["--actor-kind", "claude", "--home", "/h"],
       { MEERKAT_TASKPANEL_ROLES_DIR: "/env-team" },
     );
-    assert.equal(env.rolesDir, "/env-team");
+    assert.equal(env.rolesDir, resolve("/env-team"));
   });
 
   it("exposes the director skill path for every actor kind", () => {
     const paths = agentPaths("/home/alice", "pi");
-    assert.equal(paths.directorSkill, "/home/alice/.agents/skills/director");
+    assert.equal(paths.directorSkill, join("/home/alice", ".agents", "skills", "director"));
     assert.equal(Object.hasOwn(paths, "loopRoles"), false, "roles no longer live in the skill tree");
   });
 });

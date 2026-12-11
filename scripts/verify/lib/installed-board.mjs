@@ -125,12 +125,35 @@ export async function smokeInstalledBoard({ packageRoot, expectedVersion, env = 
 
     return { version, url };
   } finally {
-    child.kill("SIGTERM");
+    if (process.platform === "win32" && Number.isInteger(child.pid)) {
+      // Cooperative shutdown channel watched by `taskd` (`taskd.shutdown`),
+      // avoiding `src/` imports so sparse-checkout release smoke stays standalone.
+      try {
+        writeFileSync(
+          join(dataDir, "taskd.shutdown"),
+          JSON.stringify({ version: 1, pid: child.pid, reason: "smoke_shutdown" }),
+          "utf8",
+        );
+      } catch {
+        child.kill();
+      }
+    } else {
+      child.kill("SIGTERM");
+    }
     const exited = await Promise.race([
-      new Promise((done) => child.once("exit", () => done(true))),
+      new Promise((done) => {
+        if (child.exitCode !== null || child.signalCode !== null) done(true);
+        else child.once("exit", () => done(true));
+      }),
       sleep(10_000).then(() => false),
     ]);
-    if (!exited) child.kill("SIGKILL");
+    if (!exited) {
+      try {
+        child.kill(process.platform === "win32" ? undefined : "SIGKILL");
+      } catch {
+        /* already exited */
+      }
+    }
     rmSync(work, { recursive: true, force: true });
   }
 }

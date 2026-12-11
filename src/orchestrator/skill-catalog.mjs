@@ -28,10 +28,11 @@
  */
 
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, win32 } from "node:path";
 
 import { projectSkillRoots as catalogProjectSkillRoots } from "../foundation/actor-kinds.mjs";
 import { AGENT_DIRS } from "../foundation/agent-paths.mjs";
+import { normalizePathForCompare } from "../foundation/fs-atomic.mjs";
 import { skillFingerprint } from "../foundation/roles.mjs";
 
 /** The one file whose body is a skill's instructions. */
@@ -52,22 +53,33 @@ export const SKILL_CATALOG_LIMITS = Object.freeze({
 });
 
 /** The commands that put a file's body into the tool output (plan §3.5). */
-const READER_COMMANDS = new Set(["cat", "sed", "head"]);
+const READER_COMMANDS = new Set(["cat", "sed", "head", "type", "more", "get-content", "gc"]);
 
 /**
  * Does this path name a skill's `SKILL.md`? The adapters gate every file-read
  * observation on it: a read of any other file is not a skill load.
  *
+ * Uses `win32.basename` so both `/` and `\` separators resolve identically on
+ * POSIX and Windows.
+ *
  * @param {unknown} path
  * @returns {boolean}
  */
 export function isSkillDocumentPath(path) {
-  return typeof path === "string" && basename(path) === SKILL_DOCUMENT;
+  return typeof path === "string" && win32.basename(path) === SKILL_DOCUMENT;
 }
+
+/** Normalize a command token across POSIX/Windows paths, casing, and `.exe`/`.cmd`/`.bat`. */
+function readerCommandName(word) {
+  return win32.basename(word).toLowerCase().replace(/\.(?:exe|cmd|bat|com)$/i, "");
+}
+
+/** Characters that POSIX shells escape with `\` outside quotes (not Windows path letters). */
+const POSIX_SEGMENT_ESCAPED = new Set([";", "|", "&", "\n", "\r", '"', "'", " ", "\t"]);
 
 /**
  * Split one shell command into simple command segments, respecting single and
- * double quotes and backslash escapes.
+ * double quotes while preserving Windows backslash paths.
  *
  * @param {string} command
  * @returns {string[]}
@@ -84,12 +96,12 @@ function shellSegments(command) {
       continue;
     }
     if (quote === '"') {
-      current += char;
-      if (char === "\\" && index + 1 < command.length) {
+      if (char === "\\" && index + 1 < command.length && command[index + 1] === '"') {
+        current += '\\"';
         index += 1;
-        current += command[index];
-      } else if (char === '"') {
-        quote = null;
+      } else {
+        current += char;
+        if (char === '"') quote = null;
       }
       continue;
     }
@@ -98,12 +110,12 @@ function shellSegments(command) {
       current += char;
       continue;
     }
-    if (char === "\\" && index + 1 < command.length) {
+    if (char === "\\" && index + 1 < command.length && POSIX_SEGMENT_ESCAPED.has(command[index + 1])) {
       index += 1;
-      current += command[index];
+      current += `\\${command[index]}`;
       continue;
     }
-    if (char === ";" || char === "\n") {
+    if (char === ";" || char === "\n" || char === "\r") {
       segments.push(current);
       current = "";
       continue;
@@ -119,6 +131,16 @@ function shellSegments(command) {
       current = "";
       continue;
     }
+    if (char === "&") {
+      const prev = index > 0 ? command[index - 1] : "";
+      const next = index + 1 < command.length ? command[index + 1] : "";
+      // Preserve redirections (`&>`, `>&`, `<&`); split on cmd.exe / POSIX `&` separator.
+      if (next !== ">" && prev !== ">" && prev !== "<") {
+        segments.push(current);
+        current = "";
+        continue;
+      }
+    }
     current += char;
   }
   segments.push(current);
@@ -126,8 +148,9 @@ function shellSegments(command) {
 }
 
 /**
- * Split one shell segment into words, removing quotes. Redirection operators are
- * their own word, so `cat < x` still yields `x` as a candidate path.
+ * Split one shell segment into words, removing quotes while keeping Windows
+ * backslash paths intact. Redirection operators are their own word, so
+ * `cat < x` still yields `x` as a candidate path.
  *
  * @param {string} segment
  * @returns {string[]}
@@ -151,9 +174,9 @@ function shellWords(segment) {
       continue;
     }
     if (quote === '"') {
-      if (char === "\\" && index + 1 < segment.length) {
+      if (char === "\\" && index + 1 < segment.length && segment[index + 1] === '"') {
         index += 1;
-        current += segment[index];
+        current += '"';
       } else if (char === '"') {
         quote = null;
       } else {
@@ -167,7 +190,17 @@ function shellWords(segment) {
       started = true;
       continue;
     }
-    if (char === " " || char === "\t") {
+    if (
+      char === "\\" &&
+      index + 1 < segment.length &&
+      (segment[index + 1] === " " || segment[index + 1] === "\t")
+    ) {
+      index += 1;
+      current += segment[index];
+      started = true;
+      continue;
+    }
+    if (char === " " || char === "\t" || char === "\r") {
       flush();
       continue;
     }
@@ -234,7 +267,7 @@ export function skillDocumentPathsInCommand(command) {
     let reader = null;
     for (const word of words) {
       if (isRedirectWord(word)) continue;
-      reader = basename(word);
+      reader = readerCommandName(word);
       break;
     }
     if (reader === null || !READER_COMMANDS.has(reader)) continue;
@@ -394,13 +427,15 @@ export function buildSkillCatalog(input = {}) {
     const path = join(dir, SKILL_DOCUMENT);
     if (!isFile(path)) return;
     const real = safeRealpath(path);
-    if (byPath.has(real)) return;
+    const key = normalizePathForCompare(real);
+    if (byPath.has(real) || byPath.has(key)) return;
     // The real directory's name, not a symlink alias's: one skill has one name
     // even when the tree exposes it through a linked path.
     const name = basename(dirname(real)) || basename(dir);
     if (name === "") return;
     const skill = { name, path, catalog: true };
     byPath.set(real, skill);
+    if (key !== real) byPath.set(key, skill);
     if (!byName.has(name)) byName.set(name, skill);
     names.add(name);
     count += 1;
@@ -497,7 +532,11 @@ export function resolveSkillPath(catalog, path, cwd) {
   const absolute = isAbsolute(path) ? resolve(path) : resolve(cwd ?? process.cwd(), path);
   if (catalog !== null && catalog !== undefined) {
     const real = safeRealpath(absolute);
-    const hit = catalog.byPath.get(real) ?? catalog.byPath.get(absolute);
+    const hit =
+      catalog.byPath.get(real) ??
+      catalog.byPath.get(normalizePathForCompare(real)) ??
+      catalog.byPath.get(absolute) ??
+      catalog.byPath.get(normalizePathForCompare(absolute));
     if (hit !== undefined) return { name: hit.name, catalog: true };
   }
   return { name: absolute, catalog: false };

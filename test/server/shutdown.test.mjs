@@ -33,6 +33,7 @@ import test, { after, describe, it } from "node:test";
 import { SSE_SHUTDOWN_EVENT, WRITER_LOCK_FILENAME } from "../../src/foundation/constants.mjs";
 import { SHUTDOWN_GRACE_MS, closeServer, createTaskd } from "../../src/server/index.mjs";
 import { parseServerArgs, stopTaskd } from "../../src/server/main.mjs";
+import { skipOnWindows } from "../helpers/cross-platform.mjs";
 import { formatShutdown } from "../../src/server/sse.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -225,7 +226,10 @@ describe("server/shutdown — the real daemon, signalled for real", () => {
     return daemon.output().stderr.match(pattern)?.[1] ?? null;
   }
 
-  it("exits 0 exactly once when two SIGTERMs arrive together", async () => {
+  it("exits 0 exactly once when two SIGTERMs arrive together", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM; graceful control-file shutdown is tested separately")) {
+      return;
+    }
     const dir = tempDir();
     const daemon = startDaemon(dir);
     try {
@@ -256,7 +260,10 @@ describe("server/shutdown — the real daemon, signalled for real", () => {
     }
   });
 
-  it("exits 0 on SIGTERM inside the 5 s budget and leaves no -wal behind", async () => {
+  it("exits 0 on SIGTERM inside the 5 s budget and leaves no -wal behind", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM; graceful control-file shutdown is tested separately")) {
+      return;
+    }
     const dir = tempDir();
     const child = spawn(process.execPath, [join(REPO_ROOT, "src", "server", "main.mjs")], {
       cwd: REPO_ROOT,

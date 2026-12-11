@@ -45,6 +45,12 @@ import {
   writeShutdownRequest,
 } from "../../src/foundation/shutdown-control.mjs";
 
+import {
+  assertPosixMode,
+  chmodPosix,
+  IS_POSIX,
+} from "../helpers/cross-platform.mjs";
+
 const dirs = [];
 function tempDir() {
   const dir = mkdtempSync(join(tmpdir(), "meerkat-taskpanel-daemon-"));
@@ -59,21 +65,23 @@ describe("daemon-state — files", () => {
   it("creates an owner-only directory and skips chmodSync on win32", () => {
     const dir = join(tempDir(), "nested", "private");
     ensurePrivateDir(dir);
-    assert.equal(statSync(dir).mode & 0o777, 0o700);
+    assertPosixMode(dir, 0o700);
 
-    chmodSync(dir, 0o755);
+    chmodPosix(dir, 0o755);
     ensurePrivateDir(dir, { platform: "win32" });
-    assert.equal(statSync(dir).mode & 0o777, 0o755, "win32 skips chmodSync on existing dir");
+    if (IS_POSIX) {
+      assertPosixMode(dir, 0o755, "win32 skips chmodSync on existing dir");
+    }
 
     ensurePrivateDir(dir, { platform: "linux" });
-    assert.equal(statSync(dir).mode & 0o777, 0o700, "POSIX tightens dir to 0o700");
+    assertPosixMode(dir, 0o700, "POSIX tightens dir to 0o700");
   });
 
   it("writes JSON atomically and reads it back", () => {
     const file = join(tempDir(), "state.json");
     writeJsonFile(file, { pid: 7, list: [1, 2] });
     assert.deepEqual(readJsonFile(file), { pid: 7, list: [1, 2] });
-    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assertPosixMode(file, 0o600);
     assert.deepEqual(
       readJsonFile(join(tempDir(), "missing.json")),
       null,

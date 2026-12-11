@@ -24,6 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, describe, it } from "node:test";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
+import { writeFakeCli } from "../helpers/cross-platform.mjs";
 import {
   LOOP_ACTOR_KINDS,
   SKILL_HOST_TARGETS,
@@ -320,9 +321,8 @@ describe("installer drift seam — stays aligned with foundation/actor-kinds", (
     const commands = kindCommands();
     for (const kind of LOOP_ACTOR_KINDS) {
       const fakeBinDir = makeTempDir();
-      const binPath = join(fakeBinDir, commands[kind]);
-      writeFileSync(binPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-      const resolved = resolveAgentCliDir(kind, { env: { PATH: fakeBinDir }, platform: "linux" });
+      writeFakeCli(fakeBinDir, commands[kind], "process.exit(0);");
+      const resolved = resolveAgentCliDir(kind, { env: { PATH: fakeBinDir } });
       assert.equal(resolved, fakeBinDir, `resolveAgentCliDir mismatch for ${kind} -> ${commands[kind]}`);
     }
   });

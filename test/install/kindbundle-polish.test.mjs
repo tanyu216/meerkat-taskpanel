@@ -15,10 +15,11 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
+import { prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
 const { makeTempDir, runInstall, cleanup } = createInstallHarness({ prefix: "meerkat-taskpanel-polish-" });
@@ -34,16 +35,11 @@ after(cleanup);
 
 /** An executable fake agent CLI that records its argv to `$FAKE_LOG` and exits 0. */
 function makeFakeCli(binDir, name) {
-  const script = [
-    "#!/usr/bin/env bash",
-    "printf 'argv: %s\\n' \"$*\" >> \"${FAKE_LOG:-/dev/null}\"",
-    "exit 0",
-    "",
-  ].join("\n");
-  const dest = join(binDir, name);
-  writeFileSync(dest, script, "utf8");
-  chmodSync(dest, 0o755);
-  return dest;
+  return writeFakeCli(
+    binDir,
+    name,
+    'import { appendFileSync } from "node:fs";\nif (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, `argv: ${process.argv.slice(2).join(" ")}\\n`, "utf8");\nprocess.exit(0);',
+  );
 }
 
 function fakeCliEnv(home, bin, log) {
@@ -51,7 +47,7 @@ function fakeCliEnv(home, bin, log) {
     ...process.env,
     MEERKAT_TASKPANEL_TARGET_HOME: home,
     FAKE_LOG: log,
-    PATH: `${bin}:${process.env.PATH}`,
+    PATH: prependPath(bin),
   };
 }
 

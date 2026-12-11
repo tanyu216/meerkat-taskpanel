@@ -7,7 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
 
@@ -15,6 +15,7 @@ import { openBoard, readPointer } from "../../src/core/bootstrap.mjs";
 import { closeDatabase, openDatabase } from "../../src/core/storage/driver.mjs";
 import { TOKEN_FORMAT } from "../../src/core/storage/secrets/token-store.mjs";
 import { ensureParentDir } from "../../src/core/storage/paths.mjs";
+import { assertPosixMode, chmodPosix } from "../helpers/cross-platform.mjs";
 import { cleanupTempDirs, makeTempDir, TS } from "../helpers/sqlite-fixture.mjs";
 
 after(cleanupTempDirs);
@@ -27,8 +28,6 @@ function scratch() {
   mkdirSync(dataDir, { recursive: true });
   return { base, dataDir, pointerPath };
 }
-
-const mode = (path) => statSync(path).mode & 0o777;
 
 describe("core/bootstrap — openBoard", () => {
   it("migrates, makes a token, writes a pointer and hands back commands", async () => {
@@ -49,14 +48,14 @@ describe("core/bootstrap — openBoard", () => {
 
       const tokenFile = join(dataDir, "token");
       assert.match(readFileSync(tokenFile, "utf8").trim(), TOKEN_FORMAT);
-      assert.equal(mode(tokenFile), 0o600);
-      assert.equal(mode(dataDir), 0o700);
+      assertPosixMode(tokenFile, 0o600);
+      assertPosixMode(dataDir, 0o700);
       assert.equal(board.token.file, tokenFile);
       assert.equal(board.token.created, true);
 
       // The pointer is the only thing outside the data dir, and it is a path,
       // not a secret.
-      assert.equal(mode(pointerPath), 0o600);
+      assertPosixMode(pointerPath, 0o600);
       const pointerText = readFileSync(pointerPath, "utf8");
       assert.equal(/td_[0-9a-f]{64}/.test(pointerText), false);
       const pointer = JSON.parse(pointerText);
@@ -206,10 +205,10 @@ describe("core/bootstrap — openBoard", () => {
 
   it("tightens permissions on a data directory that was left open", async () => {
     const { dataDir, pointerPath } = scratch();
-    chmodSync(dataDir, 0o777);
+    chmodPosix(dataDir, 0o777);
     const board = await openBoard({ dataDir, pointerPath, env: {} });
     try {
-      assert.equal(mode(dataDir), 0o700);
+      assertPosixMode(dataDir, 0o700);
     } finally {
       board.close();
     }
