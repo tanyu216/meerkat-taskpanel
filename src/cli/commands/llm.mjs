@@ -616,18 +616,33 @@ export const COMMANDS = [
 
       const { collectBootstrapContext, generateBootstrapRules } = await loadLlmBootstrap();
 
-      // Keep CLI `run` talking to the board through `ctx.client` for model sync when not dry-run.
+      // Keep CLI `run` talking to the board through `ctx.client` (no nested taskctl subprocess).
       const runAsyncBridge = async (_opts, _agent, args, options = {}) => {
-        if (args[0] === "llm" && args[1] === "models" && args[2] === "sync") {
-          try {
+        try {
+          if (args[0] === "llm" && args[1] === "models" && args[2] === "sync") {
             const payload = JSON.parse(String(options.input ?? "{}"));
             const data = await ctx.client.post("/api/v1/llm-routing/models", payload);
             return { ok: true, data };
-          } catch (err) {
-            return { ok: false, error: err instanceof Error ? err.message : String(err) };
           }
+          if (args[0] === "llm" && args[1] === "models" && args[2] === "list") {
+            const data = await ctx.client.get("/api/v1/llm-routing");
+            return { ok: true, data: { models_by_kind: data.models_by_kind } };
+          }
+          if (args[0] === "session" && args[1] === "list") {
+            const ownerKindIdx = args.indexOf("--owner-kind");
+            const limitIdx = args.indexOf("--limit");
+            const data = await ctx.client.get("/api/v1/sessions", {
+              query: {
+                ...(ownerKindIdx !== -1 ? { owner_kind: args[ownerKindIdx + 1] } : {}),
+                ...(limitIdx !== -1 ? { limit: args[limitIdx + 1] } : {}),
+              },
+            });
+            return { ok: true, data };
+          }
+          return { ok: false, error: "unsupported bridge command" };
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) };
         }
-        return { ok: false, error: "unsupported bridge command" };
       };
 
       const context = await collectBootstrapContext({

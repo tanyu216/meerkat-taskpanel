@@ -176,6 +176,51 @@ describe("orchestrator/routing-bootstrap — context collection & cold-start mod
       rmSync(home, { recursive: true, force: true });
     }
   });
+
+  it("refreshes cold-start models via runAsync when run and opts.cli are absent (TP-0751 R2)", async () => {
+    const home = makeRolesHome();
+    try {
+      const asyncCalls = [];
+      let boardModels = { claude: [], codex: [], pi: [], antigravity: [] };
+
+      const context = await collectBootstrapContext({
+        home,
+        primaryKind: "claude",
+        availableKindsOverride: ["claude"],
+        modelsByKind: null,
+        runAsync: async (_opts, _agent, args) => {
+          asyncCalls.push(args);
+          if (args[0] === "llm" && args[1] === "models" && args[2] === "list") {
+            return { ok: true, data: { models_by_kind: boardModels } };
+          }
+          return { ok: false, error: "unexpected" };
+        },
+        syncModels: async () => {
+          boardModels = {
+            claude: SAMPLE_MODELS.claude,
+            codex: [],
+            pi: [],
+            antigravity: [],
+          };
+          // Return empty in-memory results to prove models come from the runAsync board reread.
+          return { ok: true, synced: 1, unchanged: 3, failed: 0, results: {} };
+        },
+      });
+
+      assert.equal(context.probed, true);
+      assert.equal(
+        asyncCalls.filter((a) => a[0] === "llm" && a[1] === "models" && a[2] === "list").length,
+        2,
+        "must use runAsync for both initial read and post-sync refresh without falling back to runCli({})",
+      );
+      assert.deepEqual(
+        context.models_by_kind.claude.map((m) => m.model_id),
+        ["claude-opus-4-6", "claude-sonnet-4-6"],
+      );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("orchestrator/routing-bootstrap — deterministic post-validation & synthesis", () => {

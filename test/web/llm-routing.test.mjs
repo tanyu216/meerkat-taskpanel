@@ -582,4 +582,88 @@ describe("web/stores/llm-routing — draft lifecycle, atomic PUT save & SSE sync
     assert.equal(refused.ok, false);
     assert.equal(store.llmRouting.errorKey, "routing.bootstrap.rulesNotEmpty");
   });
+
+  it("maps error codes via errorTextKey(err) and preserves cancel failure errorKey after silent reload (TP-0751 R2)", async () => {
+    const store = await import("../../web/src/stores/llm-routing.js");
+    const ui = await import("../../web/src/stores/ui.js");
+    store.resetLlmRoutingStore();
+    ui.mirrorView("agents");
+
+    let mode = "ok";
+    const serverSnapshot = {
+      rules: [],
+      models_by_kind: { claude: [], codex: [], pi: [], antigravity: [] },
+      limits: { max_rules: 64, max_condition_chars: 1000 },
+      bootstrap: {
+        id: "boot-err-1",
+        status: "pending",
+        lang: "en",
+        created_at: "2026-12-11T00:00:00Z",
+        generated_rules: [],
+        last_error: null,
+      },
+    };
+
+    const jsonErr = (status, code) =>
+      new Response(JSON.stringify({ ok: false, error: { code, message: code, http: status, details: {} } }), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+
+    globalThis.fetch = async (url, init = {}) => {
+      const method = (init.method ?? "GET").toUpperCase();
+      if (method === "GET" && String(url).startsWith("/api/v1/llm-routing")) {
+        if (mode === "load-busy") return jsonErr(503, "DB_BUSY");
+        return new Response(JSON.stringify({ ok: true, data: serverSnapshot }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (method === "PUT" && url === "/api/v1/llm-routing") {
+        return jsonErr(503, "DB_BUSY");
+      }
+      if (method === "POST" && url === "/api/v1/llm-routing/bootstrap") {
+        return jsonErr(503, "DB_BUSY");
+      }
+      if (method === "POST" && url === "/api/v1/llm-routing/bootstrap/boot-err-1/cancel") {
+        if (mode === "cancel-missing") return jsonErr(404, "ROUTING_BOOTSTRAP_NOT_FOUND");
+        return jsonErr(503, "DB_BUSY");
+      }
+      throw new Error(`unexpected fetch ${method} ${url}`);
+    };
+
+    // 1. loadLlmRouting non-silent failure resolves DB_BUSY -> error.busy
+    mode = "load-busy";
+    await store.loadLlmRouting();
+    assert.equal(store.llmRouting.errorKey, "error.busy");
+
+    // Load clean snapshot with pending bootstrap
+    mode = "ok";
+    await store.loadLlmRouting();
+    assert.equal(store.llmRouting.errorKey, null);
+
+    // 2. triggerLlmRoutingBootstrap non-409 failure resolves DB_BUSY -> error.busy
+    const trigFail = await store.triggerLlmRoutingBootstrap("en");
+    assert.equal(trigFail.ok, false);
+    assert.equal(store.llmRouting.errorKey, "error.busy");
+
+    // 3. cancelLlmRoutingBootstrap failure preserves errorKey after silent reload (not wiped to null)
+    const cancelBusy = await store.cancelLlmRoutingBootstrap();
+    assert.equal(cancelBusy.ok, false);
+    assert.equal(store.llmRouting.errorKey, "error.busy");
+
+    // 4. cancelLlmRoutingBootstrap 404 maps ROUTING_BOOTSTRAP_NOT_FOUND cleanly
+    mode = "cancel-missing";
+    const cancelMissing = await store.cancelLlmRoutingBootstrap();
+    assert.equal(cancelMissing.ok, false);
+    assert.equal(store.llmRouting.errorKey, "error.routingBootstrapNotFound");
+
+    // 5. saveLlmRouting 503 failure resolves DB_BUSY -> error.busy
+    store.addRoutingRule();
+    store.setRoutingRulePrompt(0, "Complex debugging");
+    store.setRoutingRuleTargetModel(0, "claude-opus-4-6");
+    const saveFail = await store.saveLlmRouting();
+    assert.equal(saveFail.ok, false);
+    assert.equal(store.llmRouting.errorKey, "error.busy");
+  });
 });

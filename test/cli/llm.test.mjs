@@ -577,7 +577,7 @@ process.stdout.write(JSON.stringify({
       const fakeClaude = join(binDir, "claude");
       writeFileSync(
         fakeClaude,
-        `#!/usr/bin/env node
+        `#!${process.execPath}
 process.stdout.write(JSON.stringify({
   type: "result",
   result: JSON.stringify({
@@ -607,7 +607,7 @@ process.stdout.write(JSON.stringify({
         "utf8",
       );
       chmodSync(fakeClaude, 0o755);
-      const env = { PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` };
+      const env = { PATH: binDir };
 
       // 1. Dry-run previews filtered rules (both JSON and human output) without touching board
       const dry = dataOf(
@@ -731,9 +731,9 @@ process.stdout.write(JSON.stringify({
       const badBinDir = join(dataDir, "bad-boot-bin");
       mkdirSync(badBinDir, { recursive: true });
       const badClaude = join(badBinDir, "claude");
-      writeFileSync(badClaude, "#!/usr/bin/env node\nprocess.stdout.write('not json');\n", "utf8");
+      writeFileSync(badClaude, `#!${process.execPath}\nprocess.stdout.write('not json');\n`, "utf8");
       chmodSync(badClaude, 0o755);
-      const badEnv = { PATH: `${badBinDir}${delimiter}${process.env.PATH ?? ""}` };
+      const badEnv = { PATH: badBinDir };
       assert.equal(
         errorOf(
           run(
@@ -742,6 +742,90 @@ process.stdout.write(JSON.stringify({
           ),
         ).code,
         ERROR_CODE.VALIDATION_FAILED,
+      );
+    });
+  });
+
+  it("runs cold-start `llm bootstrap run` (non-dry-run) with empty board models via ctx.client without spawning node undefined (TP-0751 R2)", async () => {
+    await withCli(async ({ run, dataDir }) => {
+      // Confirm board starts with completely empty models_by_kind and rules
+      const before = dataOf(run(["llm", "models", "list", "--json"]));
+      assert.deepEqual(before.models_by_kind.claude, []);
+
+      const binDir = join(dataDir, "cold-bin");
+      const homeDir = join(dataDir, "cold-home");
+      const rolesDir = join(dataDir, "cold-roles");
+      mkdirSync(binDir, { recursive: true });
+      mkdirSync(join(homeDir, ".claude"), { recursive: true });
+      mkdirSync(join(rolesDir, "developer"), { recursive: true });
+      writeFileSync(
+        join(homeDir, ".claude", "settings.json"),
+        JSON.stringify({ model: "claude-opus-4-6" }),
+        "utf8",
+      );
+      writeFileSync(
+        join(rolesDir, "developer", "role.json"),
+        JSON.stringify({ schema: "meerkat-role", id: "developer", agent: "Developer", lanes: ["worker"] }),
+        "utf8",
+      );
+      writeFileSync(join(rolesDir, "developer", "SKILL.md"), "---\nname: developer\n---\nDev\n", "utf8");
+
+      const fakeClaude = join(binDir, "claude");
+      writeFileSync(
+        fakeClaude,
+        `#!${process.execPath}
+process.stdout.write(JSON.stringify({
+  type: "result",
+  result: JSON.stringify({
+    rules: [
+      {
+        id: "cold_01",
+        name: "架构与迁移",
+        match_roles: ["Developer"],
+        match_kinds: ["task"],
+        condition_prompt: "架构设计与数据库迁移",
+        target_actor_kind: "claude",
+        target_model: "claude-opus-4-6"
+      }
+    ]
+  })
+}) + "\\n");
+`,
+        "utf8",
+      );
+      chmodSync(fakeClaude, 0o755);
+
+      // Isolate PATH to only our fake claude binary so no host CLIs interfere
+      const coldRes = run(
+        [
+          "llm",
+          "bootstrap",
+          "run",
+          "--lang",
+          "zh",
+          "--kind",
+          "claude",
+          "--home",
+          homeDir,
+          "--roles-dir",
+          rolesDir,
+          "--json",
+        ],
+        { env: { PATH: binDir } },
+      );
+      const cold = dataOf(coldRes);
+      assert.equal(cold.dry_run, false);
+      assert.equal(cold.probed_models, true, "cold start must probe and sync models");
+      assert.equal(cold.bootstrap.status, "completed");
+      assert.equal(cold.rules.length, 1);
+      assert.equal(cold.rules[0].id, "cold_01");
+      assert.equal(coldRes.stderr.trim(), "", "must not emit stderr from a stray `node undefined` child");
+
+      // Board model catalog was persisted by the cold-start probe
+      const afterModels = dataOf(run(["llm", "models", "list", "--json"]));
+      assert.ok(
+        afterModels.models_by_kind.claude.some((m) => m.model_id === "claude-opus-4-6"),
+        "cold-start probe persisted claude-opus-4-6 to the board",
       );
     });
   });

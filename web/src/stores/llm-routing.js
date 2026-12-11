@@ -170,7 +170,7 @@ export async function loadLlmRouting(options = {}) {
     applySnapshot(data, { preserveDirty: true });
   } catch (err) {
     if (token === loadToken && !options.silent) {
-      llmRouting.errorKey = errorTextKey(err?.code, err?.details);
+      llmRouting.errorKey = errorTextKey(err);
     }
   } finally {
     if (token === loadToken && !options.silent) llmRouting.loading = false;
@@ -317,10 +317,10 @@ export async function saveLlmRouting() {
       else if (field.includes("condition") || field.includes("match_")) {
         llmRouting.errorKey = "routing.draft.invalidCondition";
       } else {
-        llmRouting.errorKey = errorTextKey(err.code, err.details);
+        llmRouting.errorKey = errorTextKey(err);
       }
     } else {
-      llmRouting.errorKey = errorTextKey(err?.code, err?.details);
+      llmRouting.errorKey = errorTextKey(err);
     }
     return { ok: false, error: err };
   } finally {
@@ -350,7 +350,7 @@ export async function triggerLlmRoutingBootstrap(lang = LLM_ROUTING_BOOTSTRAP_LA
       await loadLlmRouting({ silent: true });
       llmRouting.errorKey = "routing.bootstrap.rulesNotEmpty";
     } else {
-      llmRouting.errorKey = errorTextKey(err?.code, err?.details);
+      llmRouting.errorKey = errorTextKey(err);
     }
     return { ok: false, error: err };
   } finally {
@@ -374,8 +374,8 @@ export async function cancelLlmRoutingBootstrap() {
     llmRouting.bootstrap = bootstrap;
     return { ok: true, bootstrap };
   } catch (err) {
-    llmRouting.errorKey = errorTextKey(err?.code, err?.details);
     await loadLlmRouting({ silent: true });
+    llmRouting.errorKey = errorTextKey(err);
     return { ok: false, error: err };
   } finally {
     llmRouting.bootstrapCanceling = false;

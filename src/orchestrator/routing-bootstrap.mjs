@@ -152,8 +152,32 @@ export async function collectBootstrapContext(input = {}) {
         : env.HOME ?? homedir();
   const rolesDir = input.rolesDir ?? opts.rolesDir ?? null;
   const dryRun = input.dryRun === true || opts.dryRun === true;
-  const run = typeof input.run === "function" ? input.run : runCli;
-  const runAsync = typeof input.runAsync === "function" ? input.runAsync : runCliAsync;
+  const hasOptsCli = typeof opts.cli === "string" && opts.cli !== "";
+  const run = typeof input.run === "function" ? input.run : hasOptsCli ? runCli : null;
+  const runAsync =
+    typeof input.runAsync === "function"
+      ? input.runAsync
+      : hasOptsCli
+        ? runCliAsync
+        : async () => ({ ok: false, error: "no board CLI runner configured" });
+  const readBoardModels = async () => {
+    if (typeof input.run === "function") {
+      return input.run(opts, BOARD_ACTOR_ID, ["llm", "models", "list"], {
+        actorKind: SYSTEM_KIND,
+      });
+    }
+    if (typeof input.runAsync === "function") {
+      return await input.runAsync(opts, BOARD_ACTOR_ID, ["llm", "models", "list"], {
+        actorKind: SYSTEM_KIND,
+      });
+    }
+    if (run !== null) {
+      return run(opts, BOARD_ACTOR_ID, ["llm", "models", "list"], {
+        actorKind: SYSTEM_KIND,
+      });
+    }
+    return { ok: false, error: "no board CLI runner configured" };
+  };
   const syncModels = typeof input.syncModels === "function" ? input.syncModels : syncModelCatalog;
   const log = typeof input.log === "function" ? input.log : () => {};
 
@@ -213,9 +237,7 @@ export async function collectBootstrapContext(input = {}) {
   // Read existing board model catalog if caller did not supply one.
   let rawModelsByKind = input.modelsByKind ?? null;
   if (rawModelsByKind === null) {
-    const read = run(opts, BOARD_ACTOR_ID, ["llm", "models", "list"], {
-      actorKind: SYSTEM_KIND,
-    });
+    const read = await readBoardModels();
     rawModelsByKind = read?.ok === true ? read.data?.models_by_kind ?? {} : {};
   }
   let modelsByKind = normalizeModelsMap(rawModelsByKind);
@@ -243,9 +265,7 @@ export async function collectBootstrapContext(input = {}) {
 
     // Prefer fresh board state when synced; fall back to probed results in memory (and in dry-run).
     if (!dryRun) {
-      const refreshed = run(opts, BOARD_ACTOR_ID, ["llm", "models", "list"], {
-        actorKind: SYSTEM_KIND,
-      });
+      const refreshed = await readBoardModels();
       if (refreshed?.ok === true && refreshed.data?.models_by_kind !== undefined) {
         modelsByKind = normalizeModelsMap(refreshed.data.models_by_kind);
       }
