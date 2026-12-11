@@ -77,7 +77,7 @@ describe("release.yml: the trigger", () => {
 
   it("gives every job a timeout", async () => {
     const text = code(await read(WORKFLOW));
-    for (const name of ["verify", "build", "publish", "smoke", "release"]) {
+    for (const name of ["verify", "build", "cross-platform", "publish", "smoke", "release"]) {
       const job = jobBlock(text, name);
       assert.ok(job, `expected the ${name} job`);
       assert.match(job, /timeout-minutes:/, `the ${name} job must be bounded`);
@@ -86,10 +86,11 @@ describe("release.yml: the trigger", () => {
 });
 
 describe("release.yml: the stage order", () => {
-  it("chains verify → build → publish → smoke → release", async () => {
+  it("chains verify → build → cross-platform → publish → smoke → release", async () => {
     const text = code(await read(WORKFLOW));
     assert.match(jobBlock(text, "build"), /needs: verify/);
-    assert.match(jobBlock(text, "publish"), /needs: build/);
+    assert.match(jobBlock(text, "cross-platform"), /needs: build/);
+    assert.match(jobBlock(text, "publish"), /needs: \[build, cross-platform\]/);
     assert.match(jobBlock(text, "smoke"), /needs: \[build, publish\]/);
     assert.match(jobBlock(text, "release"), /needs: \[build, smoke\]/);
   });
@@ -184,11 +185,23 @@ describe("release.yml: the publish", () => {
 });
 
 describe("release.yml: the smoke", () => {
-  it("installs the published version outside the repository", async () => {
+  it("verifies macOS and Windows natively on the built tarball before publish", async () => {
+    const xp = jobBlock(code(await read(WORKFLOW)), "cross-platform");
+    assert.ok(xp, "expected the cross-platform job");
+    assert.match(xp, /os:\s*\[macos-latest,\s*windows-latest\]/);
+    assert.match(xp, /actions\/download-artifact/);
+    assert.match(xp, /node scripts\/install\/test\.mjs/);
+    assert.match(xp, /tarball-install\.mjs --tarball pkg --expected-version-env VERSION/);
+    assert.match(xp, /node scripts\/verify\/cross-platform-tests\.mjs/);
+  });
+
+  it("installs the published version outside the repository across all three platforms", async () => {
     const smoke = jobBlock(code(await read(WORKFLOW)), "smoke");
+    assert.match(smoke, /os:\s*\[ubuntu-latest,\s*macos-latest,\s*windows-latest\]/);
     assert.match(smoke, /node:24-bookworm-slim/);
     assert.match(smoke, /npm install --no-audit --no-fund "meerkat-taskpanel@\$\{VERSION\}"/);
     assert.match(smoke, /published-smoke\.mjs/);
+    assert.match(smoke, /published-smoke\.mjs --install-from-env/);
     assert.doesNotMatch(smoke, /npm install \./, "the repository's own tree must not satisfy the install");
   });
 });

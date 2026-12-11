@@ -9,12 +9,16 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import { ROOT, verifyTarballInstall } from "../../scripts/verify/tarball-install.mjs";
+import {
+  CROSS_PLATFORM_EXCLUDES,
+  discoverCrossPlatformTests,
+} from "../../scripts/verify/cross-platform-tests.mjs";
 import { SCRUB_PREFIXES, scrubEnv } from "../../scripts/verify/lib/scrub-env.mjs";
 import { smokeInstalledBoard } from "../../scripts/verify/lib/installed-board.mjs";
 
@@ -53,7 +57,7 @@ describe("tarball-install — refusals", () => {
     const dir = await makeTree();
     await assert.rejects(
       () => smokeInstalledBoard({ packageRoot: dir }),
-      /src\/cli\/index\.mjs/,
+      /src[/\\]cli[/\\]index\.mjs/,
       "the smoke must name the missing entry point, not spawn something else",
     );
   });
@@ -93,5 +97,53 @@ describe("scrub-env — the base environment", () => {
     const clean = scrubEnv(env);
     clean.EXTRA = "1";
     assert.deepEqual(env, { PATH: "/usr/bin" });
+  });
+});
+
+describe("tarball-install & published-smoke — cross-platform flags", () => {
+  it("fails with exit 2 when --expected-version-env points to an unset env var", () => {
+    const result = spawnSync(
+      process.execPath,
+      [SCRIPT, "--expected-version-env", "MEERKAT_TEST_UNSET_VERSION"],
+      { encoding: "utf8", env: { ...process.env, MEERKAT_TEST_UNSET_VERSION: "" } },
+    );
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /MEERKAT_TEST_UNSET_VERSION/);
+  });
+
+  it("refuses a tarball directory that does not contain a unique .tgz", async () => {
+    const dir = await makeTree();
+    await assert.rejects(
+      () => verifyTarballInstall({ tarball: dir }),
+      /exactly one \.tgz/,
+    );
+  });
+
+  it("published-smoke.mjs imports nothing from src/ so sparse-checkout smoke stays standalone", async () => {
+    const smokeSrc = await readFile(join(ROOT, "scripts", "verify", "published-smoke.mjs"), "utf8");
+    const helperSrc = await readFile(join(ROOT, "scripts", "verify", "lib", "installed-board.mjs"), "utf8");
+    assert.doesNotMatch(smokeSrc, /\bfrom\s+["'][^"']*src\//);
+    assert.doesNotMatch(helperSrc, /\bfrom\s+["'][^"']*src\//);
+
+    const help = spawnSync(process.execPath, [join(ROOT, "scripts", "verify", "published-smoke.mjs"), "--help"], {
+      encoding: "utf8",
+    });
+    assert.equal(help.status, 0);
+    assert.match(help.stderr, /--install-from-env/);
+  });
+});
+
+describe("cross-platform-tests — discovery", () => {
+  it("discovers core cross-platform suites and excludes Linux-only coverage sweeps", () => {
+    const files = discoverCrossPlatformTests(ROOT);
+    assert.ok(files.includes("test/foundation/worktree-guard.test.mjs"));
+    assert.ok(files.includes("test/orchestrator/skill-catalog.test.mjs"));
+    assert.ok(files.includes("test/install/install.test.mjs"));
+    assert.ok(files.includes("test/verify/coverage.test.mjs"));
+    assert.ok(files.includes("test/verify/tarball-install.test.mjs"));
+    for (const excluded of CROSS_PLATFORM_EXCLUDES) {
+      assert.ok(!files.includes(excluded), `expected ${excluded} to be excluded`);
+    }
+    assert.ok(files.every((file) => !file.includes("\\")), "paths are POSIX-normalized");
   });
 });

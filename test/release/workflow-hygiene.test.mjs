@@ -96,13 +96,23 @@ describe("workflow hygiene", () => {
       /^ {4}if: always\(\)$/m,
       "the aggregator must run even when a dependency fails",
     );
-    for (const dependency of ["check", "docker", "contract", "paths", "signposts"]) {
+    for (const dependency of ["check", "docker", "cross-platform", "contract", "paths", "signposts"]) {
       assert.match(
         aggregate.body,
         new RegExp(`^ {4}needs: \\[[^\\]]*\\b${dependency}\\b[^\\]]*\\]$`, "m"),
         `ci-success must depend on ${dependency}`,
       );
     }
+  });
+
+  it("runs lightweight macOS and Windows verification in check.yml alongside Linux gates", async () => {
+    const check = await readFile(join(WORKFLOW_DIR, "check.yml"), "utf8");
+    const xp = jobBlocks(check).find((job) => job.name === "cross-platform");
+    assert.ok(xp, "check.yml must define a cross-platform job");
+    assert.match(xp.body, /os:\s*\[macos-latest,\s*windows-latest\]/);
+    assert.match(xp.body, /node scripts\/install\/test\.mjs/);
+    assert.match(xp.body, /node scripts\/verify\/tarball-install\.mjs/);
+    assert.match(xp.body, /node scripts\/verify\/cross-platform-tests\.mjs/);
   });
 
   it("runs on pull requests and dev only — never on every branch push", async () => {

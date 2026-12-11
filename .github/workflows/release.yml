@@ -4,14 +4,18 @@ name: release
 # workflow explicitly, because a `GITHUB_TOKEN` tag push does not trigger
 # `push: tags`); a manual dispatch is the dry-run and the recovery path.
 #
-# Five stages, each able to stop the ones after it:
+# Five stages (with native macOS/Windows cross-platform verification between
+# `build` and `publish`), each able to stop the ones after it:
 #
-#   verify   the tag gate plus the full container suite (`npm run verify:docker`)
-#   build    the frontend and the release tree, then ONE tarball, its manifest
-#            check and the SBOM — the exact bytes publish consumes
-#   publish  `npm publish --provenance` over OIDC trusted publishing
-#   smoke    install the published version outside the repository and run it
-#   release  a public GitHub Release (no draft) with the tarball and the SBOM
+#   verify          the tag gate plus the full container suite (`npm run verify:docker`)
+#   build           the frontend and the release tree, then ONE tarball, its manifest
+#                   check and the SBOM — the exact bytes publish consumes
+#   cross-platform  macOS & Windows native verification of the installer, the exact
+#                   built tarball (`tarball-install`), and core cross-platform tests
+#   publish         `npm publish --provenance` over OIDC trusted publishing
+#   smoke           install the published version outside the repository and run it
+#                   on Linux (container), macOS, and Windows
+#   release         a public GitHub Release (no draft) with the tarball and the SBOM
 #
 # **There is no registry token.** Publishing authenticates with `id-token: write`
 # and npm trusted publishing; the only secret-bearing path is GitHub's own OIDC
@@ -176,8 +180,8 @@ jobs:
       - name: The SBOM exists and is non-empty
         run: test -s sbom.spdx.json
 
-      # One artifact pair, consumed by `publish` and `release`: the tarball is
-      # published as-is, never re-packed.
+      # One artifact pair, consumed by `cross-platform`, `publish`, and `release`:
+      # the tarball is verified and published as-is, never re-packed.
       - name: Upload the release artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -188,8 +192,46 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  publish:
+  # Lightweight native verification on macOS and Windows against the exact
+  # release tarball `build` produced (installer self-test, offline tarball
+  # install + boot, and core cross-platform unit tests). Runs on dry runs too,
+  # so a macOS/Windows regression stops publishing before anything hits npm.
+  cross-platform:
+    name: cross-platform (${{ matrix.os }})
     needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-artifacts
+          path: pkg
+
+      - name: Installer self-test
+        run: node scripts/install/test.mjs
+
+      - name: Install the built tarball and boot the board
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: node scripts/verify/tarball-install.mjs --tarball pkg --expected-version-env VERSION
+
+      - name: Core cross-platform tests
+        run: node scripts/verify/cross-platform-tests.mjs
+
+  publish:
+    needs: [build, cross-platform]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -268,19 +310,25 @@ jobs:
           echo "release: meerkat-taskpanel@${VERSION} is live with provenance"
 
   smoke:
+    name: smoke (${{ matrix.os }})
     needs: [build, publish]
     if: ${{ inputs.dry_run != true }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       # Outside the repository and outside its node_modules: the only copy of the
-      # package is the published one. The container is throwaway.
+      # package is the published one.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           sparse-checkout: scripts/verify
           sparse-checkout-cone-mode: true
 
-      - name: Install the published version and boot it
+      - name: Install the published version and boot it (Linux container)
+        if: matrix.os == 'ubuntu-latest'
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
@@ -296,6 +344,17 @@ jobs:
                 --package-root "/work/node_modules/meerkat-taskpanel" \
                 --expected-version "$VERSION"
             '
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: matrix.os != 'ubuntu-latest'
+        with:
+          node-version: "22"
+
+      - name: Install the published version and boot it (macOS / Windows)
+        if: matrix.os != 'ubuntu-latest'
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: node scripts/verify/published-smoke.mjs --install-from-env
 
   release:
     needs: [build, smoke]
