@@ -216,9 +216,15 @@ body {
 }
 
 /* Line icons — the topbar's compact controls and the sidebar rail. One shape,
-   stroke `currentColor`, so a wrapper's colour is the icon's colour. The size is
-   the template's (16px, or 14px on the compact controls): a utility in the class
-   list, so the two sizes are visible where they are chosen. */
+   stroke `currentColor`, so a wrapper's colour is the icon's colour. Default
+   16×16px lives in `@layer components` so Tailwind `@layer utilities` (`size-*`)
+   as well as `.td-icon-sm` (14px) / `.td-icon-xs` (12px) cleanly override it. */
+@layer components {
+  .td-icon {
+    width: 16px;
+    height: 16px;
+  }
+}
 .td-icon {
   @apply shrink-0 fill-none stroke-current;
   stroke-width: 1.5;
@@ -838,7 +844,7 @@ svg[data-token-icon][hidden] { display: none; }
   padding: 0 var(--space-2);
   font-size: var(--text-13);
   color: var(--brand-text);
-  background: var(--brand-surface);
+  background-color: var(--brand-surface);
   border: var(--border) solid var(--brand-border-strong);
   border-radius: var(--radius-field);
 }
@@ -3267,10 +3273,14 @@ button.td-prop-value:hover {
   transition: border-color var(--dur-1) var(--ease-brand);
 }
 .td-textarea:hover { border-color: var(--brand-border-strong); }
-.td-textarea:focus {
+.td-textarea:focus,
+.td-textarea:focus-visible {
   outline: none;
   border-color: var(--brand-accent);
   box-shadow: 0 0 0 3px var(--brand-focus-ring);
+}
+.td-textarea[aria-invalid="true"] {
+  border-color: var(--color-error);
 }
 
 /* R14 D44 · the platform badge — a dashed edge, because the platform is the

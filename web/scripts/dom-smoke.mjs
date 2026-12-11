@@ -10770,6 +10770,170 @@ export async function run() {
       b28Failures.push(`B28 Agents view leg could not run: ${err.message}`);
     }
 
+    /* TP-0779 · UI primitives patrol — every visible `svg.td-icon` across key
+       surfaces stays inside the 10px–28px icon envelope (catching unsized SVG
+       regressions like `AccessPanel.vue:243`), and focused `.td-input` /
+       `.td-textarea` fields never show daisyUI's 2px solid focus outline. */
+    const uiPrimitivesFailures = [];
+    const uiPrimitivesCheck = (ok, message) => { if (!ok) uiPrimitivesFailures.push(message); };
+    let uiPrimitivesIconsChecked = 0;
+    let uiPrimitivesFieldsChecked = 0;
+    try {
+      const auditVisibleIcons = async (surface) => {
+        const icons = await page.evaluate(() =>
+          [...document.querySelectorAll("svg.td-icon")]
+            .filter((el) => {
+              if (el.closest("[hidden]")) return false;
+              const cs = getComputedStyle(el);
+              if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0) return false;
+              return el.getClientRects().length > 0;
+            })
+            .map((el) => {
+              const r = el.getBoundingClientRect();
+              const host = el.closest("[data-modal-close],[data-access-close],[data-detail-close],[data-nav-item],[data-filter-toggle],[data-column-add]") ?? el.parentElement;
+              const hook = host ? [...host.attributes].find((a) => a.name.startsWith("data-"))?.name ?? host.tagName.toLowerCase() : "unknown";
+              return {
+                w: Math.round(r.width * 10) / 10,
+                h: Math.round(r.height * 10) / 10,
+                cls: el.getAttribute("class") ?? "",
+                hook,
+              };
+            }),
+        );
+        uiPrimitivesIconsChecked += icons.length;
+        uiPrimitivesCheck(icons.length > 0, `UI primitives (${surface}): expected visible svg.td-icon elements`);
+        for (const icon of icons) {
+          uiPrimitivesCheck(
+            icon.w >= 10 && icon.w <= 28 && icon.h >= 10 && icon.h <= 28,
+            `UI primitives (${surface}): svg.td-icon under ${icon.hook} (${icon.cls}) measured ${icon.w}×${icon.h}px, expected 10–28px`,
+          );
+        }
+      };
+
+      const auditFormFocus = async (selector, label) => {
+        await page.focus(selector);
+        const st = await page.evaluate((sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return null;
+          const cs = getComputedStyle(el);
+          return {
+            outlineStyle: cs.outlineStyle,
+            outlineWidth: parseFloat(cs.outlineWidth) || 0,
+            boxShadow: cs.boxShadow,
+          };
+        }, selector);
+        uiPrimitivesFieldsChecked += 1;
+        uiPrimitivesCheck(st !== null, `UI primitives (${label}): ${selector} not found`);
+        if (st) {
+          const hasDaisyOutline = st.outlineStyle === "solid" && st.outlineWidth >= 2;
+          uiPrimitivesCheck(
+            !hasDaisyOutline && st.outlineStyle === "none" && /0px 0px 0px 3px/.test(st.boxShadow),
+            `UI primitives (${label}): ${selector} focused with outline=${st.outlineWidth}px ${st.outlineStyle}, boxShadow=${st.boxShadow}; expected outline:none + 3px halo`,
+          );
+        }
+      };
+
+      // 1. Board + TopBar search + FiltersBar menu search inputs
+      await auditVisibleIcons("board");
+      await auditFormFocus("[data-search-input]", "topbar search");
+      const filtersWasHidden = await page.evaluate(() => document.querySelector("[data-filters]")?.hasAttribute("hidden") ?? false);
+      if (filtersWasHidden) {
+        await page.click("[data-filter-toggle]");
+        await page.waitForTimeout(80);
+      }
+      await page.$eval("[data-filter-assignee]", (el) => { el.open = true; });
+      await page.waitForTimeout(50);
+      await auditFormFocus("[data-filter-assignee-search]", "filters assignee search");
+      await page.$eval("[data-filter-assignee]", (el) => { el.open = false; });
+
+      await page.$eval("[data-filter-label]", (el) => { el.open = true; });
+      await page.waitForTimeout(50);
+      await auditFormFocus("[data-filter-label-search]", "filters label search");
+      await page.$eval("[data-filter-label]", (el) => { el.open = false; });
+
+      // 2. Create Task modal — close icon + textarea focus
+      await page.click("[data-new-task]");
+      await page.waitForTimeout(80);
+      await auditVisibleIcons("create-task modal");
+      await auditFormFocus("[data-create-task-text]", "create-task textarea");
+      await page.click("[data-create-task] [data-modal-close]");
+      await page.waitForTimeout(80);
+
+      // 3. Create Project modal — close icon + name/prefix inputs focus
+      await page.$eval("[data-project-switcher]", (el) => { el.open = true; });
+      await page.$eval("[data-project-new]", (el) => el.click());
+      await page.waitForTimeout(80);
+      await auditVisibleIcons("create-project modal");
+      await auditFormFocus("[data-create-project-name]", "create-project name");
+      await auditFormFocus("[data-create-project-prefix]", "create-project prefix");
+      await page.click("[data-create-project] [data-modal-close]");
+      await page.waitForTimeout(80);
+
+      // 4. Access Panel — close icon (16×16 default) + CIDR input focus
+      await page.click("[data-access-open]");
+      await page.waitForSelector('[data-access-panel][data-access-loaded="true"][data-state="open"]', { timeout: 5_000 });
+      await page.waitForTimeout(220);
+      await auditVisibleIcons("access panel");
+      const hasCidrInput = await page.evaluate(() => document.querySelector("[data-access-panel] [data-cidr-value]") !== null);
+      if (hasCidrInput) {
+        await auditFormFocus("[data-access-panel] [data-cidr-value]", "access CIDR input");
+      }
+      await page.click("[data-access-close]");
+      await page.waitForTimeout(240);
+
+      // 5. Detail Drawer — comment textarea + terminal reopen textarea & aria-invalid
+      await page.evaluate(() => document.querySelector('[data-card][data-identifier="TD-1"]')?.click());
+      await page.waitForTimeout(250);
+      await auditVisibleIcons("detail drawer");
+      await page.click('[data-detail-tab="activity"]');
+      await page.waitForTimeout(80);
+      await auditFormFocus("[data-comment-input]", "drawer comment textarea");
+      await page.evaluate(() => document.querySelector("[data-detail-close]")?.click());
+      await page.waitForTimeout(180);
+
+      await page.evaluate(() => document.querySelector('[data-card][data-identifier="TD-12"]')?.click());
+      await page.waitForTimeout(250);
+      await page.evaluate(() => document.querySelector("[data-detail-reopen]")?.click());
+      await page.waitForTimeout(80);
+      await auditFormFocus("[data-detail-reopen-reason]", "drawer reopen textarea");
+      await page.evaluate(() => {
+        const el = document.querySelector("[data-detail-reopen-reason]");
+        if (!el) return;
+        el.value = "short";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await page.waitForTimeout(30);
+      const reopenAriaShort = await page.evaluate(() => document.querySelector("[data-detail-reopen-reason]")?.getAttribute("aria-invalid") ?? null);
+      await page.evaluate(() => {
+        const el = document.querySelector("[data-detail-reopen-reason]");
+        if (!el) return;
+        el.value = "enough detail to reopen this card";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await page.waitForTimeout(30);
+      const reopenAriaValid = await page.evaluate(() => document.querySelector("[data-detail-reopen-reason]")?.getAttribute("aria-invalid") ?? null);
+      uiPrimitivesCheck(
+        reopenAriaShort === "true" && reopenAriaValid === "false",
+        `UI primitives (drawer reopen): expected aria-invalid "true" on short text and "false" on valid text, got ${JSON.stringify({ reopenAriaShort, reopenAriaValid })}`,
+      );
+      await page.evaluate(() => document.querySelector("[data-detail-reopen-cancel]")?.click());
+      await page.evaluate(() => document.querySelector("[data-detail-close]")?.click());
+      await page.waitForTimeout(180);
+
+      // 6. Activity View — icon sweep + menu search input focus
+      await page.evaluate(() => document.querySelector('[data-nav-item="activity"]')?.click());
+      await page.waitForTimeout(250);
+      await auditVisibleIcons("activity view");
+      await page.$eval('[data-activity-filter="assignee"]', (el) => { el.open = true; });
+      await page.waitForTimeout(60);
+      await auditFormFocus('[data-activity-filter="assignee"] [data-activity-filter-search]', "activity assignee search");
+      await page.$eval('[data-activity-filter="assignee"]', (el) => { el.open = false; });
+      await page.evaluate(() => document.querySelector('[data-nav-item="board"]')?.click());
+      await page.waitForTimeout(150);
+    } catch (err) {
+      uiPrimitivesFailures.push(`UI primitives patrol could not run: ${err.message}`);
+    }
+
     const results = [
       ...boardResults,
       ...listResults,
@@ -10875,6 +11039,11 @@ export async function run() {
       drawerAssigneeBadge: { failures: drawerBadgeFailures, platform: platformSnapshot, generic: genericSnapshot, human: humanSnapshot },
       listPaging: { failures: listPagingFailures },
       b28: { failures: b28Failures },
+      uiPrimitives: {
+        failures: uiPrimitivesFailures,
+        iconsChecked: uiPrimitivesIconsChecked,
+        fieldsChecked: uiPrimitivesFieldsChecked,
+      },
       geometry,
       notMeasured,
       counts: { rules: results.length, failed: failures.length, notMeasured: notMeasured.length, ...geometry },
@@ -11160,6 +11329,14 @@ if (isEntryPoint) run().then(
             "5-metric strip + claude-only cost, shared-grid runs table, clickable linus empty state, zh parity and deep link all pass",
         );
       }
+      if (report.uiPrimitives.failures.length > 0) {
+        console.log(`TP-0779 (UI primitives) — ${report.uiPrimitives.failures.length} failed:`);
+        for (const failure of report.uiPrimitives.failures) console.log(`  ✗ ${failure}`);
+      } else {
+        console.log(
+          `TP-0779 (UI primitives) — ${report.uiPrimitives.iconsChecked} visible svg.td-icon measurements (10–28px) and ${report.uiPrimitives.fieldsChecked} focused form fields (no 2px solid outline, 3px brand halo) all pass`,
+        );
+      }
     }
     const interactionOk =
       report.interactions.drawerOpened &&
@@ -11210,6 +11387,7 @@ if (isEntryPoint) run().then(
       report.drawerAssigneeBadge.failures.length === 0 &&
       report.listPaging.failures.length === 0 &&
       report.b28.failures.length === 0 &&
+      report.uiPrimitives.failures.length === 0 &&
       interactionOk;
     process.exit(ok ? 0 : 1);
   },

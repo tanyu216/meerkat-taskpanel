@@ -705,8 +705,9 @@ onBeforeUnmount(() => {
           id="td-reopen-reason"
           ref="reopenInput"
           v-model="reopenReason"
-          class="textarea textarea-sm w-full"
+          class="td-textarea w-full"
           data-detail-reopen-reason
+          :aria-invalid="reopenReason.trim().length > 0 && !reopenReady ? 'true' : 'false'"
         ></textarea>
         <p v-if="reopenReason.trim().length > 0 && !reopenReady" class="text-xs text-(--brand-danger)">
           {{ $t("drawer.reopenTooShort") }}
@@ -1672,8 +1673,9 @@ onBeforeUnmount(() => {
               id="td-dv-send-back-note"
               ref="sendBackInput"
               v-model="sendBackReason"
-              class="textarea textarea-sm w-full"
+              class="td-textarea w-full"
               data-detail-send-back-note
+              :aria-invalid="sendBackReason.length > 0 && !sendBackReady ? 'true' : 'false'"
             ></textarea>
             <div class="flex gap-2">
               <button type="button" class="btn btn-sm" data-detail-send-back-confirm :disabled="!sendBackReady || sendBackBusy" @click="confirmSendBack">{{ $t("drawer.sendBackConfirm") }}</button>

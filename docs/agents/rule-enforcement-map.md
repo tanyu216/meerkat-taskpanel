@@ -122,6 +122,12 @@ itself. Everything cited is runnable or readable at the repository root. Added b
 |---|---|---|
 | The evolution synthesis review — frozen criteria only, observable commands, the rollup's two sections, the round ledger | Reviewer process; the underlying data gates are `test/contract/evolution-gate.test.mjs`, `test/contract/evolution-shape.test.mjs`, `test/contract/evolution-container.test.mjs` and the append authority in `test/core/commands/evolution.test.mjs` | process + test |
 
+## Frontend UI primitives (`web/src/`)
+
+| Rule | Enforcement | Kind |
+|---|---|---|
+| Form, toggle, icon and modal close primitives follow one canonical pattern (`td-textarea` on `<textarea>` except `MarkdownEditor`; `input input-sm td-input` on text/search `<input>` with `ComboField.vue` temporarily whitelisted; `toggle toggle-sm td-toggle` on toggles; `td-iconbtn` + `<svg class="td-icon">` on `[data-modal-close]`; no `background:` shorthand on form override classes; `.td-icon` default 16×16px and defined `td-icon-*` modifiers; `:aria-invalid` on validated fields) | `test/web/ui-primitives.test.mjs` (browser-free static scan of `web/src/**/*.vue` and `web/src/styles/**/*.css`) + `web/scripts/dom-smoke.mjs` (`uiPrimitives` patrol verifying visible `svg.td-icon` bounds 10–28px and focused form fields carry no daisyUI `2px solid` outline, run via `test/web/blocks.dom.test.mjs`) | test + browser smoke |
+
 ## The backlog — rules with no mechanical guard
 
 Every row above marked **none** (whole rule or unguarded half) collects here 1-to-1. These are

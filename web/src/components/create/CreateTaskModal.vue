@@ -107,7 +107,9 @@ async function submit() {
       <form data-create-task-form @submit.prevent="submit">
         <header class="flex items-center justify-between px-5 py-3 border-b border-b-(--brand-border)">
           <h2 data-create-task-title>{{ $t("createTask.title") }}</h2>
-          <button type="button" class="border-0 bg-transparent text-(--brand-text-3) cursor-pointer" data-modal-close :aria-label="$t('modal.close')" @click="createTaskOpen = false">✕</button>
+          <button type="button" class="td-iconbtn" data-modal-close :aria-label="$t('modal.close')" @click="createTaskOpen = false">
+            <svg class="td-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
         </header>
 
         <div class="flex flex-col gap-4 p-5">

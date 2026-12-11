@@ -17,7 +17,7 @@
  * already taken, a conflict — are what `submit()` reports back to the reader,
  * in the app's words, with the dialog still open.
  */
-import { computed, reactive, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 
 import { ERROR_CODE } from "../../lib/board-enums.js";
 import { ApiError, api } from "../../services/api.js";
@@ -27,13 +27,24 @@ import { t } from "../../i18n/index.js";
 
 // The project carries no acceptance default; each card states its own mode.
 const form = reactive({ name: "", prefix: "" });
+const nameInvalid = ref(false);
+const prefixInvalid = ref(false);
 const canSubmit = computed(() => form.name.trim() !== "" && form.prefix.trim() !== "");
 
 watch(createProjectOpen, (open) => {
   if (open) {
     form.name = "";
     form.prefix = "";
+    nameInvalid.value = false;
+    prefixInvalid.value = false;
   }
+});
+
+watch(() => form.name, () => {
+  nameInvalid.value = false;
+});
+watch(() => form.prefix, () => {
+  prefixInvalid.value = false;
 });
 
 /**
@@ -59,6 +70,8 @@ function refusalText(err) {
 
 async function submit() {
   if (!canSubmit.value) return;
+  nameInvalid.value = false;
+  prefixInvalid.value = false;
   try {
     const data = await api.createProject({
       name: form.name.trim(),
@@ -75,6 +88,9 @@ async function submit() {
     // catch covers the reload as well, on purpose: nothing in this flow may end
     // in silence. Only the request can say *why* it was refused, though, so the
     // prefix-specific wording is reserved for the codes that carry a reason.
+    const invalidField = err instanceof ApiError && err.code === ERROR_CODE.VALIDATION_FAILED ? err.details?.field : null;
+    prefixInvalid.value = invalidField === "meta.prefix";
+    nameInvalid.value = invalidField === "name";
     pushToast(refusalText(err), "danger");
   }
 }
@@ -96,12 +112,14 @@ async function submit() {
       <form data-create-project-form @submit.prevent="submit">
         <header class="flex items-center justify-between px-4 py-3 border-b border-b-(--brand-border)">
           <h2 data-i18n="createProject.title">{{ $t("createProject.title") }}</h2>
-          <button type="button" class="border-0 bg-transparent text-(--brand-text-3) cursor-pointer" data-modal-close :aria-label="$t('modal.close')" @click="createProjectOpen = false">✕</button>
+          <button type="button" class="td-iconbtn" data-modal-close :aria-label="$t('modal.close')" @click="createProjectOpen = false">
+            <svg class="td-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
         </header>
         <div class="p-4">
           <label class="flex flex-col gap-1 mb-3">
             <span data-i18n="createProject.field.name">{{ $t("createProject.field.name") }}</span>
-            <input v-model="form.name" class="input input-sm td-input w-full" type="text" data-create-project-name />
+            <input v-model="form.name" class="input input-sm td-input w-full" type="text" data-create-project-name :aria-invalid="nameInvalid ? 'true' : 'false'" />
           </label>
           <label class="flex flex-col gap-1 mb-3">
             <span data-i18n="createProject.field.prefix">{{ $t("createProject.field.prefix") }}</span>
@@ -110,7 +128,7 @@ async function submit() {
                  server's 1-4 [A-Z0-9] rule is the one authority, and a native
                  pattern would block the POST whose refusal dom-smoke's M7 leg
                  reads. -->
-            <input v-model="form.prefix" class="input input-sm td-input td-mono w-full" type="text" maxlength="4" required autocapitalize="characters" spellcheck="false" autocomplete="off" data-create-project-prefix :placeholder="$t('createProject.field.prefixHint')" />
+            <input v-model="form.prefix" class="input input-sm td-input td-mono w-full" type="text" maxlength="4" required autocapitalize="characters" spellcheck="false" autocomplete="off" data-create-project-prefix :aria-invalid="prefixInvalid ? 'true' : 'false'" :placeholder="$t('createProject.field.prefixHint')" />
           </label>
         </div>
         <footer class="flex justify-end gap-2 px-4 py-3 border-t border-t-(--brand-border)">
