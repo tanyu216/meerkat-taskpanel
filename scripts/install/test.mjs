@@ -145,14 +145,7 @@ export function runSelfTest(argv = process.argv.slice(2), options = {}) {
     }
 
     const required = [
-      [join(homeDir, ".claude", "skills", "meerkat-cli", "SKILL.md"), "the .claude board skill"],
-      [join(homeDir, ".codex", "skills", "meerkat-cli", "SKILL.md"), "the .codex board skill"],
-      [join(homeDir, ".agents", "skills", "meerkat-cli", "SKILL.md"), "the .agents board skill"],
-      [join(homeDir, ".gemini", "config", "skills", "meerkat-cli", "SKILL.md"), "the .gemini/config board skill"],
-      [join(homeDir, ".claude", "skills", "director", "SKILL.md"), "the team skill director (primary kind)"],
-      [join(homeDir, ".claude", "skills", "meerkat-chat", "SKILL.md"), "the team skill meerkat-chat (primary kind)"],
-      [join(homeDir, ".claude", "skills", "meerkat-setup", "SKILL.md"), "the team skill meerkat-setup (primary kind)"],
-      [join(homeDir, ".claude", "skills", "coding-init", "SKILL.md"), "the team skill coding-init (primary kind)"],
+      [join(homeDir, ".claude", "skills", "director", "SKILL.md"), "the director skill (primary kind)"],
       [join(tree, "src", "server", "main.mjs"), "the server tree"],
       [join(tree, "bin", launcherFileName("taskd", platform)), "the taskd launcher"],
       [join(tree, "bin", launcherFileName("taskctl", platform)), "the taskctl launcher"],
@@ -160,8 +153,40 @@ export function runSelfTest(argv = process.argv.slice(2), options = {}) {
       [join(tree, ".data"), "the data directory"],
     ];
 
+    for (const agentDir of [".claude", ".codex", ".agents", join(".gemini", "config")]) {
+      for (const skill of [
+        "meerkat-cli",
+        "meerkat-chat",
+        "meerkat-setup",
+        "coding-init",
+        "developer",
+        "tester",
+        "reviewer",
+        "worker",
+      ]) {
+        required.push([join(homeDir, agentDir, "skills", skill, "SKILL.md"), `${agentDir} ${skill} skill`]);
+      }
+    }
+
+    for (const [nativeDir, ext] of [
+      [join(".claude", "agents"), "md"],
+      [join(".codex", "agents"), "toml"],
+      [join(".pi", "agent", "agents"), "md"],
+    ]) {
+      for (const role of ["developer", "tester", "reviewer", "worker"]) {
+        required.push([join(homeDir, nativeDir, `${role}.${ext}`), `${nativeDir}/${role}.${ext}`]);
+      }
+    }
+
     for (const [path, what] of required) {
       if (!existsSync(path)) return fail(`${what} is missing: ${path}`);
+    }
+
+    for (const agentDir of [".codex", ".agents", join(".gemini", "config")]) {
+      const nonPrimaryDirector = join(homeDir, agentDir, "skills", "director");
+      if (existsSync(nonPrimaryDirector)) {
+        return fail(`director must only install on primaryKind, found at ${nonPrimaryDirector}`);
+      }
     }
 
     const statePath = join(tree, ".install-state.json");

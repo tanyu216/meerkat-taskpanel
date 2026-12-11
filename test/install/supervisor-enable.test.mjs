@@ -1058,20 +1058,20 @@ describe("install.sh: --dry-run and per-agent-kind selection", () => {
     assert.equal(bootstraps.length, 4, "only claude's units are loaded");
     for (const line of bootstraps) assert.ok(line.includes(join(".claude", "scheduling")), line);
 
-    // The action selection is not the file placement: the team skills follow the primary
-    // kind (claude for --target all), so the other kinds get the board only.
+    // The action selection is not the file placement: director stays on the primary
+    // kind (claude for --target all), while interactive team skills (meerkat-chat, etc.)
+    // and role skills install on every loop kind in --target (TP-0760).
     assert.ok(existsSync(join(home, ".claude", "skills", "director", "SKILL.md")), "claude director skill");
     assert.ok(existsSync(join(home, ".claude", "skills", "meerkat-chat", "SKILL.md")), "claude chat skill");
-    for (const agentDir of [".codex", ".agents"]) {
+    for (const agentDir of [".codex", ".agents", join(".gemini", "config")]) {
       assert.equal(
         existsSync(join(home, agentDir, "skills", "director")),
         false,
         `${agentDir} must not receive the director skill`,
       );
-      assert.equal(
-        existsSync(join(home, agentDir, "skills", "meerkat-chat")),
-        false,
-        `${agentDir} must not receive the chat skill`,
+      assert.ok(
+        existsSync(join(home, agentDir, "skills", "meerkat-chat", "SKILL.md")),
+        `${agentDir} receives the interactive chat skill`,
       );
     }
   });

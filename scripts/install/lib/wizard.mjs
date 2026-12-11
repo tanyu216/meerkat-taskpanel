@@ -316,16 +316,17 @@ export function wizardTargets({ defaultMode, defaultAgents, noServer = false, pr
     return { cancelled: false, value: "server" };
   }
 
-  writeErr("\nAgent kinds — each gets the board skill; the first claude/codex/pi you\n");
-  writeErr("pick is the primary kind and also gets the team (director, chat, roles, setup).\n");
+  writeErr("\nAgent kinds — every loop kind gets meerkat-cli, interactive team skills\n");
+  writeErr("(meerkat-chat, meerkat-setup, coding-init) and all role skills; the first\n");
+  writeErr("loop kind you pick is the primary kind and gets director + the supervisor.\n");
   writeErr("A skill host (openclaw/workbuddy/doubao-gui) gets only meerkat-cli + meerkat-chat.\n");
 
   const pickedAgents = wizardMulti(
     defaultAgents,
     [
-      { key: "claude", label: `claude     ${prefix}/.claude/skills/meerkat-cli (board; team if primary)` },
-      { key: "codex", label: `codex      ${prefix}/.codex/skills/meerkat-cli (board; team if primary, claim trigger)` },
-      { key: "pi", label: `pi         ${prefix}/.agents/skills/meerkat-cli (board; team if primary)` },
+      { key: "claude", label: `claude     ${prefix}/.claude/skills (board, interactive, roles; director if primary)` },
+      { key: "codex", label: `codex      ${prefix}/.codex/skills (board, interactive, roles; director if primary)` },
+      { key: "pi", label: `pi         ${prefix}/.agents/skills (board, interactive, roles; director if primary)` },
       { key: "openclaw", label: `openclaw   ${prefix}/.openclaw/skills/{meerkat-cli,meerkat-chat} (skill host)` },
       { key: "workbuddy", label: `workbuddy  ${prefix}/.workbuddy/skills/{meerkat-cli,meerkat-chat} (skill host)` },
       {
