@@ -171,6 +171,10 @@ export const DOMAINS = Object.freeze({
   WAITING_TAB: Object.freeze(["all", "question", "blocked", "acceptance"]),
   /** B27 (TP-0661) — the single named wait-age ladder: fresh ≤12h, warn >12h, stale >72h. */
   WAITING_AGE: Object.freeze(["fresh", "warn", "stale"]),
+  /** B28 (TP-0747 / TP-0750) — Agents view sub-tabs (`overview` | `routing`). */
+  AGENTS_TAB: Object.freeze(["overview", "routing"]),
+  /** B28.3 (TP-0747 / TP-0750) — the four loop platforms reporting to the model catalog. */
+  ROUTING_PLATFORM: Object.freeze(["claude", "codex", "pi", "antigravity"]),
   /** `html[data-theme]` — what the stylesheet reads. Note the different vocabulary. */
   THEME_DOC: Object.freeze(["meerkat-taskpanel", "dark", "auto"]),
   /** Toast kinds (B14). */
@@ -2695,6 +2699,9 @@ const BLOCKS = [
       "[data-session-workspace]",
       "[data-session-workspace-dir]",
       "[data-session-workspace-branch]",
+      // TP-0747 / TP-0750 — dispatch-time LLM routing provenance badge inside `dd[data-session-model]`.
+      "[data-session-routing]",
+      "[data-routing-rule-id]",
     ],
     states: [],
     rules: [
@@ -2752,13 +2759,12 @@ const BLOCKS = [
       {
         kind: "manual",
         note:
-          "TP-0747 · P0 — LLM routing provenance inside `dd[data-session-model]`. " +
+          "TP-0747 / TP-0750 — LLM routing provenance inside `dd[data-session-model]`. " +
           "Keeps the four-row `[data-session-telemetry]` structure unchanged; when a " +
           "session carries `requested_model` or `routing_rule_id`, `dd[data-session-model]` " +
           "renders a secondary mono tag `[data-session-routing][data-routing-rule-id]` " +
-          "whose `title` states `requested_model`, matched rule rank/id and `routing_reason`. " +
-          "Held out of `required` until P3 (TP-0750) lands Web product code so " +
-          "`blocks.bundle.test.mjs` stays green (`design/fidelity-llm-routing.md`).",
+          "whose `title` states `requested_model`, matched rule rank/id and `routing_reason`, " +
+          "while unmatched or no-telemetry rows keep existing rendering unchanged (`design/fidelity-llm-routing.md`).",
       },
     ],
   },
@@ -3461,14 +3467,60 @@ const BLOCKS = [
       "[data-agents-run-id]",
       "[data-agents-run-cost]",
       "[data-agents-run-started]",
+      // TP-0747 / TP-0750 — B28.3 Routing rules sub-tab, 4-platform model catalog,
+      // ordered rule ledger, model combobox, fallback tail row, and atomic save bar.
+      "[data-agents-tabs]",
+      "[data-agents-tab]",
+      "[data-agents-panel]",
+      "[data-routing-platforms]",
+      "[data-routing-platform]",
+      "[data-routing-platform-count]",
+      "[data-routing-rules]",
+      "[data-routing-rule]",
+      "[data-routing-rank]",
+      "[data-routing-enabled]",
+      "[data-routing-roles]",
+      "[data-routing-kinds]",
+      "[data-routing-prompt]",
+      "[data-routing-target-kind]",
+      "[data-routing-model-combo]",
+      "[data-routing-target-model]",
+      "[data-routing-model-menu]",
+      "[data-routing-move-up]",
+      "[data-routing-move-down]",
+      "[data-routing-delete]",
+      "[data-routing-add]",
+      "[data-routing-empty]",
+      "[data-routing-default]",
+      "[data-routing-bar]",
+      "[data-routing-draft-state]",
+      "[data-routing-error]",
+      "[data-routing-discard]",
+      "[data-routing-save]",
     ],
     states: [
       "[data-agents-now]",
       "[data-agents-runs-role]",
       "[data-agents-run-group]",
+      "[data-agents-active-tab]",
+      "[data-routing-available]",
+      "[data-routing-rule-enabled]",
+      "[data-routing-scoped]",
+      "[data-routing-dirty]",
     ],
     rules: [
       { kind: "count", selector: "[data-agents-view]", equals: 1 },
+      { kind: "count", selector: "[data-agents-tabs]", within: "[data-agents-head]", equals: 1 },
+      { kind: "count", selector: "[data-agents-tab]", within: "[data-agents-tabs]", equals: 2 },
+      { kind: "order", selector: "[data-agents-tab]", attribute: "data-agents-tab", equals: DOMAINS.AGENTS_TAB },
+      { kind: "count", selector: "[data-agents-panel]", within: "[data-agents-view]", equals: 2 },
+      { kind: "order", selector: "[data-agents-panel]", attribute: "data-agents-panel", equals: DOMAINS.AGENTS_TAB },
+      { kind: "count", selector: "[data-routing-platforms]", equals: 1 },
+      { kind: "count", selector: "[data-routing-platform]", within: "[data-routing-platforms]", equals: 4 },
+      { kind: "order", selector: "[data-routing-platform]", attribute: "data-routing-platform", equals: DOMAINS.ROUTING_PLATFORM },
+      { kind: "count", selector: "[data-routing-default]", equals: 1 },
+      { kind: "count", selector: "[data-routing-bar]", equals: 1 },
+      { kind: "count", selector: "[data-routing-save]", within: "[data-routing-bar]", equals: 1 },
       { kind: "count", selector: "[data-agents-select]", within: "[data-agents-row]", equals: 1 },
       // The five decided metrics — 7-day turns, outcome, duration p50/p90,
       // cost, last active — are the domain, not the demo's shape.
@@ -3488,18 +3540,12 @@ const BLOCKS = [
       {
         kind: "manual",
         note:
-          "TP-0747 · P0 — B28.3 Routing rules sub-tab (`design/fidelity-llm-routing.md`, ADR 0055). " +
-          "Adds `[data-agents-tabs]` / `[data-agents-tab=\"overview|routing\"]` inside `[data-agents-head]` " +
-          "(root attribute `data-agents-active-tab=\"overview|routing\"`, panels `[data-agents-panel=\"overview|routing\"]`; " +
-          "B02 `[data-view-toggle]` stays two values and B03 `[data-nav-item]` stays five). " +
-          "The routing panel declares `[data-routing-platforms]` (`[data-routing-platform]`, `[data-routing-platform-count]` " +
-          "with em dash + `title` when unavailable, never 0), ordered ledger `[data-routing-rules]` (`[data-routing-rule]`, " +
-          "`[data-routing-rank]`, `[data-routing-enabled]`, optional pre-filter capsules `[data-routing-roles]` and " +
-          "`[data-routing-kinds]`, natural-language `[data-routing-prompt]`, `[data-routing-target-kind]`, model combobox " +
-          "`[data-routing-target-model]` + `[data-routing-model-menu]`, `[data-routing-move-up]`, `[data-routing-move-down]`, " +
-          "`[data-routing-delete]`, `[data-routing-add]`, `[data-routing-empty]`, read-only fallback `[data-routing-default]`), " +
-          "and draft bar (`[data-routing-draft-state]`, `[data-routing-error]`, `[data-routing-discard]`, `[data-routing-save]`). " +
-          "Held out of `required`/`states` until P3 (TP-0750) lands Web product code so `blocks.bundle.test.mjs` stays green.",
+          "TP-0747 / TP-0750 — B28.3 Routing rules sub-tab (`design/fidelity-llm-routing.md`, ADR 0055). " +
+          "Interactive contract (tab sync with `?tab=routing`, unavailable platform em-dash rendering, " +
+          "optional Role/Kind capsules, dynamic prompt placeholder & SQLite-mirrored validation, " +
+          "platform-filtered & custom-ID model combobox with Escape/outside-click dismiss, reorder/delete/discard, " +
+          "atomic `PUT /api/v1/llm-routing` save, and SSE `llm_routing.updated` clean/dirty sync) " +
+          "is verified in `test/web/blocks.dom.test.mjs` (`web/scripts/llm-routing-dom.mjs`).",
       },
     ],
   },

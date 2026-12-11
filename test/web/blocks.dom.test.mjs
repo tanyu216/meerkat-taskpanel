@@ -35,6 +35,7 @@ const ROOT = resolve(HERE, "../..");
 const SCRIPT = resolve(ROOT, "web/scripts/dom-smoke.mjs");
 const COMBO_SCRIPT = resolve(ROOT, "web/scripts/combo-menu-geometry.mjs");
 const TELEMETRY_SCRIPT = resolve(ROOT, "web/scripts/session-telemetry-prototype.mjs");
+const LLM_ROUTING_SCRIPT = resolve(ROOT, "web/scripts/llm-routing-dom.mjs");
 const HAS_DIST = existsSync(resolve(ROOT, "web/dist/index.html"));
 
 /**
@@ -71,5 +72,9 @@ describe("web/blocks.dom — the browser layer", () => {
 
   it("renders B16's session telemetry strip on the prototype (TP-0415)", (t) => {
     runLeg(t, TELEMETRY_SCRIPT, "the B16 session telemetry leg", { requiresDist: false });
+  });
+
+  it("verifies B28 routing rules editor, model combobox, SSE sync and B16 drawer provenance (TP-0750)", (t) => {
+    runLeg(t, LLM_ROUTING_SCRIPT, "the B28 routing rules & B16 provenance leg");
   });
 });

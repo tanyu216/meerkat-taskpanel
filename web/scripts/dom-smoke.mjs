@@ -656,6 +656,9 @@ export function fixtureApi() {
       },
       {
         id: "sess-1", task_id: "td_TD_1", seg: "2", owner: "linus", owner_kind: "claude", session_id: "sess_claude_01HQ18W7T4M2", phase: "review", pid: null, status: "closed", goal: "review the drawer ordering", ts: minutes(60),
+        requested_model: "claude-opus-4-6",
+        routing_rule_id: "rule_02",
+        routing_reason: "Matched SQLite trigger and concurrency lock complexity",
         telemetry: {
           usage_session: "claude-native-1",
           model: "deepseek-flash",
@@ -676,6 +679,27 @@ export function fixtureApi() {
           token_source: "runtime-report",
           runtime_version: "2.1.292",
         },
+      },
+    ],
+    // TP-0750 — TD-3 carries a no-telemetry session row to prove routing fields
+    // alone never materialize an empty telemetry skeleton.
+    td_TD_3: [
+      {
+        id: "sess-no-tel",
+        task_id: "td_TD_3",
+        seg: "1",
+        owner: "jobs",
+        owner_kind: "codex",
+        session_id: "sess_codex_notel",
+        phase: "worker",
+        pid: null,
+        status: "closed",
+        goal: "no telemetry row",
+        ts: minutes(90),
+        requested_model: "gpt-5.3-codex",
+        routing_rule_id: "rule_01",
+        routing_reason: "Matched Kind = review pre-filter",
+        telemetry: null,
       },
     ],
   };
@@ -935,6 +959,72 @@ export function fixtureApi() {
       allow_list: { enabled: false, cidrs: ["192.168.0.0/16", "10.0.0.0/8"] },
       source: "file",
     },
+    // B28.3 (TP-0747 / TP-0750) — canonical 4-platform model catalog & 3 initial
+    // routing rules matching `design/fidelity-llm-routing.md` §5.
+    llmRouting: {
+      rules: [
+        {
+          id: "rule_01",
+          rank: 0,
+          enabled: true,
+          name: "",
+          match_roles: [],
+          match_kinds: ["review"],
+          condition_prompt: "",
+          target_actor_kind: "codex",
+          target_model: "gpt-5.3-codex",
+          created_at: "2026-12-10T10:00:00Z",
+          updated_at: "2026-12-10T10:00:00Z",
+        },
+        {
+          id: "rule_02",
+          rank: 1,
+          enabled: true,
+          name: "",
+          match_roles: ["linus"],
+          match_kinds: ["task"],
+          condition_prompt:
+            "Tasks touching SQLite triggers, concurrency locks, state-machine invariants, or cross-module architecture.",
+          target_actor_kind: "claude",
+          target_model: "claude-opus-4-6",
+          created_at: "2026-12-10T10:01:00Z",
+          updated_at: "2026-12-10T10:01:00Z",
+        },
+        {
+          id: "rule_03",
+          rank: 2,
+          enabled: false,
+          name: "",
+          match_roles: [],
+          match_kinds: [],
+          condition_prompt: "Routine UI copy tweaks, i18n updates, or minor spacing adjustments.",
+          target_actor_kind: "auto",
+          target_model: "claude-sonnet-4-6",
+          created_at: "2026-12-10T10:02:00Z",
+          updated_at: "2026-12-10T10:02:00Z",
+        },
+      ],
+      models_by_kind: {
+        claude: [
+          { actor_kind: "claude", model_id: "claude-opus-4-6", display_name: "claude-opus-4-6", is_default: false, source: "config", available: true },
+          { actor_kind: "claude", model_id: "claude-sonnet-4-6", display_name: "claude-sonnet-4-6", is_default: true, source: "observed", available: true },
+          { actor_kind: "claude", model_id: "claude-haiku-4-5", display_name: "claude-haiku-4-5", is_default: false, source: "builtin", available: true },
+          { actor_kind: "claude", model_id: "opusplan", display_name: "opusplan", is_default: false, source: "builtin", available: true },
+        ],
+        codex: [
+          { actor_kind: "codex", model_id: "gpt-5.3-codex", display_name: "gpt-5.3-codex", is_default: true, source: "cli_probe", available: true },
+          { actor_kind: "codex", model_id: "gpt-5.2-codex", display_name: "gpt-5.2-codex", is_default: false, source: "cli_probe", available: true },
+          { actor_kind: "codex", model_id: "gpt-5.1-codex-mini", display_name: "gpt-5.1-codex-mini", is_default: false, source: "cli_probe", available: true },
+        ],
+        pi: [
+          { actor_kind: "pi", model_id: "claude-sonnet-4-6", display_name: "claude-sonnet-4-6", is_default: false, source: "cli_probe", available: true },
+          { actor_kind: "pi", model_id: "gemini-2.5-pro", display_name: "gemini-2.5-pro", is_default: true, source: "cli_probe", available: true },
+          { actor_kind: "pi", model_id: "deepseek-r1", display_name: "deepseek-r1", is_default: false, source: "cli_probe", available: true },
+        ],
+        antigravity: [],
+      },
+      limits: { max_rules: 64, max_condition_chars: 1000 },
+    },
   };
 }
 
@@ -1177,6 +1267,80 @@ export function startServer() {
         created_at: new Date().toISOString(),
       });
       return ok({ closed: task !== undefined });
+    }
+    // TP-0750 — harness-only control route to simulate an external CLI/Supervisor
+    // update to routing rules or platform models and emit SSE `llm_routing.updated`.
+    if (req.method === "POST" && path === "/__control/llm-routing-push") {
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => {
+        let body = {};
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        } catch {
+          body = {};
+        }
+        if (Array.isArray(body.rules)) {
+          data.llmRouting.rules = body.rules.map((rule, idx) => ({ ...rule, rank: idx }));
+        }
+        if (body.models_by_kind && typeof body.models_by_kind === "object") {
+          data.llmRouting.models_by_kind = { ...data.llmRouting.models_by_kind, ...body.models_by_kind };
+        }
+        broadcast({
+          id: `act-llm-routing-${sseRevision + 1}`,
+          task_id: null,
+          actor_kind: "system",
+          actor_id: "supervisor",
+          event: "llm_routing.updated",
+          changes: { rule_count: data.llmRouting.rules.length },
+          created_at: new Date().toISOString(),
+        });
+        ok(data.llmRouting);
+      });
+      return;
+    }
+    // TP-0750 — B28.3 LLM routing rules & model catalog endpoints (`0017` / ADR 0055).
+    if (req.method === "GET" && path === "/api/v1/llm-routing") {
+      return ok(data.llmRouting);
+    }
+    if (req.method === "PUT" && path === "/api/v1/llm-routing") {
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => {
+        let body = {};
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        } catch {
+          body = {};
+        }
+        const incoming = Array.isArray(body.rules) ? body.rules : [];
+        const nowIso = new Date().toISOString();
+        data.llmRouting.rules = incoming.map((rule, index) => ({
+          id: typeof rule.id === "string" && rule.id.trim() !== "" ? rule.id.trim() : `rule_${index + 1}`,
+          rank: index,
+          enabled: rule.enabled !== false,
+          name: typeof rule.name === "string" ? rule.name : "",
+          match_roles: Array.isArray(rule.match_roles) ? rule.match_roles : [],
+          match_kinds: Array.isArray(rule.match_kinds) ? rule.match_kinds : [],
+          condition_prompt: typeof rule.condition_prompt === "string" ? rule.condition_prompt : "",
+          target_actor_kind: rule.target_actor_kind ?? "auto",
+          target_model: rule.target_model ?? "",
+          created_at: nowIso,
+          updated_at: nowIso,
+        }));
+        data.writes.push({ verb: "put_llm_routing", count: data.llmRouting.rules.length });
+        broadcast({
+          id: `act-llm-routing-put-${sseRevision + 1}`,
+          task_id: null,
+          actor_kind: "human",
+          actor_id: "Terry",
+          event: "llm_routing.updated",
+          changes: { rule_count: data.llmRouting.rules.length },
+          created_at: nowIso,
+        });
+        ok(data.llmRouting);
+      });
+      return;
     }
     if (path === "/api/v1/projects") return ok({ projects: data.projects, order_debug: data.orderDebug });
     if (path === "/api/v1/tasks") {

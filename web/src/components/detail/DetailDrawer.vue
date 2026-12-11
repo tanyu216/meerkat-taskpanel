@@ -29,6 +29,7 @@ import { isReviewEvaluation } from "../../lib/evolution.js";
 import { renderMarkdown } from "../../lib/markdown.js";
 import { errorTextKey } from "../../i18n/messages.mjs";
 import { api, ApiError } from "../../services/api.js";
+import { llmRouting, loadLlmRouting } from "../../stores/llm-routing.js";
 import { pushToast } from "../../stores/ui.js";
 import { t, unit } from "../../i18n/index.js";
 
@@ -148,6 +149,19 @@ const {
 } = createDetailStore();
 
 const descriptionHtml = computed(() => (task.value?.description ? renderMarkdown(task.value.description) : ""));
+
+// Lazily hydrate routing rules when an open drawer displays a routed session
+// before the user has visited B28 Routing rules, so `routed #N` resolves its rank.
+watch(
+  [open, sessions],
+  ([isOpen, rows]) => {
+    if (!isOpen || llmRouting.loaded || llmRouting.loading) return;
+    if (rows.some((row) => typeof row?.routing_rule_id === "string" && row.routing_rule_id !== "")) {
+      void loadLlmRouting({ silent: true });
+    }
+  },
+  { immediate: true },
+);
 
 /* ----------------------------------------------------- DOM refs & preview */
 const reopenInput = ref(null);
@@ -1782,6 +1796,15 @@ onBeforeUnmount(() => {
                       <span v-if="row.telemetry.model.more > 0" class="td-st-more">{{ $t("drawer.session.modelsMore", row.telemetry.model.more) }}</span>
                     </template>
                     <span v-else class="td-st-missing" data-session-missing :title="$t('drawer.session.notReported')">—</span>
+                    <span
+                      v-if="row.telemetry.routing"
+                      class="td-st-route td-st-mono"
+                      data-session-routing
+                      :data-routing-rule-id="row.telemetry.routing.ruleId"
+                      data-i18n="drawer.session.routedVia"
+                      :data-i18n-arg="row.telemetry.routing.labelArg"
+                      :title="row.telemetry.routing.title"
+                    >{{ $t("drawer.session.routedVia", row.telemetry.routing.labelArg) }}</span>
                   </dd>
                 </div>
                 <!-- TP-0417 · P2 / TP-0418 · P3 — the Tokens row. The four

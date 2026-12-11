@@ -76,6 +76,7 @@ import { absoluteStamp, newestFirst } from "../lib/time.js";
 import { isAcceptanceWaiting } from "../lib/waiting-queue.js";
 import { t } from "../i18n/index.js";
 import { errorTextKey } from "../i18n/messages.mjs";
+import { routingRuleRankMap } from "./llm-routing.js";
 
 export const STATUS_MENU = COLUMN_STATUSES;
 export const PRIORITY_MENU = ["none", PRIORITY.LOW, PRIORITY.MEDIUM, PRIORITY.HIGH, PRIORITY.URGENT];
@@ -221,6 +222,7 @@ export function createDetailStore() {
       if (ar !== br) return ar - br;
       return String(b.ts ?? "").localeCompare(String(a.ts ?? ""));
     });
+    const ruleRankById = routingRuleRankMap();
     return rows.map((row) => {
       const resume = resumeCommand(row);
       return {
@@ -237,7 +239,7 @@ export function createDetailStore() {
         resume,
         resumeMissing: canResume(row.owner_kind) && resume === "",
         workspace: sessionWorkspace(row),
-        telemetry: sessionTelemetryView(row),
+        telemetry: sessionTelemetryView(row, { ruleRankById }),
       };
     });
   });
