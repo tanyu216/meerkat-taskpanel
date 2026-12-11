@@ -481,7 +481,7 @@ onUnmounted(() => {
           <li v-if="slot === 'assignee'" class="td-menu-search">
             <input
               type="search"
-              class="input input-sm w-full"
+              class="input input-sm td-input w-full"
               data-activity-filter-search
               autocomplete="off"
               :value="assigneeQuery"
@@ -494,7 +494,7 @@ onUnmounted(() => {
           <li v-else-if="slot === 'task'" class="td-menu-search">
             <input
               type="search"
-              class="input input-sm w-full"
+              class="input input-sm td-input w-full"
               data-activity-filter-search
               autocomplete="off"
               :value="taskQuery"

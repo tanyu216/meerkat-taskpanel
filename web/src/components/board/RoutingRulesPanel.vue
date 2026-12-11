@@ -325,7 +325,7 @@ onBeforeUnmount(() => {
             <span class="td-routing-rank td-mono" data-routing-rank>#{{ idx + 1 }}</span>
             <input
               type="checkbox"
-              class="toggle toggle-xs td-toggle"
+              class="toggle toggle-sm td-toggle"
               data-routing-enabled
               :checked="rule.enabled"
               data-i18n-aria-label="routing.rule.enable"
@@ -459,7 +459,7 @@ onBeforeUnmount(() => {
             <div class="td-routing-prompt-wrap">
               <textarea
                 rows="2"
-                class="textarea td-input td-routing-prompt"
+                class="td-textarea td-routing-prompt"
                 data-routing-prompt
                 :value="rule.conditionPrompt"
                 :aria-invalid="rowError(idx).promptInvalid ? 'true' : 'false'"
@@ -489,7 +489,7 @@ onBeforeUnmount(() => {
               <div class="td-combo td-routing-model-combo" data-routing-model-combo>
                 <input
                   type="text"
-                  class="input td-input td-mono td-routing-model-input"
+                  class="input input-sm td-input td-mono td-routing-model-input"
                   data-routing-target-model
                   role="combobox"
                   aria-autocomplete="list"

@@ -27,8 +27,9 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 import { errorTextKey } from "../../i18n/messages.mjs";
+import { ERROR_CODE } from "../../lib/board-enums.js";
 import { accessOpen, pushToast } from "../../stores/ui.js";
-import { api } from "../../services/api.js";
+import { ApiError, api } from "../../services/api.js";
 import { t } from "../../i18n/index.js";
 
 /* --------------------------------------------------------------- the draft */
@@ -46,6 +47,13 @@ const draftEnabled = ref(false);
 const draftCidrs = ref([]);
 const pendingRotate = ref(false);
 const revealed = ref(false);
+const invalidCidrEntry = ref(null);
+
+function isCidrInvalid(entry) {
+  const trimmed = entry.trim();
+  if (trimmed === "") return true;
+  return invalidCidrEntry.value !== null && trimmed === invalidCidrEntry.value;
+}
 
 // The mask is `td_` + twelve dots — the prototype's own mask, and deliberately
 // **not** derived from the credential's length (`design/DESIGN.md` §12).
@@ -84,6 +92,7 @@ async function load() {
     draftCidrs.value = [...data.allow_list.cidrs];
     pendingRotate.value = false;
     revealed.value = false;
+    invalidCidrEntry.value = null;
     loaded.value = true;
   } catch (err) {
     loadError.value = errorTextKey(err);
@@ -95,6 +104,7 @@ async function load() {
 
 function addRange() {
   if (!canEdit.value) return;
+  invalidCidrEntry.value = null;
   draftCidrs.value = [...draftCidrs.value, ""];
   nextTick(() => {
     const inputs = document.querySelectorAll("[data-access-panel] [data-cidr-value]");
@@ -104,12 +114,14 @@ function addRange() {
 
 function removeRange(index) {
   if (!canEdit.value) return;
+  invalidCidrEntry.value = null;
   draftCidrs.value = draftCidrs.value.filter((_, at) => at !== index);
 }
 
 async function save() {
   if (!canSave.value) return;
   saving.value = true;
+  invalidCidrEntry.value = null;
   try {
     const data = await api.saveAccess({
       allow_list: {
@@ -131,6 +143,14 @@ async function save() {
     // opener regains focus in the `accessOpen` watcher).
     accessOpen.value = false;
   } catch (err) {
+    if (
+      err instanceof ApiError &&
+      err.code === ERROR_CODE.VALIDATION_FAILED &&
+      err.details?.field === "allow_list.cidrs" &&
+      typeof err.details.entry === "string"
+    ) {
+      invalidCidrEntry.value = err.details.entry;
+    }
     pushToast(t(errorTextKey(err)), "danger");
   } finally {
     saving.value = false;
@@ -280,14 +300,16 @@ onBeforeUnmount(() => {
           <li v-for="(range, index) in draftCidrs" :key="index" class="td-cidr-row" data-cidr-row>
             <input
               v-model="draftCidrs[index]"
-              class="td-input td-mono td-cidr-value"
+              class="input input-sm td-input td-mono td-cidr-value"
               type="text"
               autocomplete="off"
               spellcheck="false"
               :readonly="!canEdit"
               :disabled="!canEdit"
+              :aria-invalid="isCidrInvalid(range) ? 'true' : 'false'"
               data-cidr-value
               :aria-label="$t('access.cidr.value')"
+              @input="invalidCidrEntry = null"
             />
             <button
               type="button"

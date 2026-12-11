@@ -401,7 +401,7 @@ function chooseLabel(value, event) {
           <input
             ref="assigneeSearchEl"
             type="search"
-            class="input input-sm w-full"
+            class="input input-sm td-input w-full"
             data-filter-assignee-search
             autocomplete="off"
             :value="assigneeQuery"
@@ -575,7 +575,7 @@ function chooseLabel(value, event) {
           <input
             ref="labelSearchEl"
             type="search"
-            class="input input-sm w-full"
+            class="input input-sm td-input w-full"
             data-filter-label-search
             autocomplete="off"
             :value="labelQuery"
