@@ -124,6 +124,17 @@ export async function loadLlmRouter() {
   return { availableKinds, routeCardsBatch };
 }
 
+/**
+ * Lazy-load the orchestrator's one-click bootstrap synthesizer through the
+ * single `src/cli -> src/orchestrator` seam (`llm bootstrap run`, TP-0751).
+ */
+export async function loadLlmBootstrap() {
+  const { collectBootstrapContext, generateBootstrapRules } = await import(
+    "../../orchestrator/routing-bootstrap.mjs"
+  );
+  return { collectBootstrapContext, generateBootstrapRules };
+}
+
 export const COMMANDS = [
   verb("patrol", "patrol", "One notify-only SLA/heartbeat pass."),
   verb("workflow", "workflow", "Apply the board's workflow plan."),

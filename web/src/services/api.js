@@ -183,9 +183,11 @@ export const api = {
   // TP-0612 / TP-0614 — 7d role observability summary & board-wide session list.
   sessionsSummary: (query) => get("/tasks/sessions/summary", query),
   sessions: (query) => get("/sessions", query),
-  // 0017 / ADR 0055 — LLM routing rules & per-platform model catalog.
+  // 0017 / 0018 / ADR 0055 — LLM routing rules, per-platform model catalog, and one-click bootstrap.
   llmRouting: (query) => get("/llm-routing", query),
   saveLlmRouting: (body) => request("PUT", "/llm-routing", { body }),
+  bootstrapLlmRouting: (body) => post("/llm-routing/bootstrap", body),
+  cancelLlmRoutingBootstrap: (id) => post(`/llm-routing/bootstrap/${encodeURIComponent(id)}/cancel`),
   taskReports: (ref) => get(`/tasks/${encodeURIComponent(ref)}/reports`),
 
   // Relations are add/remove only (the board keeps history readable): a

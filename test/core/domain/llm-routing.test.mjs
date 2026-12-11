@@ -22,6 +22,9 @@ import {
   computeFeasibleCarriers,
   groupModelsByKind,
   isValidModelId,
+  normalizeBootstrapFailureReason,
+  normalizeBootstrapLang,
+  normalizeBootstrapStatus,
   normalizeKindModel,
   normalizeKindModelsSync,
   normalizeRoutingRule,
@@ -437,6 +440,33 @@ describe("domain/llm-routing — Gate 1 & Gate 3 pure 0 ms pre-filter", () => {
     assert.equal(
       resolveRuleTargetKind({ targetActorKind: "auto", targetModel: "gpt-5.3-codex" }, ["claude", "codex"], null),
       "claude",
+    );
+  });
+});
+
+describe("domain/llm-routing — bootstrap validators (0018 / TP-0751)", () => {
+  it("normalizes lang, status, and failure reason with strict validation", () => {
+    assert.equal(normalizeBootstrapLang(undefined), "en");
+    assert.equal(normalizeBootstrapLang(""), "en");
+    assert.equal(normalizeBootstrapLang("ZH"), "zh");
+    assert.equal(normalizeBootstrapLang("en"), "en");
+    assert.throws(
+      () => normalizeBootstrapLang("fr"),
+      (err) => err.code === ERROR_CODE.VALIDATION_FAILED && err.details.field === "lang",
+    );
+
+    assert.equal(normalizeBootstrapStatus(undefined), null);
+    assert.equal(normalizeBootstrapStatus("pending"), "pending");
+    assert.equal(normalizeBootstrapStatus("canceled"), "canceled");
+    assert.throws(
+      () => normalizeBootstrapStatus("bogus"),
+      (err) => err.code === ERROR_CODE.VALIDATION_FAILED && err.details.field === "status",
+    );
+
+    assert.equal(normalizeBootstrapFailureReason("  timeout  "), "timeout");
+    assert.throws(
+      () => normalizeBootstrapFailureReason("   "),
+      (err) => err.code === ERROR_CODE.VALIDATION_FAILED && err.details.field === "reason",
     );
   });
 });

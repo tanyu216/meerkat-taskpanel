@@ -211,6 +211,7 @@ export const ACTIVITY_EVENT = Object.freeze({
   INTAKE_CONSUMED: "intake_consumed",
   INTAKE_FAILED: "intake_failed",
   LLM_ROUTING_UPDATED: "llm_routing.updated",
+  LLM_ROUTING_BOOTSTRAP_REQUESTED: "llm_routing_bootstrap_requested",
 });
 
 export const ACTIVITY_EVENTS = Object.freeze(Object.values(ACTIVITY_EVENT));
@@ -234,6 +235,8 @@ export const ERROR_CODE = Object.freeze({
   VERSION_CONFLICT: "VERSION_CONFLICT",
   RELATION_CYCLE: "RELATION_CYCLE",
   ACCEPTANCE_INCOMPLETE: "ACCEPTANCE_INCOMPLETE",
+  ROUTING_RULES_NOT_EMPTY: "ROUTING_RULES_NOT_EMPTY",
+  ROUTING_BOOTSTRAP_NOT_FOUND: "ROUTING_BOOTSTRAP_NOT_FOUND",
 });
 
 /**
@@ -262,3 +265,24 @@ export const LLM_MODEL_ACTOR_KINDS = Object.freeze(["claude", "codex", "pi", "an
 /** 0017 / ADR 0055 — wildcard target platform (`auto`) vs concrete loop actor kinds. */
 export const LLM_ROUTING_TARGET_AUTO = "auto";
 export const LLM_ROUTING_TARGET_KINDS = Object.freeze([LLM_ROUTING_TARGET_AUTO, ...LLM_MODEL_ACTOR_KINDS]);
+
+/** 0018 / TP-0751 — async one-click LLM routing bootstrap statuses & languages. */
+export const LLM_ROUTING_BOOTSTRAP_STATUS = Object.freeze({
+  PENDING: "pending",
+  COMPLETED: "completed",
+  FAILED: "failed",
+  CANCELED: "canceled",
+});
+
+export const LLM_ROUTING_BOOTSTRAP_STATUSES = Object.freeze(
+  Object.values(LLM_ROUTING_BOOTSTRAP_STATUS),
+);
+
+export const LLM_ROUTING_BOOTSTRAP_LANG = Object.freeze({
+  EN: "en",
+  ZH: "zh",
+});
+
+export const LLM_ROUTING_BOOTSTRAP_LANGS = Object.freeze(
+  Object.values(LLM_ROUTING_BOOTSTRAP_LANG),
+);

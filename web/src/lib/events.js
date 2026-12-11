@@ -146,7 +146,10 @@ export function invalidatesAgentsSummary(event) {
  * @returns {boolean}
  */
 export function invalidatesLlmRouting(event) {
-  return event === ACTIVITY_EVENT.LLM_ROUTING_UPDATED;
+  return (
+    event === ACTIVITY_EVENT.LLM_ROUTING_UPDATED ||
+    event === ACTIVITY_EVENT.LLM_ROUTING_BOOTSTRAP_REQUESTED
+  );
 }
 
 /** Every event the UI understands, for the unknown-event warning. */
@@ -170,9 +173,10 @@ const KNOWN_EVENTS = new Set([
   ACTIVITY_EVENT.INTAKE_REQUESTED,
   ACTIVITY_EVENT.INTAKE_CONSUMED,
   ACTIVITY_EVENT.INTAKE_FAILED,
-  // 0017 / ADR 0055 — LLM routing rules or model catalog updated (task-less;
-  // does not trigger a full kanban board reload).
+  // 0017 / 0018 / ADR 0055 — LLM routing rules, model catalog, or bootstrap updates
+  // (task-less; does not trigger a full kanban board reload).
   ACTIVITY_EVENT.LLM_ROUTING_UPDATED,
+  ACTIVITY_EVENT.LLM_ROUTING_BOOTSTRAP_REQUESTED,
 ]);
 
 /** @param {string|null|undefined} event */

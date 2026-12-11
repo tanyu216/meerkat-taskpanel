@@ -30,6 +30,7 @@ export const TABLES = Object.freeze([
   "intake_requests",
   "agent_kind_models",
   "llm_routing_rules",
+  "llm_routing_bootstraps",
   "global_revision",
   "schema_migrations",
 ]);
@@ -40,9 +41,9 @@ export const TABLES = Object.freeze([
  * Deliberately excludes `global_revision` itself (self-reference) and
  * `schema_migrations` (M0-style bookkeeping, not board content). It also
  * excludes `intake_requests` (0007), `agent_kind_models` and `llm_routing_rules`
- * (0017): every write there appends its `task_activities` row in the same
- * transaction, so the cursor already moves once per change and a table trigger
- * would move it twice.
+ * (0017), and `llm_routing_bootstraps` (0018): every write there appends its
+ * `task_activities` row in the same transaction, so the cursor already moves
+ * once per change and a table trigger would move it twice.
  */
 export const REVISION_TABLES = Object.freeze([
   "projects",

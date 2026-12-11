@@ -75,6 +75,7 @@ import {
   intakeToWire,
   labelToWire,
   llmKindModelToWire,
+  llmRoutingBootstrapToWire,
   llmRoutingRuleToWire,
   projectToWire,
   relationToWire,
@@ -339,6 +340,20 @@ const PROBE_LLM_ROUTING_RULE = {
   updatedAt: "probe",
 };
 
+const PROBE_LLM_ROUTING_BOOTSTRAP = {
+  id: "probe",
+  status: "completed",
+  lang: "en",
+  createdBy: "probe",
+  createdKind: "human",
+  createdAt: "probe",
+  settledAt: "probe",
+  settledBy: "probe",
+  settledByKind: "system",
+  generatedRules: [PROBE_LLM_ROUTING_RULE],
+  lastError: "probe",
+};
+
 const PROBE_SESSION = {
   id: "probe",
   taskId: "probe",
@@ -539,6 +554,7 @@ export function collectWire() {
     intake: intakeToWire(PROBE_INTAKE),
     label: labelToWire(PROBE_LABEL),
     llm_kind_model: llmKindModelToWire(PROBE_LLM_KIND_MODEL),
+    llm_routing_bootstrap: llmRoutingBootstrapToWire(PROBE_LLM_ROUTING_BOOTSTRAP),
     llm_routing_rule: llmRoutingRuleToWire(PROBE_LLM_ROUTING_RULE),
     project: projectToWire(PROBE_PROJECT),
     relation: relationToWire(PROBE_RELATION),

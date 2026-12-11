@@ -512,4 +512,321 @@ process.stdout.write(JSON.stringify({
       assert.match(semHuman.stdout, /reason: Matches semantic condition/);
     });
   });
+
+  it("supports `llm bootstrap list|complete|fail|cancel|run` end-to-end with CAS, dry-run, and CLI usage validation", async () => {
+    await withCli(async ({ run, dataDir, url, token }) => {
+      const apiPost = async (path, body = {}) => {
+        const res = await fetch(`${url}${path}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+            "x-actor-kind": "human",
+            "x-actor-id": "Terry",
+          },
+          body: JSON.stringify(body),
+        });
+        return res.json();
+      };
+      // Seed reported models on claude
+      dataOf(
+        run(["llm", "models", "sync", "--kind", "claude", "--file", "-", "--json"], {
+          input: JSON.stringify([
+            { model_id: "claude-opus-4-6", display_name: "Claude Opus 4.6", is_default: true, source: "config" },
+            { model_id: "claude-sonnet-4-6", display_name: "Claude Sonnet 4.6", is_default: false, source: "builtin" },
+          ]),
+        }),
+      );
+
+      // Initially no bootstrap requests (both JSON and human output)
+      assert.deepEqual(dataOf(run(["llm", "bootstrap", "list", "--json"])).bootstraps, []);
+      const emptyHuman = run(["llm", "bootstrap", "list"]);
+      assert.equal(emptyHuman.status, 0);
+      assert.match(emptyHuman.stdout, /no routing bootstrap requests/);
+
+      // CLI usage error branches
+      assert.equal(errorOf(run(["llm", "bootstrap", "unknown-action", "--json"])).code, ERROR_CODE.CLI_USAGE);
+      assert.equal(errorOf(run(["llm", "bootstrap", "list", "extra-id", "--json"])).code, ERROR_CODE.CLI_USAGE);
+      assert.equal(errorOf(run(["llm", "bootstrap", "complete", "--json"])).code, ERROR_CODE.CLI_USAGE);
+      assert.equal(errorOf(run(["llm", "bootstrap", "complete", "b-1", "--json"])).code, ERROR_CODE.CLI_USAGE);
+      assert.equal(
+        errorOf(run(["llm", "bootstrap", "complete", "b-1", "--file", "-", "--json"], { input: "42" })).code,
+        ERROR_CODE.CLI_USAGE,
+      );
+      assert.equal(errorOf(run(["llm", "bootstrap", "fail", "--json"])).code, ERROR_CODE.CLI_USAGE);
+      assert.equal(errorOf(run(["llm", "bootstrap", "fail", "b-1", "--json"])).code, ERROR_CODE.CLI_USAGE);
+      assert.equal(errorOf(run(["llm", "bootstrap", "cancel", "--json"])).code, ERROR_CODE.CLI_USAGE);
+      assert.equal(errorOf(run(["llm", "bootstrap", "run", "extra-id", "--json"])).code, ERROR_CODE.CLI_USAGE);
+      assert.equal(errorOf(run(["llm", "bootstrap", "run", "--kind", "bogus", "--json"])).code, ERROR_CODE.CLI_USAGE);
+      assert.equal(errorOf(run(["llm", "bootstrap", "run", "--lang", "fr", "--json"])).code, ERROR_CODE.CLI_USAGE);
+
+      // Fake claude CLI on PATH + role dir so `llm bootstrap run` can synthesize deterministically
+      const binDir = join(dataDir, "boot-bin");
+      const homeDir = join(dataDir, "boot-home");
+      const rolesDir = join(dataDir, "boot-roles");
+      mkdirSync(binDir, { recursive: true });
+      mkdirSync(homeDir, { recursive: true });
+      mkdirSync(join(rolesDir, "developer"), { recursive: true });
+      writeFileSync(
+        join(rolesDir, "developer", "role.json"),
+        JSON.stringify({ schema: "meerkat-role", id: "developer", agent: "Developer", lanes: ["worker"] }),
+        "utf8",
+      );
+      writeFileSync(join(rolesDir, "developer", "SKILL.md"), "---\nname: developer\n---\nDev\n", "utf8");
+
+      const fakeClaude = join(binDir, "claude");
+      writeFileSync(
+        fakeClaude,
+        `#!${process.execPath}
+process.stdout.write(JSON.stringify({
+  type: "result",
+  result: JSON.stringify({
+    rules: [
+      {
+        id: "boot_01",
+        name: "复杂架构任务",
+        match_roles: ["Developer"],
+        match_kinds: ["task"],
+        condition_prompt: "涉及架构设计或数据库迁移",
+        target_actor_kind: "claude",
+        target_model: "claude-opus-4-6"
+      },
+      {
+        id: "boot_bad",
+        name: "Hallucinated",
+        match_roles: ["GhostRole"],
+        match_kinds: [],
+        condition_prompt: "should be dropped",
+        target_actor_kind: "claude",
+        target_model: "claude-opus-4-6"
+      }
+    ]
+  })
+}) + "\\n");
+`,
+        "utf8",
+      );
+      chmodSync(fakeClaude, 0o755);
+      const env = { PATH: binDir };
+
+      // 1. Dry-run previews filtered rules (both JSON and human output) without touching board
+      const dry = dataOf(
+        run(
+          [
+            "llm",
+            "bootstrap",
+            "run",
+            "--lang",
+            "zh",
+            "--dry-run",
+            "--kind",
+            "claude",
+            "--home",
+            homeDir,
+            "--roles-dir",
+            rolesDir,
+            "--json",
+          ],
+          { env },
+        ),
+      );
+      assert.equal(dry.dry_run, true);
+      assert.equal(dry.rules.length, 1);
+      assert.equal(dry.rules[0].id, "boot_01");
+      assert.equal(dry.dropped.length, 1);
+      assert.deepEqual(dataOf(run(["llm", "rules", "list", "--json"])).rules, []);
+
+      const dryHuman = run(
+        ["llm", "bootstrap", "run", "--lang", "zh", "--dry-run", "--kind", "claude", "--home", homeDir, "--roles-dir", rolesDir],
+        { env },
+      );
+      assert.equal(dryHuman.status, 0);
+      assert.match(dryHuman.stdout, /dry-run: generated 1 recommended rule/);
+
+      // 2. Real `run` creates & completes bootstrap atomically
+      const live = dataOf(
+        run(
+          [
+            "llm",
+            "bootstrap",
+            "run",
+            "--lang",
+            "zh",
+            "--kind",
+            "claude",
+            "--home",
+            homeDir,
+            "--roles-dir",
+            rolesDir,
+            "--json",
+          ],
+          { env },
+        ),
+      );
+      assert.equal(live.dry_run, false);
+      assert.equal(live.bootstrap.status, "completed");
+      assert.equal(live.rules.length, 1);
+      assert.equal(dataOf(run(["llm", "rules", "list", "--json"])).rules.length, 1);
+
+      // 3. Running again while rules are non-empty refuses ROUTING_RULES_NOT_EMPTY
+      assert.equal(
+        errorOf(
+          run(
+            ["llm", "bootstrap", "run", "--kind", "claude", "--home", homeDir, "--roles-dir", rolesDir, "--json"],
+            { env },
+          ),
+        ).code,
+        ERROR_CODE.ROUTING_RULES_NOT_EMPTY,
+      );
+
+      // 4. `list` (JSON + human table), `complete`, `fail`, `cancel` on missing id
+      const listed = dataOf(run(["llm", "bootstrap", "list", "--status", "completed", "--json"]));
+      assert.equal(listed.bootstraps.length, 1);
+      const listHuman = run(["llm", "bootstrap", "list", "--status", "completed"]);
+      assert.equal(listHuman.status, 0);
+      assert.match(listHuman.stdout, /completed/);
+
+      assert.equal(
+        errorOf(
+          run(["llm", "bootstrap", "complete", "missing-id", "--file", "-", "--json"], {
+            input: JSON.stringify([{ match_kinds: ["review"], target_actor_kind: "claude", target_model: "claude-opus-4-6" }]),
+          }),
+        ).code,
+        ERROR_CODE.ROUTING_BOOTSTRAP_NOT_FOUND,
+      );
+      assert.equal(
+        errorOf(run(["llm", "bootstrap", "fail", "missing-id", "--reason", "boom", "--json"])).code,
+        ERROR_CODE.ROUTING_BOOTSTRAP_NOT_FOUND,
+      );
+      assert.equal(
+        errorOf(run(["llm", "bootstrap", "cancel", "missing-id", "--json"])).code,
+        ERROR_CODE.ROUTING_BOOTSTRAP_NOT_FOUND,
+      );
+
+      // 5. Happy-path `cancel`, `fail`, and `complete` (with `{ rules }` envelope) on real pending rows
+      dataOf(run(["llm", "rules", "set", "--file", "-", "--json"], { input: "[]" }));
+      const bCancel = (await apiPost("/api/v1/llm-routing/bootstrap", { lang: "en" })).data.bootstrap;
+      const canceled = dataOf(run(["llm", "bootstrap", "cancel", bCancel.id, "--json"]));
+      assert.equal(canceled.bootstrap.status, "canceled");
+
+      const bFail = (await apiPost("/api/v1/llm-routing/bootstrap", { lang: "zh" })).data.bootstrap;
+      const failed = dataOf(run(["llm", "bootstrap", "fail", bFail.id, "--reason", "timed out", "--json"]));
+      assert.equal(failed.bootstrap.status, "failed");
+      assert.equal(failed.bootstrap.last_error, "timed out");
+
+      const bComp = (await apiPost("/api/v1/llm-routing/bootstrap", { lang: "en" })).data.bootstrap;
+      const completed = dataOf(
+        run(["llm", "bootstrap", "complete", bComp.id, "--file", "-", "--json"], {
+          input: JSON.stringify({
+            rules: [
+              { id: "cli_boot_1", match_kinds: ["review"], target_actor_kind: "claude", target_model: "claude-opus-4-6" },
+            ],
+          }),
+        }),
+      );
+      assert.equal(completed.bootstrap.status, "completed");
+      assert.equal(completed.rules.length, 1);
+
+      // 6. `run --dry-run` surfaces VALIDATION_FAILED cleanly when primary agent returns invalid output
+      const badBinDir = join(dataDir, "bad-boot-bin");
+      mkdirSync(badBinDir, { recursive: true });
+      const badClaude = join(badBinDir, "claude");
+      writeFileSync(badClaude, `#!${process.execPath}\nprocess.stdout.write('not json');\n`, "utf8");
+      chmodSync(badClaude, 0o755);
+      const badEnv = { PATH: badBinDir };
+      assert.equal(
+        errorOf(
+          run(
+            ["llm", "bootstrap", "run", "--dry-run", "--kind", "claude", "--home", homeDir, "--roles-dir", rolesDir, "--json"],
+            { env: badEnv },
+          ),
+        ).code,
+        ERROR_CODE.VALIDATION_FAILED,
+      );
+    });
+  });
+
+  it("runs cold-start `llm bootstrap run` (non-dry-run) with empty board models via ctx.client without spawning node undefined (TP-0751 R2)", async () => {
+    await withCli(async ({ run, dataDir }) => {
+      // Confirm board starts with completely empty models_by_kind and rules
+      const before = dataOf(run(["llm", "models", "list", "--json"]));
+      assert.deepEqual(before.models_by_kind.claude, []);
+
+      const binDir = join(dataDir, "cold-bin");
+      const homeDir = join(dataDir, "cold-home");
+      const rolesDir = join(dataDir, "cold-roles");
+      mkdirSync(binDir, { recursive: true });
+      mkdirSync(join(homeDir, ".claude"), { recursive: true });
+      mkdirSync(join(rolesDir, "developer"), { recursive: true });
+      writeFileSync(
+        join(homeDir, ".claude", "settings.json"),
+        JSON.stringify({ model: "claude-opus-4-6" }),
+        "utf8",
+      );
+      writeFileSync(
+        join(rolesDir, "developer", "role.json"),
+        JSON.stringify({ schema: "meerkat-role", id: "developer", agent: "Developer", lanes: ["worker"] }),
+        "utf8",
+      );
+      writeFileSync(join(rolesDir, "developer", "SKILL.md"), "---\nname: developer\n---\nDev\n", "utf8");
+
+      const fakeClaude = join(binDir, "claude");
+      writeFileSync(
+        fakeClaude,
+        `#!${process.execPath}
+process.stdout.write(JSON.stringify({
+  type: "result",
+  result: JSON.stringify({
+    rules: [
+      {
+        id: "cold_01",
+        name: "架构与迁移",
+        match_roles: ["Developer"],
+        match_kinds: ["task"],
+        condition_prompt: "架构设计与数据库迁移",
+        target_actor_kind: "claude",
+        target_model: "claude-opus-4-6"
+      }
+    ]
+  })
+}) + "\\n");
+`,
+        "utf8",
+      );
+      chmodSync(fakeClaude, 0o755);
+
+      // Isolate PATH to only our fake claude binary so no host CLIs interfere
+      const coldRes = run(
+        [
+          "llm",
+          "bootstrap",
+          "run",
+          "--lang",
+          "zh",
+          "--kind",
+          "claude",
+          "--home",
+          homeDir,
+          "--roles-dir",
+          rolesDir,
+          "--json",
+        ],
+        { env: { PATH: binDir } },
+      );
+      const cold = dataOf(coldRes);
+      assert.equal(cold.dry_run, false);
+      assert.equal(cold.probed_models, true, "cold start must probe and sync models");
+      assert.equal(cold.bootstrap.status, "completed");
+      assert.equal(cold.rules.length, 1);
+      assert.equal(cold.rules[0].id, "cold_01");
+      assert.equal(coldRes.stderr.trim(), "", "must not emit stderr from a stray `node undefined` child");
+
+      // Board model catalog was persisted by the cold-start probe
+      const afterModels = dataOf(run(["llm", "models", "list", "--json"]));
+      assert.ok(
+        afterModels.models_by_kind.claude.some((m) => m.model_id === "claude-opus-4-6"),
+        "cold-start probe persisted claude-opus-4-6 to the board",
+      );
+    });
+  });
 });

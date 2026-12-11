@@ -4608,8 +4608,29 @@
                 </article>
               </div>
 
-              <div class="td-empty td-routing-empty" data-routing-empty hidden>
+              <div class="td-empty td-routing-empty" data-routing-empty data-routing-bootstrap-state="idle" hidden>
                 <span class="td-empty-title" data-i18n="routing.rule.empty">No routing rules configured. All dispatches use the role's default platform and CLI model.</span>
+                <p class="td-routing-empty-hint" data-i18n="routing.bootstrap.hint">Collect online agents, discovered roles, and reported models to generate an initial rule set.</p>
+                <div class="td-routing-bootstrap-pending" data-routing-bootstrap-pending hidden>
+                  <div class="td-routing-bootstrap-pending-row">
+                    <span class="td-presence" data-presence="running" aria-hidden="true"></span>
+                    <span class="td-routing-bootstrap-pending-text" data-i18n="routing.bootstrap.pending">Collecting agents, roles &amp; models and generating recommended routing rules…</span>
+                  </div>
+                  <p class="td-routing-bootstrap-slow" data-routing-bootstrap-slow hidden data-i18n="routing.bootstrap.pendingSlow">Still waiting for the local supervisor. Ensure the loop is running, or cancel to add rules manually.</p>
+                  <button type="button" class="btn btn-ghost btn-sm" data-routing-bootstrap-cancel data-i18n="routing.bootstrap.cancel">Cancel</button>
+                </div>
+                <div class="td-routing-bootstrap-error" data-routing-bootstrap-error role="alert" hidden>
+                  <span class="td-routing-bootstrap-error-title" data-i18n="routing.bootstrap.failed">Initialization failed</span>
+                  <span class="td-routing-bootstrap-error-detail" data-routing-bootstrap-error-detail></span>
+                </div>
+                <div class="td-routing-empty-actions" data-routing-empty-actions>
+                  <button type="button" class="btn btn-primary btn-sm" data-routing-bootstrap>
+                    <span data-i18n="routing.bootstrap.action">Initialize recommended rules</span>
+                  </button>
+                  <button type="button" class="btn btn-outline btn-sm" data-routing-empty-add>
+                    <span data-i18n="routing.bootstrap.manual">Add rule manually</span>
+                  </button>
+                </div>
               </div>
 
               <div class="td-routing-default" data-routing-default>

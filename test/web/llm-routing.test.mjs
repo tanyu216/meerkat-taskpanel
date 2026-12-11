@@ -21,9 +21,11 @@ import {
   buildModelComboboxOptions,
   buildPlatformCatalogCards,
   createEmptyRoutingRule,
+  deriveBootstrapUiState,
   deriveRoutingRoleOptions,
   formatCapsuleSummary,
   isValidRoutingModelId,
+  normalizeWireBootstrap,
   normalizeWireRule,
   serializeRulesForSave,
   validateRoutingDraft,
@@ -458,5 +460,210 @@ describe("web/stores/llm-routing — draft lifecycle, atomic PUT save & SSE sync
     );
     assert.equal(pendingFn, null);
     assert.equal(store.llmRouting.stale, true);
+  });
+
+  it("manages empty-state one-click bootstrap idle/pending/cancel/failed/completed states (TP-0751)", async () => {
+    assert.equal(deriveBootstrapUiState(null), "idle");
+    assert.equal(deriveBootstrapUiState({ status: "canceled" }), "idle");
+    assert.equal(deriveBootstrapUiState({ status: "pending" }), "pending");
+    assert.equal(deriveBootstrapUiState(null, true), "pending");
+    assert.equal(deriveBootstrapUiState({ status: "failed" }), "failed");
+    assert.equal(normalizeWireBootstrap(null), null);
+    assert.equal(
+      normalizeWireBootstrap({ id: "b1", status: "failed", lang: "zh", last_error: "timed out" }).lastError,
+      "timed out",
+    );
+
+    const store = await import("../../web/src/stores/llm-routing.js");
+    const ui = await import("../../web/src/stores/ui.js");
+    store.resetLlmRoutingStore();
+    ui.mirrorView("agents");
+
+    let serverSnapshot = {
+      rules: [],
+      models_by_kind: { claude: [], codex: [], pi: [], antigravity: [] },
+      limits: { max_rules: 64, max_condition_chars: 1000 },
+      bootstrap: null,
+    };
+
+    globalThis.fetch = async (url, init = {}) => {
+      const method = (init.method ?? "GET").toUpperCase();
+      if (method === "GET" && String(url).startsWith("/api/v1/llm-routing")) {
+        return new Response(JSON.stringify({ ok: true, data: serverSnapshot }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (method === "POST" && url === "/api/v1/llm-routing/bootstrap") {
+        const body = JSON.parse(init.body ?? "{}");
+        if (serverSnapshot.rules.length > 0) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: { code: "ROUTING_RULES_NOT_EMPTY", message: "rules exist", http: 409, details: {} },
+            }),
+            { status: 409, headers: { "content-type": "application/json" } },
+          );
+        }
+        serverSnapshot = {
+          ...serverSnapshot,
+          bootstrap: {
+            id: "boot-1",
+            status: "pending",
+            lang: body.lang ?? "en",
+            created_at: "2026-12-11T00:00:00Z",
+            generated_rules: [],
+            last_error: null,
+          },
+        };
+        return new Response(JSON.stringify({ ok: true, data: { created: true, bootstrap: serverSnapshot.bootstrap } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (method === "POST" && url === "/api/v1/llm-routing/bootstrap/boot-1/cancel") {
+        serverSnapshot = {
+          ...serverSnapshot,
+          bootstrap: { ...serverSnapshot.bootstrap, status: "canceled" },
+        };
+        return new Response(JSON.stringify({ ok: true, data: { bootstrap: serverSnapshot.bootstrap } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      throw new Error(`unexpected fetch ${method} ${url}`);
+    };
+
+    await store.loadLlmRouting();
+    assert.equal(store.llmRouting.bootstrap, null);
+
+    // Trigger -> pending
+    const started = await store.triggerLlmRoutingBootstrap("zh");
+    assert.equal(started.ok, true);
+    assert.equal(store.llmRouting.bootstrap.status, "pending");
+    assert.equal(store.llmRouting.bootstrap.lang, "zh");
+
+    // Cancel -> canceled
+    const canceled = await store.cancelLlmRoutingBootstrap();
+    assert.equal(canceled.ok, true);
+    assert.equal(store.llmRouting.bootstrap.status, "canceled");
+
+    // Re-trigger -> pending, then SSE completion populates rules & emits bootstrapEvent
+    await store.triggerLlmRoutingBootstrap("en");
+    serverSnapshot = {
+      ...serverSnapshot,
+      rules: [
+        {
+          id: "boot_01",
+          rank: 0,
+          enabled: true,
+          name: "Review",
+          match_roles: [],
+          match_kinds: ["review"],
+          condition_prompt: "",
+          target_actor_kind: "codex",
+          target_model: "gpt-5.3-codex",
+        },
+      ],
+      bootstrap: { ...serverSnapshot.bootstrap, status: "completed", generated_rules: [{}] },
+    };
+    let pendingFn = null;
+    store.handleLlmRoutingActivity(
+      { event: "llm_routing.updated" },
+      { schedule: (fn) => { pendingFn = fn; return Symbol("t"); }, cancel: () => {} },
+    );
+    await pendingFn();
+    assert.equal(store.llmRouting.draftRules.length, 1);
+    assert.equal(store.llmRouting.bootstrapEvent.kind, "completed");
+    assert.equal(store.llmRouting.bootstrapEvent.count, 1);
+
+    // Triggering when rules are non-empty maps ROUTING_RULES_NOT_EMPTY
+    const refused = await store.triggerLlmRoutingBootstrap("en");
+    assert.equal(refused.ok, false);
+    assert.equal(store.llmRouting.errorKey, "routing.bootstrap.rulesNotEmpty");
+  });
+
+  it("maps error codes via errorTextKey(err) and preserves cancel failure errorKey after silent reload (TP-0751 R2)", async () => {
+    const store = await import("../../web/src/stores/llm-routing.js");
+    const ui = await import("../../web/src/stores/ui.js");
+    store.resetLlmRoutingStore();
+    ui.mirrorView("agents");
+
+    let mode = "ok";
+    const serverSnapshot = {
+      rules: [],
+      models_by_kind: { claude: [], codex: [], pi: [], antigravity: [] },
+      limits: { max_rules: 64, max_condition_chars: 1000 },
+      bootstrap: {
+        id: "boot-err-1",
+        status: "pending",
+        lang: "en",
+        created_at: "2026-12-11T00:00:00Z",
+        generated_rules: [],
+        last_error: null,
+      },
+    };
+
+    const jsonErr = (status, code) =>
+      new Response(JSON.stringify({ ok: false, error: { code, message: code, http: status, details: {} } }), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+
+    globalThis.fetch = async (url, init = {}) => {
+      const method = (init.method ?? "GET").toUpperCase();
+      if (method === "GET" && String(url).startsWith("/api/v1/llm-routing")) {
+        if (mode === "load-busy") return jsonErr(503, "DB_BUSY");
+        return new Response(JSON.stringify({ ok: true, data: serverSnapshot }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (method === "PUT" && url === "/api/v1/llm-routing") {
+        return jsonErr(503, "DB_BUSY");
+      }
+      if (method === "POST" && url === "/api/v1/llm-routing/bootstrap") {
+        return jsonErr(503, "DB_BUSY");
+      }
+      if (method === "POST" && url === "/api/v1/llm-routing/bootstrap/boot-err-1/cancel") {
+        if (mode === "cancel-missing") return jsonErr(404, "ROUTING_BOOTSTRAP_NOT_FOUND");
+        return jsonErr(503, "DB_BUSY");
+      }
+      throw new Error(`unexpected fetch ${method} ${url}`);
+    };
+
+    // 1. loadLlmRouting non-silent failure resolves DB_BUSY -> error.busy
+    mode = "load-busy";
+    await store.loadLlmRouting();
+    assert.equal(store.llmRouting.errorKey, "error.busy");
+
+    // Load clean snapshot with pending bootstrap
+    mode = "ok";
+    await store.loadLlmRouting();
+    assert.equal(store.llmRouting.errorKey, null);
+
+    // 2. triggerLlmRoutingBootstrap non-409 failure resolves DB_BUSY -> error.busy
+    const trigFail = await store.triggerLlmRoutingBootstrap("en");
+    assert.equal(trigFail.ok, false);
+    assert.equal(store.llmRouting.errorKey, "error.busy");
+
+    // 3. cancelLlmRoutingBootstrap failure preserves errorKey after silent reload (not wiped to null)
+    const cancelBusy = await store.cancelLlmRoutingBootstrap();
+    assert.equal(cancelBusy.ok, false);
+    assert.equal(store.llmRouting.errorKey, "error.busy");
+
+    // 4. cancelLlmRoutingBootstrap 404 maps ROUTING_BOOTSTRAP_NOT_FOUND cleanly
+    mode = "cancel-missing";
+    const cancelMissing = await store.cancelLlmRoutingBootstrap();
+    assert.equal(cancelMissing.ok, false);
+    assert.equal(store.llmRouting.errorKey, "error.routingBootstrapNotFound");
+
+    // 5. saveLlmRouting 503 failure resolves DB_BUSY -> error.busy
+    store.addRoutingRule();
+    store.setRoutingRulePrompt(0, "Complex debugging");
+    store.setRoutingRuleTargetModel(0, "claude-opus-4-6");
+    const saveFail = await store.saveLlmRouting();
+    assert.equal(saveFail.ok, false);
+    assert.equal(store.llmRouting.errorKey, "error.busy");
   });
 });

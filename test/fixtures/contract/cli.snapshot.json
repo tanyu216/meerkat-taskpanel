@@ -6025,6 +6025,102 @@
       "default_command": null,
       "commands": [
         {
+          "name": "bootstrap",
+          "positionals": [
+            {
+              "name": "action",
+              "summary": "list | complete | fail | cancel | run."
+            },
+            {
+              "name": "id",
+              "required": false,
+              "summary": "Bootstrap request id (required for complete, fail, cancel)."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "dry-run",
+              "as": "boolean",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "file",
+              "as": "string",
+              "value": "<path|->",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "home",
+              "as": "string",
+              "value": "<dir>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "kind",
+              "as": "string",
+              "value": "<claude|codex|pi|antigravity>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "lang",
+              "as": "string",
+              "value": "<en|zh>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "limit",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "reason",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "roles-dir",
+              "as": "string",
+              "value": "<dir>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "state-dir",
+              "as": "string",
+              "value": "<dir>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "status",
+              "as": "string",
+              "value": "<pending|completed|failed|canceled>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
           "name": "match",
           "positionals": [
             {

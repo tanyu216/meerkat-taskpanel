@@ -6,6 +6,7 @@
  * command layer appends the matching `llm_routing.updated` activity atomically.
  */
 
+import { LLM_ROUTING_BOOTSTRAP_STATUS } from "../../../foundation/board-vocabulary.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
 
 /** Decode a stored JSON string array defensively. */
@@ -48,6 +49,35 @@ export function routingRuleFromRow(row) {
     targetModel: row.target_model,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+/** Decode a stored JSON array of generated routing rules defensively. */
+function decodeGeneratedRules(text) {
+  if (typeof text !== "string" || text === "") return [];
+  try {
+    const parsed = JSON.parse(text);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/** @param {object|null|undefined} row */
+export function routingBootstrapFromRow(row) {
+  if (row === null || row === undefined) return null;
+  return {
+    id: row.id,
+    status: row.status,
+    lang: row.lang,
+    createdBy: row.created_by,
+    createdKind: row.created_kind,
+    createdAt: row.created_at,
+    settledAt: row.settled_at ?? null,
+    settledBy: row.settled_by ?? null,
+    settledByKind: row.settled_by_kind ?? null,
+    generatedRules: decodeGeneratedRules(row.generated_rules_json),
+    lastError: row.last_error ?? null,
   };
 }
 
@@ -212,6 +242,184 @@ export function createLlmRoutingRepository(db) {
       }
 
       return { changed: true, models: this.listModels() };
+    },
+
+    /** Read one bootstrap request by id, or `null`. */
+    getBootstrap(id) {
+      const row = db
+        .prepare("SELECT * FROM llm_routing_bootstraps WHERE id = ?")
+        .get(id);
+      return routingBootstrapFromRow(row);
+    },
+
+    /** Return the active `pending` bootstrap request (single-flight), or `null`. */
+    findPendingBootstrap() {
+      const row = db
+        .prepare(
+          `SELECT * FROM llm_routing_bootstraps
+           WHERE status = ?
+           ORDER BY created_at ASC, rowid ASC
+           LIMIT 1`,
+        )
+        .get(LLM_ROUTING_BOOTSTRAP_STATUS.PENDING);
+      return routingBootstrapFromRow(row);
+    },
+
+    /** Return the most recently created bootstrap request, or `null`. */
+    getLatestBootstrap() {
+      const row = db
+        .prepare(
+          `SELECT * FROM llm_routing_bootstraps
+           ORDER BY created_at DESC, rowid DESC
+           LIMIT 1`,
+        )
+        .get();
+      return routingBootstrapFromRow(row);
+    },
+
+    /**
+     * List bootstrap requests. Pending reads return oldest-first (FIFO queue);
+     * general reads return newest-first.
+     *
+     * @param {{status?: string|null, limit?: number}} [filter]
+     */
+    listBootstraps(filter = {}) {
+      const limit =
+        Number.isInteger(filter.limit) && filter.limit > 0
+          ? Math.min(filter.limit, 100)
+          : 20;
+      if (typeof filter.status === "string" && filter.status !== "") {
+        const order =
+          filter.status === LLM_ROUTING_BOOTSTRAP_STATUS.PENDING
+            ? "created_at ASC, rowid ASC"
+            : "created_at DESC, rowid DESC";
+        return db
+          .prepare(
+            `SELECT * FROM llm_routing_bootstraps
+             WHERE status = ?
+             ORDER BY ${order}
+             LIMIT ?`,
+          )
+          .all(filter.status, limit)
+          .map(routingBootstrapFromRow);
+      }
+      return db
+        .prepare(
+          `SELECT * FROM llm_routing_bootstraps
+           ORDER BY created_at DESC, rowid DESC
+           LIMIT ?`,
+        )
+        .all(limit)
+        .map(routingBootstrapFromRow);
+    },
+
+    /**
+     * Insert a new `pending` bootstrap request. Must run inside a transaction.
+     *
+     * @param {{id: string, lang: string, createdBy: string, createdKind: string, now: string}} input
+     */
+    insertBootstrap({ id, lang, createdBy, createdKind, now }) {
+      try {
+        db.prepare(
+          `INSERT INTO llm_routing_bootstraps(
+             id, status, lang, created_by, created_kind, created_at, generated_rules_json
+           ) VALUES (?, ?, ?, ?, ?, ?, '[]')`,
+        ).run(id, LLM_ROUTING_BOOTSTRAP_STATUS.PENDING, lang, createdBy, createdKind, now);
+      } catch (err) {
+        throw mapSqliteError(err, { op: "llmRouting.insertBootstrap", table: "llm_routing_bootstraps" });
+      }
+      return this.getBootstrap(id);
+    },
+
+    /**
+     * CAS settle `pending → completed`, storing the generated rules snapshot.
+     * Must run inside a transaction BEFORE `replaceRules` so SQLite's
+     * `tr_llm_routing_bootstrap_cas_empty` trigger also enforces empty rules.
+     */
+    completeBootstrap(id, { generatedRules, settledBy, settledByKind, now }) {
+      let info;
+      try {
+        info = db
+          .prepare(
+            `UPDATE llm_routing_bootstraps
+             SET status = ?,
+                 settled_at = ?,
+                 settled_by = ?,
+                 settled_by_kind = ?,
+                 generated_rules_json = ?,
+                 last_error = NULL
+             WHERE id = ? AND status = ?`,
+          )
+          .run(
+            LLM_ROUTING_BOOTSTRAP_STATUS.COMPLETED,
+            now,
+            settledBy,
+            settledByKind,
+            JSON.stringify(generatedRules),
+            id,
+            LLM_ROUTING_BOOTSTRAP_STATUS.PENDING,
+          );
+      } catch (err) {
+        throw mapSqliteError(err, { op: "llmRouting.completeBootstrap", table: "llm_routing_bootstraps" });
+      }
+      return { row: this.getBootstrap(id), changed: Number(info.changes) > 0 };
+    },
+
+    /** CAS settle `pending → failed`, recording `last_error`. */
+    failBootstrap(id, { reason, settledBy, settledByKind, now }) {
+      let info;
+      try {
+        info = db
+          .prepare(
+            `UPDATE llm_routing_bootstraps
+             SET status = ?,
+                 settled_at = ?,
+                 settled_by = ?,
+                 settled_by_kind = ?,
+                 last_error = ?
+             WHERE id = ? AND status = ?`,
+          )
+          .run(
+            LLM_ROUTING_BOOTSTRAP_STATUS.FAILED,
+            now,
+            settledBy,
+            settledByKind,
+            reason,
+            id,
+            LLM_ROUTING_BOOTSTRAP_STATUS.PENDING,
+          );
+      } catch (err) {
+        throw mapSqliteError(err, { op: "llmRouting.failBootstrap", table: "llm_routing_bootstraps" });
+      }
+      return { row: this.getBootstrap(id), changed: Number(info.changes) > 0 };
+    },
+
+    /** CAS settle `pending → canceled`. */
+    cancelBootstrap(id, { settledBy, settledByKind, now }) {
+      let info;
+      try {
+        info = db
+          .prepare(
+            `UPDATE llm_routing_bootstraps
+             SET status = ?,
+                 settled_at = ?,
+                 settled_by = ?,
+                 settled_by_kind = ?,
+                 last_error = NULL
+             WHERE id = ? AND status = ?`,
+          )
+          .run(
+            LLM_ROUTING_BOOTSTRAP_STATUS.CANCELED,
+            now,
+            settledBy,
+            settledByKind,
+            id,
+            LLM_ROUTING_BOOTSTRAP_STATUS.PENDING,
+          );
+      } catch (err) {
+        throw mapSqliteError(err, { op: "llmRouting.cancelBootstrap", table: "llm_routing_bootstraps" });
+      }
+      return { row: this.getBootstrap(id), changed: Number(info.changes) > 0 };
     },
   };
 }

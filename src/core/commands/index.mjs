@@ -116,10 +116,16 @@ export function createCommands(ctx) {
     storeAttachmentContent: (input) => attachments.storeAttachmentContent(ctx, input),
     removeAttachment: (input) => attachments.removeAttachment(ctx, input),
 
-    // LLM routing rules & model catalog (0017 / ADR 0055) --------------------
+    // LLM routing rules & model catalog (0017 / 0018 / ADR 0055) -------------
     getLlmRouting: (input) => llmRouting.getLlmRouting(ctx, input),
     setLlmRoutingRules: (input) => llmRouting.setLlmRoutingRules(ctx, input),
     syncLlmKindModels: (input) => llmRouting.syncLlmKindModels(ctx, input),
+    createLlmRoutingBootstrap: (input) => llmRouting.createLlmRoutingBootstrap(ctx, input),
+    getLlmRoutingBootstrap: (input) => llmRouting.getLlmRoutingBootstrap(ctx, input),
+    listLlmRoutingBootstraps: (filter) => llmRouting.listLlmRoutingBootstraps(ctx, filter),
+    completeLlmRoutingBootstrap: (input) => llmRouting.completeLlmRoutingBootstrap(ctx, input),
+    failLlmRoutingBootstrap: (input) => llmRouting.failLlmRoutingBootstrap(ctx, input),
+    cancelLlmRoutingBootstrap: (input) => llmRouting.cancelLlmRoutingBootstrap(ctx, input),
   };
   return withCommandLogging(commands, ctx.logger);
 }

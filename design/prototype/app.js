@@ -501,6 +501,17 @@
       "routing.draft.invalidModel": "Model ID must be 1–128 safe characters and must not begin with '-'.",
       "routing.save": "Save routing rules",
       "routing.savedToast": "Routing rules saved",
+      "routing.bootstrap.action": "Initialize recommended rules",
+      "routing.bootstrap.hint": "Collect online agents, discovered roles, and reported models to generate an initial rule set.",
+      "routing.bootstrap.manual": "Add rule manually",
+      "routing.bootstrap.pending": "Collecting agents, roles & models and generating recommended routing rules…",
+      "routing.bootstrap.pendingSlow": "Still waiting for the local supervisor. Ensure the loop is running, or cancel to add rules manually.",
+      "routing.bootstrap.cancel": "Cancel",
+      "routing.bootstrap.retry": "Retry initialization",
+      "routing.bootstrap.failed": "Initialization failed",
+      "routing.bootstrap.completedToast": "Generated %s recommended routing rules",
+      "routing.bootstrap.canceledToast": "Routing initialization canceled",
+      "routing.bootstrap.rulesNotEmpty": "Routing rules already exist. Clear saved rules first to run one-click initialization.",
     },
     zh: {
       /* chrome */
@@ -936,6 +947,17 @@
       "routing.draft.invalidModel": "模型 ID 须为 1–128 位合法字符，且不可使用 '-' 开头。",
       "routing.save": "保存路由规则",
       "routing.savedToast": "路由规则已保存",
+      "routing.bootstrap.action": "一键初始化推荐规则",
+      "routing.bootstrap.hint": "收集当前在线平台、已发现角色与可用模型目录，由主 Agent 自动生成推荐路由规则。",
+      "routing.bootstrap.manual": "手动添加规则",
+      "routing.bootstrap.pending": "正在收集 Agents、角色与模型目录并生成推荐路由规则…",
+      "routing.bootstrap.pendingSlow": "仍在等待本地 Supervisor 响应。请确认调度循环已启动，或取消后手动添加规则。",
+      "routing.bootstrap.cancel": "取消",
+      "routing.bootstrap.retry": "重试初始化",
+      "routing.bootstrap.failed": "初始化失败",
+      "routing.bootstrap.completedToast": "已生成 %s 条推荐路由规则",
+      "routing.bootstrap.canceledToast": "已取消路由规则初始化",
+      "routing.bootstrap.rulesNotEmpty": "当前已存在路由规则，请先清空并保存后再执行一键初始化。",
     },
   };
 
@@ -4975,7 +4997,7 @@
       refreshRoutingLedger();
     });
 
-    $("[data-agents-view]").on("click", "[data-routing-add]", function () {
+    $("[data-agents-view]").on("click", "[data-routing-add], [data-routing-empty-add]", function () {
       if ($("[data-routing-rules] [data-routing-rule]").length >= ROUTING_MAX_RULES) return;
       var $newRow = buildRoutingRuleRow({
         enabled: true,
@@ -4990,6 +5012,52 @@
       setRoutingDirty(true);
       refreshRoutingLedger();
       $newRow.find("[data-routing-prompt]").trigger("focus");
+    });
+
+    /* TP-0751 — empty-state one-click bootstrap prototype interaction. */
+    var routingBootstrapTimer = null;
+    function setRoutingBootstrapState(nextState, errorText) {
+      var $empty = $("[data-routing-empty]");
+      $empty.attr("data-routing-bootstrap-state", nextState);
+      var isPending = nextState === "pending";
+      var isFailed = nextState === "failed";
+      $empty.find("[data-routing-empty-actions]").prop("hidden", isPending);
+      $empty.find("[data-routing-bootstrap-pending]").prop("hidden", !isPending);
+      $empty.find("[data-routing-bootstrap-error]").prop("hidden", !isFailed);
+      $empty.find("[data-routing-bootstrap-error-detail]").text(isFailed ? String(errorText || "") : "");
+      $empty
+        .find("[data-routing-bootstrap] span")
+        .attr("data-i18n", isFailed ? "routing.bootstrap.retry" : "routing.bootstrap.action")
+        .text(text(isFailed ? "routing.bootstrap.retry" : "routing.bootstrap.action"));
+    }
+
+    $("[data-agents-view]").on("click", "[data-routing-bootstrap]", function () {
+      if (routingBootstrapTimer !== null) {
+        clearTimeout(routingBootstrapTimer);
+        routingBootstrapTimer = null;
+      }
+      setRoutingBootstrapState("pending");
+      routingBootstrapTimer = setTimeout(function () {
+        routingBootstrapTimer = null;
+        var $host = $("[data-routing-rules]").empty();
+        (routingSavedRules || []).forEach(function (spec) {
+          $host.append(buildRoutingRuleRow(spec));
+        });
+        setRoutingBootstrapState("idle");
+        setRoutingError(null);
+        setRoutingDirty(false);
+        refreshRoutingLedger();
+        toast(text("routing.bootstrap.completedToast", $host.find("[data-routing-rule]").length), "success");
+      }, 300);
+    });
+
+    $("[data-agents-view]").on("click", "[data-routing-bootstrap-cancel]", function () {
+      if (routingBootstrapTimer !== null) {
+        clearTimeout(routingBootstrapTimer);
+        routingBootstrapTimer = null;
+      }
+      setRoutingBootstrapState("idle");
+      toast(text("routing.bootstrap.canceledToast"), "info");
     });
 
     $("[data-agents-view]").on("click", "[data-routing-discard]", function () {

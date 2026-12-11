@@ -6,6 +6,10 @@
  */
 import {
   LLM_MODEL_ACTOR_KINDS,
+  LLM_ROUTING_BOOTSTRAP_LANG,
+  LLM_ROUTING_BOOTSTRAP_LANGS,
+  LLM_ROUTING_BOOTSTRAP_STATUS,
+  LLM_ROUTING_BOOTSTRAP_STATUSES,
   LLM_ROUTING_TARGET_AUTO,
   LLM_ROUTING_TARGET_KINDS,
   TASK_KIND,
@@ -370,4 +374,52 @@ export function deriveRoutingRoleOptions(roster, draftRules = []) {
     for (const role of Array.isArray(rule?.matchRoles) ? rule.matchRoles : []) push(role);
   }
   return out;
+}
+
+/** Elapsed pending threshold (ms) after which B28 displays the supervisor slow hint. */
+export const ROUTING_BOOTSTRAP_SLOW_MS = 30_000;
+
+/**
+ * Normalize a wire `bootstrap` object from `GET /api/v1/llm-routing` or
+ * `POST /api/v1/llm-routing/bootstrap` (0018 / TP-0751).
+ *
+ * @param {object|null|undefined} raw
+ */
+export function normalizeWireBootstrap(raw) {
+  if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || raw.id.trim() === "") {
+    return null;
+  }
+  const status = LLM_ROUTING_BOOTSTRAP_STATUSES.includes(raw.status)
+    ? raw.status
+    : LLM_ROUTING_BOOTSTRAP_STATUS.PENDING;
+  const lang = LLM_ROUTING_BOOTSTRAP_LANGS.includes(raw.lang)
+    ? raw.lang
+    : LLM_ROUTING_BOOTSTRAP_LANG.EN;
+  return {
+    id: raw.id.trim(),
+    status,
+    lang,
+    createdAt: typeof raw.created_at === "string" ? raw.created_at : null,
+    settledAt: typeof raw.settled_at === "string" ? raw.settled_at : null,
+    lastError: typeof raw.last_error === "string" && raw.last_error.trim() !== "" ? raw.last_error.trim() : null,
+    generatedCount: Array.isArray(raw.generated_rules) ? raw.generated_rules.length : 0,
+  };
+}
+
+/**
+ * Derive the empty-state bootstrap UI phase (`"idle" | "pending" | "failed"`)
+ * for `[data-routing-empty][data-routing-bootstrap-state]`.
+ *
+ * @param {{status?: string}|null|undefined} bootstrap
+ * @param {boolean} [submitting]
+ * @returns {"idle"|"pending"|"failed"}
+ */
+export function deriveBootstrapUiState(bootstrap, submitting = false) {
+  if (submitting || bootstrap?.status === LLM_ROUTING_BOOTSTRAP_STATUS.PENDING) {
+    return LLM_ROUTING_BOOTSTRAP_STATUS.PENDING;
+  }
+  if (bootstrap?.status === LLM_ROUTING_BOOTSTRAP_STATUS.FAILED) {
+    return LLM_ROUTING_BOOTSTRAP_STATUS.FAILED;
+  }
+  return "idle";
 }

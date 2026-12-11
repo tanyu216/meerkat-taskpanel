@@ -402,14 +402,210 @@ try {
   );
   check(noTelCount === 0, `B16 no-telemetry row must render 0 telemetry strips, got ${noTelCount}`);
 
+  /* 10. TP-0751 — B28 empty-state one-click bootstrap (idle -> pending -> reload -> cancel -> failed -> retry -> completed) */
+  await page.keyboard.press("Escape");
+  await page.goto(`${baseUrl}/agents?tab=routing`, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-agents-view][data-agents-active-tab="routing"]');
+
+  // Clear saved rules via control endpoint so B28 enters the empty idle state
+  await page.evaluate(async () => {
+    await fetch("/__control/llm-routing-push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rules: [], bootstrap: null }),
+    });
+  });
+  await page.waitForFunction(
+    () => {
+      const el = document.querySelector("[data-routing-empty]");
+      return el && !el.hasAttribute("hidden") && el.getAttribute("data-routing-bootstrap-state") === "idle";
+    },
+    { timeout: 5000 },
+  );
+
+  const bootIdle = await page.evaluate(() => ({
+    state: document.querySelector("[data-routing-empty]")?.getAttribute("data-routing-bootstrap-state"),
+    bootstrapDisabled: document.querySelector("[data-routing-bootstrap]")?.disabled ?? null,
+    pendingHidden: document.querySelector("[data-routing-bootstrap-pending]")?.hasAttribute("hidden"),
+    errorHidden: document.querySelector("[data-routing-bootstrap-error]")?.hasAttribute("hidden"),
+    actionsHidden: document.querySelector("[data-routing-empty-actions]")?.hasAttribute("hidden"),
+  }));
+  check(
+    bootIdle.state === "idle" &&
+      bootIdle.bootstrapDisabled === false &&
+      bootIdle.pendingHidden === true &&
+      bootIdle.errorHidden === true &&
+      bootIdle.actionsHidden === false,
+    `TP-0751 idle empty state: ${JSON.stringify(bootIdle)}`,
+  );
+
+  // Click one-click bootstrap -> pending
+  await page.click("[data-routing-bootstrap]");
+  await page.waitForFunction(
+    () => document.querySelector("[data-routing-empty]")?.getAttribute("data-routing-bootstrap-state") === "pending",
+    { timeout: 5000 },
+  );
+
+  // Page reload preserves pending state (backed by GET /api/v1/llm-routing bootstrap)
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-agents-view][data-agents-active-tab="routing"]');
+  await page.waitForFunction(
+    () => document.querySelector("[data-routing-empty]")?.getAttribute("data-routing-bootstrap-state") === "pending",
+    { timeout: 5000 },
+  );
+  const afterReloadPending = await page.evaluate(() => ({
+    state: document.querySelector("[data-routing-empty]")?.getAttribute("data-routing-bootstrap-state"),
+    pendingHidden: document.querySelector("[data-routing-bootstrap-pending]")?.hasAttribute("hidden"),
+    actionsHidden: document.querySelector("[data-routing-empty-actions]")?.hasAttribute("hidden"),
+  }));
+  check(
+    afterReloadPending.state === "pending" &&
+      afterReloadPending.pendingHidden === false &&
+      afterReloadPending.actionsHidden === true,
+    `TP-0751 pending persists across reload: ${JSON.stringify(afterReloadPending)}`,
+  );
+
+  // Cancel returns to idle and allows manual rule addition
+  await page.click("[data-routing-bootstrap-cancel]");
+  await page.waitForFunction(
+    () => document.querySelector("[data-routing-empty]")?.getAttribute("data-routing-bootstrap-state") === "idle",
+    { timeout: 5000 },
+  );
+  await page.click("[data-routing-empty-add]");
+  const manualAfterCancel = await page.evaluate(() => document.querySelectorAll("[data-routing-rule]").length);
+  check(manualAfterCancel === 1, `TP-0751 manual fallback after cancel: expected 1 rule, got ${manualAfterCancel}`);
+  await page.click("[data-routing-discard]");
+  await page.waitForFunction(
+    () => document.querySelectorAll("[data-routing-rule]").length === 0,
+    { timeout: 5000 },
+  );
+
+  // Trigger again, then simulate Supervisor failure via SSE -> failed state renders last_error + retry
+  await page.click("[data-routing-bootstrap]");
+  await page.waitForFunction(
+    () => document.querySelector("[data-routing-empty]")?.getAttribute("data-routing-bootstrap-state") === "pending",
+    { timeout: 5000 },
+  );
+  await page.evaluate(async () => {
+    await fetch("/__control/llm-routing-push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        rules: [],
+        bootstrap: {
+          id: "boot-fail-dom",
+          status: "failed",
+          lang: "en",
+          created_by: "Terry",
+          created_kind: "human",
+          created_at: new Date().toISOString(),
+          settled_at: new Date().toISOString(),
+          settled_by: "Board",
+          settled_by_kind: "system",
+          generated_rules: [],
+          last_error: "primary agent timed out after 45000ms",
+        },
+      }),
+    });
+  });
+  await page.waitForFunction(
+    () => document.querySelector("[data-routing-empty]")?.getAttribute("data-routing-bootstrap-state") === "failed",
+    { timeout: 5000 },
+  );
+  const failedUi = await page.evaluate(() => ({
+    errorHidden: document.querySelector("[data-routing-bootstrap-error]")?.hasAttribute("hidden"),
+    errorDetail: document.querySelector("[data-routing-bootstrap-error-detail]")?.textContent?.trim() ?? "",
+    retryLabelKey: document.querySelector("[data-routing-bootstrap] [data-i18n]")?.getAttribute("data-i18n"),
+  }));
+  check(
+    failedUi.errorHidden === false &&
+      failedUi.errorDetail === "primary agent timed out after 45000ms" &&
+      failedUi.retryLabelKey === "routing.bootstrap.retry",
+    `TP-0751 failed UI: ${JSON.stringify(failedUi)}`,
+  );
+
+  // Click retry -> pending -> simulate Supervisor completion via SSE -> rules auto-render & empty hides
+  await page.click("[data-routing-bootstrap]");
+  await page.waitForFunction(
+    () => document.querySelector("[data-routing-empty]")?.getAttribute("data-routing-bootstrap-state") === "pending",
+    { timeout: 5000 },
+  );
+  const generatedRules = [
+    {
+      id: "boot_01",
+      rank: 0,
+      enabled: true,
+      name: "Independent review",
+      match_roles: [],
+      match_kinds: ["review"],
+      condition_prompt: "",
+      target_actor_kind: "codex",
+      target_model: "gpt-5.3-codex",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+    {
+      id: "boot_02",
+      rank: 1,
+      enabled: true,
+      name: "Architecture & migrations",
+      match_roles: ["linus"],
+      match_kinds: ["task"],
+      condition_prompt: "Complex architecture or SQLite schema migrations",
+      target_actor_kind: "claude",
+      target_model: "claude-opus-4-6",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+  ];
+  await page.evaluate(async (rules) => {
+    await fetch("/__control/llm-routing-push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        rules,
+        bootstrap: {
+          id: "boot-ok-dom",
+          status: "completed",
+          lang: "en",
+          created_by: "Terry",
+          created_kind: "human",
+          created_at: new Date().toISOString(),
+          settled_at: new Date().toISOString(),
+          settled_by: "Board",
+          settled_by_kind: "system",
+          generated_rules: rules,
+          last_error: null,
+        },
+      }),
+    });
+  }, generatedRules);
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll("[data-routing-rule]").length === 2 &&
+      document.querySelector("[data-routing-empty]")?.hasAttribute("hidden"),
+    { timeout: 5000 },
+  );
+  const completedUi = await page.evaluate(() => ({
+    ruleIds: [...document.querySelectorAll("[data-routing-rule]")].map((el) => el.getAttribute("data-routing-rule")),
+    emptyHidden: document.querySelector("[data-routing-empty]")?.hasAttribute("hidden"),
+    dirty: document.querySelector("[data-routing-draft-state]")?.getAttribute("data-routing-dirty"),
+  }));
+  check(
+    JSON.stringify(completedUi.ruleIds) === JSON.stringify(["boot_01", "boot_02"]) &&
+      completedUi.emptyHidden === true &&
+      completedUi.dirty === "false",
+    `TP-0751 completed SSE render: ${JSON.stringify(completedUi)}`,
+  );
+
   check(consoleErrors.length === 0, `consoleErrors: ${JSON.stringify(consoleErrors)}`);
   check(pageErrors.length === 0, `pageErrors: ${JSON.stringify(pageErrors)}`);
 
   if (failures.length > 0) {
-    console.error(`TP-0750 llm-routing-dom failed (${failures.length}):\n - ${failures.join("\n - ")}`);
+    console.error(`TP-0750/TP-0751 llm-routing-dom failed (${failures.length}):\n - ${failures.join("\n - ")}`);
     process.exitCode = 1;
   } else {
-    console.log("TP-0750 llm-routing-dom: PASS (B28 routing editor, combobox, SSE clean/dirty sync, responsive/zh, B16 drawer provenance)");
+    console.log("TP-0750/TP-0751 llm-routing-dom: PASS (B28 routing editor, combobox, SSE clean/dirty sync, empty-state one-click bootstrap, responsive/zh, B16 drawer provenance)");
   }
 } finally {
   if (browser) await browser.close();
