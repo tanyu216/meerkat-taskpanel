@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 
 import {
@@ -193,7 +193,7 @@ describe("primaryRoot", () => {
       },
     });
     assert.equal(result.ok, true);
-    assert.equal(result.root, "/repo");
+    assert.equal(result.root, resolve("/repo"));
   });
 
   it("reports git that did not start", () => {

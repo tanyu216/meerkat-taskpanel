@@ -532,8 +532,8 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       const skills = events.filter((e) => e.type === "skill");
       assert.equal(skills.length, 2);
       assert.equal(skills[0].partial, true);
-      assert.ok(skills[0].path.endsWith("/.gemini/config/skills/linus/SKILL.md"));
-      assert.ok(skills[1].path.endsWith("/.agents/skills/meerkat-cli/SKILL.md"));
+      assert.ok(skills[0].path.replace(/\\/g, "/").endsWith("/.gemini/config/skills/linus/SKILL.md"));
+      assert.ok(skills[1].path.replace(/\\/g, "/").endsWith("/.agents/skills/meerkat-cli/SKILL.md"));
 
       // Permission request was auto-approved with allow_always
       const perms = JSON.parse(readFileSync(join(fake.dir, "permissions.jsonl"), "utf8").trim());

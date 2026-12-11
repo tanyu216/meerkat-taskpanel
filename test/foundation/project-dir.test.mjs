@@ -25,7 +25,7 @@ import {
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 
 import {
@@ -377,18 +377,18 @@ describe("defaultProjectsJson (one machine-local map at the config root)", () =>
   it("names projects.json under an injected program root", () => {
     assert.equal(
       defaultProjectsJson({}, { root: "/opt/tree" }),
-      join("/opt/tree", "projects.json"),
+      join(resolve("/opt/tree"), "projects.json"),
     );
   });
 
   it("follows MEERKAT_TASKPANEL_CONFIG_DIR, resolving a relative value against cwd", () => {
     assert.equal(
       defaultProjectsJson({ MEERKAT_TASKPANEL_CONFIG_DIR: "/srv/cfg" }, { root: "/opt/tree" }),
-      join("/srv/cfg", "projects.json"),
+      join(resolve("/srv/cfg"), "projects.json"),
     );
     assert.equal(
       defaultProjectsJson({ MEERKAT_TASKPANEL_CONFIG_DIR: "cfg" }, { root: "/opt/tree", cwd: "/work" }),
-      join("/work/cfg", "projects.json"),
+      join(resolve("/work", "cfg"), "projects.json"),
     );
   });
 
@@ -398,7 +398,7 @@ describe("defaultProjectsJson (one machine-local map at the config root)", () =>
         { MEERKAT_TASKPANEL_PROJECTS_JSON: "/tmp/map.json" },
         { root: "/opt/tree" },
       ),
-      join("/opt/tree", "projects.json"),
+      join(resolve("/opt/tree"), "projects.json"),
     );
   });
 });

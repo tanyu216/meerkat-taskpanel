@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test, { after, describe, it } from "node:test";
 
 import { assertPosixMode } from "../../helpers/cross-platform.mjs";
@@ -192,8 +192,8 @@ describe("storage/paths", () => {
   it("resolves the data dir: explicit > env > <repo>/.data", () => {
     const repo = repoRoot();
     assert.equal(resolveDataDir({ env: {} }), join(repo, ".data"));
-    assert.equal(resolveDataDir({ env: { TASKD_DATA_DIR: "/tmp/x" } }), "/tmp/x");
-    assert.equal(resolveDataDir({ dataDir: "/tmp/y", env: { TASKD_DATA_DIR: "/tmp/x" } }), "/tmp/y");
+    assert.equal(resolveDataDir({ env: { TASKD_DATA_DIR: "/tmp/x" } }), resolve("/tmp/x"));
+    assert.equal(resolveDataDir({ dataDir: "/tmp/y", env: { TASKD_DATA_DIR: "/tmp/x" } }), resolve("/tmp/y"));
     assert.equal(resolveDataDir({ dataDir: "rel", env: {} }), join(repo, "rel"), "made absolute");
   });
 
@@ -201,22 +201,22 @@ describe("storage/paths", () => {
     assert.equal(resolveDbPath({ env: {} }), join(repoRoot(), ".data", "board.sqlite"));
     assert.equal(
       resolveDbPath({ env: { TASKD_DB: "/tmp/b.sqlite" } }),
-      "/tmp/b.sqlite",
+      resolve("/tmp/b.sqlite"),
       "absolute TASKD_DB wins",
     );
     assert.equal(
       resolveDbPath({ env: { TASKD_DB: "other.sqlite" }, dataDir: "/tmp/d" }),
-      "/tmp/d/other.sqlite",
+      join(resolve("/tmp/d"), "other.sqlite"),
       "bare TASKD_DB is relative to the data dir",
     );
     assert.equal(
       resolveDbPath({ dbPath: "/tmp/explicit.sqlite", env: { TASKD_DB: "/tmp/b.sqlite" } }),
-      "/tmp/explicit.sqlite",
+      resolve("/tmp/explicit.sqlite"),
     );
   });
 
   it("places the token beside the database and knows absolute paths", () => {
-    assert.equal(tokenPath("/tmp/d"), join("/tmp/d", "token"));
+    assert.equal(tokenPath("/tmp/d"), join(resolve("/tmp/d"), "token"));
     assert.equal(isAbsolutePath("/tmp/x"), true);
     assert.equal(isAbsolutePath("x/y"), false);
     assert.equal(isAbsolutePath(""), false);
@@ -236,15 +236,15 @@ describe("storage/paths", () => {
     const home = "/home/tester";
     assert.equal(
       resolveRuntimePointerPath({ platform: "darwin", home, env: {} }),
-      join(home, "Library", "Application Support", "MeerkatTaskPanel", "runtime.json"),
+      "/home/tester/Library/Application Support/MeerkatTaskPanel/runtime.json",
     );
     assert.equal(
       resolveRuntimePointerPath({ platform: "linux", home, env: {} }),
-      join(home, ".local", "state", "meerkat-taskpanel", "runtime.json"),
+      "/home/tester/.local/state/meerkat-taskpanel/runtime.json",
     );
     assert.equal(
       resolveRuntimePointerPath({ platform: "linux", home, env: { XDG_STATE_HOME: "/xdg" } }),
-      join("/xdg", "meerkat-taskpanel", "runtime.json"),
+      "/xdg/meerkat-taskpanel/runtime.json",
     );
   });
 });

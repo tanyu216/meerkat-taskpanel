@@ -509,7 +509,7 @@ describe("loop/subscribe — runtime state", () => {
       sleep: async () => {},
     });
 
-    assert.equal(writes[0].path, "/state/subscribe.state.json");
+    assert.equal(writes[0].path, join("/state", "subscribe.state.json"));
     assert.equal(writes[0].state.version, 1);
     assert.equal(writes[0].state.pid, process.pid);
     const connected = writes.find((write) => write.state.connectedAt !== null);

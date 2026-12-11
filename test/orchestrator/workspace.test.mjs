@@ -54,7 +54,7 @@ describe("orchestrator/workspace — names and refs", () => {
     assert.equal(ws.worktreeName("TP-0001", 2), "TP-0001-r2");
     assert.equal(ws.laneBranch("TP-0001", 1), "lane/TP-0001");
     assert.equal(ws.laneBranch("TP-0001", 3), "lane/TP-0001-r3");
-    assert.equal(ws.workspacePath("/p", "TP-0001", 2), "/p/.worktrees/TP-0001-r2");
+    assert.equal(ws.workspacePath("/p", "TP-0001", 2), join("/p", ".worktrees", "TP-0001-r2"));
 
     // A title adds one readable segment after the round, in the branch and in
     // the directory equally: lane/<taskid>[-r<round>]-<slug>.
@@ -63,7 +63,7 @@ describe("orchestrator/workspace — names and refs", () => {
     assert.equal(ws.laneBranch("TP-0001", 2, "Fix the rail"), "lane/TP-0001-r2-fix-the-rail");
     assert.equal(
       ws.workspacePath("/p", "TP-0001", 2, "Fix the rail"),
-      "/p/.worktrees/TP-0001-r2-fix-the-rail",
+      join("/p", ".worktrees", "TP-0001-r2-fix-the-rail"),
     );
     assert.equal(ws.worktreeName("TP-0001", 2, null), "TP-0001-r2", "no title, no slug");
   });
@@ -198,7 +198,7 @@ describe("orchestrator/workspace — create and remove", () => {
       previousBranch: "lane/TP-0001",
       run,
       mkdir: () => {},
-      exists: (candidate) => candidate === "/p/.git",
+      exists: (candidate) => candidate === join("/p", ".git"),
     });
     assert.equal(result.ok, true);
     const { created_at, ...workspace } = result.workspace;
@@ -206,7 +206,7 @@ describe("orchestrator/workspace — create and remove", () => {
       identifier: "TP-0001",
       project: "TP",
       round: 2,
-      path: "/p/.worktrees/TP-0001-r2-fix-the-rail",
+      path: join("/p", ".worktrees", "TP-0001-r2-fix-the-rail"),
       branch: "lane/TP-0001-r2-fix-the-rail",
       base_ref: "lane/TP-0001",
       project_dir: "/p",
@@ -221,7 +221,7 @@ describe("orchestrator/workspace — create and remove", () => {
       "add",
       "-b",
       "lane/TP-0001-r2-fix-the-rail",
-      "/p/.worktrees/TP-0001-r2-fix-the-rail",
+      join("/p", ".worktrees", "TP-0001-r2-fix-the-rail"),
       "lane/TP-0001",
     ]);
   });
@@ -292,7 +292,7 @@ describe("orchestrator/workspace — create and remove", () => {
       "add",
       "-b",
       "lane/TP-0002",
-      "/p/sub/.worktrees/TP-0002",
+      join("/p/sub", ".worktrees", "TP-0002"),
       "dev",
     ]);
   });
@@ -313,7 +313,7 @@ describe("orchestrator/workspace — create and remove", () => {
       reuseExistingBranch: true,
       run,
       mkdir: () => {},
-      exists: (path) => path === "/p/.git",
+      exists: (path) => path === join("/p", ".git"),
     });
     assert.equal(result.ok, true);
     assert.equal(result.workspace.reused_branch, true);
@@ -324,7 +324,7 @@ describe("orchestrator/workspace — create and remove", () => {
       "/p",
       "worktree",
       "add",
-      "/p/.worktrees/TP-0001-r2",
+      join("/p", ".worktrees", "TP-0001-r2"),
       "lane/TP-0001-r2",
     ]);
     assert.equal(
@@ -359,7 +359,7 @@ describe("orchestrator/workspace — create and remove", () => {
       previousBranch: null,
       run,
       mkdir: () => {},
-      exists: (candidate) => candidate === "/p/.git",
+      exists: (candidate) => candidate === join("/p", ".git"),
     });
     assert.equal(result.ok, true, result.message);
     assert.equal(result.workspace.reused_branch, true);
@@ -372,7 +372,7 @@ describe("orchestrator/workspace — create and remove", () => {
       "/p",
       "worktree",
       "add",
-      "/p/.worktrees/TP-0001",
+      join("/p", ".worktrees", "TP-0001"),
       "lane/TP-0001",
     ]);
     assert.ok(
@@ -401,20 +401,20 @@ describe("orchestrator/workspace — create and remove", () => {
       previousBranch: null,
       run,
       mkdir: () => {},
-      exists: (candidate) => candidate === "/p/.git",
+      exists: (candidate) => candidate === join("/p", ".git"),
     });
     assert.equal(result.ok, false, "no shared-tree fallback");
     assert.equal(result.code, "WORKSPACE_CREATE_FAILED");
     assert.match(result.message, /already checked out/);
     assert.equal(
-      calls.some((call) => call.argv.join(" ").includes("worktree add /p/.worktrees/TP-0001")),
+      calls.some((call) => call.argv.join(" ").includes(`worktree add ${join("/p", ".worktrees", "TP-0001")}`)),
       true,
       "the attach was attempted before the coded failure",
     );
   });
 
   it("moves an orphan non-checkout directory aside before creating the worktree", () => {
-    const path = "/p/.worktrees/TP-0001-r2";
+    const path = join("/p", ".worktrees", "TP-0001-r2");
     const moves = [];
     const { run } = recorder([
       ["worktree prune", OK("")],
@@ -430,7 +430,7 @@ describe("orchestrator/workspace — create and remove", () => {
       reuseExistingBranch: true,
       run,
       mkdir: () => {},
-      exists: (candidate) => candidate === "/p/.git" || candidate === path,
+      exists: (candidate) => candidate === join("/p", ".git") || candidate === path,
       rename: (from, to) => moves.push({ from, to }),
       now: () => 1700000000000,
     });
@@ -445,7 +445,7 @@ describe("orchestrator/workspace — create and remove", () => {
     // `worktree add` refuses the path as "already exists" forever. The slot is
     // the loop's own, so the unusable directory is moved aside (all or nothing)
     // and the branch is re-attached.
-    const path = "/p/.worktrees/TP-0001";
+    const path = join("/p", ".worktrees", "TP-0001");
     const moves = [];
     let present = true;
     const { run, calls } = recorder([
@@ -472,7 +472,7 @@ describe("orchestrator/workspace — create and remove", () => {
       previousBranch: null,
       run,
       mkdir: () => {},
-      exists: (candidate) => candidate === "/p/.git" || candidate === path || candidate === `${path}/.git`,
+      exists: (candidate) => candidate === join("/p", ".git") || candidate === path || candidate === join(path, ".git"),
       rename: (from, to) => {
         moves.push({ from, to });
         present = false;
@@ -501,7 +501,7 @@ describe("orchestrator/workspace — create and remove", () => {
     // `.git` can resolve to this project while git does not list the path (a
     // worktree registration that lost its `gitdir` file). `worktree add` still
     // refuses an existing path, so "not registered" is unusable too.
-    const path = "/p/.worktrees/TP-0001";
+    const path = join("/p", ".worktrees", "TP-0001");
     const moves = [];
     let present = true;
     const { run } = recorder([
@@ -528,7 +528,7 @@ describe("orchestrator/workspace — create and remove", () => {
       previousBranch: null,
       run,
       mkdir: () => {},
-      exists: (candidate) => candidate === "/p/.git" || candidate === path || candidate === `${path}/.git`,
+      exists: (candidate) => candidate === join("/p", ".git") || candidate === path || candidate === join(path, ".git"),
       rename: (from, to) => {
         moves.push({ from, to });
         present = false;
@@ -556,7 +556,7 @@ describe("orchestrator/workspace — create and remove", () => {
             ? FAIL("fatal: already exists")
             : OK("dev\n"),
       mkdir: () => {},
-      exists: (candidate) => candidate === "/p/.git",
+      exists: (candidate) => candidate === join("/p", ".git"),
     });
     assert.equal(result.ok, false);
     assert.equal(result.code, "WORKSPACE_CREATE_FAILED");
@@ -602,7 +602,7 @@ describe("orchestrator/workspace — create and remove", () => {
     });
     assert.equal(result.ok, true);
     assert.equal(attempts, 2, "the removal is retried once");
-    assert.deepEqual(cleared, ["/p/.worktrees/TP-0001/.meerkat"]);
+    assert.deepEqual(cleared, [join("/p/.worktrees/TP-0001", ".meerkat")]);
   });
 
   it("leaves a dirty worktree in place and does not delete its branch", () => {
@@ -1126,7 +1126,7 @@ describe("orchestrator/workspace — merge into the project branch", () => {
 });
 
 describe("orchestrator/workspace — integration landing", () => {
-  const INT = "/p/.worktrees/.integration";
+  const INT = join("/p", ".worktrees", ".integration");
   const workspace = {
     identifier: "TP-0001",
     branch: "lane/TP-0001",
@@ -1495,7 +1495,7 @@ describe("orchestrator/workspace — integration landing", () => {
       entry: { merge_ref: "dev" },
       run,
       mkdir: () => {},
-      exists: (path) => path === INT || path === `${INT}/.git`,
+      exists: (path) => path === INT || path === join(INT, ".git"),
     });
     assert.equal(result.ok, true, result.message);
     const checkout = calls.find((call) => call.argv.includes("--detach"));
@@ -1599,7 +1599,7 @@ describe("orchestrator/workspace — the registry", () => {
     };
     assert.equal(
       ws.isUsableWorkspaceRecord(record, {
-        exists: (path) => path === "/p/.worktrees/TP-0001/.git",
+        exists: (path) => path === join("/p/.worktrees/TP-0001", ".git"),
         projectDir: "/p",
       }),
       true,
@@ -1622,7 +1622,9 @@ describe("orchestrator/workspace — the registry", () => {
     const branchExists = (cmd, argv) =>
       argv.join(" ").includes("rev-parse --verify --quiet") ? OK("abc\n") : OK("");
     const exists = (path) =>
-      path === "/p/.worktrees/TP-0001/.git" ? true : path === "/p/.worktrees/TP-0001-r2/.git";
+      path === join("/p/.worktrees/TP-0001", ".git")
+        ? true
+        : path === join("/p/.worktrees/TP-0001-r2", ".git");
     const reused = ws.reusableReworkWorkspace({
       stateDir: dir,
       identifier: "TP-0001",
@@ -1663,7 +1665,7 @@ describe("orchestrator/workspace — the registry", () => {
       branch: "lane/TP-0001",
       project_dir: "/p",
     };
-    const exists = (path) => path === "/p/.git";
+    const exists = (path) => path === join("/p", ".git");
     const probe = (status) => (cmd, argv) =>
       argv.join(" ").includes("rev-parse --verify --quiet")
         ? { status, stdout: status === 0 ? "abc\n" : "", stderr: "" }
@@ -1675,7 +1677,7 @@ describe("orchestrator/workspace — the registry", () => {
     assert.equal(ws.isStaleWorkspaceRecord(record, { exists: () => false, run: probe(1) }), false);
     assert.equal(
       ws.isStaleWorkspaceRecord(record, {
-        exists: (path) => path === "/p/.git" || path === "/p/.worktrees/TP-0001/.git",
+        exists: (path) => path === join("/p", ".git") || path === join("/p/.worktrees/TP-0001", ".git"),
         run: probe(1),
       }),
       false,
@@ -1715,7 +1717,7 @@ describe("orchestrator/workspace — sweeping the registry", () => {
       stateDir: dir,
       tasks,
       run: probe(1),
-      exists: (path) => path === "/p/.git",
+      exists: (path) => path === join("/p", ".git"),
       log: (line) => lines.push(line),
     });
     assert.equal(result.removed.length, 1);
@@ -1730,7 +1732,7 @@ describe("orchestrator/workspace — sweeping the registry", () => {
       stateDir: dir,
       tasks,
       run: probe(0),
-      exists: (path) => path === "/p/.git",
+      exists: (path) => path === join("/p", ".git"),
     });
     assert.equal(result.removed.length, 0);
     assert.notEqual(ws.findWorkspace(dir, { identifier: "TP-0001" }), null);
@@ -1743,7 +1745,7 @@ describe("orchestrator/workspace — sweeping the registry", () => {
       stateDir: dir,
       tasks,
       run: () => null,
-      exists: (path) => path === "/p/.git",
+      exists: (path) => path === join("/p", ".git"),
     });
     assert.equal(result.removed.length, 0);
     assert.notEqual(ws.findWorkspace(dir, { identifier: "TP-0001" }), null);
@@ -1756,7 +1758,7 @@ describe("orchestrator/workspace — sweeping the registry", () => {
       stateDir: dir,
       tasks,
       run: probe(1),
-      exists: (path) => path === "/p/.git",
+      exists: (path) => path === join("/p", ".git"),
       isBusy: () => true,
     });
     assert.equal(result.removed.length, 0);
@@ -1856,7 +1858,7 @@ describe("orchestrator/workspace — sweeping the registry", () => {
     });
     assert.equal(result.removed.length, 1);
     assert.equal(
-      calls.some((call) => call.argv.includes("--no-ff") && call.argv[1] === "/p/.worktrees/.integration"),
+      calls.some((call) => call.argv.includes("--no-ff") && call.argv[1] === join("/p", ".worktrees", ".integration")),
       true,
     );
   });

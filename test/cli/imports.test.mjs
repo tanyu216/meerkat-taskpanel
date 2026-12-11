@@ -22,7 +22,7 @@
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { describe, it } from "node:test";
 
@@ -189,11 +189,17 @@ describe("cli/imports — the layering rules", () => {
  * core, CLI and server are not.
  */
 describe("cli/imports — the loop consumes the toolkit, it does not implement it", () => {
+  /** A path normalized to POSIX repo-relative form so assertions stay cross-platform. */
+  function repoRel(absPath) {
+    return relative(ROOT, absPath).replace(/\\/g, "/");
+  }
+
   /** A relative specifier resolved against the importing file, as a repo-relative path. */
   function specifierTarget(file, specifier) {
     if (!specifier.startsWith(".")) return null;
     const resolved = resolve(dirname(file), specifier);
-    return resolved.startsWith(`${ROOT}/`) ? resolved.slice(ROOT.length + 1) : resolved;
+    const rel = repoRel(resolved);
+    return rel !== "" && !rel.startsWith("..") ? rel : resolved.replace(/\\/g, "/");
   }
 
   it("src/orchestrator never imports src/core, src/cli or src/server", () => {
@@ -206,7 +212,7 @@ describe("cli/imports — the loop consumes the toolkit, it does not implement i
         const target = specifierTarget(file, specifier);
         if (target === null) continue;
         if (/^src\/(core|cli|server)\//.test(target)) {
-          violations.push(`${file.slice(ROOT.length + 1)} imports ${specifier}`);
+          violations.push(`${repoRel(file)} imports ${specifier}`);
         }
       }
     }
@@ -221,7 +227,7 @@ describe("cli/imports — the loop consumes the toolkit, it does not implement i
         (specifier) => specifierTarget(file, specifier)?.startsWith("src/orchestrator/") === true,
       ),
     );
-    assert.deepEqual(callers.map((file) => file.slice(ROOT.length + 1)), ["src/cli/commands/loop.mjs"]);
+    assert.deepEqual(callers.map((file) => repoRel(file)), ["src/cli/commands/loop.mjs"]);
   });
 
   it("the board imports the SLA engine only through its one command, and never the loop's clocks", () => {
@@ -239,7 +245,7 @@ describe("cli/imports — the loop consumes the toolkit, it does not implement i
     const violations = [];
     const slaImporters = [];
     for (const file of boardFiles) {
-      const rel = file.slice(ROOT.length + 1);
+      const rel = repoRel(file);
       for (const specifier of importedSpecifiers(readSource(file))) {
         const target = specifierTarget(file, specifier);
         if (target === "src/foundation/scheduling.mjs") {
@@ -263,7 +269,7 @@ describe("cli/imports — the loop consumes the toolkit, it does not implement i
       for (const specifier of importedSpecifiers(readSource(file))) {
         const target = specifierTarget(file, specifier);
         if (target !== null && /^src\/(core|cli|server)\//.test(target)) {
-          violations.push(`${file.slice(ROOT.length + 1)} imports ${specifier}`);
+          violations.push(`${repoRel(file)} imports ${specifier}`);
         }
       }
     }
@@ -283,7 +289,7 @@ describe("cli/imports — the loop consumes the toolkit, it does not implement i
       for (const specifier of importedSpecifiers(readSource(file))) {
         const target = specifierTarget(file, specifier);
         if (target !== null && /^src\/(core|cli|server)\//.test(target)) {
-          violations.push(`${file.slice(ROOT.length + 1)} imports ${specifier}`);
+          violations.push(`${repoRel(file)} imports ${specifier}`);
         }
       }
     }

@@ -525,14 +525,17 @@ describe("taskd guard: what makes the unit live", () => {
     });
     assert.deepEqual(plan.commands, [{ command: "systemctl", args: ["--user", "enable", "--now", TASKD_UNIT] }]);
     assert.deepEqual(plan.restart, { command: "systemctl", args: ["--user", "restart", TASKD_UNIT] });
-    assert.equal(plan.unitDir, "/home/op/.config/systemd/user");
-    assert.deepEqual(plan.stop, [`systemctl --user disable --now ${TASKD_UNIT}`, `rm /home/op/.config/systemd/user/${TASKD_UNIT}`]);
+    assert.equal(plan.unitDir, join("/home/op", ".config", "systemd", "user"));
+    assert.deepEqual(plan.stop, [
+      `systemctl --user disable --now ${TASKD_UNIT}`,
+      `rm ${join("/home/op", ".config", "systemd", "user", TASKD_UNIT)}`,
+    ]);
   });
 
   it("systemd honours XDG_CONFIG_HOME, and a prefix never moves the unit systemd reads", () => {
-    assert.equal(systemdUserDir({ XDG_CONFIG_HOME: "/xdg" }, "/home/op"), "/xdg/systemd/user");
+    assert.equal(systemdUserDir({ XDG_CONFIG_HOME: "/xdg" }, "/home/op"), join(resolve("/xdg"), "systemd", "user"));
     // A relative XDG value is not a path systemd would use; fall back to ~/.config.
-    assert.equal(systemdUserDir({ XDG_CONFIG_HOME: "relative" }, "/home/op"), "/home/op/.config/systemd/user");
+    assert.equal(systemdUserDir({ XDG_CONFIG_HOME: "relative" }, "/home/op"), join("/home/op", ".config", "systemd", "user"));
   });
 
   it("a platform with no user service manager has no plan", () => {

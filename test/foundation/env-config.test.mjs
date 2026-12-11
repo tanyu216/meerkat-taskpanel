@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test, { describe, it } from "node:test";
 
 import { loadEnvFile, parseEnvConfig } from "../../src/foundation/env-config.mjs";
@@ -34,13 +34,13 @@ function writeEnv(dir, text, mode = 0o600) {
 
 describe("resolveEnvFilePath", () => {
   it("defaults to <root>/.env", () => {
-    assert.equal(resolveEnvFilePath({ root: "/r", env: {} }), join("/r", ".env"));
+    assert.equal(resolveEnvFilePath({ root: "/r", env: {} }), join(resolve("/r"), ".env"));
   });
 
   it("honours MEERKAT_TASKPANEL_ENV_FILE, resolving a relative path against cwd", () => {
     assert.equal(
       resolveEnvFilePath({ root: "/r", env: { MEERKAT_TASKPANEL_ENV_FILE: "custom.env" }, cwd: "/c" }),
-      join("/c", "custom.env"),
+      resolve("/c", "custom.env"),
     );
   });
 });
