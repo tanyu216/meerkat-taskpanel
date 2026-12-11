@@ -407,8 +407,10 @@ describe("route-request.mjs — the CLI", () => {
     // routes (submit, list, read, complete, fail); 51 since Phase 6 added
     // tasks.hold, tasks.release and tasks.settle; 52 since TP-0612 added
     // GET /api/v1/tasks/sessions/summary; 55 since TP-0748 added
-    // GET/PUT /api/v1/llm-routing and POST /api/v1/llm-routing/models.
-    assert.match(result.stdout, /route-request: OK — 55 routes/);
+    // GET/PUT /api/v1/llm-routing and POST /api/v1/llm-routing/models;
+    // 60 since TP-0751 added POST /api/v1/llm-routing/bootstrap,
+    // GET /api/v1/llm-routing/bootstraps, and POST .../complete|fail|cancel.
+    assert.match(result.stdout, /route-request: OK — 60 routes/);
     // Twelve since Phase 6 added `tasks.hold`, `tasks.release`, and `tasks.settle`.
     assert.match(result.stdout, /12 command inputs paired/);
     assert.match(result.stdout, /5 out-of-router endpoints acknowledged/);

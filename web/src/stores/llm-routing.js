@@ -12,7 +12,14 @@
 import { reactive } from "vue";
 
 import { errorTextKey } from "../i18n/messages.mjs";
-import { ERROR_CODE, LLM_MODEL_ACTOR_KINDS, LLM_ROUTING_TARGET_KINDS } from "../lib/board-enums.js";
+import {
+  ERROR_CODE,
+  LLM_MODEL_ACTOR_KINDS,
+  LLM_ROUTING_BOOTSTRAP_LANG,
+  LLM_ROUTING_BOOTSTRAP_LANGS,
+  LLM_ROUTING_BOOTSTRAP_STATUS,
+  LLM_ROUTING_TARGET_KINDS,
+} from "../lib/board-enums.js";
 import { invalidatesLlmRouting } from "../lib/events.js";
 import {
   ROUTING_DEFAULT_MAX_CONDITION_CHARS,
@@ -20,6 +27,7 @@ import {
   areRoutingDraftsEqual,
   cloneDraftRules,
   createEmptyRoutingRule,
+  normalizeWireBootstrap,
   normalizeWireRule,
   serializeRulesForSave,
   validateRoutingDraft,
@@ -42,7 +50,7 @@ function normalizeModelsByKind(raw) {
   );
 }
 
-/** @type {{savedRules: object[], draftRules: object[], modelsByKind: Record<string, object[]>, limits: {max_rules: number, max_condition_chars: number}, loading: boolean, loaded: boolean, saving: boolean, stale: boolean, errorKey: string|null, rowErrors: Array<{promptInvalid: boolean, modelInvalid: boolean}>}} */
+/** @type {{savedRules: object[], draftRules: object[], modelsByKind: Record<string, object[]>, limits: {max_rules: number, max_condition_chars: number}, bootstrap: object|null, bootstrapSubmitting: boolean, bootstrapCanceling: boolean, bootstrapEvent: {seq: number, kind: string|null, count: number}, loading: boolean, loaded: boolean, saving: boolean, stale: boolean, errorKey: string|null, rowErrors: Array<{promptInvalid: boolean, modelInvalid: boolean}>}} */
 export const llmRouting = reactive({
   savedRules: [],
   draftRules: [],
@@ -51,6 +59,10 @@ export const llmRouting = reactive({
     max_rules: ROUTING_DEFAULT_MAX_RULES,
     max_condition_chars: ROUTING_DEFAULT_MAX_CONDITION_CHARS,
   },
+  bootstrap: null,
+  bootstrapSubmitting: false,
+  bootstrapCanceling: false,
+  bootstrapEvent: { seq: 0, kind: null, count: 0 },
   loading: false,
   loaded: false,
   saving: false,
@@ -106,9 +118,12 @@ function ensureRowError(index) {
 
 function applySnapshot(data, { preserveDirty = true } = {}) {
   const wasDirty = llmRouting.loaded && isRoutingDirty();
+  const prevBootstrapStatus = llmRouting.bootstrap?.status ?? null;
   const nextSaved = (Array.isArray(data?.rules) ? data.rules : []).map((rule, index) =>
     normalizeWireRule(rule, index),
   );
+  const nextBootstrap = normalizeWireBootstrap(data?.bootstrap);
+
   llmRouting.savedRules = nextSaved;
   llmRouting.modelsByKind = normalizeModelsByKind(data?.models_by_kind);
   llmRouting.limits = {
@@ -117,12 +132,25 @@ function applySnapshot(data, { preserveDirty = true } = {}) {
       data?.limits?.max_condition_chars ?? ROUTING_DEFAULT_MAX_CONDITION_CHARS,
     ),
   };
+  llmRouting.bootstrap = nextBootstrap;
   llmRouting.loaded = true;
   llmRouting.stale = false;
 
   if (!preserveDirty || !wasDirty) {
     llmRouting.draftRules = cloneDraftRules(nextSaved);
     clearValidation();
+  }
+
+  if (
+    prevBootstrapStatus === LLM_ROUTING_BOOTSTRAP_STATUS.PENDING &&
+    nextBootstrap?.status === LLM_ROUTING_BOOTSTRAP_STATUS.COMPLETED &&
+    nextSaved.length > 0
+  ) {
+    llmRouting.bootstrapEvent = {
+      seq: llmRouting.bootstrapEvent.seq + 1,
+      kind: LLM_ROUTING_BOOTSTRAP_STATUS.COMPLETED,
+      count: nextSaved.length,
+    };
   }
 }
 
@@ -142,7 +170,7 @@ export async function loadLlmRouting(options = {}) {
     applySnapshot(data, { preserveDirty: true });
   } catch (err) {
     if (token === loadToken && !options.silent) {
-      llmRouting.errorKey = errorTextKey(err?.code, err?.details);
+      llmRouting.errorKey = errorTextKey(err);
     }
   } finally {
     if (token === loadToken && !options.silent) llmRouting.loading = false;
@@ -289,14 +317,68 @@ export async function saveLlmRouting() {
       else if (field.includes("condition") || field.includes("match_")) {
         llmRouting.errorKey = "routing.draft.invalidCondition";
       } else {
-        llmRouting.errorKey = errorTextKey(err.code, err.details);
+        llmRouting.errorKey = errorTextKey(err);
       }
     } else {
-      llmRouting.errorKey = errorTextKey(err?.code, err?.details);
+      llmRouting.errorKey = errorTextKey(err);
     }
     return { ok: false, error: err };
   } finally {
     llmRouting.saving = false;
+  }
+}
+
+/**
+ * Trigger one-click empty-table routing bootstrap (`POST /api/v1/llm-routing/bootstrap`).
+ *
+ * @param {string} [lang]
+ * @returns {Promise<{ok: boolean, bootstrap?: object|null, error?: unknown}>}
+ */
+export async function triggerLlmRoutingBootstrap(lang = LLM_ROUTING_BOOTSTRAP_LANG.EN) {
+  const normalizedLang = LLM_ROUTING_BOOTSTRAP_LANGS.includes(lang)
+    ? lang
+    : LLM_ROUTING_BOOTSTRAP_LANG.EN;
+  llmRouting.bootstrapSubmitting = true;
+  llmRouting.errorKey = null;
+  try {
+    const res = await api.bootstrapLlmRouting({ lang: normalizedLang });
+    const bootstrap = normalizeWireBootstrap(res?.bootstrap);
+    llmRouting.bootstrap = bootstrap;
+    return { ok: true, bootstrap };
+  } catch (err) {
+    if (err?.code === ERROR_CODE.ROUTING_RULES_NOT_EMPTY) {
+      await loadLlmRouting({ silent: true });
+      llmRouting.errorKey = "routing.bootstrap.rulesNotEmpty";
+    } else {
+      llmRouting.errorKey = errorTextKey(err);
+    }
+    return { ok: false, error: err };
+  } finally {
+    llmRouting.bootstrapSubmitting = false;
+  }
+}
+
+/**
+ * Cancel the currently pending routing bootstrap (`POST /api/v1/llm-routing/bootstrap/:id/cancel`).
+ *
+ * @returns {Promise<{ok: boolean, bootstrap?: object|null, error?: unknown}>}
+ */
+export async function cancelLlmRoutingBootstrap() {
+  const id = llmRouting.bootstrap?.id;
+  if (!id) return { ok: false };
+  llmRouting.bootstrapCanceling = true;
+  llmRouting.errorKey = null;
+  try {
+    const res = await api.cancelLlmRoutingBootstrap(id);
+    const bootstrap = normalizeWireBootstrap(res?.bootstrap);
+    llmRouting.bootstrap = bootstrap;
+    return { ok: true, bootstrap };
+  } catch (err) {
+    await loadLlmRouting({ silent: true });
+    llmRouting.errorKey = errorTextKey(err);
+    return { ok: false, error: err };
+  } finally {
+    llmRouting.bootstrapCanceling = false;
   }
 }
 
@@ -355,6 +437,10 @@ export function resetLlmRoutingStore() {
     max_rules: ROUTING_DEFAULT_MAX_RULES,
     max_condition_chars: ROUTING_DEFAULT_MAX_CONDITION_CHARS,
   };
+  llmRouting.bootstrap = null;
+  llmRouting.bootstrapSubmitting = false;
+  llmRouting.bootstrapCanceling = false;
+  llmRouting.bootstrapEvent = { seq: 0, kind: null, count: 0 };
   llmRouting.loading = false;
   llmRouting.loaded = false;
   llmRouting.saving = false;

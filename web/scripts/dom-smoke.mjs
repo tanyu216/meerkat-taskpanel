@@ -1024,6 +1024,7 @@ export function fixtureApi() {
         antigravity: [],
       },
       limits: { max_rules: 64, max_condition_chars: 1000 },
+      bootstrap: null,
     },
   };
 }
@@ -1286,6 +1287,9 @@ export function startServer() {
         if (body.models_by_kind && typeof body.models_by_kind === "object") {
           data.llmRouting.models_by_kind = { ...data.llmRouting.models_by_kind, ...body.models_by_kind };
         }
+        if (Object.hasOwn(body, "bootstrap")) {
+          data.llmRouting.bootstrap = body.bootstrap;
+        }
         broadcast({
           id: `act-llm-routing-${sseRevision + 1}`,
           task_id: null,
@@ -1298,6 +1302,92 @@ export function startServer() {
         ok(data.llmRouting);
       });
       return;
+    }
+    // TP-0751 — empty-state one-click routing bootstrap endpoints (`0018`).
+    if (req.method === "POST" && path === "/api/v1/llm-routing/bootstrap") {
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => {
+        let body = {};
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        } catch {
+          body = {};
+        }
+        if (data.llmRouting.rules.length > 0) {
+          res.writeHead(409, { "content-type": "application/json; charset=utf-8" });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: {
+                code: "ROUTING_RULES_NOT_EMPTY",
+                message: "Routing rules already exist.",
+                http: 409,
+                details: { field: "rules" },
+                hint: null,
+              },
+            }),
+          );
+          return;
+        }
+        if (data.llmRouting.bootstrap?.status === "pending") {
+          return ok({ created: false, bootstrap: data.llmRouting.bootstrap });
+        }
+        const nowIso = new Date().toISOString();
+        const lang = body.lang === "zh" ? "zh" : "en";
+        const row = {
+          id: `boot-${data.writes.length + 1}`,
+          status: "pending",
+          lang,
+          created_by: "Terry",
+          created_kind: "human",
+          created_at: nowIso,
+          settled_at: null,
+          settled_by: null,
+          settled_by_kind: null,
+          generated_rules: [],
+          last_error: null,
+        };
+        data.llmRouting.bootstrap = row;
+        data.writes.push({ verb: "post_llm_routing_bootstrap", id: row.id, lang });
+        broadcast({
+          id: `act-llm-bootstrap-${sseRevision + 1}`,
+          task_id: null,
+          actor_kind: "human",
+          actor_id: "Terry",
+          event: "llm_routing.updated",
+          changes: { scope: "bootstrap", status: "pending", bootstrap_id: row.id },
+          created_at: nowIso,
+        });
+        ok({ created: true, bootstrap: row });
+      });
+      return;
+    }
+    const cancelBootstrapMatch = req.method === "POST" && /^\/api\/v1\/llm-routing\/bootstrap\/([^/]+)\/cancel$/.exec(path);
+    if (cancelBootstrapMatch) {
+      const id = decodeURIComponent(cancelBootstrapMatch[1]);
+      const nowIso = new Date().toISOString();
+      if (data.llmRouting.bootstrap && data.llmRouting.bootstrap.id === id) {
+        data.llmRouting.bootstrap = {
+          ...data.llmRouting.bootstrap,
+          status: "canceled",
+          settled_at: nowIso,
+          settled_by: "Terry",
+          settled_by_kind: "human",
+          last_error: null,
+        };
+      }
+      data.writes.push({ verb: "cancel_llm_routing_bootstrap", id });
+      broadcast({
+        id: `act-llm-bootstrap-cancel-${sseRevision + 1}`,
+        task_id: null,
+        actor_kind: "human",
+        actor_id: "Terry",
+        event: "llm_routing.updated",
+        changes: { scope: "bootstrap", status: "canceled", bootstrap_id: id },
+        created_at: nowIso,
+      });
+      return ok({ bootstrap: data.llmRouting.bootstrap });
     }
     // TP-0750 — B28.3 LLM routing rules & model catalog endpoints (`0017` / ADR 0055).
     if (req.method === "GET" && path === "/api/v1/llm-routing") {

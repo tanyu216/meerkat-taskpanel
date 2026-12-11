@@ -74,7 +74,7 @@ describe("web/blocks.dom — the browser layer", () => {
     runLeg(t, TELEMETRY_SCRIPT, "the B16 session telemetry leg", { requiresDist: false });
   });
 
-  it("verifies B28 routing rules editor, model combobox, SSE sync and B16 drawer provenance (TP-0750)", (t) => {
-    runLeg(t, LLM_ROUTING_SCRIPT, "the B28 routing rules & B16 provenance leg");
+  it("verifies B28 routing rules editor, model combobox, SSE sync, empty-state bootstrap and B16 drawer provenance (TP-0750 / TP-0751)", (t) => {
+    runLeg(t, LLM_ROUTING_SCRIPT, "the B28 routing rules, empty-state bootstrap & B16 provenance leg");
   });
 });

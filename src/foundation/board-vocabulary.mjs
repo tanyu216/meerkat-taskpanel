@@ -278,6 +278,8 @@ export const ACTIVITY_EVENT = Object.freeze({
   INTAKE_FAILED: "intake_failed",
   // 0017 — LLM routing rules or per-platform model catalog snapshot updated (ADR 0055).
   LLM_ROUTING_UPDATED: "llm_routing.updated",
+  // 0018 — one-click LLM routing bootstrap requested from an empty rule table (TP-0751).
+  LLM_ROUTING_BOOTSTRAP_REQUESTED: "llm_routing_bootstrap_requested",
 });
 
 export const ACTIVITY_EVENTS = Object.freeze(Object.values(ACTIVITY_EVENT));
@@ -306,3 +308,25 @@ export const LLM_ROUTING_TARGET_KINDS = Object.freeze([
   LLM_ROUTING_TARGET_AUTO,
   ...LLM_MODEL_ACTOR_KINDS,
 ]);
+
+/** 0018 — lifecycle status of an async one-click LLM routing bootstrap request (TP-0751). */
+export const LLM_ROUTING_BOOTSTRAP_STATUS = Object.freeze({
+  PENDING: "pending",
+  COMPLETED: "completed",
+  FAILED: "failed",
+  CANCELED: "canceled",
+});
+
+export const LLM_ROUTING_BOOTSTRAP_STATUSES = Object.freeze(
+  Object.values(LLM_ROUTING_BOOTSTRAP_STATUS),
+);
+
+/** 0018 — supported prompt/output languages for generated routing rules (TP-0751). */
+export const LLM_ROUTING_BOOTSTRAP_LANG = Object.freeze({
+  EN: "en",
+  ZH: "zh",
+});
+
+export const LLM_ROUTING_BOOTSTRAP_LANGS = Object.freeze(
+  Object.values(LLM_ROUTING_BOOTSTRAP_LANG),
+);

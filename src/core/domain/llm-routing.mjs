@@ -21,6 +21,10 @@ import {
   LLM_MODEL_ACTOR_KINDS,
   LLM_MODEL_SOURCE,
   LLM_MODEL_SOURCES,
+  LLM_ROUTING_BOOTSTRAP_LANG,
+  LLM_ROUTING_BOOTSTRAP_LANGS,
+  LLM_ROUTING_BOOTSTRAP_STATUS,
+  LLM_ROUTING_BOOTSTRAP_STATUSES,
   LLM_ROUTING_TARGET_AUTO,
   LLM_ROUTING_TARGET_KINDS,
   TASK_KINDS,
@@ -28,6 +32,9 @@ import {
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import {
   LLM_MODEL_ID_PATTERN,
+  LLM_ROUTING_BOOTSTRAP_MAX_ERROR_CHARS,
+  LLM_ROUTING_BOOTSTRAP_MAX_RULES,
+  LLM_ROUTING_BOOTSTRAP_TIMEOUT_MS,
   LLM_ROUTING_LIMITS,
   LLM_ROUTING_MAX_CONDITION_CHARS,
   LLM_ROUTING_MAX_DISPLAY_NAME_CHARS,
@@ -47,6 +54,13 @@ export {
   LLM_MODEL_ID_PATTERN,
   LLM_MODEL_SOURCE,
   LLM_MODEL_SOURCES,
+  LLM_ROUTING_BOOTSTRAP_LANG,
+  LLM_ROUTING_BOOTSTRAP_LANGS,
+  LLM_ROUTING_BOOTSTRAP_MAX_ERROR_CHARS,
+  LLM_ROUTING_BOOTSTRAP_MAX_RULES,
+  LLM_ROUTING_BOOTSTRAP_STATUS,
+  LLM_ROUTING_BOOTSTRAP_STATUSES,
+  LLM_ROUTING_BOOTSTRAP_TIMEOUT_MS,
   LLM_ROUTING_LIMITS,
   LLM_ROUTING_MAX_CONDITION_CHARS,
   LLM_ROUTING_MAX_DISPLAY_NAME_CHARS,
@@ -514,4 +528,66 @@ export function groupModelsByKind(models) {
     if (Object.hasOwn(grouped, model.actorKind)) grouped[model.actorKind].push(model);
   }
   return grouped;
+}
+
+/**
+ * Validate and normalize the `lang` parameter for a bootstrap request (`"en" | "zh"`).
+ * Omitted / null / empty defaults to `"en"`.
+ *
+ * @param {unknown} value
+ * @param {string} [field]
+ * @returns {string}
+ */
+export function normalizeBootstrapLang(value, field = "lang") {
+  if (value === undefined || value === null || value === "") return LLM_ROUTING_BOOTSTRAP_LANG.EN;
+  if (typeof value !== "string") {
+    invalid(field, `${field} must be one of ${LLM_ROUTING_BOOTSTRAP_LANGS.join(", ")}`, {
+      received: value,
+      allowed: [...LLM_ROUTING_BOOTSTRAP_LANGS],
+    });
+  }
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "") return LLM_ROUTING_BOOTSTRAP_LANG.EN;
+  if (!LLM_ROUTING_BOOTSTRAP_LANGS.includes(normalized)) {
+    invalid(field, `${field} must be one of ${LLM_ROUTING_BOOTSTRAP_LANGS.join(", ")}`, {
+      received: value,
+      allowed: [...LLM_ROUTING_BOOTSTRAP_LANGS],
+    });
+  }
+  return normalized;
+}
+
+/**
+ * Validate an optional bootstrap `status` filter (`pending|completed|failed|canceled`).
+ *
+ * @param {unknown} value
+ * @param {string} [field]
+ * @returns {string|null}
+ */
+export function normalizeBootstrapStatus(value, field = "status") {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string" || !LLM_ROUTING_BOOTSTRAP_STATUSES.includes(value.trim())) {
+    invalid(field, `${field} must be one of ${LLM_ROUTING_BOOTSTRAP_STATUSES.join(", ")}`, {
+      received: value,
+      allowed: [...LLM_ROUTING_BOOTSTRAP_STATUSES],
+    });
+  }
+  return value.trim();
+}
+
+/**
+ * Validate a non-empty failure reason for `llm bootstrap fail`.
+ *
+ * @param {unknown} value
+ * @param {string} [field]
+ * @returns {string}
+ */
+export function normalizeBootstrapFailureReason(value, field = "reason") {
+  const reason = typeof value === "string" ? value.trim() : "";
+  if (reason === "") {
+    invalid(field, "a failure reason is required", { received: value });
+  }
+  return reason.length > LLM_ROUTING_BOOTSTRAP_MAX_ERROR_CHARS
+    ? reason.slice(0, LLM_ROUTING_BOOTSTRAP_MAX_ERROR_CHARS)
+    : reason;
 }

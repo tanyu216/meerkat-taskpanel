@@ -139,3 +139,15 @@
 | P3-1 | **`TP-0750` 必做（契约迁移）**：Web 编辑器与 B16 溯源落地后，将本文件与 `test/web/blocks.contract.mjs` `B28`/`B16` `manual` 规则中登记的 `data-agents-tabs` / `data-agents-tab` / `data-routing-*` / `data-session-routing` 迁入 `required`/`states`，并保留 `blocks.bundle.test.mjs` 全绿。 |
 | P3-2 | **`TP-0750` 必做（i18n 同步）**：从 `test/web/i18n.catalogue.test.mjs` 的 `PROTOTYPE_ONLY_KEYS` 中摘除本轮 38 个键，同步拷入 `test/web/i18n.catalogue.mjs` 与 `web/src/i18n/catalogue.mjs`，保持 `i18n.catalogue.test.mjs` 与 `i18n.parity.test.mjs` 全绿。 |
 | P3-3 | **`TP-0750` 必做（浏览器腿）**：在 `test/web/blocks.dom.test.mjs` 新增对应浏览器腿（不新建第二个浏览器测试文件，遵守 `AGENTS.md` 单浏览器文件规矩）。 |
+
+---
+
+## 9. P4 空态一键初始化补充契约（`TP-0751`）
+
+- **四态流转（Quiet Precision · 零新令牌）**：当 `llm_routing_rules` 为空时，`[data-routing-empty]` 承载 `data-routing-bootstrap-state="idle | pending | failed"`：
+  - `idle`：展示空态说明 + `routing.bootstrap.hint` + `[data-routing-empty-actions]`（主按钮 `[data-routing-bootstrap]` 一键初始化 + 次按钮 `[data-routing-empty-add]` 手动添加）。
+  - `pending`：隐藏操作行，展示 `[data-routing-bootstrap-pending]`（复用 `.td-presence[data-presence="running"]` 进度提示 + 超 30s 提示 `[data-routing-bootstrap-slow]` + 随时可点的 `[data-routing-bootstrap-cancel]` 取消按钮）；刷新页面经 `GET /api/v1/llm-routing` 的 `bootstrap` 字段完整保持 `pending` 态。
+  - `completed`：Supervisor 完成并广播 SSE `llm_routing.updated` 后，Store 静默刷新规则列表并弹出 `routing.bootstrap.completedToast` Toast，`[data-routing-empty]` 自动隐藏，`[data-routing-rules]` 实时渲染生成的有序规则。
+  - `failed`：内联展示 `[data-routing-bootstrap-error]`（`role="alert"`，文本插值 `[data-routing-bootstrap-error-detail]` 显示 `last_error`），主按钮文案切为 `routing.bootstrap.retry` 支持一键重试，同时保留 `[data-routing-empty-add]` 手动回退。
+- **令牌守恒**：新增样式仅复用既有 `--color-td-ink` / `--color-td-ink-2` / `--color-td-line` / `--color-td-sunken` / `--color-td-danger` / `--r-sm`，`:root` 令牌零新增、零颜色字面量。
+- **i18n 锁步**：新增 11 个 `routing.bootstrap.*` 键同步落入 `design/prototype/app.js`、`test/web/i18n.catalogue.mjs` 与 `web/src/i18n/catalogue.mjs`（`410 → 421` 键，en/zh 1:1 同序、`%s` 同数）。

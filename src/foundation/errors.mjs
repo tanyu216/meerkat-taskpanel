@@ -283,6 +283,13 @@ export const ERROR_CODES = Object.freeze({
   // that is already terminal converge on the row instead of naming this code;
   // only a missing id reaches it.
   INTAKE_NOT_FOUND: spec(404, "No such intake request."),
+  // 0018 — one-click LLM routing bootstrap only runs on an empty rule table;
+  // enforced by triggers and command CAS so user rules are never overwritten.
+  ROUTING_RULES_NOT_EMPTY: spec(
+    409,
+    "Routing rules already exist; one-click bootstrap only runs when the rule table is empty.",
+  ),
+  ROUTING_BOOTSTRAP_NOT_FOUND: spec(404, "No such routing bootstrap request."),
   // TP-0344 — the board's declared SSE resource bound was hit, so a *new*
   // stream was refused. A 503 (the board is fine; the SSE surface is at its
   // ceiling) and not `DB_BUSY`: the database is answering. `details.reason`
@@ -392,6 +399,8 @@ export const DB_RAISE_CODES = Object.freeze([
   "SESSION_STALE_DISPATCH",
   // 0017 — ADR 0055 routing rule count ceiling trigger (`tr_llm_routing_rules_limit`, <= 64).
   "VALIDATION_FAILED",
+  // 0018 — TP-0751 one-click routing bootstrap empty-table insert & CAS triggers.
+  "ROUTING_RULES_NOT_EMPTY",
 ]);
 
 /** Codes produced by mapping SQLite failures (constraints, and lock contention). */
@@ -509,6 +518,8 @@ export const JS_ONLY_CODES = Object.freeze([
   // 0007 — an unknown intake id is a service-layer lookup miss; no CHECK or
   // trigger can raise it.
   "INTAKE_NOT_FOUND",
+  // 0018 — an unknown routing bootstrap id is a service-layer lookup miss.
+  "ROUTING_BOOTSTRAP_NOT_FOUND",
   // TP-0344 — the admission check lives in the server layer (it reads the live
   // stream registry and the process's own resource use); no table or trigger
   // can raise it.

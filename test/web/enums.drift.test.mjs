@@ -45,6 +45,10 @@ import {
   LLM_MODEL_ACTOR_KINDS,
   LLM_MODEL_SOURCE,
   LLM_MODEL_SOURCES,
+  LLM_ROUTING_BOOTSTRAP_LANG,
+  LLM_ROUTING_BOOTSTRAP_LANGS,
+  LLM_ROUTING_BOOTSTRAP_STATUS,
+  LLM_ROUTING_BOOTSTRAP_STATUSES,
   LLM_ROUTING_TARGET_AUTO,
   LLM_ROUTING_TARGET_KINDS,
   NON_TERMINAL_STATUSES,
@@ -167,5 +171,9 @@ describe("web/enums.drift — the browser's copies of the board's closed sets", 
     assert.deepEqual([...LLM_MODEL_ACTOR_KINDS], [...boardVocabulary.LLM_MODEL_ACTOR_KINDS]);
     assert.equal(LLM_ROUTING_TARGET_AUTO, boardVocabulary.LLM_ROUTING_TARGET_AUTO);
     assert.deepEqual([...LLM_ROUTING_TARGET_KINDS], [...boardVocabulary.LLM_ROUTING_TARGET_KINDS]);
+    assert.deepEqual(LLM_ROUTING_BOOTSTRAP_STATUS, boardVocabulary.LLM_ROUTING_BOOTSTRAP_STATUS);
+    assert.deepEqual([...LLM_ROUTING_BOOTSTRAP_STATUSES], [...boardVocabulary.LLM_ROUTING_BOOTSTRAP_STATUSES]);
+    assert.deepEqual(LLM_ROUTING_BOOTSTRAP_LANG, boardVocabulary.LLM_ROUTING_BOOTSTRAP_LANG);
+    assert.deepEqual([...LLM_ROUTING_BOOTSTRAP_LANGS], [...boardVocabulary.LLM_ROUTING_BOOTSTRAP_LANGS]);
   });
 });

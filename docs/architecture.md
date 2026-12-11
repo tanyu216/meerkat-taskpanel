@@ -85,8 +85,11 @@ One owner per module, one reason to change:
   transitions (`tr_sessions_transition`, `tr_sessions_dispatch_gen`, ADR 0053), and migration 0017
   adds the per-platform model catalog (`agent_kind_models`), ordered LLM routing rules
   (`llm_routing_rules`, capped at 64 by `tr_llm_routing_rules_limit`), and dispatch-time session
-  routing provenance columns (`requested_model`, `routing_rule_id`, `routing_reason`, ADR 0055)
-  exposed over `/api/v1/llm-routing`, SSE `llm_routing.updated`, and `taskctl llm models|rules|match`.
+  routing provenance columns (`requested_model`, `routing_rule_id`, `routing_reason`, ADR 0055),
+  and migration 0018 adds single-flight empty-table one-click bootstrap requests
+  (`llm_routing_bootstraps`, `ux_llm_routing_bootstrap_pending`, empty-table CAS triggers, TP-0751)
+  exposed over `/api/v1/llm-routing`, SSE `llm_routing.updated`, `llm_routing_bootstrap_requested`,
+  and `taskctl llm models|rules|match|bootstrap`.
   Its one outbound HTTP call is the ping's read-only `GET /health` liveness probe, with the runtime
   pointer as the fallback URL (`src/orchestrator/runtime.mjs#probeBoardHealth`); no board
   mutation goes through it ([`scheduling.md`](scheduling.md#the-boards-own-health)).

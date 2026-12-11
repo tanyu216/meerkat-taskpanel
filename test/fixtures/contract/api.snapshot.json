@@ -305,6 +305,14 @@
       "http": 409
     },
     {
+      "code": "ROUTING_BOOTSTRAP_NOT_FOUND",
+      "http": 404
+    },
+    {
+      "code": "ROUTING_RULES_NOT_EMPTY",
+      "http": 409
+    },
+    {
       "code": "RUNTIME_POINTER_TOKEN_LEAK",
       "http": 500
     },
@@ -784,6 +792,151 @@
           "type": "object"
         },
         "query": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/llm-routing/bootstrap",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "lang": {
+              "enum": [
+                "en",
+                "zh"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/llm-routing/bootstrap/:id/cancel",
+      "request": {
+        "body": null,
+        "query": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/llm-routing/bootstrap/:id/complete",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "rules": {
+              "items": {
+                "additionalProperties": true,
+                "properties": {
+                  "condition_prompt": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "match_kinds": {
+                    "items": {
+                      "enum": [
+                        "epic",
+                        "evolution",
+                        "review",
+                        "task"
+                      ],
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "match_roles": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "target_actor_kind": {
+                    "enum": [
+                      "antigravity",
+                      "auto",
+                      "claude",
+                      "codex",
+                      "pi"
+                    ],
+                    "type": "string"
+                  },
+                  "target_model": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "target_model"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "rules"
+          ],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/llm-routing/bootstrap/:id/fail",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/llm-routing/bootstraps",
+      "request": {
+        "body": null,
+        "query": {
+          "additionalProperties": true,
+          "properties": {
+            "limit": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "canceled",
+                "completed",
+                "failed",
+                "pending"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
       }
     },
     {
@@ -2505,6 +2658,22 @@
         "updated_at": "string"
       },
       "shape": "llm_kind_model"
+    },
+    {
+      "fields": {
+        "created_at": "string",
+        "created_by": "string",
+        "created_kind": "string",
+        "generated_rules": "array",
+        "id": "string",
+        "lang": "string",
+        "last_error": "string",
+        "settled_at": "string",
+        "settled_by": "string",
+        "settled_by_kind": "string",
+        "status": "string"
+      },
+      "shape": "llm_routing_bootstrap"
     },
     {
       "fields": {
