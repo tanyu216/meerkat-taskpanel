@@ -17,7 +17,7 @@ import { reactive } from "vue";
 
 import { SESSION_STATUS } from "../lib/board-enums.js";
 import { invalidatesAgentsSummary } from "../lib/events.js";
-import { agentsQuery, readAgentsRole } from "../lib/route.js";
+import { agentsQuery, normalizeAgentsTab, readAgentsQuery, readAgentsRole } from "../lib/route.js";
 import { api } from "../services/api.js";
 
 import { onActivityStream } from "./board.js";
@@ -32,9 +32,10 @@ const ALL_RUN_STATUSES = Object.freeze([
   SESSION_STATUS.FAILED,
 ]);
 
-/** @type {{selectedRole: string|null, window: string, since: string|null, until: string|null, entries: object[], loading: boolean, loaded: boolean, stale: boolean, error: unknown, allRuns: object[], allRunsLoaded: boolean, allRunsLoading: boolean, allRunsError: unknown, runsByRole: Record<string, object[]>, runsLoaded: Record<string, boolean>, runsLoading: boolean, runsError: unknown}} */
+/** @type {{selectedRole: string|null, activeTab: "overview"|"routing", window: string, since: string|null, until: string|null, entries: object[], loading: boolean, loaded: boolean, stale: boolean, error: unknown, allRuns: object[], allRunsLoaded: boolean, allRunsLoading: boolean, allRunsError: unknown, runsByRole: Record<string, object[]>, runsLoaded: Record<string, boolean>, runsLoading: boolean, runsError: unknown}} */
 export const agents = reactive({
   selectedRole: null,
+  activeTab: "overview",
   window: SUMMARY_WINDOW,
   since: null,
   until: null,
@@ -70,19 +71,32 @@ export function setSelectedRole(role) {
   return agents.selectedRole;
 }
 
+/** Write the active B28 sub-tab (`overview` | `routing`). */
+export function setAgentsTab(tab) {
+  agents.activeTab = normalizeAgentsTab(tab);
+  return agents.activeTab;
+}
+
 /** Reader half for `stores/route.js#applyLocation` — parses `?role=` without writing history. */
 export function applyAgentsRole(search) {
   return setSelectedRole(readAgentsRole(search));
 }
 
+/** Reader half for `stores/route.js#applyLocation` — parses `?role=` and `?tab=routing`. */
+export function applyAgentsQuery(search) {
+  const { role, tab } = readAgentsQuery(search);
+  setSelectedRole(role);
+  setAgentsTab(tab);
+  return { role: agents.selectedRole, tab: agents.activeTab };
+}
+
 /**
- * In-view role selection writer: updates `agents.selectedRole` and mirrors
- * `?role=<name>` onto the address via `replaceState` (keeping back/forward for
- * view changes, matching `replaceActivityQuery`).
+ * In-view role/tab writer: mirrors `agents.selectedRole` and `agents.activeTab`
+ * (`?role=<name>&tab=routing`) onto the address via `replaceState`.
  */
 export function replaceAgentsQuery(location = globalThis.location, history = globalThis.history) {
   if (!location || typeof history?.replaceState !== "function") return null;
-  const query = agentsQuery(agents.selectedRole);
+  const query = agentsQuery({ role: agents.selectedRole, tab: agents.activeTab });
   if ((location.search ?? "") === query) return query;
   history.replaceState(null, "", `${location.pathname ?? ""}${query}${location.hash ?? ""}`);
   return query;
@@ -228,6 +242,7 @@ export function resetAgentsStore() {
     refreshTimer = null;
   }
   agents.selectedRole = null;
+  agents.activeTab = "overview";
   agents.window = SUMMARY_WINDOW;
   agents.since = null;
   agents.until = null;

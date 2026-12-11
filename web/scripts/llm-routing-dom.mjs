@@ -1,0 +1,417 @@
+#!/usr/bin/env node
+/**
+ * TP-0750 · B28 Routing rules editor, model combobox, SSE sync & B16 drawer
+ * provenance — real-browser verification leg run inside `test/web/blocks.dom.test.mjs`.
+ *
+ * Host-only (Chromium/Playwright); exits 2 when `web/dist` or Playwright is absent
+ * so `test/web/blocks.dom.test.mjs` records a skip in browserless containers.
+ * Reuses `dom-smoke.mjs`'s fixture server (`startServer`, `resolvePlaywright`)
+ * so there is one fixture contract and zero duplicate server plumbing.
+ */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
+import { DIST, resolvePlaywright, startServer } from "./dom-smoke.mjs";
+
+if (!existsSync(join(DIST, "index.html"))) {
+  console.error("web/dist is not built — run `npm -w web run build`");
+  process.exit(2);
+}
+
+const pw = await resolvePlaywright();
+if (!pw) {
+  console.error("Playwright not installed on this host — skipping browser leg");
+  process.exit(2);
+}
+
+const failures = [];
+const check = (ok, msg) => {
+  if (!ok) failures.push(msg);
+};
+
+const { server, port } = await startServer();
+const baseUrl = `http://127.0.0.1:${port}`;
+let browser = null;
+
+try {
+  try {
+    browser = await pw.chromium.launch({ headless: true });
+  } catch (err) {
+    console.error(`Chromium unavailable: ${err.message}`);
+    process.exit(2);
+  }
+
+  const context = await browser.newContext({ viewport: { width: 1512, height: 950 } });
+  const page = await context.newPage();
+
+  const consoleErrors = [];
+  const pageErrors = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+
+  /* 1. Deep-link `/?tab=routing` → lands on `/agents?tab=routing` with B28 routing tab active */
+  await page.goto(`${baseUrl}/?tab=routing`, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-agents-view][data-agents-active-tab="routing"]');
+  await page.waitForSelector("[data-routing-rule]");
+
+  const initial = await page.evaluate(() => {
+    const root = document.querySelector("[data-agents-view]");
+    const platforms = [...document.querySelectorAll("[data-routing-platform]")].map((el) => ({
+      id: el.getAttribute("data-routing-platform"),
+      available: el.getAttribute("data-routing-available"),
+      countText: el.querySelector("[data-routing-platform-count]")?.textContent?.trim() ?? "",
+      missingTitle: el.querySelector(".td-st-missing")?.getAttribute("title") ?? null,
+    }));
+    const rules = [...document.querySelectorAll("[data-routing-rule]")].map((el) => ({
+      id: el.getAttribute("data-routing-rule"),
+      rank: el.querySelector("[data-routing-rank]")?.textContent?.trim() ?? "",
+      enabled: el.getAttribute("data-routing-rule-enabled"),
+      rolesSummary: el.querySelector("[data-routing-roles-summary]")?.textContent?.trim() ?? "",
+      kindsSummary: el.querySelector("[data-routing-kinds-summary]")?.textContent?.trim() ?? "",
+      promptPlaceholder: el.querySelector("[data-routing-prompt]")?.getAttribute("data-i18n-placeholder") ?? "",
+      targetKind: el.querySelector("[data-routing-target-kind]")?.value ?? "",
+      targetModel: el.querySelector("[data-routing-target-model]")?.value ?? "",
+    }));
+    return {
+      pathname: location.pathname,
+      search: location.search,
+      navCount: document.querySelectorAll("[data-nav-item]").length,
+      viewToggleCount: document.querySelectorAll("[data-view-toggle] [data-view]").length,
+      activeTab: root?.getAttribute("data-agents-active-tab"),
+      overviewHidden: document.querySelector('[data-agents-panel="overview"]')?.hasAttribute("hidden"),
+      routingHidden: document.querySelector('[data-agents-panel="routing"]')?.hasAttribute("hidden"),
+      routingPressed: document.querySelector('[data-agents-tab="routing"]')?.getAttribute("aria-pressed"),
+      platforms,
+      rules,
+      hasDefaultRow: document.querySelector("[data-routing-default]") !== null,
+      saveDisabled: document.querySelector("[data-routing-save]")?.disabled ?? null,
+      discardHidden: document.querySelector("[data-routing-discard]")?.hasAttribute("hidden"),
+      dirty: document.querySelector("[data-routing-draft-state]")?.getAttribute("data-routing-dirty"),
+    };
+  });
+
+  check(initial.pathname === "/agents" && initial.search === "?tab=routing", `C2 URL: ${initial.pathname}${initial.search}`);
+  check(initial.navCount === 5 && initial.viewToggleCount === 2, `A1 nav=${initial.navCount} viewToggle=${initial.viewToggleCount}`);
+  check(initial.activeTab === "routing" && initial.overviewHidden === true && initial.routingHidden === false, `A2/C2 activeTab=${initial.activeTab}`);
+  check(initial.routingPressed === "true", `C2 routingPressed=${initial.routingPressed}`);
+  check(
+    JSON.stringify(initial.platforms.map((p) => p.id)) === JSON.stringify(["claude", "codex", "pi", "antigravity"]),
+    `A3 platform order: ${JSON.stringify(initial.platforms.map((p) => p.id))}`,
+  );
+  const agy = initial.platforms.find((p) => p.id === "antigravity");
+  check(
+    agy?.available === "false" && agy?.countText === "—" && Boolean(agy?.missingTitle),
+    `A3/R2 antigravity unavailable must render em dash + title, got ${JSON.stringify(agy)}`,
+  );
+  check(initial.rules.length === 3 && initial.hasDefaultRow && initial.saveDisabled === true && initial.discardHidden === true && initial.dirty === "false", `A4 initial ledger: ${JSON.stringify({ count: initial.rules.length, saveDisabled: initial.saveDisabled, dirty: initial.dirty })}`);
+
+  /* 2. Tab switching Overview ↔ Routing rules syncs `?tab=routing` */
+  await page.click('[data-agents-tab="overview"]');
+  await page.waitForTimeout(100);
+  const overviewState = await page.evaluate(() => ({
+    search: location.search,
+    activeTab: document.querySelector("[data-agents-view]")?.getAttribute("data-agents-active-tab"),
+    overviewHidden: document.querySelector('[data-agents-panel="overview"]')?.hasAttribute("hidden"),
+    routingHidden: document.querySelector('[data-agents-panel="routing"]')?.hasAttribute("hidden"),
+  }));
+  check(overviewState.search === "" && overviewState.activeTab === "overview" && overviewState.overviewHidden === false && overviewState.routingHidden === true, `C1 overview tab: ${JSON.stringify(overviewState)}`);
+
+  await page.click('[data-agents-tab="routing"]');
+  await page.waitForTimeout(100);
+  const backToRouting = await page.evaluate(() => ({
+    search: location.search,
+    activeTab: document.querySelector("[data-agents-view]")?.getAttribute("data-agents-active-tab"),
+  }));
+  check(backToRouting.search === "?tab=routing" && backToRouting.activeTab === "routing", `C1 back to routing: ${JSON.stringify(backToRouting)}`);
+
+  /* 3. Enable toggle + Role multi-select capsule (`linus +1` → `All roles`) */
+  await page.click('[data-routing-rule="rule_03"] [data-routing-enabled]');
+  const afterToggle = await page.evaluate(() => ({
+    enabled: document.querySelector('[data-routing-rule="rule_03"]')?.getAttribute("data-routing-rule-enabled"),
+    dirty: document.querySelector("[data-routing-draft-state]")?.getAttribute("data-routing-dirty"),
+    saveDisabled: document.querySelector("[data-routing-save]")?.disabled,
+    discardHidden: document.querySelector("[data-routing-discard]")?.hasAttribute("hidden"),
+  }));
+  check(afterToggle.enabled === "true" && afterToggle.dirty === "true" && afterToggle.saveDisabled === false && afterToggle.discardHidden === false, `C3 toggle: ${JSON.stringify(afterToggle)}`);
+
+  await page.click('[data-routing-rule="rule_01"] [data-routing-roles] summary');
+  await page.click('[data-routing-rule="rule_01"] [data-routing-role-opt="linus"]');
+  await page.click('[data-routing-rule="rule_01"] [data-routing-role-opt="jobs"]');
+  const afterRoles = await page.evaluate(() => ({
+    summary: document.querySelector('[data-routing-rule="rule_01"] [data-routing-roles-summary]')?.textContent?.trim(),
+    scoped: document.querySelector('[data-routing-rule="rule_01"] [data-routing-roles]')?.getAttribute("data-routing-scoped"),
+  }));
+  check(afterRoles.summary === "linus +1" && afterRoles.scoped === "true", `C4 multi-role capsule: ${JSON.stringify(afterRoles)}`);
+
+  await page.click('[data-routing-rule="rule_01"] [data-routing-role-opt="all"]');
+  const resetRoles = await page.evaluate(() => ({
+    summary: document.querySelector('[data-routing-rule="rule_01"] [data-routing-roles-summary]')?.textContent?.trim(),
+    scoped: document.querySelector('[data-routing-rule="rule_01"] [data-routing-roles]')?.getAttribute("data-routing-scoped"),
+  }));
+  check(resetRoles.summary === "All roles" && resetRoles.scoped === "false", `C4 reset all roles: ${JSON.stringify(resetRoles)}`);
+  // Close details cleanly
+  await page.keyboard.press("Escape");
+
+  /* 4. Add rule #4, dynamic placeholder, empty-condition & `--evil-flag` validation */
+  await page.click("[data-routing-add]");
+  const newRuleId = await page.evaluate(() => {
+    const rows = document.querySelectorAll("[data-routing-rule]");
+    return rows[rows.length - 1]?.getAttribute("data-routing-rule") ?? "";
+  });
+  check(newRuleId !== "", "C5 add rule created row #4");
+
+  const reqPlaceholder = await page.getAttribute(`[data-routing-rule="${newRuleId}"] [data-routing-prompt]`, "data-i18n-placeholder");
+  check(reqPlaceholder === "routing.rule.promptRequired", `C5 unscoped placeholder=${reqPlaceholder}`);
+
+  // Direct save blocked with prompt aria-invalid + visible error
+  await page.click("[data-routing-save]");
+  const condInvalid = await page.evaluate((id) => ({
+    promptInvalid: document.querySelector(`[data-routing-rule="${id}"] [data-routing-prompt]`)?.getAttribute("aria-invalid"),
+    errorHidden: document.querySelector("[data-routing-error]")?.hasAttribute("hidden"),
+  }), newRuleId);
+  check(condInvalid.promptInvalid === "true" && condInvalid.errorHidden === false, `C5 empty condition blocked: ${JSON.stringify(condInvalid)}`);
+
+  // Pick Kind=evolution → placeholder flips to optional; enter `--evil-flag` → blocked on model
+  await page.click(`[data-routing-rule="${newRuleId}"] [data-routing-kinds] summary`);
+  await page.click(`[data-routing-rule="${newRuleId}"] [data-routing-kind-opt="evolution"]`);
+  await page.keyboard.press("Escape");
+
+  const optPlaceholder = await page.getAttribute(`[data-routing-rule="${newRuleId}"] [data-routing-prompt]`, "data-i18n-placeholder");
+  check(optPlaceholder === "routing.rule.promptOptional", `C5 scoped placeholder=${optPlaceholder}`);
+
+  await page.fill(`[data-routing-rule="${newRuleId}"] [data-routing-target-model]`, "--evil-flag");
+  await page.click("[data-routing-save]");
+  const modelInvalid = await page.evaluate((id) => ({
+    modelInvalid: document.querySelector(`[data-routing-rule="${id}"] [data-routing-target-model]`)?.getAttribute("aria-invalid"),
+    errorHidden: document.querySelector("[data-routing-error]")?.hasAttribute("hidden"),
+  }), newRuleId);
+  check(modelInvalid.modelInvalid === "true" && modelInvalid.errorHidden === false, `C5 --evil-flag blocked: ${JSON.stringify(modelInvalid)}`);
+
+  /* 5. Platform-filtered model combobox, Escape dismiss, custom gateway ID & atomic PUT save */
+  await page.selectOption(`[data-routing-rule="${newRuleId}"] [data-routing-target-kind]`, "codex");
+  await page.fill(`[data-routing-rule="${newRuleId}"] [data-routing-target-model]`, "");
+  await page.focus(`[data-routing-rule="${newRuleId}"] [data-routing-target-model]`);
+  const codexOpts = await page.evaluate((id) => {
+    const menu = document.querySelector(`[data-routing-rule="${id}"] [data-routing-model-menu]`);
+    return {
+      hidden: menu?.hasAttribute("hidden"),
+      options: [...(menu?.querySelectorAll("[data-routing-model-opt]") ?? [])].map((b) => b.getAttribute("data-routing-model-opt")),
+    };
+  }, newRuleId);
+  check(
+    codexOpts.hidden === false &&
+      codexOpts.options.includes("gpt-5.3-codex") &&
+      !codexOpts.options.includes("claude-opus-4-6"),
+    `C6 codex combobox filter: ${JSON.stringify(codexOpts)}`,
+  );
+
+  // C9: Escape closes combobox menu immediately
+  await page.keyboard.press("Escape");
+  const menuHiddenAfterEsc = await page.evaluate(
+    (id) => document.querySelector(`[data-routing-rule="${id}"] [data-routing-model-menu]`)?.hasAttribute("hidden"),
+    newRuleId,
+  );
+  check(menuHiddenAfterEsc === true, "C9 Escape must close model combobox menu");
+
+  // Type custom gateway ID, pick custom option, move up, and atomically save
+  await page.focus(`[data-routing-rule="${newRuleId}"] [data-routing-target-model]`);
+  await page.fill(`[data-routing-rule="${newRuleId}"] [data-routing-target-model]`, "gateway/qwen-3-max");
+  await page.click(`[data-routing-rule="${newRuleId}"] [data-routing-model-opt="gateway/qwen-3-max"]`);
+  await page.click(`[data-routing-rule="${newRuleId}"] [data-routing-move-up]`);
+
+  const beforeSaveRanks = await page.evaluate(() =>
+    [...document.querySelectorAll("[data-routing-rule]")].map((r) => [
+      r.querySelector("[data-routing-rank]")?.textContent?.trim(),
+      r.getAttribute("data-routing-rule"),
+    ]),
+  );
+  check(beforeSaveRanks.length === 4 && beforeSaveRanks[2][1] === newRuleId && beforeSaveRanks[2][0] === "#3", `C7 move-up ranks: ${JSON.stringify(beforeSaveRanks)}`);
+
+  await page.click("[data-routing-save]");
+  await page.waitForFunction(() => document.querySelector("[data-routing-draft-state]")?.getAttribute("data-routing-dirty") === "false");
+  const afterSave = await page.evaluate(() => ({
+    dirty: document.querySelector("[data-routing-draft-state]")?.getAttribute("data-routing-dirty"),
+    saveDisabled: document.querySelector("[data-routing-save]")?.disabled,
+    errorHidden: document.querySelector("[data-routing-error]")?.hasAttribute("hidden"),
+    ruleCount: document.querySelectorAll("[data-routing-rule]").length,
+  }));
+  check(afterSave.dirty === "false" && afterSave.saveDisabled === true && afterSave.errorHidden === true && afterSave.ruleCount === 4, `C6 save result: ${JSON.stringify(afterSave)}`);
+
+  /* 6. Delete all → empty state → Discard restores all 4 saved rules */
+  for (let i = 0; i < 4; i += 1) {
+    await page.click("[data-routing-rule] [data-routing-delete]");
+  }
+  const emptyState = await page.evaluate(() => ({
+    count: document.querySelectorAll("[data-routing-rule]").length,
+    emptyHidden: document.querySelector("[data-routing-empty]")?.hasAttribute("hidden"),
+    discardHidden: document.querySelector("[data-routing-discard]")?.hasAttribute("hidden"),
+  }));
+  check(emptyState.count === 0 && emptyState.emptyHidden === false && emptyState.discardHidden === false, `C7 empty state: ${JSON.stringify(emptyState)}`);
+
+  await page.click("[data-routing-discard]");
+  const afterDiscard = await page.evaluate(() => ({
+    count: document.querySelectorAll("[data-routing-rule]").length,
+    dirty: document.querySelector("[data-routing-draft-state]")?.getAttribute("data-routing-dirty"),
+  }));
+  check(afterDiscard.count === 4 && afterDiscard.dirty === "false", `C7 discard restore: ${JSON.stringify(afterDiscard)}`);
+
+  /* 7. SSE `llm_routing.updated`: clean draft silently syncs; dirty draft preserves unsaved input */
+  await page.evaluate(async () => {
+    await fetch("/__control/llm-routing-push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        rules: [
+          {
+            id: "rule_01",
+            enabled: true,
+            name: "",
+            match_roles: [],
+            match_kinds: ["review"],
+            condition_prompt: "",
+            target_actor_kind: "codex",
+            target_model: "gpt-5.3-codex",
+          },
+          {
+            id: "rule_02",
+            enabled: true,
+            name: "",
+            match_roles: ["linus"],
+            match_kinds: ["task"],
+            condition_prompt: "Synced via SSE",
+            target_actor_kind: "claude",
+            target_model: "claude-opus-4-6",
+          },
+        ],
+      }),
+    });
+  });
+  await page.waitForFunction(() => document.querySelectorAll("[data-routing-rule]").length === 2, { timeout: 5000 });
+  const afterCleanSse = await page.evaluate(() => ({
+    count: document.querySelectorAll("[data-routing-rule]").length,
+    prompt2: document.querySelector('[data-routing-rule="rule_02"] [data-routing-prompt]')?.value ?? "",
+    dirty: document.querySelector("[data-routing-draft-state]")?.getAttribute("data-routing-dirty"),
+  }));
+  check(afterCleanSse.count === 2 && afterCleanSse.prompt2 === "Synced via SSE" && afterCleanSse.dirty === "false", `SSE clean sync: ${JSON.stringify(afterCleanSse)}`);
+
+  // Make draft dirty, then push SSE update → user input must NOT be clobbered, while platform catalog updates
+  await page.fill('[data-routing-rule="rule_02"] [data-routing-prompt]', "Local unsaved edit");
+  await page.evaluate(async () => {
+    await fetch("/__control/llm-routing-push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        models_by_kind: {
+          antigravity: [
+            { actor_kind: "antigravity", model_id: "gemini-4-neon-high", display_name: "gemini-4-neon-high", is_default: true, source: "cli_probe", available: true },
+          ],
+        },
+      }),
+    });
+  });
+  await page.waitForFunction(
+    () => document.querySelector('[data-routing-platform="antigravity"]')?.getAttribute("data-routing-available") === "true",
+    { timeout: 5000 },
+  );
+  const afterDirtySse = await page.evaluate(() => ({
+    prompt2: document.querySelector('[data-routing-rule="rule_02"] [data-routing-prompt]')?.value ?? "",
+    dirty: document.querySelector("[data-routing-draft-state]")?.getAttribute("data-routing-dirty"),
+    agyCount: document.querySelector('[data-routing-platform="antigravity"] [data-routing-platform-count]')?.textContent?.trim() ?? "",
+  }));
+  check(
+    afterDirtySse.prompt2 === "Local unsaved edit" && afterDirtySse.dirty === "true" && afterDirtySse.agyCount === "1 models",
+    `SSE dirty preserve: ${JSON.stringify(afterDirtySse)}`,
+  );
+  await page.click("[data-routing-discard]");
+
+  /* 8. Responsive viewports (`1512 / 980 / 760 / 430`) zero horizontal overflow + zh i18n */
+  for (const width of [1512, 980, 760, 430]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForTimeout(60);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    check(overflow <= 0, `Viewport ${width}px overflow ${overflow}px`);
+  }
+  await page.setViewportSize({ width: 1512, height: 950 });
+
+  await page.click("[data-lang-select]");
+  await page.click('[data-lang-option="zh"]');
+  await page.waitForTimeout(80);
+  const zhCopy = await page.evaluate(() => ({
+    tab: document.querySelector('[data-agents-tab="routing"]')?.textContent?.trim(),
+    fallbackTag: document.querySelector("[data-routing-default] .td-routing-default-tag")?.textContent?.trim(),
+    saveBtn: document.querySelector("[data-routing-save]")?.textContent?.trim(),
+  }));
+  check(zhCopy.tab === "路由规则" && zhCopy.fallbackTag === "默认兜底" && zhCopy.saveBtn === "保存路由规则", `C8 zh copy: ${JSON.stringify(zhCopy)}`);
+  // Switch back to en
+  await page.click("[data-lang-select]");
+  await page.click('[data-lang-option="en"]');
+  await page.waitForTimeout(80);
+
+  /* 9. B16 DetailDrawer session telemetry routing provenance (routed vs unrouted vs no-telemetry) */
+  await page.click('[data-nav-item="board"]');
+  await page.waitForSelector('[data-card][data-identifier="TD-1"]');
+  await page.click('[data-card][data-identifier="TD-1"]');
+  await page.waitForSelector('[data-detail-tab="sessions"]');
+  await page.click('[data-detail-tab="sessions"]');
+  await page.waitForSelector("[data-session-telemetry]");
+
+  const drawerProvenance = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll("[data-detail-agent-session-body] [data-agent-session]")];
+    return rows.map((row) => {
+      const route = row.querySelector("[data-session-routing]");
+      return {
+        status: row.querySelector("[data-session-status]")?.getAttribute("data-session-status"),
+        hasStrip: row.querySelector("[data-session-telemetry]") !== null,
+        labels: [...row.querySelectorAll("[data-session-telemetry] dt")].map((d) => d.textContent.trim()),
+        modelChip: row.querySelector("[data-session-model] .td-st-chip")?.textContent?.trim() ?? null,
+        routeText: route?.textContent?.trim() ?? null,
+        routeRuleId: route?.getAttribute("data-routing-rule-id") ?? null,
+        routeTitle: route?.getAttribute("title") ?? null,
+      };
+    });
+  });
+
+  const [unroutedRow, routedRow] = drawerProvenance;
+  check(
+    unroutedRow?.hasStrip === true && unroutedRow?.routeText === null && unroutedRow?.routeRuleId === null,
+    `B16 unrouted row must show zero routing tag: ${JSON.stringify(unroutedRow)}`,
+  );
+  check(
+    routedRow?.hasStrip === true &&
+      JSON.stringify(routedRow?.labels) === JSON.stringify(["Model", "Tokens", "Time", "Skills"]) &&
+      routedRow?.modelChip === "deepseek-flash" &&
+      routedRow?.routeText === "routed #2" &&
+      routedRow?.routeRuleId === "rule_02" &&
+      /Requested: claude-opus-4-6/.test(routedRow?.routeTitle ?? "") &&
+      /Rule #2/.test(routedRow?.routeTitle ?? "") &&
+      /SQLite trigger/.test(routedRow?.routeTitle ?? ""),
+    `B16 routed row provenance mismatch: ${JSON.stringify(routedRow)}`,
+  );
+
+  // Also check TD-3 (no-telemetry row with routing fields) renders NO empty telemetry strip
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(100);
+  await page.click('[data-card][data-identifier="TD-3"]');
+  await page.waitForSelector('[data-detail-tab="sessions"]');
+  await page.click('[data-detail-tab="sessions"]');
+  await page.waitForSelector("[data-detail-agent-session-body] [data-agent-session]");
+  const noTelCount = await page.evaluate(
+    () => document.querySelectorAll("[data-detail-agent-session-body] [data-session-telemetry]").length,
+  );
+  check(noTelCount === 0, `B16 no-telemetry row must render 0 telemetry strips, got ${noTelCount}`);
+
+  check(consoleErrors.length === 0, `consoleErrors: ${JSON.stringify(consoleErrors)}`);
+  check(pageErrors.length === 0, `pageErrors: ${JSON.stringify(pageErrors)}`);
+
+  if (failures.length > 0) {
+    console.error(`TP-0750 llm-routing-dom failed (${failures.length}):\n - ${failures.join("\n - ")}`);
+    process.exitCode = 1;
+  } else {
+    console.log("TP-0750 llm-routing-dom: PASS (B28 routing editor, combobox, SSE clean/dirty sync, responsive/zh, B16 drawer provenance)");
+  }
+} finally {
+  if (browser) await browser.close();
+  server.close();
+}

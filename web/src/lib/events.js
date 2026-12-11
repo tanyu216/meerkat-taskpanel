@@ -138,6 +138,17 @@ export function invalidatesAgentsSummary(event) {
   return AGENTS_INVALIDATING_EVENTS.has(event);
 }
 
+/**
+ * 0017 / ADR 0055 — true iff the activity frame signals a routing rules or
+ * per-platform model catalog change (`llm_routing.updated`).
+ *
+ * @param {string|null|undefined} event
+ * @returns {boolean}
+ */
+export function invalidatesLlmRouting(event) {
+  return event === ACTIVITY_EVENT.LLM_ROUTING_UPDATED;
+}
+
 /** Every event the UI understands, for the unknown-event warning. */
 const KNOWN_EVENTS = new Set([
   ...TASK_REFRESH_EVENTS,

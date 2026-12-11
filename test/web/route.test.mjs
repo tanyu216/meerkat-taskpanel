@@ -28,7 +28,9 @@ import {
   legacyActivityQuery,
   pathFor,
   readActivityQuery,
+  readAgentsQuery,
   readAgentsRole,
+  readAgentsTab,
   routeFor,
 } from "../../web/src/lib/route.js";
 
@@ -329,5 +331,43 @@ describe("R16 · writer A (navigate)", () => {
     const overview = address("/agents", "");
     applyLocation(overview.location, overview.history);
     assert.equal(store.agents.selectedRole, null);
+  });
+
+  it("synchronizes ?tab=routing on /agents and root alias deep links (TP-0750)", async () => {
+    const { navigate, applyLocation } = await router();
+    const store = await agentsStore();
+
+    assert.equal(readAgentsTab(""), "overview");
+    assert.equal(readAgentsTab("?tab=overview"), "overview");
+    assert.equal(readAgentsTab("?tab=routing"), "routing");
+    assert.equal(readAgentsTab("?role=jobs&tab=routing"), "routing");
+    assert.equal(readAgentsTab("?tab=unknown"), "overview");
+    assert.deepEqual(readAgentsQuery("?role=jobs&tab=routing"), { role: "jobs", tab: "routing" });
+
+    assert.equal(agentsQuery({ role: null, tab: "overview" }), "");
+    assert.equal(agentsQuery({ role: null, tab: "routing" }), "?tab=routing");
+    assert.equal(agentsQuery({ role: "jobs", tab: "overview" }), "?role=jobs");
+    assert.equal(agentsQuery({ role: "jobs", tab: "routing" }), "?role=jobs&tab=routing");
+
+    // Deep link to /agents?tab=routing
+    const routingDeep = address("/agents", "?tab=routing");
+    applyLocation(routingDeep.location, routingDeep.history);
+    assert.equal(await view(), "agents");
+    assert.equal(store.agents.activeTab, "routing");
+    assert.equal(store.agents.selectedRole, null);
+    assert.deepEqual(routingDeep.writes.replace, []);
+
+    // Root alias with ?tab=routing jumps directly to /agents?tab=routing
+    const rootRouting = address("/", "?tab=routing");
+    applyLocation(rootRouting.location, rootRouting.history);
+    assert.equal(await view(), "agents");
+    assert.equal(store.agents.activeTab, "routing");
+    assert.deepEqual(rootRouting.writes.replace, [[null, "", "/agents?tab=routing"]]);
+
+    // Navigating to agents with no params resets to overview
+    const resetAddr = address("/agents", "?tab=routing");
+    navigate("agents", resetAddr.location, resetAddr.history);
+    assert.equal(store.agents.activeTab, "overview");
+    assert.deepEqual(resetAddr.writes.push, [[null, "", "/agents"]]);
   });
 });

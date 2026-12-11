@@ -245,3 +245,20 @@ export const EVOLUTION_EVALUATION_REVIEW = "review";
 
 /** The awaiting categories the core writes, all of them questions to a human. */
 export const AWAITING_CATEGORIES = Object.freeze(["E1", "E2", "E3", "E4", "E5"]);
+
+/** 0017 / ADR 0055 — provenance of a platform model catalog row (`agent_kind_models.source`). */
+export const LLM_MODEL_SOURCE = Object.freeze({
+  CLI_PROBE: "cli_probe",
+  CONFIG: "config",
+  BUILTIN: "builtin",
+  OBSERVED: "observed",
+});
+
+export const LLM_MODEL_SOURCES = Object.freeze(Object.values(LLM_MODEL_SOURCE));
+
+/** 0017 / ADR 0055 — loop-capable actor kinds that report models to `agent_kind_models`. */
+export const LLM_MODEL_ACTOR_KINDS = Object.freeze(["claude", "codex", "pi", "antigravity"]);
+
+/** 0017 / ADR 0055 — wildcard target platform (`auto`) vs concrete loop actor kinds. */
+export const LLM_ROUTING_TARGET_AUTO = "auto";
+export const LLM_ROUTING_TARGET_KINDS = Object.freeze([LLM_ROUTING_TARGET_AUTO, ...LLM_MODEL_ACTOR_KINDS]);
