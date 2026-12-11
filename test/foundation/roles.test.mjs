@@ -38,11 +38,11 @@ import {
   supportsSkillOpener,
 } from "../../src/foundation/roles.mjs";
 
-/** A temp home with claude/codex/pi skill trees. */
+/** A temp home with claude/codex/pi/antigravity skill trees. */
 function fixture() {
   const base = mkdtempSync(join(tmpdir(), "tp-roles-"));
   const home = join(base, "home");
-  const kinds = { claude: ".claude", codex: ".codex", pi: ".agents" };
+  const kinds = { claude: ".claude", codex: ".codex", pi: ".agents", antigravity: ".gemini/config" };
   for (const dir of Object.values(kinds)) {
     mkdirSync(join(home, dir, "skills"), { recursive: true });
   }
@@ -243,6 +243,33 @@ describe("loadRoles — discovery", () => {
       const fallback = roleVariant(role, "antigravity");
       assert.equal(fallback.nativeAgent, "claude-linus");
       assert.equal(fallback.systemPrompt, "Claude prompt for Linus.");
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  it("discovers all four loop platforms (claude, codex, pi, antigravity) when roles are installed across all of them", () => {
+    const f = fixture();
+    try {
+      for (const kind of ["claude", "codex", "pi", "antigravity"]) {
+        writeRole(f, kind, "developer", { agent: "Developer" });
+        writeRole(f, kind, "tester", { agent: "Tester" });
+        writeRole(f, kind, "worker", { agent: "Worker" });
+        writeRole(f, kind, "reviewer", { agent: "Reviewer", lanes: ["reviewer"], default_reviewer: true });
+      }
+      const result = loadRoles({ home: f.home, primaryKind: "claude" });
+      assert.equal(result.ok, true);
+      assert.deepEqual(result.warnings, []);
+      assert.deepEqual(
+        result.roles.map((r) => r.id).sort(),
+        ["developer", "reviewer", "tester", "worker"],
+      );
+      for (const role of result.roles) {
+        assert.deepEqual(role.installedOn, ["claude", "codex", "pi", "antigravity"]);
+        for (const kind of ["claude", "codex", "pi", "antigravity"]) {
+          assert.ok(role.variants[kind]?.workflow, `${role.id} must have a variant for ${kind}`);
+        }
+      }
     } finally {
       f.cleanup();
     }

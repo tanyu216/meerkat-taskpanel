@@ -163,26 +163,38 @@ is claimed as `Worker`, never as whichever role scans first. When the board is r
 
 Read `references/roles-platforms.md`.
 
-**Installation location is the routing.** A role skill present under
-`<home>/<agent-dir>/skills/<role>/` runs on that kind; the supervisor scans every installed
-kind, prefers its own primary kind, then `MEERKAT_TASKPANEL_AGENT_KIND_ORDER`. There is no
-roles root. The install record in `<config root>/roles.json` (`recorded_on`) is a
-**projection** setup maintains: detection reports drift between it and the disk, but the disk
-always wins and the record never routes a claim. Every discovered role counts, including a
-custom one.
+**Install location no longer decides routing.** The installer places all standard role skills
+(`developer`, `tester`, `reviewer`, `worker`) and interactive team skills (`meerkat-chat`,
+`meerkat-setup`, `coding-init`) onto **every loop platform in `--target`** (`claude`, `codex`,
+`pi`, `antigravity`), while `director` stays on the primary kind only. Installing role skills
+across platforms establishes platform capability (`installedOn`); **actual execution routing is
+decided by LLM routing rules** (board UI `Agents → Routing rules`, B28, with one-click
+initialization) **and per-card `assignee_kind`**, falling back to `primaryKind` +
+`MEERKAT_TASKPANEL_AGENT_KIND_ORDER` when no rule matches. There is no roles root, and the
+install record in `<config root>/roles.json` (`recorded_on`) is a read-only projection setup
+maintains (disk discovery always wins; `roles.json` never routes a claim). Every discovered role
+counts, including a custom one.
 
 Show each kind's facts, the record and any drift (`missing`, `unrecorded`, `orphaned`).
-Recommend **one kind for all roles** — one supervisor per machine. If every role already sits
-on one available kind and the user asked for no move, report that placement as `unchanged`
-and ask nothing. Otherwise ask **which kinds carry which role skills**. Offer two
-plain-language options: **One kind for all roles (recommended)** — one supervisor; every role
-claims there; if that kind is unavailable, nothing is claimed. **Split across kinds** — needs
-the explicit `--supervisor-actor-kinds`; more than one supervisor risks racing for the same
-cards. Never assign a role to a platform the user did not approve. Say the cost: a role
-installed on no available kind is **not claimed at all**. A kind reported `available: false`
-has no director skill, so it must not receive a role until the team skills are installed. The
-user may decline and keep one platform. The director, chat and setup skills follow the primary
-kind and are not moved by this step.
+Recommend **installing role skills across all active loop platforms + managing preferences via
+B28 LLM routing rules (recommended)** — still with **one supervisor per machine**. If the user
+wants to route a role to a specific platform or model, guide them to open the board UI
+(`Agents → Routing rules`, B28) and run one-click routing initialization or edit rules directly,
+rather than moving or deleting skill directories. If every role is already installed on the
+user's active platforms and no file-level placement change is requested, report that placement as
+`unchanged` and ask nothing.
+
+Only when the user explicitly wants to change **which kinds carry which role skills** on disk
+(for example removing a custom role from a platform or restricting disk carriers), offer the
+plain-language options: **Keep all loop platforms equipped and route in B28 (recommended)** — one
+supervisor; every platform can execute or serve as fallback while B28 LLM routing rules and
+`assignee_kind` decide where each card runs. **Restrict or split skills across kinds** — leaves
+only selected platforms carrying a role (note: `--supervisor-actor-kinds` still names one primary
+supervisor; more than one supervisor risks racing for the same cards). The user may decline and keep one
+platform. Never assign or remove a role on a platform the user did not approve, and say
+the cost: a role installed on no available kind is **not claimed at all**. `director` follows the
+primary kind and is not moved by this step; `meerkat-chat`, `meerkat-setup` and `coding-init`
+install across every loop kind in `--target`.
 
 Move one role with the CLI — preview first, then run it:
 
@@ -252,8 +264,10 @@ and logs a rename warning, and `install.sh --force` refreshes the skill.
 - **The decision ladder is worker → director → human**, and its round protocol and recording
   rules are `director`'s. Point at them; never copy them, and never record a human
   decision as an agent's.
-- **The roles are standalone skills; installation location is the routing.** This skill
-  ships **no copy of their content** — no role workflow, self-check or reviewer protocol.
+- **The roles are standalone skills; install location no longer decides routing.** Installing
+  role skills across loop platforms equips each platform; routing is decided by LLM routing rules
+  (B28) and `assignee_kind`. This skill ships **no copy of their content** — no role workflow,
+  self-check or reviewer protocol.
 - **Project initialization is `coding-init`'s.** The scaffold and its Makefile build entry, the
   project documents, the `docs/agents/` project rules (including `review-scenarios/`), the agent
   instructions, the branch & worktree workflow and guard, the CI gates and the security

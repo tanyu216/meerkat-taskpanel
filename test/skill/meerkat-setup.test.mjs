@@ -204,7 +204,9 @@ describe("skill frontmatter and the four-step shape", () => {
     assert.match(skill, /shape none describes goes to \*\*Worker\*\*/i, "Worker is the fallback");
     assert.match(skill, /reviewer must be\s+independent/i, "the reviewer is independent");
     assert.match(skill, /Outside the roles is outside the board/i, "outside work stays out");
-    assert.match(skill, /Installation location is the routing/i, "location is routing");
+    assert.match(skill, /install(?:ation)? location no longer decides routing/i, "location no longer decides routing");
+    assert.match(skill, /LLM routing rules/i, "points at LLM routing rules");
+    assert.match(skill, /assignee_kind/i, "points at assignee_kind");
     assert.match(skill, /no copy of their content/i, "the skill ships no role prose");
   });
 
