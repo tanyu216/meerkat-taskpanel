@@ -30,6 +30,7 @@ silently.
 |---|---|
 | Frontend | Vue **3.5** + Vite **8**, Tailwind CSS **4** + daisyUI **5**, built only; no router or state library — a hand-rolled store (`web/src/stores/`) and a hand-rolled route (`web/src/lib/route.js`) |
 | Backend | Node **>= 22** (`package.json` `engines`), ESM, **zero runtime dependencies**, npm; two processes — `taskd` (long-running) and `taskctl` (one shot, starts `taskd` on demand) |
+| Platforms | Native **macOS**, **Linux**, and **Windows** (Node >= 22, pure-Node installer, CRLF `.cmd` wrappers on Windows, `launchd` / `systemd`+`cron` / `schtasks` service managers, cooperative `<name>.shutdown` control file on Windows), plus **WSL2** on the Linux path; support matrix owned by [`docs/ops/install.md`](ops/install.md#platform-support-matrix) |
 | Persistence | SQLite through `node:sqlite`, no ORM and no migration tool; append-only SQL under `src/core/storage/migrations/`, applied at startup; data directory `.data/` (override `TASKD_DATA_DIR`), backup by copying the database file while the writer is stopped |
 | Container / build | `node:22-bookworm-slim`, multi-stage (`webbuild` → runtime), non-root `node`, no network at build (offline `npm ci` from `web/.vendor/npm-cache`), compose at `docker/docker-compose.yml` with the healthcheck; **no image `HEALTHCHECK`** — the image's default command is the one-shot CLI, so a probe there would report red on a healthy tree; the service probe belongs to compose |
 | Contracts | Code-first snapshots (`test/fixtures/contract/api.snapshot.json`, `cli.snapshot.json`); `/api/v1` path versioning; no OpenAPI document; environment surface inventoried in `.env.example` |
@@ -112,6 +113,16 @@ One logger, `src/foundation/log.mjs`; the operator's contract is
 | TS-36 | Mocks sit only at an external boundary (HTTP, the database, a spawned process) — never at an internal module. | review |
 | TS-37 | Migrations are append-only: never edit or delete a committed file, add a new number. | `scripts/verify/migrations.mjs` |
 | TS-38 | A verification that only runs on the host is not the gate: `design/` is dropped from the image, so design-derived tests self-skip in the container and that skip is not a pass. | review + `docs/maintenance/docker.md` |
+
+**Three-platform CI matrix** (`.github/workflows/check.yml`, `.github/workflows/release.yml`):
+
+| Runner | Role | What runs |
+|---|---|---|
+| `ubuntu-latest` | Authoritative full gate (TS-34 / TS-35) | Node 22 static & contract gates, Node 24 full suite + 80 % coverage floor, Docker offline `web/dist` build + container e2e, security scan (`security-scan.yml`), release build + Linux container published smoke |
+| `macos-latest` | Lightweight native verification | Pure-Node installer self-test (`scripts/install/test.mjs`), offline `tarball-install.mjs`, core cross-platform suite (`scripts/verify/cross-platform-tests.mjs`), and native published-package smoke in `release.yml` |
+| `windows-latest` | Lightweight native verification | Same native checks as `macos-latest` under native Windows (no bash required), verifying `.cmd` wrappers, Windows path handling, Task Scheduler unit generation, and cooperative shutdown |
+
+`ci-success` in `check.yml` aggregates `cross-platform` alongside the Linux gates, and `release.yml` gates `publish` on `cross-platform` and `release` on all three `smoke` runners.
 
 ## Security toolchain
 

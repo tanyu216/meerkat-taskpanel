@@ -108,6 +108,18 @@ explicit comma list selects exactly the targets named. From a checkout, `web/dis
 copied if present; if it is absent and `web/node_modules` exists the installer builds it;
 otherwise it warns and installs an API-only server (it never runs `npm ci`).
 
+### Platform support matrix
+
+| Area | macOS | Linux | Windows (native) | Windows (WSL2) |
+|---|---|---|---|---|
+| **Install entry** | `npx meerkat-taskpanel`, `node scripts/install/cli.mjs`, `bash install.sh` | `npx meerkat-taskpanel`, `node scripts/install/cli.mjs`, `bash install.sh` | `npx meerkat-taskpanel`, `node scripts/install/cli.mjs` (no bash required) | Standard Linux path (`npx meerkat-taskpanel` / `bash install.sh`) |
+| **Runtime root** | `~/.meerkat-taskpanel` | `~/.meerkat-taskpanel` | `%USERPROFILE%\.meerkat-taskpanel` | `~/.meerkat-taskpanel` (keep on Linux FS, not `/mnt/c`) |
+| **Launchers & shims** | POSIX scripts (`0755`) | POSIX scripts (`0755`) | CRLF `.cmd` wrappers (`taskd.cmd`, `taskctl.cmd`, `<agent>\bin\taskctl.cmd`) | POSIX scripts (`0755`) |
+| **`--link` mode** | Directory symlink | Directory symlink | Directory junction (`junction`), auto-fallback to copy | Directory symlink |
+| **Service manager** | `launchd` (default) · `cron` | `systemd --user` (default) · `cron` | Windows Task Scheduler (`schtasks`, default) | `systemd --user` · `cron` |
+| **Graceful stop** | `SIGTERM` / `SIGINT` | `SIGTERM` / `SIGINT` | Cooperative `<name>.shutdown` control file + `schtasks /End` | `SIGTERM` / `SIGINT` |
+| **Doubao GUI config** | `~/Library/Application Support/Doubao` | `$XDG_CONFIG_HOME` / `~/.config/{Doubao,doubao}` | `%APPDATA%\Doubao`, `%LOCALAPPDATA%\Doubao` | Linux paths |
+
 ### Windows (native & WSL2)
 
 The installer (`scripts/install/cli.mjs` and `scripts/install/lib/orchestrator.mjs`) runs
@@ -139,6 +151,13 @@ node scripts/install/cli.mjs --target claude,server --yes
   which requires neither Administrator privileges nor Developer Mode. If junction creation
   fails on an unsupported filesystem, the installer logs a notice and falls back to a
   recursive copy automatically.
+- **Background scheduling (`schtasks`) & graceful shutdown**: `--supervisor=enable` (and
+  `--scheduler auto` / `--scheduler schtasks`) registers Windows Task Scheduler tasks for
+  `taskd` and the supervisor units (`ping`, `tick`, `subscribe`, `pool`) using native Node
+  launchers so no console window flashes. Because Windows lacks POSIX `SIGTERM`, stopping or
+  upgrading a running unit writes a cooperative `<name>.shutdown` control file (for example
+  `<dataDir>\taskd.shutdown`) that drains in-flight work and exits cleanly before any hard
+  termination.
 - **Doubao GUI profile lookup (`--target doubao-gui`)**: Probes `%APPDATA%\Doubao` and
   `%LOCALAPPDATA%\Doubao` on Windows (`$XDG_CONFIG_HOME` / `~/.config/{Doubao,doubao}` on
   Linux; `~/Library/Application Support/Doubao` on macOS).

@@ -216,12 +216,21 @@ bash install.sh --target claude,server,pi
 
 在终端里运行，会进入一个逐项询问的交互向导；加 `--yes` 则全部接受默认值、不再提问。安装器把运行时放到 `~/.meerkat-taskpanel/`：`src/`、构建好的 `web/dist`、`bin/taskd`（Windows 为 `bin\taskd.cmd`）、`bin/taskctl`（Windows 为 `bin\taskctl.cmd`）、一份 `.env`、`.data` 下的看板数据库，以及 `loop/`（loop 的队列、会话记录、锁与对话记录）。把 `~/.meerkat-taskpanel/bin`（Windows 为 `%USERPROFILE%\.meerkat-taskpanel\bin`）加进 `PATH` 即可。
 
+#### 三平台支持矩阵
+
+| 平台 | 安装入口 | 启动器与 shim | 后台调度管理器（`--scheduler`） | 优雅停机机制 | CI 真机验证 |
+|---|---|---|---|---|---|
+| **macOS** | `npx meerkat-taskpanel` / `node scripts/install/cli.mjs` / `bash install.sh` | POSIX 脚本（`bin/taskd`、`bin/taskctl`、`<agent>/bin/taskctl`） | `launchd`（默认）· `cron` | `SIGTERM` / `SIGINT` | `macos-latest` 轻量真机（安装器自测、`tarball-install`、核心跨平台单测、发布冒烟） |
+| **Linux** | `npx meerkat-taskpanel` / `node scripts/install/cli.mjs` / `bash install.sh` | POSIX 脚本（`bin/taskd`、`bin/taskctl`、`<agent>/bin/taskctl`） | `systemd --user`（默认）· `cron` | `SIGTERM` / `SIGINT` | `ubuntu-latest` 权威全量门禁（Node 22/24、80% 覆盖率、Docker e2e、Web DOM、发布冒烟） |
+| **Windows（原生）** | `npx meerkat-taskpanel` / `node scripts/install/cli.mjs` | CRLF `.cmd` 包装器（`bin\taskd.cmd`、`bin\taskctl.cmd`、`<agent>\bin\taskctl.cmd`） | Windows 任务计划程序（`schtasks`，默认） | 协作式 `<name>.shutdown` 控制文件 | `windows-latest` 轻量真机（安装器自测、`tarball-install`、核心跨平台单测、发布冒烟） |
+| **Windows（WSL2）** | 标准 Linux 路径（`npx meerkat-taskpanel` / `bash install.sh`） | POSIX 脚本 | `systemd --user` · `cron` | `SIGTERM` / `SIGINT` | 随 Linux 门禁覆盖 |
+
 #### Windows（原生与 WSL2）
 
-- **原生 Windows（PowerShell / cmd）**：只需 Node >= 22，无需 `bash` 或 Git Bash。直接运行 `npx meerkat-taskpanel`（或在源码目录运行 `node scripts/install/cli.mjs --target all`）。安装器会自动生成 `.cmd` 包装器（`taskd.cmd`、`taskctl.cmd` 及各 agent 平台的 `taskctl.cmd` shim），Claude 的 `SessionStart` hook 改由 Node 执行（`meerkat-taskpanel-session-start.mjs`），`--link` 使用目录联接（junction，失败时自动降级拷贝）。请将 `%USERPROFILE%\.meerkat-taskpanel\bin` 加入用户 `PATH`。
+- **原生 Windows（PowerShell / cmd）**：只需 Node >= 22，无需 `bash` 或 Git Bash。直接运行 `npx meerkat-taskpanel`（或在源码目录运行 `node scripts/install/cli.mjs --target all`）。安装器会自动生成 `.cmd` 包装器（`taskd.cmd`、`taskctl.cmd` 及各 agent 平台的 `taskctl.cmd` shim），Claude 的 `SessionStart` hook 改由 Node 执行（`meerkat-taskpanel-session-start.mjs`），后台守护与定时调度接入 Windows 任务计划程序（`schtasks`，`--scheduler schtasks`）并支持协作式 `<name>.shutdown` 优雅排空，`--link` 使用目录联接（junction，失败时自动降级拷贝）。请将 `%USERPROFILE%\.meerkat-taskpanel\bin` 加入用户 `PATH`。
 - **WSL2**：沿用标准 Linux 路径安装（`npx meerkat-taskpanel` 或 `bash install.sh`）。建议将 `~/.meerkat-taskpanel/.data/` 与项目代码放在 WSL2 Linux 文件系统（如 `~/` 下）而非 `/mnt/c`，以保证 SQLite WAL 锁与文件监听的稳定性与性能。
 
-详情见 [`docs/ops/install.md`](docs/ops/install.md#windows-native--wsl2)。
+详情见 [`docs/ops/install.md`](docs/ops/install.md#platform-support-matrix)。
 
 | Agent 平台 | `--target` | Skill 落点 | Bundle |
 |---|---|---|---|
@@ -284,7 +293,7 @@ TP-0123 做到哪一步了？
 ## 跨 agent 平台调度
 
 ```text
-        每台机器一套 supervisor（launchd / systemd / cron）
+        每台机器一套 supervisor（launchd / systemd / cron / schtasks）
              ping 60s · tick 600s · subscribe（事件驱动的提前 tick）
                                 │
                                 ▼
@@ -325,17 +334,21 @@ TP-0123 做到哪一步了？
 需要 **Node >= 22**（`node:sqlite` 时代）。引擎为运行时零依赖、无需网络 —— `src/` 下全部只用 Node 内置模块。唯一例外是 `web/`（Vue 3 + Vite + Tailwind + daisyUI），其构建期 devDependencies 由镜像从随仓库提交的 `web/.vendor/npm-cache` 离线安装，产物不会进入运行时。
 
 ```bash
-node --test                          # 运行冒烟 / 契约测试
-node scripts/verify/manifests.mjs    # 校验插件清单
-node scripts/verify/skill.mjs        # 校验看板 skill 的 SKILL.md frontmatter
-node scripts/build.mjs               # 产出 dist/
+node scripts/verify/cross-platform-tests.mjs   # 运行核心跨平台单测集（macOS / Linux / Windows 通用）
+node scripts/install/test.mjs                  # 运行安装器自测（纯 Node.js，无需 bash）
+node scripts/verify/manifests.mjs              # 校验插件清单
+node scripts/verify/skill.mjs                  # 校验看板 skill 的 SKILL.md frontmatter
+npm run test:coverage                          # 80% 行/分支/函数覆盖率门禁（跨平台脚本封装）
+node scripts/build.mjs                         # 产出 dist/
 ```
 
-或一次跑完：
+或一次跑完本地完整校验：
 
 ```bash
 npm run check
 ```
+
+跨平台本地开发、离线前端构建与守护进程运维说明见 [`docs/maintenance/development.md`](docs/maintenance/development.md)。
 
 **想贡献？** 先读 [CONTRIBUTING.md](CONTRIBUTING.md) —— 它讲清了容器门禁（`npm run verify:docker`）、PR 流程，以及 CI 强制执行的约定。贡献按 MIT 许可提交。
 

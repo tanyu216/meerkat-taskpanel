@@ -41,6 +41,33 @@ that ran, and `npm run verify` runs it. See
 `dist/` is the npm release tree only. Runtime data (`.data/`, logs) and the machine-local
 config are outside the repository; their topology is in [../ops/install.md](../ops/install.md).
 
+## Cross-platform development and testing
+
+The engine, CLI, installer, and supervisor run natively on **macOS**, **Linux**, and **Windows**
+with Node >= 22 and zero runtime dependencies:
+
+- **Core cross-platform suite**: `node scripts/verify/cross-platform-tests.mjs` discovers and
+  runs the native test subset (`test/foundation`, `test/core`, `test/cli`, `test/server`,
+  `test/orchestrator`, `test/install`, `test/verify/coverage.test.mjs`, and
+  `test/verify/tarball-install.test.mjs`) without relying on POSIX shell glob expansion.
+- **Installer and tarball smoke**: `node scripts/install/test.mjs` exercises the pure-Node
+  installer end to end in a throwaway sandbox; `node scripts/verify/tarball-install.mjs --stub-web-dist`
+  packs, offline-installs, and boots the board natively on hosts where `web/dist` has not been built.
+- **Coverage script on Windows**: `npm run test:coverage` delegates to
+  `scripts/verify/run-coverage.mjs` so `--test-coverage-include` globs are passed directly to
+  `node --test` without `cmd.exe` single-quote parsing failures. The 80 % floors remain declared
+  once in `package.json` (TS-35).
+- **Cross-platform test helpers**: New tests that spawn fake CLIs, mutate `PATH`, assert POSIX
+  file modes, create links, or stop child daemons should reuse `test/helpers/cross-platform.mjs`
+  (`writeFakeCli`, `prependPath`/`joinPathEnv`, `assertPosixMode`/`chmodPosix`, `createDirLink`,
+  `createFileLinkOrSkip`, `stopChildGracefully`) instead of hardcoding `:` separators, `chmod`,
+  or `bash` scripts.
+- **Authoritative container gate vs. host builds**: `npm run verify:docker` remains the
+  authoritative full gate (TS-34) and is where `web/` is built offline from `web/.vendor/npm-cache`
+  (`linux/arm64`). Native macOS and Windows CI jobs run the lightweight native suite in
+  `.github/workflows/check.yml` and `.github/workflows/release.yml` while `ubuntu-latest` owns
+  the full container, coverage, and security gates.
+
 ## Server operations
 
 `node src/server/main.mjs` starts the service; `taskctl` starts it on demand. The routes,
@@ -75,8 +102,12 @@ lock left by a dead process is removed automatically on the next start (or by ha
 
 ### Stopping the daemon
 
-`SIGTERM` / `SIGINT` is the graceful stop, and it is **bounded**. The daemon releases the
-database (no `-wal` is left), removes its runtime pointer, releases the lock and exits 0.
+`SIGTERM` / `SIGINT` is the graceful stop on POSIX, and it is **bounded**. On Windows (where
+`SIGTERM` terminates the process immediately without running signal handlers), the daemon also
+watches a cooperative control file (`<dataDir>/taskd.shutdown`, managed by
+`src/foundation/graceful-shutdown.mjs`) that triggers the exact same bounded close path. The
+daemon releases the database (no `-wal` is left), removes its runtime pointer, releases the lock
+and exits 0.
 The exit code is derived from the close: a close that throws still removes the pointer and
 exits 1 (reached at most once, however many signals arrive), and a socket `error` after
 `listen` takes the same graceful path with 1 — a daemon that cannot serve must not report
