@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const SELF_TEST = join(ROOT, "scripts", "install", "test.sh");
+const SELF_TEST = join(ROOT, "scripts", "install", "test.mjs");
 const dirs = [];
 
 after(() => {
@@ -33,14 +33,14 @@ function tempDir() {
 }
 
 function runSelfTest(args = []) {
-  return spawnSync("bash", [SELF_TEST, ...args], {
+  return spawnSync(process.execPath, [SELF_TEST, ...args], {
     cwd: ROOT,
     encoding: "utf8",
     timeout: 10 * 60 * 1000,
   });
 }
 
-describe("scripts/install/test.sh — the installer's own test (BM-18)", () => {
+describe("scripts/install/test.mjs — the installer's own test (BM-18)", () => {
   it("installs into a sandbox and passes, including the idempotent re-run", () => {
     const run = runSelfTest();
     assert.equal(run.status, 0, `stdout:\n${run.stdout}\nstderr:\n${run.stderr}`);

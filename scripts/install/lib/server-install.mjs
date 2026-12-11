@@ -37,6 +37,17 @@ export const LAUNCHERS = Object.freeze([
 ]);
 
 /**
+ * The platform-specific launcher file name (`taskd` on POSIX, `taskd.cmd` on Windows).
+ *
+ * @param {string} name
+ * @param {string} [platform]
+ * @returns {string}
+ */
+export function launcherFileName(name, platform = process.platform) {
+  return platform === "win32" ? `${name}.cmd` : name;
+}
+
+/**
  * Where the digest of the last copied `src/` is recorded. At the tree root, so a
  * `--force` (which prunes `src/`) cannot delete it, and distinct from `.env` /
  * `.data` (the operator's) and `web/` (derived).
@@ -210,6 +221,7 @@ export function installServer(input) {
     dryRun = false,
     skipWebBuild = false,
     node = process.execPath,
+    platform = process.platform,
   } = input;
   const log = input.log ?? ((line) => process.stdout.write(`${line}\n`));
   const warnings = [];
@@ -240,7 +252,12 @@ export function installServer(input) {
     }
     log(`would create ${join(tree, ".data")} (if absent; 0700)`);
     for (const launcher of LAUNCHERS) {
-      log(`would write ${join(tree, "bin", launcher.name)} (0755)`);
+      const fileName = launcherFileName(launcher.name, platform);
+      log(
+        platform === "win32"
+          ? `would write ${join(tree, "bin", fileName)}`
+          : `would write ${join(tree, "bin", fileName)} (0755)`,
+      );
     }
     const web = planWebInstall({
       distDir: source.webDist,
@@ -319,19 +336,23 @@ export function installServer(input) {
     }
 
     for (const launcher of LAUNCHERS) {
-      const template = join(srcRoot, "scripts", "install", "templates", "server", launcher.name);
+      const fileName = launcherFileName(launcher.name, platform);
+      const template = join(srcRoot, "scripts", "install", "templates", "server", fileName);
       // The template lives beside this installer in the package/checkout, so a
       // published package and a checkout render the same bytes.
-      const content = render(readFileSync(template, "utf8"), {
+      const rendered = render(readFileSync(template, "utf8"), {
         NODE: node,
         NAME: launcher.name,
         ENTRY: launcher.entry,
+        ENTRY_WIN: launcher.entry.replaceAll("/", "\\"),
       });
-      const written = writeFileIdempotent(join(tree, "bin", launcher.name), content, {
+      const content = platform === "win32" ? rendered.replace(/\r?\n/g, "\r\n") : rendered;
+      const destFile = join(tree, "bin", fileName);
+      const written = writeFileIdempotent(destFile, content, {
         force,
-        executable: true,
+        executable: platform !== "win32",
       });
-      log(`${written.status} ${join(tree, "bin", launcher.name)}`);
+      log(`${written.status} ${destFile}`);
     }
 
     // Recorded only after a successful copy, so a failed run leaves the previous

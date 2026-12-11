@@ -206,15 +206,22 @@ meerkat-taskpanel/
 ### 安装
 
 ```bash
-# 一条命令：server + taskctl + 每个 agent 平台的 skill
+# 一条命令：server + taskctl + 每个 agent 平台的 skill（macOS / Linux / Windows 通用）
 npx meerkat-taskpanel
 
-# 或从源码 checkout 安装
-bash install.sh --target all
+# 或从源码 checkout 安装（跨平台纯 Node.js；install.sh 为 POSIX 兼容薄转发壳）
+node scripts/install/cli.mjs --target all
 bash install.sh --target claude,server,pi
 ```
 
-在终端里运行，会进入一个逐项询问的交互向导；加 `--yes` 则全部接受默认值、不再提问。安装器把运行时放到 `~/.meerkat-taskpanel/`：`src/`、构建好的 `web/dist`、`bin/taskd`、`bin/taskctl`、一份 `.env`、`.data` 下的看板数据库，以及 `loop/`（loop 的队列、会话记录、锁与对话记录）。把 `~/.meerkat-taskpanel/bin` 加进 `PATH` 即可。
+在终端里运行，会进入一个逐项询问的交互向导；加 `--yes` 则全部接受默认值、不再提问。安装器把运行时放到 `~/.meerkat-taskpanel/`：`src/`、构建好的 `web/dist`、`bin/taskd`（Windows 为 `bin\taskd.cmd`）、`bin/taskctl`（Windows 为 `bin\taskctl.cmd`）、一份 `.env`、`.data` 下的看板数据库，以及 `loop/`（loop 的队列、会话记录、锁与对话记录）。把 `~/.meerkat-taskpanel/bin`（Windows 为 `%USERPROFILE%\.meerkat-taskpanel\bin`）加进 `PATH` 即可。
+
+#### Windows（原生与 WSL2）
+
+- **原生 Windows（PowerShell / cmd）**：只需 Node >= 22，无需 `bash` 或 Git Bash。直接运行 `npx meerkat-taskpanel`（或在源码目录运行 `node scripts/install/cli.mjs --target all`）。安装器会自动生成 `.cmd` 包装器（`taskd.cmd`、`taskctl.cmd` 及各 agent 平台的 `taskctl.cmd` shim），Claude 的 `SessionStart` hook 改由 Node 执行（`meerkat-taskpanel-session-start.mjs`），`--link` 使用目录联接（junction，失败时自动降级拷贝）。请将 `%USERPROFILE%\.meerkat-taskpanel\bin` 加入用户 `PATH`。
+- **WSL2**：沿用标准 Linux 路径安装（`npx meerkat-taskpanel` 或 `bash install.sh`）。建议将 `~/.meerkat-taskpanel/.data/` 与项目代码放在 WSL2 Linux 文件系统（如 `~/` 下）而非 `/mnt/c`，以保证 SQLite WAL 锁与文件监听的稳定性与性能。
+
+详情见 [`docs/ops/install.md`](docs/ops/install.md#windows-native--wsl2)。
 
 | Agent 平台 | `--target` | Skill 落点 | Bundle |
 |---|---|---|---|
@@ -340,7 +347,7 @@ npm run check
 |---|---|---|
 | **引擎** | `src/core/` —— 领域模型、SQLite 存储与迁移、状态机、下沉到数据库触发器的各项不变量、`openBoard()` | *已落地* |
 | **CLI 与本地服务** | `src/cli/` —— `taskctl` 命令面，以及 CLI 自动启动的回环 `taskd` | *已落地* |
-| **安装器** | `install.sh` + `scripts/install/<actor-kind>.sh` —— claude / codex / pi 三个 agent 平台目标，外加 `server` 运行时；幂等且合并式写入 | *已落地* |
+| **安装器** | `scripts/install/cli.mjs`（macOS / Linux / Windows 纯 Node.js）+ `install.sh` 兼容转发壳 —— claude / codex / pi / antigravity 平台目标，外加 `server` 运行时；幂等且合并式写入 | *已落地* |
 | **md 导出** | `src/core/storage/md/` —— `taskctl export md` 为每张卡写一份规范 markdown | *已落地* |
 | **看板 API 与前端** | `src/server/` —— 完整的看板 HTTP API 及其 SSE 流；`web/` —— 构建到 `web/dist` 的 Vue 3 看板 | *已落地* |
 | **supervisor + director** | `skills/meerkat-director/` 与五个角色 skill —— 外部 supervisor：60 秒 ping、600 秒确定性 tick（SLA 巡检 → workflow → poll）、多平台会话池与 director 专用决策会话；只通过 `taskctl` 驱动看板 | *已落地* |

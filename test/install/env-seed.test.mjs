@@ -18,6 +18,7 @@ import { after, describe, it } from "node:test";
 
 import { loadEnvFile } from "../../src/foundation/env-config.mjs";
 import { slaEnvDefaults } from "../../src/foundation/sla-config.mjs";
+import { ensureFileKey, maxConcurrencyForCpus } from "../../scripts/install/lib/orchestrator.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -41,45 +42,31 @@ function install(home, dataDir, envFile, extra = []) {
   });
 }
 
-/** Run one line of shell that sources `_common.sh` (the claim-unassigned idiom). */
-function runCommon(snippet, { args = [], env = {} } = {}) {
-  return spawnSync(
-    "bash",
-    ["-c", `. "$1/scripts/install/_common.sh"\n${snippet}`, "_", ROOT, ...args],
-    { encoding: "utf8", env: { ...process.env, ...env } },
-  );
-}
-
-describe("_common.sh: the install-time fleet cap follows the host", () => {
+describe("orchestrator: the install-time fleet cap follows the host", () => {
   it("maps the vCPU count to one card session per core, clamped to 2..16", () => {
-    const run = runCommon(
-      'for n in 1 2 4 8 16 32 64; do printf "%s=%s\\n" "$n" "$(max_concurrency_for_cpus "$n")"; done',
-    );
-    assert.equal(run.status, 0, run.stderr);
-    assert.equal(run.stdout.trim(), "1=2\n2=2\n4=4\n8=8\n16=16\n32=16\n64=16");
+    const results = [1, 2, 4, 8, 16, 32, 64].map((n) => `${n}=${maxConcurrencyForCpus(n)}`).join("\n");
+    assert.equal(results, "1=2\n2=2\n4=4\n8=8\n16=16\n32=16\n64=16");
   });
 
   it("declines an unreadable count instead of inventing one", () => {
-    const run = runCommon('max_concurrency_for_cpus "" || echo fallback', { args: [] });
-    assert.equal(run.status, 0, run.stderr);
-    assert.equal(run.stdout.trim(), "fallback");
+    assert.equal(maxConcurrencyForCpus(""), null);
+    assert.equal(maxConcurrencyForCpus("abc"), null);
+    assert.equal(maxConcurrencyForCpus(0), null);
   });
 });
 
-describe("_common.sh: ensure_file_key keeps an existing .env intact", () => {
+describe("orchestrator: ensureFileKey keeps an existing .env intact", () => {
   it("appends a missing key", () => {
     const file = join(makeTempDir(), ".env");
     writeFileSync(file, "TASKD_URL=http://localhost:9527\n", "utf8");
-    const run = runCommon('ensure_file_key "$2" TASKCTL_HUMAN alice', { args: [file] });
-    assert.equal(run.status, 0, run.stderr);
+    ensureFileKey(file, "TASKCTL_HUMAN", "alice", { log: () => {} });
     assert.match(readFileSync(file, "utf8"), /^TASKCTL_HUMAN=alice$/m);
   });
 
   it("keeps an existing key, even an empty one", () => {
     const file = join(makeTempDir(), ".env");
     writeFileSync(file, "TASKCTL_HUMAN=\nTASKD_URL=http://localhost:9527\n", "utf8");
-    const run = runCommon('ensure_file_key "$2" TASKCTL_HUMAN alice', { args: [file] });
-    assert.equal(run.status, 0, run.stderr);
+    ensureFileKey(file, "TASKCTL_HUMAN", "alice", { log: () => {} });
     const text = readFileSync(file, "utf8");
     assert.equal(text.match(/^TASKCTL_HUMAN=/gm).length, 1);
     assert.doesNotMatch(text, /TASKCTL_HUMAN=alice/);
@@ -87,20 +74,16 @@ describe("_common.sh: ensure_file_key keeps an existing .env intact", () => {
 
   it("never creates a missing file", () => {
     const file = join(makeTempDir(), ".env");
-    const run = runCommon('ensure_file_key "$2" TASKCTL_HUMAN alice', { args: [file] });
-    assert.equal(run.status, 0, run.stderr);
+    ensureFileKey(file, "TASKCTL_HUMAN", "alice", { log: () => {} });
     assert.equal(existsSync(file), false);
   });
 
   it("reports the write and changes nothing under --dry-run", () => {
     const file = join(makeTempDir(), ".env");
     writeFileSync(file, "TASKD_URL=http://localhost:9527\n", "utf8");
-    const run = runCommon('ensure_file_key "$2" TASKCTL_HUMAN alice', {
-      args: [file],
-      env: { DRY_RUN: "1" },
-    });
-    assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /would ensure TASKCTL_HUMAN/);
+    const lines = [];
+    ensureFileKey(file, "TASKCTL_HUMAN", "alice", { dryRun: true, log: (l) => lines.push(l) });
+    assert.match(lines.join("\n"), /would ensure TASKCTL_HUMAN/);
     assert.doesNotMatch(readFileSync(file, "utf8"), /TASKCTL_HUMAN/);
   });
 });

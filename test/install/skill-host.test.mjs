@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import test, { after, describe, it } from "node:test";
 
 import { createInstallHarness } from "./helpers/install-harness.mjs";
+import { doubaoCandidateDirs, resolveDoubaoProfile } from "../../scripts/install/lib/doubao-profile.mjs";
 
 const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarness({
   prefix: "meerkat-taskpanel-skill-host-",
@@ -308,5 +309,105 @@ describe("install.sh: personal-assistant skill hosts", () => {
     const run = runInstall(["--target", "workbuddy", "--prefix", home]);
     assert.equal(run.status, 0, run.stderr);
     assert.deepEqual(readdirSync(join(home, SIMPLE.workbuddy)).sort(), [...HOSTED].sort());
+  });
+});
+
+describe("doubao-profile: cross-platform roots (macOS / Windows / Linux)", () => {
+  it("lists platform-specific candidate roots and isolates sandboxed --prefix homes", () => {
+    assert.deepEqual(doubaoCandidateDirs({ home: "/Users/alice", platform: "darwin" }), [
+      join("/Users/alice", "Library", "Application Support", "Doubao"),
+    ]);
+
+    assert.deepEqual(
+      doubaoCandidateDirs({
+        home: "/Users/alice",
+        defaultHome: "/Users/alice",
+        platform: "win32",
+        env: { APPDATA: "/custom/roaming", LOCALAPPDATA: "/custom/local" },
+      }),
+      [
+        join("/custom/roaming", "Doubao"),
+        join("/Users/alice", "AppData", "Roaming", "Doubao"),
+        join("/custom/local", "Doubao"),
+        join("/Users/alice", "AppData", "Local", "Doubao"),
+      ],
+    );
+
+    // When `--prefix` points at a sandbox home different from the real OS home,
+    // ambient APPDATA / LOCALAPPDATA / XDG_CONFIG_HOME must NOT leak into the sandbox.
+    assert.deepEqual(
+      doubaoCandidateDirs({
+        home: "/tmp/sandbox",
+        defaultHome: "/Users/alice",
+        platform: "win32",
+        env: { APPDATA: "/real/roaming", LOCALAPPDATA: "/real/local" },
+      }),
+      [
+        join("/tmp/sandbox", "AppData", "Roaming", "Doubao"),
+        join("/tmp/sandbox", "AppData", "Local", "Doubao"),
+      ],
+    );
+
+    assert.deepEqual(
+      doubaoCandidateDirs({
+        home: "/home/alice",
+        defaultHome: "/home/alice",
+        platform: "linux",
+        env: { XDG_CONFIG_HOME: "/home/alice/.xdg" },
+      }),
+      [
+        join("/home/alice/.xdg", "Doubao"),
+        join("/home/alice/.xdg", "doubao"),
+        join("/home/alice", ".config", "Doubao"),
+        join("/home/alice", ".config", "doubao"),
+      ],
+    );
+  });
+
+  it("resolves a Doubao profile under Windows AppData/Roaming and AppData/Local", () => {
+    const home = makeTempDir();
+    const roamingRoot = join(home, "AppData", "Roaming", "Doubao");
+    const roamingWorkspace = join(roamingRoot, "Default", ".doubao", "agent_mode", "workspace");
+    mkdirSync(join(roamingWorkspace, ".user_skills"), { recursive: true });
+    writeFileSync(join(roamingRoot, "Local State"), JSON.stringify({ profile: { last_used: "Default" } }));
+
+    const resolvedRoaming = resolveDoubaoProfile({ home, platform: "win32", env: {} });
+    assert.equal(resolvedRoaming.profile, "Default");
+    assert.equal(resolvedRoaming.workspace, roamingWorkspace);
+
+    const localHome = makeTempDir();
+    const localRoot = join(localHome, "AppData", "Local", "Doubao");
+    const localWorkspace = join(localRoot, "Profile 1", ".doubao", "agent_mode", "workspace");
+    mkdirSync(join(localWorkspace, ".user_skills"), { recursive: true });
+
+    const resolvedLocal = resolveDoubaoProfile({ home: localHome, platform: "win32", env: {} });
+    assert.equal(resolvedLocal.profile, "Profile 1");
+    assert.equal(resolvedLocal.workspace, localWorkspace);
+  });
+
+  it("resolves a Doubao profile under Linux XDG_CONFIG_HOME and ~/.config", () => {
+    const home = makeTempDir();
+    const linuxRoot = join(home, ".config", "Doubao");
+    const linuxWorkspace = join(linuxRoot, "Default", ".doubao", "agent_mode", "workspace");
+    mkdirSync(join(linuxWorkspace, ".user_skills"), { recursive: true });
+    writeFileSync(join(linuxRoot, "Local State"), JSON.stringify({ profile: { last_used: "Default" } }));
+
+    const resolved = resolveDoubaoProfile({ home, platform: "linux", env: {} });
+    assert.equal(resolved.profile, "Default");
+    assert.equal(resolved.workspace, linuxWorkspace);
+
+    const xdgBase = makeTempDir();
+    const xdgRoot = join(xdgBase, "Doubao");
+    const xdgWorkspace = join(xdgRoot, "Profile 2", ".doubao", "agent_mode", "workspace");
+    mkdirSync(join(xdgWorkspace, ".user_skills"), { recursive: true });
+
+    const resolvedXdg = resolveDoubaoProfile({
+      home,
+      defaultHome: home,
+      platform: "linux",
+      env: { XDG_CONFIG_HOME: xdgBase },
+    });
+    assert.equal(resolvedXdg.profile, "Profile 2");
+    assert.equal(resolvedXdg.workspace, xdgWorkspace);
   });
 });

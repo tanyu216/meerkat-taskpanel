@@ -27,7 +27,12 @@ import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
-import { SCHEDULER_DEFAULT_PATH, unitPath } from "../../scripts/install/lib/unit-path.mjs";
+import {
+  SCHEDULER_DEFAULT_PATH,
+  defaultPathForPlatform,
+  pathDelimiterFor,
+  unitPath,
+} from "../../scripts/install/lib/unit-path.mjs";
 
 // This suite asserts the rendered unit paths; the supervisor's default enable would ask
 // the real service manager, so it is held at the explicit "write, don't load" action.
@@ -135,6 +140,52 @@ describe("unit-path: the recipe", () => {
     for (const inherited of ["constructor", "toString", "hasOwnProperty"]) {
       assert.throws(() => unitPath("/opt/node/bin", { scheduler: inherited }), /unknown scheduler/);
     }
+  });
+
+  it("uses path.delimiter / platform delimiter and Windows default PATH on win32", () => {
+    assert.equal(pathDelimiterFor("win32"), ";");
+    assert.equal(pathDelimiterFor("linux"), ":");
+    assert.equal(pathDelimiterFor("darwin"), ":");
+
+    assert.equal(defaultPathForPlatform("darwin"), SCHEDULER_DEFAULT_PATH.launchd);
+    assert.equal(defaultPathForPlatform("linux"), SCHEDULER_DEFAULT_PATH.systemd);
+    assert.equal(
+      defaultPathForPlatform("win32", { SystemRoot: "D:\\Windows" }),
+      "D:\\Windows\\System32;D:\\Windows;D:\\Windows\\System32\\Wbem;D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\",
+    );
+
+    const winPath = unitPath("C:\\Program Files\\nodejs", {
+      shimDir: "C:\\Users\\alice\\.claude\\bin",
+      cliDir: "C:\\Users\\alice\\AppData\\Roaming\\npm",
+      platform: "win32",
+      env: { SystemRoot: "C:\\Windows" },
+    });
+    assert.equal(
+      winPath,
+      [
+        "C:\\Users\\alice\\.claude\\bin",
+        "C:\\Users\\alice\\AppData\\Roaming\\npm",
+        "C:\\Program Files\\nodejs",
+        "C:\\Windows\\System32",
+        "C:\\Windows",
+        "C:\\Windows\\System32\\Wbem",
+        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\",
+      ].join(";"),
+    );
+
+    const cliWin = runHelper([
+      "path",
+      "--scheduler",
+      "windows",
+      "--platform",
+      "win32",
+      "--shim-dir",
+      "C:\\Users\\alice\\.claude\\bin",
+      "--node-dir",
+      "C:\\Program Files\\nodejs",
+    ]);
+    assert.equal(cliWin.status, 0, cliWin.stderr);
+    assert.ok(cliWin.stdout.trim().startsWith("C:\\Users\\alice\\.claude\\bin;C:\\Program Files\\nodejs;"));
   });
 });
 

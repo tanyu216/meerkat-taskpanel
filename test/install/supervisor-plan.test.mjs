@@ -21,6 +21,8 @@ import { createInstallHarness } from "./helpers/install-harness.mjs";
 import { QUEUE_FILES } from "../../src/orchestrator/queue.mjs";
 
 import { ACTIONS, LOOP_KINDS, SCHEDULERS, cronBlock, cronContentLines, cronMarkers, installRootVerdict, lingerState, machineStatus, poolReport, realLoginHome, resolveScheduler, scanSetFromConfig, stripBlock, subscribeReport, subscribeStatusLine, supervisorBase, supervisorLabel, supervisorPaths } from "../../scripts/install/lib/supervisor.mjs";
+import { defaultKindOrder, supervisorActorKindsValue, supervisorValue } from "../../scripts/install/lib/orchestrator.mjs";
+import { createLineReader } from "../../scripts/install/lib/wizard.mjs";
 
 const { makeTempDir, cleanup } = createInstallHarness({ prefix: "meerkat-taskpanel-plan-" });
 
@@ -31,92 +33,63 @@ after(cleanup);
 /** The files of a doc, for the contract pins below. */
 const doc = (relative) => readFileSync(join(ROOT, relative), "utf8");
 
-/** Run one line of shell against `_common.sh` — the `claim-unassigned.test.mjs` idiom. */
-function runCommon(snippet, { input = "" } = {}) {
-  return spawnSync("bash", ["-c", `. "$1/scripts/install/_common.sh"\n${snippet}`, "_", ROOT], {
-    encoding: "utf8",
-    input,
-  });
-}
-
 // ---------------------------------------------------------------------------
 // 0 — the request resolver: flag beats env beats the TTY question (default Y)
 // ---------------------------------------------------------------------------
 
-describe("_common.sh: the install-time kind order", () => {
+describe("orchestrator: the install-time kind order", () => {
   it("a direct per-kind run makes its own kind primary and appends the rest", () => {
-    for (const [kind, agentDir, expected] of [
-      ["claude", ".claude", "claude,codex,pi,antigravity"],
-      ["codex", ".codex", "codex,claude,pi,antigravity"],
-      ["pi", ".agents", "pi,claude,codex,antigravity"],
-      ["antigravity", ".gemini/config", "antigravity,claude,codex,pi"],
+    for (const [kind, expected] of [
+      ["claude", "claude,codex,pi,antigravity"],
+      ["codex", "codex,claude,pi,antigravity"],
+      ["pi", "pi,claude,codex,antigravity"],
+      ["antigravity", "antigravity,claude,codex,pi"],
     ]) {
-      const result = runCommon(
-        `unset MEERKAT_TASKPANEL_AGENT_KIND_ORDER; export MEERKAT_TASKPANEL_DRY_RUN=1; export_tp_env ${JSON.stringify(agentDir)} ${JSON.stringify(kind)}; printf '%s\\n' "$TP_KIND_ORDER"`,
-      );
-      assert.equal(result.stdout.trim(), expected, result.stderr);
+      assert.equal(defaultKindOrder(kind), expected);
     }
   });
 });
 
-describe("_common.sh: supervisor_value decides the action", () => {
+describe("orchestrator: supervisorValue decides the action", () => {
+  const callSup = (flag, interactive = false, input = "") => {
+    let stderr = "";
+    const res = supervisorValue(flag, interactive, {
+      readLine: createLineReader(input),
+      writeErr: (s) => { stderr += s; },
+      err: (line) => { stderr += `${line}\n`; },
+    });
+    return { ...res, stderr };
+  };
+
   it("returns an explicit action verbatim", () => {
     for (const action of ["enable", "disable", "status"]) {
-      assert.equal(runCommon(`supervisor_value ${action} ""`).stdout.trim(), action);
+      assert.equal(callSup(action).value, action);
     }
   });
 
   it("defaults to enable when nothing was asked for", () => {
-    // A ready card with no live supervisor is never claimed: that is the failure the
-    // daemon exists to prevent, so a non-interactive install turns it on.
-    assert.equal(runCommon('supervisor_value "" ""').stdout.trim(), "enable");
+    assert.equal(callSup("").value, "enable");
   });
 
   it("`none` is the explicit 'leave it alone' action", () => {
-    assert.equal(runCommon('supervisor_value none ""').stdout.trim(), "");
+    assert.equal(callSup("none").value, "");
   });
 
   it("asks once on a TTY and defaults to **yes**", () => {
-    // Blank and EOF take the default; an explicit `n`/`no` (or any other answer) does not.
     for (const input of ["\n", "", "y\n", "Y\n", "yes\n"]) {
-      assert.equal(runCommon('supervisor_value "" 1', { input }).stdout.trim(), "enable", JSON.stringify(input));
+      assert.equal(callSup("", true, input).value, "enable", JSON.stringify(input));
     }
     for (const input of ["n\n", "N\n", "no\n", "whatever\n"]) {
-      assert.equal(runCommon('supervisor_value "" 1', { input }).stdout.trim(), "", JSON.stringify(input));
+      assert.equal(callSup("", true, input).value, "", JSON.stringify(input));
     }
-    // The question goes to stderr so a piped stdout stays clean, and it says the default.
-    const asked = runCommon('supervisor_value "" 1', { input: "n\n" });
-    // (The trailing space is the prompt's own, like the claim question's — a TTY answer
-    // is typed at the cursor, not on the next line.)
+    const asked = callSup("", true, "n\n");
     assert.match(asked.stderr, /Enable the supervisor now\? It runs headless in the background \(ping 60s \/ continue 600s\)\. \[Y\/n\] $/);
   });
 
   it("rejects an unknown action instead of silently installing the opposite", () => {
-    const run = runCommon('supervisor_value maybe ""');
-    assert.notEqual(run.status, 0);
+    const run = callSup("maybe");
+    assert.equal(run.ok, false);
     assert.match(run.stderr, /--supervisor must be enable, disable, status or none/);
-  });
-
-  it("apply_supervisor does nothing at all without a request", () => {
-    // The default is resolved before dispatch; an empty per-kind request (non-primary
-    // kind, or `none`) still reaches this function and must stay inert.
-    const run = runCommon("apply_supervisor");
-    assert.equal(run.status, 0);
-    assert.equal(run.stdout, "");
-
-    const none = runCommon("MEERKAT_TASKPANEL_SUPERVISOR=none apply_supervisor");
-    assert.equal(none.status, 0);
-    assert.equal(none.stdout, "");
-  });
-
-  it("apply_supervisor rejects a bad action or scheduler before reaching the engine", () => {
-    const action = runCommon("MEERKAT_TASKPANEL_SUPERVISOR=maybe apply_supervisor");
-    assert.notEqual(action.status, 0);
-    assert.match(action.stderr, /MEERKAT_TASKPANEL_SUPERVISOR must be enable, disable, status or none/);
-
-    const scheduler = runCommon("MEERKAT_TASKPANEL_SUPERVISOR=status MEERKAT_TASKPANEL_SCHEDULER=upstart apply_supervisor");
-    assert.notEqual(scheduler.status, 0);
-    assert.match(scheduler.stderr, /MEERKAT_TASKPANEL_SCHEDULER must be auto, launchd, systemd or cron/);
   });
 });
 
@@ -124,71 +97,72 @@ describe("_common.sh: supervisor_value decides the action", () => {
 // 0b — which loop kinds an action applies to (one supervisor per machine)
 // ---------------------------------------------------------------------------
 
-describe("_common.sh: supervisor_actor_kinds_value resolves the action's kinds", () => {
-  const resolve = (action, explicit, targets) =>
-    runCommon(
-      `supervisor_actor_kinds_value ${JSON.stringify(action)} ${JSON.stringify(explicit)} ${JSON.stringify(targets)}`,
-    );
+describe("orchestrator: supervisorActorKindsValue resolves the action's kinds", () => {
+  const resolveKinds = (action, explicit, targets) => {
+    let stderr = "";
+    const list = typeof targets === "string" ? targets.trim().split(/\s+/).filter(Boolean) : targets;
+    const res = supervisorActorKindsValue(action, explicit, list, {
+      err: (line) => { stderr += `${line}\n`; },
+    });
+    return { ...res, stderr };
+  };
 
   it("enable defaults to the FIRST loop kind in --target order — one supervisor per machine", () => {
-    // `--target all` normalizes to `server claude codex pi`.
-    assert.equal(resolve("enable", "", " server claude codex pi ").stdout, " claude ");
-    // Target order, not a hard-coded preference.
-    assert.equal(resolve("enable", "", " pi claude ").stdout, " pi ");
-    assert.equal(resolve("enable", "", " codex ").stdout, " codex ");
-    // No loop kind at all: nothing to act on.
-    assert.equal(resolve("enable", "", " server ").stdout, "");
+    assert.deepEqual(resolveKinds("enable", "", " server claude codex pi ").kinds, ["claude"]);
+    assert.deepEqual(resolveKinds("enable", "", " pi claude ").kinds, ["pi"]);
+    assert.deepEqual(resolveKinds("enable", "", " codex ").kinds, ["codex"]);
+    assert.deepEqual(resolveKinds("enable", "", " server ").kinds, []);
   });
 
   it("disable and status default to EVERY loop kind in --target order — the way back out, and the stray view", () => {
-    assert.equal(resolve("disable", "", " server claude codex pi ").stdout, " claude codex pi ");
-    assert.equal(resolve("status", "", " server claude codex pi ").stdout, " claude codex pi ");
-    assert.equal(resolve("status", "", " pi claude ").stdout, " pi claude ");
+    assert.deepEqual(resolveKinds("disable", "", " server claude codex pi ").kinds, ["claude", "codex", "pi"]);
+    assert.deepEqual(resolveKinds("status", "", " server claude codex pi ").kinds, ["claude", "codex", "pi"]);
+    assert.deepEqual(resolveKinds("status", "", " pi claude ").kinds, ["pi", "claude"]);
   });
 
   it("an empty action computes nothing, so a plain install changes no set", () => {
-    assert.equal(resolve("", "", " server claude codex pi ").stdout, "");
+    assert.deepEqual(resolveKinds("", "", " server claude codex pi ").kinds, []);
   });
 
   it("enable names one primary kind; disable may still list kinds and de-duplicates", () => {
-    assert.equal(resolve("enable", "claude", " server claude codex pi ").stdout, " claude ");
-    const many = resolve("enable", "claude,pi", " server claude codex pi ");
-    assert.notEqual(many.status, 0);
+    assert.deepEqual(resolveKinds("enable", "claude", " server claude codex pi ").kinds, ["claude"]);
+    const many = resolveKinds("enable", "claude,pi", " server claude codex pi ");
+    assert.equal(many.ok, false);
     assert.match(many.stderr, /names ONE primary kind/);
     assert.match(many.stderr, /role placement/);
-    assert.equal(resolve("disable", "codex,codex", " server claude codex pi ").stdout, " codex ");
-    assert.equal(resolve("disable", "codex", " server claude codex pi ").stdout, " codex ");
+    assert.deepEqual(resolveKinds("disable", "codex,codex", " server claude codex pi ").kinds, ["codex"]);
+    assert.deepEqual(resolveKinds("disable", "codex", " server claude codex pi ").kinds, ["codex"]);
   });
 
   it("an explicit kind the install does not cover is named and dropped — its installer never runs", () => {
-    const run = resolve("enable", "claude,codex", " claude ");
-    assert.equal(run.stdout, " claude ");
+    const run = resolveKinds("enable", "claude,codex", " claude ");
+    assert.deepEqual(run.kinds, ["claude"]);
     assert.match(run.stderr, /supervisor: kind 'codex' is not in --target; nothing to act on for it/);
   });
 
   it("rejects openclaw, server and an unknown kind — with their own reasons", () => {
-    const openclaw = resolve("enable", "openclaw", " claude ");
-    assert.notEqual(openclaw.status, 0);
+    const openclaw = resolveKinds("enable", "openclaw", " claude ");
+    assert.equal(openclaw.ok, false);
     assert.match(openclaw.stderr, /invalid --supervisor-actor-kinds: openclaw/);
 
-    const server = resolve("enable", "server", " claude ");
-    assert.notEqual(server.status, 0);
+    const server = resolveKinds("enable", "server", " claude ");
+    assert.equal(server.ok, false);
     assert.match(server.stderr, /the server target has no meerkat-director supervisor/);
 
-    const unknown = resolve("enable", "emacs", " claude ");
-    assert.notEqual(unknown.status, 0);
+    const unknown = resolveKinds("enable", "emacs", " claude ");
+    assert.equal(unknown.ok, false);
     assert.match(unknown.stderr, /invalid --supervisor-actor-kinds: emacs/);
   });
 
   it("validates an explicit list even when no action was requested", () => {
-    const run = resolve("", "openclaw", " claude ");
-    assert.notEqual(run.status, 0);
+    const run = resolveKinds("", "openclaw", " claude ");
+    assert.equal(run.ok, false);
     assert.match(run.stderr, /invalid --supervisor-actor-kinds: openclaw/);
   });
 
   it("rejects an unknown action", () => {
-    const run = resolve("maybe", "", " claude ");
-    assert.notEqual(run.status, 0);
+    const run = resolveKinds("maybe", "", " claude ");
+    assert.equal(run.ok, false);
     assert.match(run.stderr, /--supervisor must be enable, disable, status or none/);
   });
 });

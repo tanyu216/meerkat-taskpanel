@@ -19,17 +19,77 @@
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isAbsolute, join, relative, resolve } from "node:path";
 
 import { isEntryPoint } from "../../../src/foundation/entry-guard.mjs";
+import { normalizePathForCompare, pathsEqual } from "../../../src/foundation/fs-atomic.mjs";
 
-/** The Doubao application-support tree, relative to the install root. */
+/** The macOS Doubao application-support tree, relative to the install root. */
 export const DOUBAO_APP_DIR = join("Library", "Application Support", "Doubao");
 
 const USAGE = "usage: doubao-profile.mjs [--home <install root>] [--profile <name>] [--json]";
 
 const WORKSPACE_SUFFIX = join(".doubao", "agent_mode", "workspace");
+
+/** Whether `candidate` lies inside `home` (with platform case semantics). */
+function isInsideDir(candidate, home, platform) {
+  const normHome = normalizePathForCompare(resolve(home), platform);
+  const normCand = normalizePathForCompare(resolve(candidate), platform);
+  const rel = relative(normHome, normCand);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+/**
+ * Candidate Doubao application-data directories for `platform`, in priority order.
+ *
+ * When `home` is an explicit non-default prefix (e.g. a test sandbox via `--prefix`),
+ * environment overrides (`APPDATA`, `LOCALAPPDATA`, `XDG_CONFIG_HOME`) are included
+ * only if they point inside `home`, preventing a sandboxed install from accidentally
+ * reading the operator's real profile directory.
+ *
+ * @param {{home?: string, platform?: string, env?: NodeJS.ProcessEnv, defaultHome?: string}} [options]
+ * @returns {string[]}
+ */
+export function doubaoCandidateDirs({
+  home = homedir(),
+  platform = process.platform,
+  env = process.env,
+  defaultHome = homedir(),
+} = {}) {
+  const allowEnv = (dir) =>
+    typeof dir === "string" &&
+    dir.trim() !== "" &&
+    (pathsEqual(resolve(home), resolve(defaultHome), platform) || isInsideDir(dir, home, platform));
+
+  const candidates = [];
+  const push = (dir) => {
+    if (typeof dir === "string" && dir !== "" && !candidates.includes(dir)) {
+      candidates.push(dir);
+    }
+  };
+
+  if (platform === "darwin") {
+    push(join(home, "Library", "Application Support", "Doubao"));
+    return candidates;
+  }
+
+  if (platform === "win32") {
+    if (allowEnv(env.APPDATA)) push(join(env.APPDATA, "Doubao"));
+    push(join(home, "AppData", "Roaming", "Doubao"));
+    if (allowEnv(env.LOCALAPPDATA)) push(join(env.LOCALAPPDATA, "Doubao"));
+    push(join(home, "AppData", "Local", "Doubao"));
+    return candidates;
+  }
+
+  // Linux and other POSIX desktops follow XDG config paths.
+  if (allowEnv(env.XDG_CONFIG_HOME)) {
+    push(join(env.XDG_CONFIG_HOME, "Doubao"));
+    push(join(env.XDG_CONFIG_HOME, "doubao"));
+  }
+  push(join(home, ".config", "Doubao"));
+  push(join(home, ".config", "doubao"));
+  return candidates;
+}
 
 /** The profiles that actually carry a local-agent tree. */
 function installedProfiles(base) {
@@ -77,13 +137,26 @@ function newestProfile(base, profiles) {
 /**
  * Resolve the profile and workspace.
  *
- * @param {{home?: string, profile?: string|null}} [options]
+ * @param {{home?: string, profile?: string|null, platform?: string, env?: NodeJS.ProcessEnv, defaultHome?: string}} [options]
  * @returns {{profile: string, workspace: string}}
  * @throws {Error} with a message naming what was missing
  */
-export function resolveDoubaoProfile({ home = homedir(), profile = null } = {}) {
-  const base = join(home, DOUBAO_APP_DIR);
-  if (!existsSync(base)) throw new Error(`Doubao client not found: ${base} is not a directory`);
+export function resolveDoubaoProfile({
+  home = homedir(),
+  profile = null,
+  platform = process.platform,
+  env = process.env,
+  defaultHome = homedir(),
+} = {}) {
+  const candidates = doubaoCandidateDirs({ home, platform, env, defaultHome });
+  const base =
+    candidates.find((dir) => {
+      const stat = statSync(dir, { throwIfNoEntry: false });
+      return stat !== undefined && stat.isDirectory();
+    }) ?? null;
+  if (base === null) {
+    throw new Error(`Doubao client not found: ${candidates[0]} is not a directory`);
+  }
 
   const profiles = installedProfiles(base);
   const found = profiles.length > 0 ? profiles.join(", ") : "none";

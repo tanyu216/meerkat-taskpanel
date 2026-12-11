@@ -206,15 +206,22 @@ meerkat-taskpanel/
 ### Install
 
 ```bash
-# server, taskctl and the skill for every supported agent kind, in one command
+# server, taskctl and the skill for every supported agent kind, in one command (macOS / Linux / Windows)
 npx meerkat-taskpanel
 
-# from a source checkout
-bash install.sh --target all
+# from a source checkout (cross-platform pure Node.js; install.sh is a POSIX thin forwarder)
+node scripts/install/cli.mjs --target all
 bash install.sh --target claude,server,pi
 ```
 
-Run it in a terminal and an interactive wizard walks you through every setting; `--yes` accepts all the defaults without asking. The installer puts the runtime at `~/.meerkat-taskpanel/`: `src/`, the built `web/dist`, `bin/taskd`, `bin/taskctl`, one `.env`, the board database under `.data`, and `loop/` for the loop's queue, session records, locks and transcripts. Add `~/.meerkat-taskpanel/bin` to your `PATH`.
+Run it in a terminal and an interactive wizard walks you through every setting; `--yes` accepts all the defaults without asking. The installer puts the runtime at `~/.meerkat-taskpanel/`: `src/`, the built `web/dist`, `bin/taskd` (`bin\taskd.cmd` on Windows), `bin/taskctl` (`bin\taskctl.cmd` on Windows), one `.env`, the board database under `.data`, and `loop/` for the loop's queue, session records, locks and transcripts. Add `~/.meerkat-taskpanel/bin` (or `%USERPROFILE%\.meerkat-taskpanel\bin` on Windows) to your `PATH`.
+
+#### Windows (native & WSL2)
+
+- **Native Windows (PowerShell / cmd)**: Requires Node >= 22 — no `bash` or Git Bash needed. Run `npx meerkat-taskpanel` (or `node scripts/install/cli.mjs --target all` from a checkout). The installer emits `.cmd` wrappers for `taskd`, `taskctl`, and each agent's `taskctl.cmd` shim, executes Claude's `SessionStart` hook via Node (`meerkat-taskpanel-session-start.mjs`), and uses directory junctions (with automatic copy fallback) for `--link`. Add `%USERPROFILE%\.meerkat-taskpanel\bin` to your user `PATH`.
+- **WSL2**: Runs the standard Linux install (`npx meerkat-taskpanel` or `bash install.sh`). Keep `~/.meerkat-taskpanel/.data/` and your project repos on the WSL2 Linux filesystem (for example under `~/`) rather than `/mnt/c` so SQLite WAL locking and file watching stay fast and reliable.
+
+See [`docs/ops/install.md`](docs/ops/install.md#windows-native--wsl2) for details.
 
 | Agent kind | `--target` | Skill directory | Bundle |
 |---|---|---|---|
@@ -343,7 +350,7 @@ The system record is [docs/architecture.md](docs/architecture.md) — boundaries
 |---|---|---|
 | **Engine** | `src/core/` — domain model, SQLite storage + migrations, state machine, invariants pushed down into database triggers, `openBoard()` | *landed* |
 | **CLI & local service** | `src/cli/` — the `taskctl` command surface; the loopback `taskd` it auto-starts | *landed* |
-| **Installers** | `install.sh` + `scripts/install/<actor-kind>.sh` — the claude / codex / pi agent-kind targets plus the `server` runtime, idempotent and merge-style | *landed* |
+| **Installers** | `scripts/install/cli.mjs` (pure Node.js across macOS / Linux / Windows) + `install.sh` thin wrapper — the claude / codex / pi / antigravity agent-kind targets plus the `server` runtime, idempotent and merge-style | *landed* |
 | **Markdown export** | `src/core/storage/md/` — `taskctl export md` writes one canonical card per task | *landed* |
 | **Board API & frontend** | `src/server/` — the full board HTTP API and its SSE stream; `web/` — the Vue 3 board built to `web/dist` | *landed* |
 | **supervisor + director** | `skills/meerkat-director/` and the five role skills — the external supervisor: a 60s ping, a 600s deterministic tick (SLA patrol → workflow → poll), the multi-kind session pool, and the director's dedicated decision session; drives the board through `taskctl` only | *landed* |

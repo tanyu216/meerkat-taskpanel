@@ -1551,28 +1551,28 @@ export function runSupervisorAction(options) {
   // One loop supervisor per machine: take any *other* loaded loop kind down first so
   // switching primary kind never leaves two supervisors racing for the same cards.
   // Per-kind schedulers are launchd and cron; systemd is machine-wide and already
-  // replaced in place above.
+  // replaced in place above, so avoid probing systemd before `daemon-reload`.
   const machineHome = paths.installHome ?? dirname(paths.agentBase);
-  const machineReport = machineStatus({ home: machineHome, agent: paths.agent, env: paths.env, run, uid });
-  for (const entry of machineReport.kinds) {
-    if (entry.kind === paths.actorKind || !entry.loaded) continue;
+  for (const kind of LOOP_KINDS) {
+    if (kind === paths.actorKind) continue;
     const siblingPaths = supervisorPaths({
-      agentBase: join(machineHome, AGENT_DIRS[entry.kind]),
+      agentBase: join(machineHome, AGENT_DIRS[kind]),
       agent: paths.agent,
-      actorKind: entry.kind,
+      actorKind: kind,
       env: paths.env,
       home: machineHome,
       stateDir: paths.stateDir,
     });
     const siblingAll = mechanisms({ paths: siblingPaths, uid, run });
-    for (const name of entry.mechanisms) {
+    for (const name of ["launchd", "cron"]) {
       const other = siblingAll[name];
+      if (!other.probe().loaded) continue;
       const taken = other.disable();
       if (taken.ok) {
-        log(`supervisor: disabled (kind=${entry.kind}, scheduler=${name}, units=${other.unitsReport}) — one loop supervisor per machine`);
+        log(`supervisor: disabled (kind=${kind}, scheduler=${name}, units=${other.unitsReport}) — one loop supervisor per machine`);
       } else {
         log(
-          `supervisor: warning — ${entry.kind} (${name}) is also loaded and could not be ` +
+          `supervisor: warning — ${kind} (${name}) is also loaded and could not be ` +
             `taken down (${taken.reason}); two loop supervisors race for the same cards`,
         );
       }

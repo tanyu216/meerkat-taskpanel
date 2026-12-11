@@ -28,8 +28,10 @@ import {
   LOOP_ACTOR_KINDS,
   SKILL_HOST_TARGETS,
   actorKindDescriptor,
+  isSkillHostTarget,
   kindCommands,
 } from "../../src/foundation/actor-kinds.mjs";
+import { resolveAgentCliDir } from "../../scripts/install/lib/orchestrator.mjs";
 
 const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarness({
   prefix: "meerkat-taskpanel-install-",
@@ -307,38 +309,21 @@ describe("kind-cli: absent CLIs are skipped, never failed", () => {
   });
 });
 
-describe("installer shell drift seam — stays aligned with foundation/actor-kinds", () => {
-  it("ships a per-kind installer script for every loop actor kind and matches CLI binaries and skill hosts in _common.sh", () => {
-    for (const kind of LOOP_ACTOR_KINDS) {
-      const script = join(ROOT, "scripts", "install", `${kind}.sh`);
-      assert.ok(existsSync(script), `missing installer script for loop actor kind: ${script}`);
-    }
-
-    const commonSh = join(ROOT, "scripts", "install", "_common.sh");
+describe("installer drift seam — stays aligned with foundation/actor-kinds", () => {
+  it("resolves every loop actor kind CLI binary and skill host directly from foundation/actor-kinds", () => {
     for (const host of SKILL_HOST_TARGETS) {
-      const check = spawnSync(
-        "bash",
-        ["-c", `. "$1" && skill_host_valid "$2" && skill_host_agent_dir "$2"`, "_", commonSh, host],
-        { encoding: "utf8" },
-      );
-      assert.equal(check.status, 0, `skill_host_valid failed for ${host}: ${check.stderr}`);
-      const expectedDir = actorKindDescriptor(host)?.agentDir ?? "";
-      assert.equal(check.stdout.trim(), expectedDir, `skill_host_agent_dir mismatch for ${host}`);
+      assert.equal(isSkillHostTarget(host), true, `expected ${host} to be a valid skill host`);
+      const desc = actorKindDescriptor(host);
+      assert.ok(desc !== null, `missing descriptor for ${host}`);
     }
 
-    // Verify resolve_agent_cli_dir resolves the canonical CLI binary for every loop actor kind.
     const commands = kindCommands();
     for (const kind of LOOP_ACTOR_KINDS) {
       const fakeBinDir = makeTempDir();
       const binPath = join(fakeBinDir, commands[kind]);
       writeFileSync(binPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-      const resolved = spawnSync(
-        "bash",
-        ["-c", `. "$1" && PATH="$3" resolve_agent_cli_dir "$2"`, "_", commonSh, kind, fakeBinDir],
-        { encoding: "utf8" },
-      );
-      assert.equal(resolved.status, 0, resolved.stderr);
-      assert.equal(resolved.stdout.trim(), fakeBinDir, `resolve_agent_cli_dir mismatch for ${kind} -> ${commands[kind]}`);
+      const resolved = resolveAgentCliDir(kind, { env: { PATH: fakeBinDir }, platform: "linux" });
+      assert.equal(resolved, fakeBinDir, `resolveAgentCliDir mismatch for ${kind} -> ${commands[kind]}`);
     }
   });
 });
