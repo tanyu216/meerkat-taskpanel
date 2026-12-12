@@ -71,7 +71,7 @@ try {
       rolesSummary: el.querySelector("[data-routing-roles-summary]")?.textContent?.trim() ?? "",
       kindsSummary: el.querySelector("[data-routing-kinds-summary]")?.textContent?.trim() ?? "",
       promptPlaceholder: el.querySelector("[data-routing-prompt]")?.getAttribute("data-i18n-placeholder") ?? "",
-      targetKind: el.querySelector("[data-routing-target-kind]")?.value ?? "",
+      targetKind: el.querySelector("[data-routing-target-kind]")?.getAttribute("data-routing-target-kind-value") ?? "",
       targetModel: el.querySelector("[data-routing-target-model]")?.value ?? "",
     }));
     return {
@@ -123,7 +123,7 @@ try {
 
   for (const [label, sel] of [
     ["prompt", "[data-routing-prompt]"],
-    ["target-kind", "[data-routing-target-kind]"],
+    ["target-kind", "[data-routing-target-kind] > summary"],
     ["target-model", "[data-routing-target-model]"],
   ]) {
     await page.focus(sel);
@@ -142,18 +142,50 @@ try {
   }
   await page.keyboard.press("Escape");
 
-  /* 1c. Platform `<select>` keeps its dropdown caret (`background-image !== "none"` + right padding)
-     and model combobox exposes a dropdown toggle button that lists all known models even when
-     a model is already filled in. */
+  /* 1c. Platform `UiSelect` (`<details>` + `.td-label-trigger` + `.td-details-menu`)
+     renders a 14x14px `svg.td-icon.td-icon-sm` caret with right padding, marks its active
+     option with `aria-selected="true"`, closes on Escape, and the page carries zero native
+     `<select>` elements. Model combobox exposes a dropdown toggle button that lists all
+     known models even when a model is already filled in. */
   const selectCaret = await page.evaluate(() => {
-    const el = document.querySelector("[data-routing-target-kind]");
-    const cs = getComputedStyle(el);
-    return { bgImage: cs.backgroundImage, padRight: parseFloat(cs.paddingRight) };
+    const details = document.querySelector("[data-routing-target-kind]");
+    const summary = details?.querySelector(":scope > summary");
+    const svg = summary?.querySelector("svg.td-icon.td-icon-sm");
+    if (!details || !summary || !svg) return null;
+    const cs = getComputedStyle(summary);
+    const r = svg.getBoundingClientRect();
+    return {
+      tag: details.tagName,
+      dismiss: details.hasAttribute("data-dismiss-on-outside"),
+      nativeSelects: document.querySelectorAll("select").length,
+      w: Math.round(r.width * 10) / 10,
+      h: Math.round(r.height * 10) / 10,
+      padRight: parseFloat(cs.paddingRight),
+      selectedCount: details.querySelectorAll('[data-ui-select-option][aria-selected="true"]').length,
+    };
   });
   check(
-    selectCaret.bgImage !== "none" && selectCaret.padRight >= 24,
-    `B28 target-kind select must display caret with right padding, got ${JSON.stringify(selectCaret)}`,
+    selectCaret !== null &&
+      selectCaret.tag === "DETAILS" &&
+      selectCaret.dismiss === true &&
+      selectCaret.nativeSelects === 0 &&
+      selectCaret.w === 14 &&
+      selectCaret.h === 14 &&
+      selectCaret.padRight >= 24 &&
+      selectCaret.selectedCount === 1,
+    `B28 target-kind UiSelect must render <details> + 14x14px caret + aria-selected + 0 native <select>, got ${JSON.stringify(selectCaret)}`,
   );
+
+  // Opening platform UiSelect and pressing Escape closes it cleanly
+  await page.click('[data-routing-rule="rule_02"] [data-routing-target-kind] > summary');
+  const kindMenuOpened = await page.evaluate(
+    () => document.querySelector('[data-routing-rule="rule_02"] [data-routing-target-kind]')?.hasAttribute("open") ?? false,
+  );
+  await page.keyboard.press("Escape");
+  const kindMenuClosed = await page.evaluate(
+    () => !(document.querySelector('[data-routing-rule="rule_02"] [data-routing-target-kind]')?.hasAttribute("open") ?? true),
+  );
+  check(kindMenuOpened && kindMenuClosed, `B28 target-kind UiSelect open/Escape failed: opened=${kindMenuOpened} closed=${kindMenuClosed}`);
 
   const toggleCheck = await page.evaluate(() => {
     const btn = document.querySelector('[data-routing-rule="rule_02"] [data-routing-model-toggle]');
@@ -272,7 +304,20 @@ try {
   check(modelInvalid.modelInvalid === "true" && modelInvalid.errorHidden === false, `C5 --evil-flag blocked: ${JSON.stringify(modelInvalid)}`);
 
   /* 5. Platform-filtered model combobox, Escape dismiss, custom gateway ID & atomic PUT save */
-  await page.selectOption(`[data-routing-rule="${newRuleId}"] [data-routing-target-kind]`, "codex");
+  await page.click(`[data-routing-rule="${newRuleId}"] [data-routing-target-kind] > summary`);
+  await page.click(`[data-routing-rule="${newRuleId}"] [data-routing-target-kind] [data-ui-select-option="codex"]`);
+  const chosenPlatform = await page.evaluate((id) => {
+    const host = document.querySelector(`[data-routing-rule="${id}"] [data-routing-target-kind]`);
+    return {
+      value: host?.getAttribute("data-routing-target-kind-value") ?? "",
+      open: host?.hasAttribute("open") ?? false,
+      codexSelected: host?.querySelector('[data-ui-select-option="codex"]')?.getAttribute("aria-selected") ?? null,
+    };
+  }, newRuleId);
+  check(
+    chosenPlatform.value === "codex" && chosenPlatform.open === false && chosenPlatform.codexSelected === "true",
+    `C6 platform UiSelect codex selection failed: ${JSON.stringify(chosenPlatform)}`,
+  );
   await page.fill(`[data-routing-rule="${newRuleId}"] [data-routing-target-model]`, "");
   await page.focus(`[data-routing-rule="${newRuleId}"] [data-routing-target-model]`);
   const codexOpts = await page.evaluate((id) => {

@@ -832,12 +832,10 @@ svg[data-token-icon][hidden] { display: none; }
   border: 0;
 }
 
-/* The prototype composes its form fields as `input input-sm td-input w-full` and
-   `select select-sm td-select`: daisyUI owns the field's structure (the inline
-   flex, the caret room, the logical-radius join), and the class below pins the
-   brand metrics daisyUI's own scale does not carry — 32px on the 4px grid, the
-   13px field face, the brand hairline. Everything the design says about a field
-   is therefore in one place, and the daisyUI class list says what the field *is*. */
+/* Form text inputs compose as `input input-sm td-input w-full`; daisyUI owns
+   the inline structure and `.td-input` pins the brand metrics (32px on the 4px
+   grid, 13px field face, brand hairline). Single-select dropdowns use
+   `UiSelect.vue` (`.td-label-trigger` + `.td-details-menu`, TP-0780). */
 .td-input {
   width: 100%;
   height: 32px;
@@ -857,61 +855,22 @@ svg[data-token-icon][hidden] { display: none; }
 .td-input[aria-invalid="true"] {
   border-color: var(--color-error);
 }
-/* R12 — `width: auto` is the prototype's own declaration (its
-   `design/prototype/src/input.css` `.td-select`), and it is load-bearing the
-   moment the two `<select>`s become the filters bar's **direct** children:
-   daisyUI's `.select` sizes itself
-   `clamp(3rem, 20rem, 100%)`, so with no other width of its own a select in a
-   1216px row resolves to the 20rem cap — 320px, three and a half times the 108px
-   the prototype measures. Inside the old wrapper `<label>` that cap never
-   showed, because the label's fit-content width was the percentage's containing
-   block. The companion `.td-select.w-full` is the prototype's too: this file is
-   **unlayered** and Tailwind's utilities are not, so `width: auto` here would
-   otherwise outrank the `w-full` the create dialog's three selects carry. */
-.td-select {
-  width: auto;
-  padding: var(--space-1) 26px var(--space-1) var(--space-2);
-  color: var(--brand-text);
-  background-color: var(--brand-surface);
-  border: var(--border) solid var(--brand-border-strong);
-  border-radius: var(--radius-field);
-}
-.td-select.w-full {
-  width: 100%;
-}
-.td-select:focus,
-.td-select:focus-visible {
-  outline: none;
-  border-color: var(--brand-accent);
-  box-shadow: 0 0 0 3px var(--brand-focus-ring);
-}
-/* R9 ② — the label filter's trigger **is** a field of that family, not a
-   lookalike: the same height, the same 12px/400 ink face on the surface, the
-   same hairline and radius, and the 14px caret parked at `right 6px` — the
-   padding on the right is the room the caret sits in, which is what makes the
-   three controls in the bar read as one row of one component.
-
-   The prototype's `.td-select` is 30px tall and the implementation's field
-   family is 32px on the 4px grid (`.td-input` / `.td-select` above, M2c ①). The
-   round's own subject is the *relation* — three controls at one height, which
-   Terry read as "not the same component" at 30 / 30 / 28 — so the trigger takes
-   the family's 32px rather than the prototype's absolute, which would leave it
-   2px short of its own neighbours. `design/fidelity-r9.md` §5 B1 states the
-   prototype's 30px; B3 (the relation) is the half that survives the port. */
+/* R9 ② / TP-0780 — unified dropdown select trigger shell (`.td-label-trigger`):
+   the 32px field height on the 4px grid, 12px/400 ink face on the surface,
+   brand hairline and radius, and the 14px caret parked at `right 6px` — the
+   right padding reserves the room the caret sits in so every dropdown trigger
+   across filters, activity, create modal and routing rules reads as one
+   component family. */
 .td-label-trigger {
   position: relative;
   height: var(--space-7);
   min-height: var(--space-7);
   padding: 0 26px 0 var(--space-2);
   gap: 6px;
-  /* The trigger is a `<select>` lookalike, and a field's text starts at its
-     inline edge. daisyUI's `.btn` centres its content, which stayed invisible
-     while every trigger was content-sized — but the create dialog's status
-     control is stretched to the column's width, so its dot + name floated in
-     the middle while the two native `<select>`s above it started at the left
-     edge. Stated here, on the shell, so the relation holds wherever the
-     trigger is given a track. The caret is absolutely positioned and is not
-     part of the flex line. */
+  /* A field's text starts at its inline edge rather than daisyUI `.btn`'s
+     centred alignment, so both content-sized filter triggers and full-width
+     form selects align their text consistently. The caret is absolutely
+     positioned and is not part of the flex line. */
   justify-content: flex-start;
   font-size: var(--text-12);
   font-weight: var(--weight-regular);
@@ -920,8 +879,25 @@ svg[data-token-icon][hidden] { display: none; }
   border: var(--border) solid var(--brand-border-strong);
   border-radius: var(--radius-field);
 }
-/* The caret is the inline `<svg>` the markup carries, positioned the way
-   `.td-select` positions its own (6px from the padding box, centred on it). */
+.td-label-trigger:focus,
+.td-label-trigger:focus-visible {
+  outline: none;
+  border-color: var(--brand-accent);
+  box-shadow: 0 0 0 3px var(--brand-focus-ring);
+}
+.td-label-trigger[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+.td-select-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The caret is the inline `<svg>` the markup carries, parked 6px from the
+   padding box and vertically centred. */
 .td-label-trigger > .td-icon-sm {
   position: absolute;
   right: 6px;
@@ -3657,7 +3633,8 @@ button.td-prop-value:hover {
   border-radius: var(--radius-field);
 }
 .td-details-menu button:hover { background: var(--brand-hover); }
-.td-details-menu button[aria-current="true"] { background: var(--brand-active); }
+.td-details-menu button[aria-current="true"],
+.td-details-menu button[aria-selected="true"] { background: var(--brand-active); }
 
 /* TP-0074 — the two filter panels' search row. It is the menu's first `<li>`,
    so it is anchored with the panel (the bar's `overflow-x: auto` would clip a
@@ -5214,20 +5191,15 @@ button.td-prop-value:hover {
   white-space: nowrap;
   max-width: 120px;
 }
-.td-routing-capsule-panel {
-  z-index: 30;
-  min-width: 160px;
-  max-height: 220px;
+/* Capsule panel reuses `.td-details-menu` base shell (TP-0780) and only pins
+   its compact scroll cap; `.td-routing-opt` is scoped beneath it so row padding
+   and active wash cleanly outrank `.td-details-menu button`. */
+.td-routing-capsule-panel,
+.td-routing-capsule-panel[data-anchored="true"] {
+  max-height: min(220px, calc(100vh - 16px));
   overflow-y: auto;
-  margin-top: 4px;
-  padding: 4px;
-  list-style: none;
-  background-color: var(--brand-surface);
-  border: 1px solid var(--brand-border-strong);
-  border-radius: var(--radius-field);
-  box-shadow: var(--shadow-pop);
 }
-.td-routing-opt {
+.td-routing-capsule-panel .td-routing-opt {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -5241,11 +5213,11 @@ button.td-prop-value:hover {
   cursor: pointer;
   text-align: left;
 }
-.td-routing-opt:hover {
+.td-routing-capsule-panel .td-routing-opt:hover {
   color: var(--brand-text);
   background-color: var(--brand-hover);
 }
-.td-routing-opt[aria-pressed="true"] {
+.td-routing-capsule-panel .td-routing-opt[aria-pressed="true"] {
   color: var(--brand-accent);
   background-color: var(--brand-accent-soft);
   font-weight: var(--weight-medium);
@@ -5290,10 +5262,6 @@ button.td-prop-value:hover {
   grid-template-columns: 112px minmax(0, 1fr);
   gap: 8px;
   align-items: start;
-  min-width: 0;
-}
-.td-routing-kind-select {
-  width: 100%;
   min-width: 0;
 }
 .td-routing-model-combo {

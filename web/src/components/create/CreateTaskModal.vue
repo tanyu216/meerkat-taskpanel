@@ -26,6 +26,7 @@ import { board, createIntake } from "../../stores/board.js";
 import { createTaskOpen, pushToast } from "../../stores/ui.js";
 import { errorTextKey } from "../../i18n/messages.mjs";
 import { t } from "../../i18n/index.js";
+import UiSelect from "../ui/UiSelect.vue";
 
 const form = reactive({
   text: "",
@@ -46,6 +47,10 @@ const examples = computed(() => [
   { key: "medium", text: t("createTask.example.medium") },
   { key: "complex", text: t("createTask.example.complex") },
 ]);
+
+const projectOptions = computed(() =>
+  board.projects.map((project) => ({ value: project.id, label: project.name })),
+);
 
 /** A client idempotency key; `crypto.randomUUID` is the browser's own source. */
 function newIdem() {
@@ -143,12 +148,18 @@ async function submit() {
             </div>
           </div>
 
-          <label class="flex flex-col gap-1">
+          <div class="flex flex-col gap-1">
             <span data-i18n="createTask.field.project">{{ $t("createTask.field.project") }}</span>
-            <select v-model="form.project_id" class="select select-sm td-select w-full" data-create-task-project>
-              <option v-for="project in board.projects" :key="project.id" :value="project.id">{{ project.name }}</option>
-            </select>
-          </label>
+            <UiSelect
+              v-model="form.project_id"
+              full-width
+              data-create-task-project
+              value-attr="data-create-task-project-value"
+              :options="projectOptions"
+              i18n-aria-label="createTask.field.project"
+              :aria-label="$t('createTask.field.project')"
+            />
+          </div>
         </div>
 
         <footer class="flex justify-end gap-2 px-5 py-3 border-t border-t-(--brand-border)">

@@ -106,6 +106,7 @@ import {
 import { list } from "../../stores/list.js";
 import { boardArea, filtersOpen, pushToast, view } from "../../stores/ui.js";
 import { t } from "../../i18n/index.js";
+import UiSelect from "../ui/UiSelect.vue";
 
 /**
  * The board pages by status: each column's badge (and `totalMatching`) is the
@@ -190,11 +191,19 @@ const assigneeSummary = computed(() =>
 
 /** `all` plus the five priorities, in the board's own order. */
 const priorityRows = computed(() =>
-  ["all", ...PRIORITIES].map((value) => ({ value, text: t(`filters.priority.${value}`) })),
+  ["all", ...PRIORITIES].map((value) => ({
+    value,
+    label: t(`filters.priority.${value}`),
+    attrs: {
+      "data-filter-priority-option": "",
+      "data-priority-value": value,
+      "data-priority": value === "all" ? undefined : value,
+    },
+  })),
 );
 
 const prioritySummary = computed(
-  () => priorityRows.value.find((row) => row.value === priorityValue.value)?.text ?? t("filters.priority.all"),
+  () => priorityRows.value.find((row) => row.value === priorityValue.value)?.label ?? t("filters.priority.all"),
 );
 
 /**
@@ -210,9 +219,8 @@ function chooseAssignee(value, event) {
   writeAssigneeFilter(value);
 }
 
-/** @param {string} value @param {MouseEvent} event */
-function choosePriority(value, event) {
-  dismissMemberFrom(event);
+/** @param {string} value */
+function choosePriority(value) {
   writePriorityFilter(value);
 }
 
@@ -224,15 +232,21 @@ function choosePriority(value, event) {
  */
 const kindValue = computed(() => kindFilterValue());
 const kindRows = computed(() =>
-  KIND_FILTER_VALUES.map((value) => ({ value, text: t(`filters.kind.${value}`) })),
+  KIND_FILTER_VALUES.map((value) => ({
+    value,
+    label: t(`filters.kind.${value}`),
+    attrs: {
+      "data-filter-kind-option": "",
+      "data-kind-value": value,
+    },
+  })),
 );
 const kindSummary = computed(
-  () => kindRows.value.find((row) => row.value === kindValue.value)?.text ?? t("filters.kind.all"),
+  () => kindRows.value.find((row) => row.value === kindValue.value)?.label ?? t("filters.kind.all"),
 );
 
-/** @param {string} value @param {MouseEvent} event */
-function chooseKind(value, event) {
-  dismissMemberFrom(event);
+/** @param {string} value */
+function chooseKind(value) {
   writeKindFilter(value);
 }
 
@@ -307,6 +321,23 @@ const labelSummary = computed(() =>
 /** R11 ① — the trigger's three states: `Status: All`, one chosen status, or the
  *  first chosen one plus a `+n` count (`Status: In Progress +1`). */
 const statusSelection = computed(() => statusFilterValues());
+const statusRows = computed(() => [
+  {
+    value: "all",
+    label: t("filters.status.all"),
+    attrs: { "data-filter-status-option": "", "data-status-value": "all" },
+  },
+  ...STATUS_FILTER_KEYS.map((key) => ({
+    value: key,
+    label: t(`status.${key}`),
+    attrs: { "data-filter-status-option": "", "data-status-value": key, "data-status": key },
+  })),
+]);
+function isStatusSelected(option) {
+  return option.value === "all"
+    ? statusSelection.value.length === 0
+    : statusSelection.value.includes(option.value);
+}
 const statusSummary = computed(() => {
   const values = statusSelection.value;
   if (values.length === 0) return t("filters.status.all");
@@ -429,122 +460,79 @@ function chooseLabel(value, event) {
          `filters.assignee.all` key — which is why the `assignee.clear` key goes
          back (the catalogue already ships one key fewer). -->
 
-    <!-- R15 ② — the priority control is the same dropdown. Its rows carry the
-         6px dot beside the copy, the way the status menu's do, because priority
-         is the board's other colour-coded scalar: the dot reads `--pri-color`
-         through the row's own `[data-priority]` (the same binding the cards and
-         the legend read), so no component names a colour. -->
-    <details class="dropdown shrink-0" data-filter-priority :data-filter-priority-value="priorityValue" data-dismiss-on-outside>
-      <summary
-        class="btn btn-sm td-label-trigger cursor-pointer list-none [&::-webkit-details-marker]:hidden"
-        role="button"
-        aria-haspopup="menu"
-        data-filter-priority-summary
-        data-i18n-aria-label="filters.priority"
-        :aria-label="$t('filters.priority')"
-      >
-        <span data-filter-priority-text>{{ prioritySummary }}</span>
-        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M6 9.5 12 15.5 18 9.5" />
-        </svg>
-      </summary>
-      <ul class="td-details-menu td-priority-menu menu">
-        <li v-for="row in priorityRows" :key="row.value">
-          <button
-            type="button"
-            data-filter-priority-option
-            :data-priority-value="row.value"
-            :data-priority="row.value === 'all' ? undefined : row.value"
-            :aria-current="row.value === priorityValue ? 'true' : 'false'"
-            @click="choosePriority(row.value, $event)"
-          >
-            <span v-if="row.value !== 'all'" class="status td-status-dot" aria-hidden="true"></span>
-            <span>{{ row.text }}</span>
-          </button>
-        </li>
-      </ul>
-    </details>
+    <!-- R15 ② / TP-0780 — the priority control wears UiSelect. Its rows carry
+         the 6px dot beside the copy, the way the status menu's do, because
+         priority is the board's other colour-coded scalar: the dot reads
+         `--pri-color` through the row's own `[data-priority]` (the same binding
+         the cards and the legend read), so no component names a colour. -->
+    <UiSelect
+      class="shrink-0"
+      data-filter-priority
+      value-attr="data-filter-priority-value"
+      :model-value="priorityValue"
+      :display-text="prioritySummary"
+      :options="priorityRows"
+      selection-attr="aria-current"
+      menu-class="td-priority-menu"
+      i18n-aria-label="filters.priority"
+      :aria-label="$t('filters.priority')"
+      :summary-attrs="{ 'data-filter-priority-summary': '' }"
+      :text-attrs="{ 'data-filter-priority-text': '' }"
+      @select="choosePriority"
+    >
+      <template #option="{ option }">
+        <span v-if="option.value !== 'all'" class="status td-status-dot" aria-hidden="true"></span>
+        <span>{{ option.label }}</span>
+      </template>
+    </UiSelect>
 
-    <!-- R11 ① — the status filter, the bar's third field and its only
+    <!-- R11 ① / TP-0780 — the status filter, the bar's third field and its only
          multiple-choice one. Multiple choice states itself on **every** row's
-         `aria-pressed` (the label menu's single-choice `aria-current` cannot
-         express a set), and the chosen set rides on `data-filter-status-value`
-         so the trigger can state what is in force without being opened. The
-         seven non-`all` rows are `STATUS_FILTER_KEYS` — the same seven the board
-         is a column per, so no status the board does not carry can ever be
-         named here. -->
-    <details class="dropdown shrink-0" data-filter-status :data-filter-status-value="board.filters.status" data-dismiss-on-outside>
-      <summary
-        class="btn btn-sm td-label-trigger cursor-pointer list-none [&::-webkit-details-marker]:hidden"
-        role="button"
-        aria-haspopup="menu"
-        data-filter-status-summary
-        data-i18n-aria-label="filters.status"
-        :aria-label="$t('filters.status')"
-      >
-        <span data-filter-status-text>{{ statusSummary }}</span>
-        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M6 9.5 12 15.5 18 9.5" />
-        </svg>
-      </summary>
-      <ul class="td-details-menu menu td-status-menu">
-        <li>
-          <button
-            type="button"
-            data-filter-status-option
-            data-status-value="all"
-            :aria-pressed="statusSelection.length === 0 ? 'true' : 'false'"
-            @click="toggleStatus('all')"
-          >{{ $t("filters.status.all") }}</button>
-        </li>
-        <li v-for="key in STATUS_FILTER_KEYS" :key="key">
-          <button
-            type="button"
-            data-filter-status-option
-            :data-status-value="key"
-            :data-status="key"
-            :aria-pressed="statusSelection.includes(key) ? 'true' : 'false'"
-            @click="toggleStatus(key)"
-          >
-            <span class="td-status-dot" aria-hidden="true"></span>
-            <span>{{ $t(`status.${key}`) }}</span>
-          </button>
-        </li>
-      </ul>
-    </details>
+         `aria-pressed`, keeps the menu open across presses (`close-on-select`
+         false), and writes the chosen set on `data-filter-status-value`. -->
+    <UiSelect
+      class="shrink-0"
+      data-filter-status
+      value-attr="data-filter-status-value"
+      :model-value="board.filters.status"
+      :display-text="statusSummary"
+      :options="statusRows"
+      :is-selected="isStatusSelected"
+      :close-on-select="false"
+      selection-attr="aria-pressed"
+      menu-class="td-status-menu"
+      i18n-aria-label="filters.status"
+      :aria-label="$t('filters.status')"
+      :summary-attrs="{ 'data-filter-status-summary': '' }"
+      :text-attrs="{ 'data-filter-status-text': '' }"
+      @select="toggleStatus"
+    >
+      <template #option="{ option }">
+        <template v-if="option.value === 'all'">{{ option.label }}</template>
+        <template v-else>
+          <span class="td-status-dot" aria-hidden="true"></span>
+          <span>{{ option.label }}</span>
+        </template>
+      </template>
+    </UiSelect>
 
-    <!-- TP-0234 — the Kind selector, the bar's fifth field. It joins the same
-         `dropdown` family (R15 ②) and the light-dismiss membership; single
-         choice because a card has one kind, and the trigger restates the chosen
-         row as plain text. Review is deliberately not a row — ADR 0014's switch
-         below governs it, and a second control must not become a second way to
-         show review cards. -->
-    <details class="dropdown shrink-0" data-filter-kind :data-filter-kind-value="kindValue" data-dismiss-on-outside>
-      <summary
-        class="btn btn-sm td-label-trigger cursor-pointer list-none [&::-webkit-details-marker]:hidden"
-        role="button"
-        aria-haspopup="menu"
-        data-filter-kind-summary
-        data-i18n-aria-label="filters.kind"
-        :aria-label="$t('filters.kind')"
-      >
-        <span data-filter-kind-text>{{ kindSummary }}</span>
-        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M6 9.5 12 15.5 18 9.5" />
-        </svg>
-      </summary>
-      <ul class="td-details-menu menu">
-        <li v-for="row in kindRows" :key="row.value">
-          <button
-            type="button"
-            data-filter-kind-option
-            :data-kind-value="row.value"
-            :aria-pressed="row.value === kindValue ? 'true' : 'false'"
-            @click="chooseKind(row.value, $event)"
-          >{{ row.text }}</button>
-        </li>
-      </ul>
-    </details>
+    <!-- TP-0234 / TP-0780 — the Kind selector, the bar's fifth field. Single
+         choice over `all | epic | evolution | task | review` via UiSelect,
+         keeping its `aria-pressed` selection contract. -->
+    <UiSelect
+      class="shrink-0"
+      data-filter-kind
+      value-attr="data-filter-kind-value"
+      :model-value="kindValue"
+      :display-text="kindSummary"
+      :options="kindRows"
+      selection-attr="aria-pressed"
+      i18n-aria-label="filters.kind"
+      :aria-label="$t('filters.kind')"
+      :summary-attrs="{ 'data-filter-kind-summary': '' }"
+      :text-attrs="{ 'data-filter-kind-text': '' }"
+      @select="chooseKind"
+    />
 
     <!-- R9 ② — the label control wears the same shell as the two `<select>`s
          beside it: `.td-label-trigger` carries the field's metrics (the family's

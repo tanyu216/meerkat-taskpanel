@@ -70,6 +70,7 @@ import {
   writeAssigneeFilter,
 } from "../../stores/board.js";
 import { pushToast, view } from "../../stores/ui.js";
+import UiSelect from "../ui/UiSelect.vue";
 
 /**
  * The three controls, from the design's value tables (§3.4) and TP-0090.
@@ -199,6 +200,18 @@ const filterRows = computed(() => ({
     allText: optionText("task", "all"),
   }),
 }));
+
+const eventSelectOptions = computed(() =>
+  filterRows.value.event.map((row) => ({
+    value: row.value,
+    label: row.text,
+    attrs: {
+      "data-activity-filter-option": "",
+      "data-activity-value": row.value,
+      "data-filter-active": "false",
+    },
+  })),
+);
 
 /**
  * The control's chosen value. Assignee is the board's shared value (it has no
@@ -455,67 +468,82 @@ onUnmounted(() => {
       data-i18n-aria-label="activity.filters.label"
       :aria-label="$t('activity.filters.label')"
     >
-      <details
-        v-for="slot in CONTROLS"
-        :key="slot"
-        class="dropdown shrink-0"
-        :data-activity-filter="slot"
-        :data-activity-filter-value="filterValue(slot)"
-        data-dismiss-on-outside
-        @toggle="onMenuToggle(slot, $event)"
-      >
-        <summary
-          class="btn btn-sm td-label-trigger cursor-pointer list-none [&::-webkit-details-marker]:hidden"
-          role="button"
-          aria-haspopup="menu"
-          data-activity-filter-summary
-          :data-i18n-aria-label="`activity.filter.${slot}.label`"
-          :aria-label="$t(`activity.filter.${slot}.label`)"
+      <template v-for="slot in CONTROLS" :key="slot">
+        <UiSelect
+          v-if="slot === 'event'"
+          class="shrink-0"
+          data-activity-filter="event"
+          value-attr="data-activity-filter-value"
+          :model-value="filterValue('event')"
+          :options="eventSelectOptions"
+          selection-attr="aria-current"
+          i18n-aria-label="activity.filter.event.label"
+          :aria-label="$t('activity.filter.event.label')"
+          :summary-attrs="{ 'data-activity-filter-summary': '' }"
+          :text-attrs="{ 'data-activity-filter-text': '' }"
+          @select="(val, ev) => chooseFilter('event', val, ev)"
+        />
+        <details
+          v-else
+          class="dropdown shrink-0"
+          :data-activity-filter="slot"
+          :data-activity-filter-value="filterValue(slot)"
+          data-dismiss-on-outside
+          @toggle="onMenuToggle(slot, $event)"
         >
-          <span data-activity-filter-text>{{ filterSummary(slot) }}</span>
-          <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-            <path d="M6 9.5 12 15.5 18 9.5" />
-          </svg>
-        </summary>
-        <ul class="td-details-menu menu">
-          <li v-if="slot === 'assignee'" class="td-menu-search">
-            <input
-              type="search"
-              class="input input-sm td-input w-full"
-              data-activity-filter-search
-              autocomplete="off"
-              :value="assigneeQuery"
-              :placeholder="$t('filters.assigneeSearch')"
-              :aria-label="$t('filters.assigneeSearch')"
-              @input="onMenuInput('assignee', $event)"
-              @keydown="onMenuKeydown('assignee', $event)"
-            />
-          </li>
-          <li v-else-if="slot === 'task'" class="td-menu-search">
-            <input
-              type="search"
-              class="input input-sm td-input w-full"
-              data-activity-filter-search
-              autocomplete="off"
-              :value="taskQuery"
-              :placeholder="$t('activity.filter.task.search')"
-              :aria-label="$t('activity.filter.task.search')"
-              @input="onMenuInput('task', $event)"
-              @keydown="onMenuKeydown('task', $event)"
-            />
-          </li>
-          <li v-for="(row, index) in filterRows[slot]" :key="row.value">
-            <button
-              type="button"
-              data-activity-filter-option
-              :data-activity-value="row.value"
-              :data-filter-active="index === activeIndex(slot) ? 'true' : 'false'"
-              :aria-current="row.value === filterValue(slot) ? 'true' : 'false'"
-              @click="chooseFilter(slot, row.value, $event)"
-            >{{ row.text }}</button>
-          </li>
-        </ul>
-      </details>
+          <summary
+            class="btn btn-sm td-label-trigger cursor-pointer list-none [&::-webkit-details-marker]:hidden"
+            role="button"
+            aria-haspopup="menu"
+            data-activity-filter-summary
+            :data-i18n-aria-label="`activity.filter.${slot}.label`"
+            :aria-label="$t(`activity.filter.${slot}.label`)"
+          >
+            <span data-activity-filter-text>{{ filterSummary(slot) }}</span>
+            <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M6 9.5 12 15.5 18 9.5" />
+            </svg>
+          </summary>
+          <ul class="td-details-menu menu">
+            <li v-if="slot === 'assignee'" class="td-menu-search">
+              <input
+                type="search"
+                class="input input-sm td-input w-full"
+                data-activity-filter-search
+                autocomplete="off"
+                :value="assigneeQuery"
+                :placeholder="$t('filters.assigneeSearch')"
+                :aria-label="$t('filters.assigneeSearch')"
+                @input="onMenuInput('assignee', $event)"
+                @keydown="onMenuKeydown('assignee', $event)"
+              />
+            </li>
+            <li v-else-if="slot === 'task'" class="td-menu-search">
+              <input
+                type="search"
+                class="input input-sm td-input w-full"
+                data-activity-filter-search
+                autocomplete="off"
+                :value="taskQuery"
+                :placeholder="$t('activity.filter.task.search')"
+                :aria-label="$t('activity.filter.task.search')"
+                @input="onMenuInput('task', $event)"
+                @keydown="onMenuKeydown('task', $event)"
+              />
+            </li>
+            <li v-for="(row, index) in filterRows[slot]" :key="row.value">
+              <button
+                type="button"
+                data-activity-filter-option
+                :data-activity-value="row.value"
+                :data-filter-active="index === activeIndex(slot) ? 'true' : 'false'"
+                :aria-current="row.value === filterValue(slot) ? 'true' : 'false'"
+                @click="chooseFilter(slot, row.value, $event)"
+              >{{ row.text }}</button>
+            </li>
+          </ul>
+        </details>
+      </template>
 
       <button type="button" class="btn btn-ghost btn-sm" data-filter-clear data-i18n="filters.clear" @click="onClear">
         {{ $t("filters.clear") }}

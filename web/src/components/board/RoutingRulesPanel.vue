@@ -48,6 +48,7 @@ import {
   triggerLlmRoutingBootstrap,
 } from "../../stores/llm-routing.js";
 import { pushToast } from "../../stores/ui.js";
+import UiSelect from "../ui/UiSelect.vue";
 
 const props = defineProps({
   roster: {
@@ -67,6 +68,10 @@ const maxRules = computed(() => llmRouting.limits.max_rules);
 const dirty = computed(() => isRoutingDirty());
 const platformCards = computed(() => buildPlatformCatalogCards(llmRouting.modelsByKind));
 const roleOptions = computed(() => deriveRoutingRoleOptions(props.roster, llmRouting.draftRules));
+const targetPlatformOptions = computed(() => [
+  { value: LLM_ROUTING_TARGET_AUTO, label: t("routing.rule.platformAuto"), i18nKey: "routing.rule.platformAuto" },
+  ...LLM_MODEL_ACTOR_KINDS.map((platform) => ({ value: platform, label: platform })),
+]);
 const bootstrapState = computed(() =>
   deriveBootstrapUiState(llmRouting.bootstrap, llmRouting.bootstrapSubmitting),
 );
@@ -346,7 +351,7 @@ onBeforeUnmount(() => {
                 <svg class="td-icon td-icon-xs" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6.5 8 10.5 12 6.5" /></svg>
               </summary>
               <ul
-                class="dropdown-content td-routing-capsule-panel"
+                class="dropdown-content menu td-details-menu td-routing-capsule-panel"
                 role="group"
                 data-i18n-aria-label="routing.rule.rolesLabel"
                 :aria-label="$t('routing.rule.rolesLabel')"
@@ -386,7 +391,7 @@ onBeforeUnmount(() => {
                 <svg class="td-icon td-icon-xs" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6.5 8 10.5 12 6.5" /></svg>
               </summary>
               <ul
-                class="dropdown-content td-routing-capsule-panel"
+                class="dropdown-content menu td-details-menu td-routing-capsule-panel"
                 role="group"
                 data-i18n-aria-label="routing.rule.kindsLabel"
                 :aria-label="$t('routing.rule.kindsLabel')"
@@ -471,21 +476,16 @@ onBeforeUnmount(() => {
               ></textarea>
             </div>
             <div class="td-routing-target">
-              <select
-                class="select select-sm td-select td-routing-kind-select"
+              <UiSelect
+                full-width
                 data-routing-target-kind
-                :value="rule.targetActorKind"
-                data-i18n-aria-label="routing.rule.platformLabel"
+                value-attr="data-routing-target-kind-value"
+                :model-value="rule.targetActorKind"
+                :options="targetPlatformOptions"
+                i18n-aria-label="routing.rule.platformLabel"
                 :aria-label="$t('routing.rule.platformLabel')"
-                @change="onTargetKindChange(idx, $event.target.value)"
-              >
-                <option :value="LLM_ROUTING_TARGET_AUTO" data-i18n="routing.rule.platformAuto">
-                  {{ $t("routing.rule.platformAuto") }}
-                </option>
-                <option v-for="platform in LLM_MODEL_ACTOR_KINDS" :key="platform" :value="platform">
-                  {{ platform }}
-                </option>
-              </select>
+                @update:model-value="onTargetKindChange(idx, $event)"
+              />
               <div class="td-combo td-routing-model-combo" data-routing-model-combo>
                 <input
                   type="text"

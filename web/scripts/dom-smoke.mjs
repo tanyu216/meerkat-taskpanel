@@ -6111,8 +6111,10 @@ export async function run() {
       return {
         fieldTag: field?.tagName ?? null,
         projectTag: project?.tagName ?? null,
-        projectValue: project?.value ?? null,
-        optionCount: project ? project.options.length : 0,
+        projectDismiss: project?.hasAttribute("data-dismiss-on-outside") ?? false,
+        projectValue: project?.getAttribute("data-create-task-project-value") ?? null,
+        optionCount: project ? project.querySelectorAll("[data-ui-select-option]").length : 0,
+        selectedCount: project ? project.querySelectorAll('[data-ui-select-option][aria-selected="true"]').length : 0,
         submitDisabled: submit?.disabled ?? null,
         examples: document.querySelectorAll("[data-create-task] [data-create-task-example]").length,
         twoCol: document.querySelectorAll("[data-create-task] [data-create-two-col]").length,
@@ -6125,9 +6127,29 @@ export async function run() {
       };
     });
     composerCheck(composerState.fieldTag === "TEXTAREA", `the description is a <${composerState.fieldTag}>, not a textarea`);
-    composerCheck(composerState.projectTag === "SELECT" && composerState.optionCount > 0, `the project control is ${composerState.projectTag} with ${composerState.optionCount} options`);
+    composerCheck(
+      composerState.projectTag === "DETAILS" && composerState.projectDismiss && composerState.optionCount > 0 && composerState.selectedCount === 1,
+      `the project control is ${composerState.projectTag} (dismiss=${composerState.projectDismiss}) with ${composerState.optionCount} options and ${composerState.selectedCount} aria-selected`,
+    );
     composerCheck(composerState.projectValue !== null && composerState.projectValue !== "", "the composer opened with no project selected");
     composerCheck(composerState.submitDisabled === true, "an empty box leaves the submit enabled");
+
+    // TP-0780 — opening the project UiSelect and pressing Escape closes only the dropdown, leaving the dialog open
+    await page.click("[data-create-task] [data-create-task-project] > summary");
+    await page.waitForTimeout(80);
+    const projectDropdownOpened = await page.evaluate(
+      () => document.querySelector("[data-create-task] [data-create-task-project]")?.hasAttribute("open") ?? false,
+    );
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(80);
+    const afterProjectEsc = await page.evaluate(() => ({
+      dropdownOpen: document.querySelector("[data-create-task] [data-create-task-project]")?.hasAttribute("open") ?? false,
+      dialogHidden: document.querySelector("[data-create-task]")?.hidden ?? true,
+    }));
+    composerCheck(
+      projectDropdownOpened === true && afterProjectEsc.dropdownOpen === false && afterProjectEsc.dialogHidden === false,
+      `project UiSelect Escape must close dropdown without closing dialog, got opened=${projectDropdownOpened} after=${JSON.stringify(afterProjectEsc)}`,
+    );
     composerCheck(composerState.examples === 3, `found ${composerState.examples} example chips, expected 3`);
     composerCheck(composerState.twoCol === 0, "the old two-column routing form is still rendered");
     composerCheck(composerState.titleField === 1, `the composer has ${composerState.titleField} title seats, expected 1`);
@@ -10833,7 +10855,9 @@ export async function run() {
         }
       };
 
-      // 1. Board + TopBar search + FiltersBar menu search inputs
+      // 1. Board + TopBar search + FiltersBar menu search inputs + zero native <select>
+      const nativeSelectCount = await page.evaluate(() => document.querySelectorAll("select").length);
+      uiPrimitivesCheck(nativeSelectCount === 0, `UI primitives (board): expected 0 native <select> elements, found ${nativeSelectCount}`);
       await auditVisibleIcons("board");
       await auditFormFocus("[data-search-input]", "topbar search");
       const filtersWasHidden = await page.evaluate(() => document.querySelector("[data-filters]")?.hasAttribute("hidden") ?? false);
@@ -10851,11 +10875,12 @@ export async function run() {
       await auditFormFocus("[data-filter-label-search]", "filters label search");
       await page.$eval("[data-filter-label]", (el) => { el.open = false; });
 
-      // 2. Create Task modal — close icon + textarea focus
+      // 2. Create Task modal — close icon + textarea & project UiSelect trigger focus
       await page.click("[data-new-task]");
       await page.waitForTimeout(80);
       await auditVisibleIcons("create-task modal");
       await auditFormFocus("[data-create-task-text]", "create-task textarea");
+      await auditFormFocus("[data-create-task-project] > summary", "create-task project UiSelect");
       await page.click("[data-create-task] [data-modal-close]");
       await page.waitForTimeout(80);
 
