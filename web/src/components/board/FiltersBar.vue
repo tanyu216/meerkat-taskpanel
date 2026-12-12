@@ -14,7 +14,8 @@
  * `[data-filter-clear]`, told apart by the bar it sits in — R15 §2.4).
  *
  * R9 ② — the label control is the third member of one component family, not a
- * lookalike: `.td-label-trigger` is the `.td-select` shell (`app.css`), the value
+ * lookalike: `.td-label-trigger` is the shared dropdown trigger shell (`app.css`,
+ * later unified under `UiSelect` in TP-0780 when `.td-select` was retired), the value
  * is flat text inside it, and the control shares the project switcher's
  * light-dismiss rule by carrying `data-dismiss-on-outside`. The label filter
  * stays a dropdown rather than becoming a third `<select>`: the control's whole

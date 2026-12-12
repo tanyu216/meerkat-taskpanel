@@ -84,7 +84,7 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(["update:modelValue", "change", "select"]);
+const emit = defineEmits(["update:modelValue", "select"]);
 
 const detailsEl = ref(null);
 const summaryEl = ref(null);
@@ -181,7 +181,6 @@ function choose(option, event) {
     close();
   }
   emit("update:modelValue", option.value);
-  emit("change", option.value);
   emit("select", option.value, event);
 }
 

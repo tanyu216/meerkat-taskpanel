@@ -1391,8 +1391,8 @@ svg[data-token-icon][hidden] { display: none; }
    the wrapper and its inline glyph were the workaround for "a `<select>` cannot
    hold a child", and the activity filters are `<details>` panels now, whose
    `<summary>` holds the family's own `.td-label-trigger > .td-icon-sm` caret
-   (`design/fidelity-r15.md` §2.1). `.td-select` itself stays — the create
-   dialog's three fields still wear it (§3). */
+   (`design/fidelity-r15.md` §2.1). TP-0780 subsequently retired `.td-select`
+   itself after migrating the remaining single-select fields onto `UiSelect`. */
 
 /* R12x · B26 — the Activity view's own rules. Every value is an existing token:
    no new hue, no new radius, no new duration — the token set is byte-identical
