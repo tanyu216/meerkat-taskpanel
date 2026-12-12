@@ -1,9 +1,9 @@
 /**
- * Static UI-primitive guard for `web/src/` (TP-0779 · Step 1).
+ * Static UI-primitive guard for `web/src/` (TP-0779 · Step 1, TP-0780 · Step 2).
  *
  * Browser-free, millisecond-fast checks over authored Vue templates and CSS
- * stylesheets so form controls, toggle switches, icons and modal close buttons
- * stay on one canonical pattern and cannot silently drift back:
+ * stylesheets so form controls, toggle switches, selects, icons and modal close
+ * buttons stay on one canonical pattern and cannot silently drift back:
  *
  *   1. `<textarea>` — every textarea carries `td-textarea` (except the
  *      highlight-overlay `MarkdownEditor.vue` which carries `td-md-source`) and
@@ -13,14 +13,20 @@
  *      whitelist retired in TP-0781).
  *   3. Toggle switches — every `<input type="checkbox">` with `toggle` uses the
  *      single canonical `toggle toggle-sm td-toggle` size.
- *   4. Form CSS overrides — `.td-input`, `.td-textarea`, `.td-select`, and
- *      `.td-label-trigger` never use the `background:` shorthand (which wipes
- *      out daisyUI's `background-image` caret), `.td-icon` declares its 16×16px
- *      default, and `.td-textarea` declares `:focus-visible` + `[aria-invalid="true"]`.
+ *   4. Form CSS overrides — `.td-input`, `.td-textarea`, and `.td-label-trigger`
+ *      never use the `background:` shorthand (which wipes out daisyUI's
+ *      `background-image` caret), `.td-icon` declares its 16×16px default,
+ *      `.td-textarea` declares `:focus-visible` + `[aria-invalid="true"]`, and
+ *      `.td-label-trigger` declares `:focus-visible`.
  *   5. `td-icon-*` classes — every `td-icon-*` modifier used in `.vue`
  *      templates has a definition in `web/src/styles/`.
  *   6. Modal close buttons — every `[data-modal-close]` button uses `td-iconbtn`
  *      with an inline `<svg class="td-icon">`, never a bare `✕` character.
+ *   7. Native `<select>` & `.td-select` retired (TP-0780) — zero `<select>` tags
+ *      across `web/src/` `.vue` templates, zero `.td-select` / `.td-routing-kind-select`
+ *      CSS rules in `web/src/styles/`, and `UiSelect.vue` owns the shared
+ *      `<details class="dropdown" data-dismiss-on-outside>` + `.td-label-trigger`
+ *      + `.td-details-menu` shell with `[aria-selected="true"]` highlighting.
  */
 
 import assert from "node:assert/strict";
@@ -232,8 +238,8 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
     assert.deepEqual(violations, [], `toggle primitive violations:\n${violations.join("\n")}`);
   });
 
-  it("forbids background: shorthand on form override classes and requires .td-icon 16px default + .td-textarea focus-visible/aria-invalid", () => {
-    const formClassRe = /\.(?:td-input|td-textarea|td-select|td-label-trigger)(?![\w-])/;
+  it("forbids background: shorthand on form override classes and requires .td-icon 16px default + .td-textarea/.td-label-trigger focus-visible", () => {
+    const formClassRe = /\.(?:td-input|td-textarea|td-label-trigger)(?![\w-])/;
     const shorthandViolations = [];
     for (const rule of ALL_CSS_RULES) {
       if (!formClassRe.test(rule.selector)) continue;
@@ -256,6 +262,14 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
       (rule) => /\.td-textarea\[aria-invalid=["']?true["']?\]/.test(rule.selector) && /border-color\s*:/.test(rule.body),
     );
     assert.ok(textareaInvalid, ".td-textarea must define [aria-invalid=\"true\"] border-color in web/src/styles/");
+
+    const triggerFocusVisible = ALL_CSS_RULES.some((rule) => /\.td-label-trigger:focus-visible\b/.test(rule.selector));
+    assert.ok(triggerFocusVisible, ".td-label-trigger must define :focus-visible in web/src/styles/");
+
+    const menuSelectedHighlight = ALL_CSS_RULES.some(
+      (rule) => /\.td-details-menu\s+button\[aria-selected=["']?true["']?\]/.test(rule.selector),
+    );
+    assert.ok(menuSelectedHighlight, ".td-details-menu must style button[aria-selected=\"true\"] in web/src/styles/");
   });
 
   it("verifies every td-icon-* modifier referenced in templates exists in web/src/styles/", () => {
@@ -323,5 +337,56 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
       }
     }
     assert.deepEqual(violations, [], `aria-invalid binding violations:\n${violations.join("\n")}`);
+  });
+
+  it("forbids native <select> in web/src/**/*.vue, retires .td-select CSS, and verifies UiSelect.vue shell (TP-0780)", () => {
+    const selectViolations = [];
+    for (const file of VUE_FILES) {
+      for (const tag of scanOpenTags(file.template, ["select"])) {
+        selectViolations.push(`${file.rel}: native <select> is forbidden — use UiSelect.vue (${tag.raw})`);
+      }
+    }
+    assert.deepEqual(selectViolations, [], `native <select> violations:\n${selectViolations.join("\n")}`);
+
+    const retiredCssRe = /\.(?:td-select|td-routing-kind-select)(?![\w-])/;
+    const cssViolations = [];
+    for (const rule of ALL_CSS_RULES) {
+      if (retiredCssRe.test(rule.selector)) {
+        cssViolations.push(`${rule.file}: retired selector "${rule.selector}" must be removed`);
+      }
+    }
+    assert.deepEqual(cssViolations, [], `retired .td-select CSS violations:\n${cssViolations.join("\n")}`);
+
+    const uiSelect = VUE_FILES.find((entry) => entry.rel === "web/src/components/ui/UiSelect.vue");
+    assert.ok(uiSelect, "web/src/components/ui/UiSelect.vue must exist");
+
+    const detailsTags = scanOpenTags(uiSelect.template, ["details"]);
+    assert.equal(detailsTags.length, 1, "UiSelect.vue must render a single root <details>");
+    const detailsClasses = classTokens(detailsTags[0].raw);
+    assert.ok(detailsClasses.has("dropdown"), "UiSelect.vue <details> must carry class dropdown");
+    assert.ok(/\bdata-dismiss-on-outside\b/.test(detailsTags[0].raw), "UiSelect.vue <details> must carry data-dismiss-on-outside");
+
+    const summaryTags = scanOpenTags(uiSelect.template, ["summary"]);
+    assert.equal(summaryTags.length, 1, "UiSelect.vue must render one <summary>");
+    const summaryClasses = classTokens(summaryTags[0].raw);
+    for (const cls of ["btn", "btn-sm", "td-label-trigger"]) {
+      assert.ok(summaryClasses.has(cls), `UiSelect.vue <summary> must carry class ${cls}`);
+    }
+
+    const svgTags = scanOpenTags(uiSelect.template, ["svg"]);
+    assert.ok(
+      svgTags.some((tag) => {
+        const cls = classTokens(tag.raw);
+        return cls.has("td-icon") && cls.has("td-icon-sm");
+      }),
+      "UiSelect.vue must include a 14px <svg class=\"td-icon td-icon-sm\"> caret",
+    );
+
+    const ulTags = scanOpenTags(uiSelect.template, ["ul"]);
+    assert.equal(ulTags.length, 1, "UiSelect.vue must render one <ul> menu");
+    const ulClasses = classTokens(ulTags[0].raw);
+    for (const cls of ["dropdown-content", "menu", "td-details-menu"]) {
+      assert.ok(ulClasses.has(cls), `UiSelect.vue <ul> must carry class ${cls}`);
+    }
   });
 });
