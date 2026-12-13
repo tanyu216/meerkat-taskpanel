@@ -30,7 +30,7 @@ import { readAllStyles } from "./support/read-styles.mjs";
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/src");
 const CARD = readFileSync(resolve(SRC, "components/board/Card.vue"), "utf8");
-const DRAWER = readFileSync(resolve(SRC, "components/detail/DetailDrawer.vue"), "utf8");
+const DRAWER = readFileSync(resolve(SRC, "components/detail/DetailHeader.vue"), "utf8");
 const CSS = readAllStyles();
 
 /** The body of the first CSS block whose prelude starts with `marker`. */
@@ -71,7 +71,7 @@ describe("web · the Live marker", () => {
   it("draws the same badge on the board card and in the drawer head", () => {
     for (const [seat, tag] of [
       ["Card.vue", CARD_BADGE],
-      ["DetailDrawer.vue", DRAWER_BADGE],
+      ["DetailHeader.vue", DRAWER_BADGE],
     ]) {
       assert.ok(tag, `${seat} carries no badge span`);
       assert.match(tag, /\bclass="[^"]*\btd-card-live\b[^"]*"/, `${seat}'s badge must wear .td-card-live`);
@@ -112,7 +112,7 @@ describe("web · the Live marker", () => {
   });
 
   it("shows the drawer's badge only while the card's conversation runs", () => {
-    assert.ok(DRAWER_BADGE, "DetailDrawer.vue carries no [data-detail-live] badge");
+    assert.ok(DRAWER_BADGE, "DetailHeader.vue carries no [data-detail-live] badge");
     assert.match(
       DRAWER_BADGE,
       /v-if="[^"]*live_session/,
