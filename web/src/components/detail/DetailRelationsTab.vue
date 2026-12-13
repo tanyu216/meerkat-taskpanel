@@ -155,10 +155,10 @@ function onDependsSelect(value) {
                 </span>
                 <button
                   type="button"
-                  class="td-chip-remove td-rel-remove"
+                  class="td-chip-remove td-rel-remove tooltip tooltip-left"
                   data-detail-depends-remove
                   :aria-label="$t('combo.clear')"
-                  :title="$t('combo.clear')"
+                  :data-tip="$t('combo.clear')"
                   :disabled="readonly"
                   :aria-disabled="readonly ? 'true' : undefined"
                   @click="emit('remove-depends', row)"

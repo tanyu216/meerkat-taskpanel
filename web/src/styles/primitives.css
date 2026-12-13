@@ -1,12 +1,12 @@
 /*
- * Reusable UI primitives (TP-0779 / TP-0780 / TP-0781 / TP-0782 / TP-0786).
+ * Reusable UI primitives (TP-0779 / TP-0780 / TP-0781 / TP-0782 / TP-0786 / TP-0787).
  *
  * Layering contract for Tailwind v4 + daisyUI v5:
  *   1. Standalone brand primitives (no daisyUI component class on the same
  *      element) live inside `@layer components`, so Tailwind utilities (`w-full`,
  *      `ms-auto`, `bg-error/12`, etc.) override them cleanly.
  *   2. Brand overrides paired with daisyUI component classes (`input`, `btn`,
- *      `badge`, `tabs`, `tab`, `menu`, `toggle`, `alert`) and dark-mode `.td-modal-panel`
+ *      `badge`, `tabs`, `tab`, `menu`, `toggle`, `alert`, `tooltip`) and dark-mode `.td-modal-panel`
  *      edge overrides stay unlayered because Tailwind v4 emits `@plugin "daisyui"`
  *      inside `@layer utilities.daisyui.*`, which outranks `@layer components`.
  *   3. All fill declarations use `background-color:` (never `background:`
@@ -678,6 +678,47 @@
   outline: 2px solid var(--brand-accent);
   outline-offset: 2px;
   box-shadow: 0 0 0 4px var(--brand-focus-ring);
+}
+
+/* --------------------------------------------------------------- tooltip */
+
+/* Paired with daisyUI `.tooltip` (TP-0787).
+   - Inactive pseudo-elements are removed from layout (`display: none`) so
+     off-screen tooltips never inflate `scrollWidth` on scroll containers or
+     the viewport at rest.
+   - Direct `:focus-visible` activates tooltips on `<button class="tooltip">`
+     (daisyUI v5's default `:has(:focus-visible)` only matches wrapper hosts).
+   - Restores flex layout where `.tooltip`'s `display: inline-block` would
+     override `.td-iconbtn`, `.td-chip-remove`, or `.td-combo-clear`. */
+.tooltip[data-tip]::before,
+.tooltip::after {
+  z-index: 45;
+}
+.tooltip[data-tip]::before {
+  max-width: 14rem;
+  font-size: var(--text-12);
+  line-height: 1.35;
+  box-shadow: var(--shadow-pop);
+}
+.tooltip:not(:hover):not(:focus-visible):not(:has(:focus-visible)):not(.tooltip-open)::before,
+.tooltip:not(:hover):not(:focus-visible):not(:has(:focus-visible)):not(.tooltip-open)::after {
+  display: none;
+}
+.tooltip[data-tip]:not([data-tip=""]):focus-visible::before,
+.tooltip[data-tip]:not([data-tip=""]):focus-visible::after {
+  opacity: 100%;
+  --tt-pos: 0rem;
+}
+.td-iconbtn.tooltip,
+.td-chip-remove.tooltip {
+  display: inline-flex;
+}
+.td-combo-clear.tooltip {
+  display: none;
+}
+.td-combo-field:has(> input:not(:placeholder-shown)) .td-combo-clear.tooltip,
+.td-combo:has([data-parent-chip]) .td-combo-clear.tooltip {
+  display: inline-flex;
 }
 
 /* ----------------------------------------------------------- error alert */

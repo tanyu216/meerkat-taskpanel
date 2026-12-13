@@ -366,6 +366,9 @@ defineExpose({ focus, clear });
         <span v-if="taskMode" class="td-mono">{{ identifierText(name) }}</span>
         <span v-else>{{ name }}</span>
         <span v-if="taskMode && chipTitle(name)" class="td-combo-title">{{ chipTitle(name) }}</span>
+        <!-- `.td-chip` enforces `overflow: hidden`, so both the chip and its
+             inline remove control intentionally retain native `title` rather
+             than CSS `.tooltip` which would be clipped (TP-0787). -->
         <button
           v-if="hookChipRemove"
           type="button"
@@ -415,10 +418,10 @@ defineExpose({ focus, clear });
       />
       <button
         type="button"
-        class="td-combo-clear"
+        class="td-combo-clear tooltip tooltip-left"
         v-bind="{ [hookClear]: '' }"
         :aria-label="$t('combo.clear')"
-        :title="$t('combo.clear')"
+        :data-tip="$t('combo.clear')"
         :disabled="disabled"
         :aria-disabled="disabled ? 'true' : undefined"
         @click="clearValue"

@@ -363,10 +363,10 @@ function onFiles(event) {
         <h3 class="td-section-title" data-i18n="drawer.description">{{ $t("drawer.description") }}</h3>
         <button
           type="button"
-          class="btn btn-ghost btn-square td-iconbtn"
+          class="btn btn-ghost btn-square td-iconbtn tooltip tooltip-left"
           data-detail-description-edit
           :aria-label="$t('drawer.editDescription')"
-          :title="$t('drawer.editDescription')"
+          :data-tip="$t('drawer.editDescription')"
           :disabled="readonly"
           :aria-disabled="readonly ? 'true' : undefined"
           @click="emit('start-description-edit')"
@@ -437,12 +437,12 @@ function onFiles(event) {
               <button
                 v-if="file.previewKind"
                 type="button"
-                class="btn btn-ghost btn-square td-iconbtn"
+                class="btn btn-ghost btn-square td-iconbtn tooltip tooltip-left"
                 data-attachment-open
                 aria-haspopup="dialog"
                 :aria-controls="file.id ? `td-attachment-preview-${file.id}` : undefined"
                 :aria-label="$t('attachment.previewOpen')"
-                :title="$t('attachment.previewOpen')"
+                :data-tip="$t('attachment.previewOpen')"
                 :disabled="readonly"
                 :aria-disabled="readonly ? 'true' : undefined"
                 @click="emit('toggle-preview', file, $event)"
@@ -454,10 +454,10 @@ function onFiles(event) {
               </button>
               <button
                 type="button"
-                class="btn btn-ghost btn-square td-iconbtn"
+                class="btn btn-ghost btn-square td-iconbtn tooltip tooltip-left"
                 data-attachment-download
                 :aria-label="$t('drawer.attachDownload')"
-                :title="$t('drawer.attachDownload')"
+                :data-tip="$t('drawer.attachDownload')"
                 :aria-busy="busyAttachment === file.id ? 'true' : undefined"
                 :disabled="readonly"
                 :aria-disabled="readonly ? 'true' : undefined"
@@ -469,10 +469,10 @@ function onFiles(event) {
               </button>
               <button
                 type="button"
-                class="btn btn-ghost btn-square td-iconbtn"
+                class="btn btn-ghost btn-square td-iconbtn tooltip tooltip-left"
                 data-attachment-remove
                 :aria-label="$t('drawer.attachRemove')"
-                :title="$t('drawer.attachRemove')"
+                :data-tip="$t('drawer.attachRemove')"
                 :disabled="readonly"
                 :aria-disabled="readonly ? 'true' : undefined"
                 @click="emit('remove-attachment', file)"

@@ -1,6 +1,7 @@
 /**
  * Static UI-primitive guard for `web/src/` (TP-0779 · Step 1, TP-0780 · Step 2,
- * TP-0781 · Step 3, TP-0782 · Step 4, TP-0783 · Step 5, TP-0786 · Step 6).
+ * TP-0781 · Step 3, TP-0782 · Step 4, TP-0783 · Step 5, TP-0786 · Step 6,
+ * TP-0787 · Step 8).
  *
  * Browser-free, millisecond-fast checks over authored Vue templates and CSS
  * stylesheets so form controls, toggle switches, selects, modals, floating menus,
@@ -56,6 +57,13 @@
  *      `<input type="file">`, `MarkdownEditor` transparent overlay `<textarea>`,
  *      and `.td-drawer` overlay drawer) are explicitly frozen in
  *      `RETAINED_NON_DAISYUI_EXCEPTIONS`.
+ *  12. DaisyUI `.tooltip` & anti-clipping boundary (TP-0787) — non-clipping
+ *      toolbar/action controls upgrade native `title` onto daisyUI `.tooltip`
+ *      with explicit anti-overflow direction (`tooltip-bottom` / `tooltip-top` /
+ *      `tooltip-left`), reactive `:data-tip`, preserved `aria-label` /
+ *      `data-i18n-title`, and zero duplicate native `title`; truncation/scroll
+ *      containers explicitly retain native `title` without CSS `.tooltip`
+ *      clipping, and `.td-sidebar` / `.td-cidr-list` keep non-clipping geometry.
  */
 
 import assert from "node:assert/strict";
@@ -97,6 +105,78 @@ const RETAINED_NON_DAISYUI_EXCEPTIONS = Object.freeze([
     tag: "aside",
     hook: "data-detail-drawer",
     reason: "Fixed overlay slide-in task detail drawer (.td-drawer); daisyUI .drawer is a full-page layout wrapper.",
+  }),
+]);
+
+/**
+ * Explicit boundary catalogue of surfaces that intentionally retain native
+ * `title` attributes (TP-0787). Every entry sits inside an `overflow: hidden` /
+ * `overflow-x: auto` / `overflow-y: auto` / `overflow: clip` truncation or
+ * scroll container, is an HTML accessibility attribute (`<iframe title>`), or
+ * carries a DOM-contract-pinned native `title` (`C-RAIL-2 P5`, R8 `.td-id`,
+ * B16 telemetry / `—` missing explanations). CSS `.tooltip` must NOT be applied
+ * to these clipped elements.
+ */
+const RETAINED_NATIVE_TITLE_BOUNDARIES = Object.freeze([
+  Object.freeze({
+    file: "web/src/components/board/Card.vue",
+    reason: "Cards live inside scrollable [data-column-body] (`overflow-y: auto`) and `[data-board]` (`overflow-x: auto; overflow-y: hidden`); `.td-id` also asserts native `title` (R8).",
+  }),
+  Object.freeze({
+    file: "web/src/components/board/ListView.vue",
+    reason: "Truncated identifier cells inside `.td-list` (`overflow: hidden`) assert native `title` (R8).",
+  }),
+  Object.freeze({
+    file: "web/src/components/board/AgentsView.vue",
+    reason: "Truncated table/pulse cells, timestamps, and `.td-st-missing` `—` tooltips inside `overflow: hidden` / `overflow-x: auto` containers.",
+  }),
+  Object.freeze({
+    file: "web/src/components/board/RoutingRulesPanel.vue",
+    reason: "Platform inventory summary, `.td-st-missing` `—`, and truncated `.td-routing-platform-models` (`overflow: hidden; text-overflow: ellipsis`) retain native `title`; rule row actions use `.tooltip`.",
+  }),
+  Object.freeze({
+    file: "web/src/components/board/ActivityView.vue",
+    reason: "Burst count badge and relative `<time>` sit inside 30px scrollable `.td-activity-feed` rows; `[data-activity-open]` uses `.tooltip`.",
+  }),
+  Object.freeze({
+    file: "web/src/components/board/WaitingView.vue",
+    reason: "Truncated project/task cells, timestamps, and watch-rail items sit inside `overflow: hidden` containers.",
+  }),
+  Object.freeze({
+    file: "web/src/components/shell/Sidebar.vue",
+    reason: "Nav/project items and roster rows live inside `.td-sidebar-scroll` (`overflow-y: auto`) and 64px rail (`overflow: clip` `[data-side-icon]` P5 + `[data-project]` A11y fallback).",
+  }),
+  Object.freeze({
+    file: "web/src/components/combo/ComboField.vue",
+    reason: "`.td-chip` (`overflow: hidden`), `.td-chip > .td-chip-remove` (clipped by `.td-chip`), and `.td-combo-menu` options (`overflow-y: auto`) retain native `title`; `.td-combo-clear` uses `.tooltip`.",
+  }),
+  Object.freeze({
+    file: "web/src/components/detail/DetailHeader.vue",
+    reason: "`[data-detail-identifier]` retains native `title` for the R8/R12 identifier contract; `[data-detail-close]` uses `.tooltip`.",
+  }),
+  Object.freeze({
+    file: "web/src/components/detail/DetailRelationsTab.vue",
+    reason: "`.td-dv-card-title` cells carry `overflow: hidden; text-overflow: ellipsis`; `[data-detail-depends-remove]` uses `.tooltip`.",
+  }),
+  Object.freeze({
+    file: "web/src/components/detail/DetailAcceptanceTab.vue",
+    reason: "`.td-dv-card-title` review rows carry `overflow: hidden; text-overflow: ellipsis`.",
+  }),
+  Object.freeze({
+    file: "web/src/components/detail/DetailReportsTab.vue",
+    reason: "Absolute timestamp spans inside `.td-drawer-body` (`overflow-y: auto`).",
+  }),
+  Object.freeze({
+    file: "web/src/components/detail/DetailActivityTab.vue",
+    reason: "Comment/activity timestamp spans pinned by `dom-smoke.mjs` `[title]` checks inside `.td-drawer-body`.",
+  }),
+  Object.freeze({
+    file: "web/src/components/detail/DetailSessionsTab.vue",
+    reason: "B16 telemetry cells, skill chips, routing provenance, timestamps, and `.td-st-missing` `—` spans pinned by native `title` contracts.",
+  }),
+  Object.freeze({
+    file: "web/src/components/detail/DetailAttachmentPreview.vue",
+    reason: "`<iframe :title>` is a required HTML accessibility attribute, not a hover tooltip; `[data-attachment-preview-close]` uses `.tooltip`.",
   }),
 ]);
 
@@ -911,5 +991,172 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
     const drawerClasses = classTokens(drawerAside.raw);
     assert.ok(drawerClasses.has("td-drawer"), "DetailDrawer <aside data-detail-drawer> must keep .td-drawer");
     assert.equal(drawerClasses.has("drawer"), false, "DetailDrawer overlay <aside> must not adopt daisyUI .drawer layout wrapper");
+  });
+
+  it("upgrades non-clipping toolbar & action icon controls onto daisyUI .tooltip with direction, reactive :data-tip and zero duplicate title (TP-0787)", () => {
+    const DIRECTIONS = ["tooltip-top", "tooltip-bottom", "tooltip-left", "tooltip-right"];
+
+    // 1. Global invariant on every `.tooltip` element in `web/src/**/*.vue`:
+    //    explicit direction + reactive `:data-tip` + zero native `title`/`:title`.
+    const tooltipViolations = [];
+    let tooltipCount = 0;
+    for (const file of VUE_FILES) {
+      for (const tag of scanOpenTags(file.template, ["button", "span", "a", "div"])) {
+        const classes = classTokens(tag.raw);
+        if (!classes.has("tooltip")) continue;
+        tooltipCount += 1;
+        if (!DIRECTIONS.some((dir) => classes.has(dir))) {
+          tooltipViolations.push(`${file.rel}: .tooltip missing explicit direction modifier (${tag.raw})`);
+        }
+        if (!/(?:^|\s)(?::|v-bind:)data-tip=/.test(tag.raw)) {
+          tooltipViolations.push(`${file.rel}: .tooltip must bind reactive :data-tip for en/zh switching (${tag.raw})`);
+        }
+        if (/(?:^|\s)(?::|v-bind:)?title=/.test(tag.raw)) {
+          tooltipViolations.push(`${file.rel}: .tooltip must not keep native title/:title (causes double tooltips) (${tag.raw})`);
+        }
+        if (tag.tag === "button" && !/(?:^|\s)(?::|v-bind:)?aria-label=/.test(tag.raw)) {
+          tooltipViolations.push(`${file.rel}: <button class="... tooltip"> must preserve aria-label (${tag.raw})`);
+        }
+      }
+    }
+    assert.ok(tooltipCount >= 24, `expected >= 24 upgraded .tooltip elements across toolbar/action surfaces, found ${tooltipCount}`);
+    assert.deepEqual(tooltipViolations, [], `daisyUI .tooltip violations:\n${tooltipViolations.join("\n")}`);
+
+    // 2. Explicit surface matrix: every non-clipping toolbar & action control carries expected direction + reactive `:data-tip`.
+    const requiredTooltips = [
+      ["web/src/components/shell/TopBar.vue", "button", "data-filter-toggle", ["tooltip-bottom"]],
+      ["web/src/components/shell/TopBar.vue", "span", "data-revision-label", ["tooltip-bottom", "tooltip-end"]],
+      ["web/src/components/shell/SidebarFooter.vue", "button", "data-theme-switch", ["tooltip-top", "tooltip-start"]],
+      ["web/src/components/shell/SidebarFooter.vue", "button", "data-lang-select", ["tooltip-top"]],
+      ["web/src/components/shell/SidebarFooter.vue", "button", "data-access-open", ["tooltip-top", "tooltip-end"]],
+      ["web/src/components/board/Column.vue", "button", "data-column-add", ["tooltip-bottom"]],
+      ["web/src/components/board/RoutingRulesPanel.vue", "button", "data-routing-move-up", ["tooltip-left"]],
+      ["web/src/components/board/RoutingRulesPanel.vue", "button", "data-routing-move-down", ["tooltip-left"]],
+      ["web/src/components/board/RoutingRulesPanel.vue", "button", "data-routing-delete", ["tooltip-left"]],
+      ["web/src/components/review/AccessPanel.vue", "button", "data-cidr-add", ["tooltip-left"]],
+      ["web/src/components/review/AccessPanel.vue", "button", "data-cidr-remove", ["tooltip-left"]],
+      ["web/src/components/review/AccessPanel.vue", "button", "data-token-reveal", ["tooltip-left"]],
+      ["web/src/components/review/AccessPanel.vue", "button", "data-token-copy", ["tooltip-left"]],
+      ["web/src/components/review/AccessPanel.vue", "button", "data-token-reset", ["tooltip-left"]],
+      ["web/src/components/detail/DetailHeader.vue", "button", "data-detail-close", ["tooltip-left"]],
+      ["web/src/components/detail/DetailAttachmentPreview.vue", "button", "data-attachment-preview-close", ["tooltip-left"]],
+      ["web/src/components/detail/DetailDetailsTab.vue", "button", "data-detail-description-edit", ["tooltip-left"]],
+      ["web/src/components/detail/DetailDetailsTab.vue", "button", "data-attachment-open", ["tooltip-left"]],
+      ["web/src/components/detail/DetailDetailsTab.vue", "button", "data-attachment-download", ["tooltip-left"]],
+      ["web/src/components/detail/DetailDetailsTab.vue", "button", "data-attachment-remove", ["tooltip-left"]],
+      ["web/src/components/detail/DetailRelationsTab.vue", "button", "data-detail-depends-remove", ["tooltip-left"]],
+      ["web/src/components/board/ActivityView.vue", "button", "data-activity-open", ["tooltip-left"]],
+    ];
+    for (const [rel, tagName, hook, expectedDirs] of requiredTooltips) {
+      const file = VUE_FILES.find((entry) => entry.rel === rel);
+      assert.ok(file, `missing Vue file ${rel}`);
+      const matches = scanOpenTags(file.template, [tagName]).filter((tag) => hasHtmlAttr(tag.raw, hook));
+      assert.ok(matches.length >= 1, `${rel}: missing <${tagName} ${hook}>`);
+      for (const match of matches) {
+        const classes = classTokens(match.raw);
+        for (const cls of ["tooltip", ...expectedDirs]) {
+          assert.ok(classes.has(cls), `${rel}: <${tagName} ${hook}> must carry class ${cls} (${match.raw})`);
+        }
+        assert.match(match.raw, /(?:^|\s)(?::|v-bind:)data-tip=/, `${rel}: <${tagName} ${hook}> must bind :data-tip`);
+      }
+    }
+
+    // 3. RoutingRulesPanel row actions preserve their `data-i18n-title` hooks alongside `:data-tip`.
+    const routingFile = VUE_FILES.find((entry) => entry.rel === "web/src/components/board/RoutingRulesPanel.vue");
+    for (const [hook, key] of [
+      ["data-routing-move-up", "routing.rule.moveUp"],
+      ["data-routing-move-down", "routing.rule.moveDown"],
+      ["data-routing-delete", "routing.rule.delete"],
+    ]) {
+      const btn = scanOpenTags(routingFile.template, ["button"]).find((tag) => hasHtmlAttr(tag.raw, hook));
+      assert.equal(readStaticAttr(btn.raw, "data-i18n-title"), key, `RoutingRulesPanel [${hook}] must preserve data-i18n-title="${key}"`);
+    }
+
+    // 4. Every `UiModal.vue` close button and `ComboField.vue` `.td-combo-clear` carry `.tooltip.tooltip-left` + `:data-tip`.
+    const uiModal = VUE_FILES.find((entry) => entry.rel === "web/src/components/ui/UiModal.vue");
+    const modalCloseBtns = scanOpenTags(uiModal.template, ["button"]).filter((tag) => classTokens(tag.raw).has("td-iconbtn"));
+    assert.equal(modalCloseBtns.length, 3, `UiModal.vue must have 3 close button template branches, found ${modalCloseBtns.length}`);
+    for (const btn of modalCloseBtns) {
+      const cls = classTokens(btn.raw);
+      assert.ok(cls.has("tooltip") && cls.has("tooltip-left"), `UiModal close button must carry tooltip tooltip-left (${btn.raw})`);
+      assert.match(btn.raw, /(?:^|\s):data-tip=/, `UiModal close button must bind :data-tip (${btn.raw})`);
+    }
+
+    const comboFile = VUE_FILES.find((entry) => entry.rel === "web/src/components/combo/ComboField.vue");
+    const comboClear = scanOpenTags(comboFile.template, ["button"]).find((tag) => classTokens(tag.raw).has("td-combo-clear"));
+    assert.ok(comboClear, "ComboField.vue must render .td-combo-clear");
+    assert.ok(
+      classTokens(comboClear.raw).has("tooltip") && classTokens(comboClear.raw).has("tooltip-left"),
+      "ComboField .td-combo-clear must carry tooltip tooltip-left",
+    );
+    // `.td-chip-remove` inside `.td-chip` (`overflow: hidden`) MUST stay native `title` (no `.tooltip`).
+    const comboChipRemove = scanOpenTags(comboFile.template, ["button"]).find((tag) => classTokens(tag.raw).has("td-chip-remove"));
+    assert.ok(comboChipRemove, "ComboField.vue must render .td-chip-remove");
+    assert.equal(classTokens(comboChipRemove.raw).has("tooltip"), false, "ComboField .td-chip-remove sits inside overflow:hidden .td-chip and must retain native title");
+    assert.match(comboChipRemove.raw, /(?:^|\s):title=/, "ComboField .td-chip-remove must retain native :title");
+  });
+
+  it("enforces anti-clipping container rules and freezes retained native title boundaries (TP-0787)", () => {
+    // 1. Clipped / scrollable data views must NOT apply CSS `.tooltip` inside overflow-clipped containers.
+    const clippedNoTooltipFiles = [
+      "web/src/components/board/Card.vue",
+      "web/src/components/board/ListView.vue",
+      "web/src/components/board/AgentsView.vue",
+      "web/src/components/board/WaitingView.vue",
+      "web/src/components/detail/DetailSessionsTab.vue",
+      "web/src/components/detail/DetailAcceptanceTab.vue",
+      "web/src/components/detail/DetailReportsTab.vue",
+      "web/src/components/detail/DetailActivityTab.vue",
+      "web/src/components/shell/Sidebar.vue",
+    ];
+    for (const rel of clippedNoTooltipFiles) {
+      const file = VUE_FILES.find((entry) => entry.rel === rel);
+      assert.ok(file, `missing Vue file ${rel}`);
+      const hasTooltip = scanOpenTags(file.template, ["button", "span", "div", "a", "time", "dd"]).some((tag) =>
+        classTokens(tag.raw).has("tooltip"),
+      );
+      assert.equal(hasTooltip, false, `${rel} contains overflow-clipped content and must not apply CSS .tooltip`);
+    }
+
+    // 2. Every file with remaining native `title`/`:title` on HTML elements is accounted for in `RETAINED_NATIVE_TITLE_BOUNDARIES`.
+    const allowedNativeFiles = new Set(RETAINED_NATIVE_TITLE_BOUNDARIES.map((entry) => entry.file));
+    const nativeTitleUnexpected = [];
+    for (const file of VUE_FILES) {
+      for (const tag of scanOpenTags(file.template, ["button", "span", "div", "a", "time", "dd", "iframe"])) {
+        if (!/(?:^|\s)(?::|v-bind:)?title=/.test(tag.raw)) continue;
+        if (!allowedNativeFiles.has(file.rel)) {
+          nativeTitleUnexpected.push(`${file.rel}: unexpected native title outside RETAINED_NATIVE_TITLE_BOUNDARIES (${tag.raw})`);
+        }
+      }
+    }
+    assert.deepEqual(nativeTitleUnexpected, [], `unclassified native title attributes:\n${nativeTitleUnexpected.join("\n")}`);
+
+    // 3. Anti-clipping CSS guarantees: `.td-sidebar` is overflow:visible (`.td-sidebar-scroll` scrolls),
+    //    `.td-cidr-list` drops `overflow: hidden`, and `primitives.css` hides inactive tooltip pseudo-elements.
+    const sidebarRule = ALL_CSS_RULES.find((rule) => rule.selector === ".td-sidebar");
+    assert.ok(sidebarRule, ".td-sidebar rule must exist");
+    assert.match(sidebarRule.body, /\boverflow\s*:\s*visible\b/, ".td-sidebar must use overflow: visible so SidebarFooter tooltips are never clipped");
+    const sidebarScrollRule = ALL_CSS_RULES.find((rule) => rule.selector === ".td-sidebar-scroll");
+    assert.ok(sidebarScrollRule && /\boverflow-y\s*:\s*auto\b/.test(sidebarScrollRule.body), ".td-sidebar-scroll must own overflow-y: auto");
+
+    const cidrListRule = ALL_CSS_RULES.find((rule) => rule.selector === ".td-cidr-list");
+    assert.ok(cidrListRule, ".td-cidr-list rule must exist");
+    assert.equal(/\boverflow\s*:\s*hidden\b/.test(cidrListRule.body), false, ".td-cidr-list must not use overflow: hidden (clips [data-cidr-remove] tooltip)");
+
+    const tooltipHideRule = ALL_CSS_RULES.find(
+      (rule) => /\.tooltip:not\(:hover\)/.test(rule.selector) && /\bdisplay\s*:\s*none\b/.test(rule.body),
+    );
+    assert.ok(tooltipHideRule, "primitives.css must hide inactive .tooltip pseudo-elements from layout to prevent horizontal overflow at rest");
+
+    const tooltipFocusRule = ALL_CSS_RULES.find(
+      (rule) => /\.tooltip\[data-tip\][^,]*:focus-visible::before/.test(rule.selector) && /\bopacity\s*:\s*(?:100%|1)(?=[;\s}]|$)/.test(rule.body),
+    );
+    assert.ok(tooltipFocusRule, "primitives.css must activate .tooltip on direct :focus-visible");
+
+    // 4. Tooltip anti-clipping rule is registered in AGENTS.md & docs/agents/rule-enforcement-map.md.
+    const agentsMd = readFileSync(resolve(ROOT, "AGENTS.md"), "utf8");
+    assert.ok(agentsMd.includes("data-tip"), "AGENTS.md must document daisyUI tooltip (data-tip) anti-clipping rule");
+    const mapMd = readFileSync(resolve(ROOT, "docs/agents/rule-enforcement-map.md"), "utf8");
+    assert.ok(mapMd.includes("data-tip") && mapMd.includes("TP-0787"), "docs/agents/rule-enforcement-map.md must document TP-0787 tooltip & anti-clipping guard");
   });
 });

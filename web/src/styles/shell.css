@@ -23,9 +23,23 @@
   gap: var(--space-5);
   width: 248px;
   padding: var(--space-4) var(--space-3);
-  overflow-y: auto;
+  overflow: visible;
   border-right: var(--border) solid var(--brand-border);
   background-color: var(--brand-sunken);
+}
+/* Scrollable upper sidebar body (nav + projects + agents) keeps `overflow-y: auto`
+   isolated from `<SidebarFooter />`, so footer `.tooltip` popovers are never clipped
+   (TP-0787). Full-bleed negative inline margin + matching padding preserves the 6px
+   left bleed of `[data-assignee-item][data-assignee-active="true"]`. */
+.td-sidebar-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-height: 0;
+  margin-inline: calc(var(--space-3) * -1);
+  padding-inline: var(--space-3);
+  overflow-y: auto;
 }
 
 .td-nav {
@@ -1105,6 +1119,12 @@ button.td-prop-value:hover {
     padding: var(--space-2) 4px;
     align-items: center;
   }
+  .td-sidebar-scroll {
+    width: calc(100% + 8px);
+    margin-inline: -4px;
+    padding-inline: 4px;
+    align-items: center;
+  }
   [data-sidebar] [data-side-label],
   [data-sidebar] [data-side-text],
   [data-sidebar] [data-side-name],
@@ -1154,6 +1174,23 @@ button.td-prop-value:hover {
   }
   .td-access-cell + .td-access-cell {
     border-block-start: 1px solid var(--brand-border);
+  }
+  /* In the 64px/56px rail, stacked footer cells hug the viewport's left edge:
+     open tooltips rightward over `<main>` so they never clip against the rail
+     or overflow left (TP-0787). */
+  .td-access-cell.tooltip[data-tip]::before {
+    left: var(--tt-off);
+    right: auto;
+    inset-inline: var(--tt-off) auto;
+    inset-block: 50% auto;
+    transform: translateX(calc(var(--tt-pos, -0.25rem) + 0.25rem)) translateY(-50%);
+  }
+  .td-access-cell.tooltip::after {
+    left: calc(var(--tt-tail) + 1px);
+    right: auto;
+    inset-inline: calc(var(--tt-tail) + 1px) auto;
+    inset-block: 50% auto;
+    transform: translateX(var(--tt-pos, -0.25rem)) translateY(-50%) rotate(90deg);
   }
   .td-caret {
     display: none;

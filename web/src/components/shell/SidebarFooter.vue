@@ -115,12 +115,12 @@ onBeforeUnmount(() => {
   <div class="grid grid-cols-3 mt-auto border-t border-t-(--brand-border)" data-access-status>
     <button
       type="button"
-      class="td-access-cell"
+      class="td-access-cell tooltip tooltip-top tooltip-start"
       data-access-cell
       data-theme-switch
       :data-theme-mode="themeMode"
       :aria-label="themeAria"
-      :title="themeAria"
+      :data-tip="themeAria"
       @click="cycleTheme"
     >
       <!-- The glyph's visibility is the **presence** of `hidden`, not its value
@@ -151,14 +151,14 @@ onBeforeUnmount(() => {
 
     <button
       type="button"
-      class="td-access-cell"
+      class="td-access-cell tooltip tooltip-top"
       data-access-cell
       data-lang-select
       ref="langTrigger"
       aria-haspopup="menu"
       :aria-expanded="langOpen ? 'true' : 'false'"
       :aria-label="$t('access.lang.open')"
-      :title="$t('access.lang.open')"
+      :data-tip="$t('access.lang.open')"
       @click="toggleLang"
     >
       <svg class="td-icon size-3.5" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -172,12 +172,12 @@ onBeforeUnmount(() => {
 
     <button
       type="button"
-      class="td-access-cell"
+      class="td-access-cell tooltip tooltip-top tooltip-end"
       data-access-cell
       data-access-open
       aria-haspopup="dialog"
       :aria-label="$t('access.open')"
-      :title="$t('access.open')"
+      :data-tip="$t('access.open')"
       @click="accessOpen = true"
     >
       <svg class="td-icon size-3.5" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
