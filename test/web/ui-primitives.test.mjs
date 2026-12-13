@@ -95,7 +95,7 @@ const RETAINED_NON_DAISYUI_EXCEPTIONS = Object.freeze([
     id: "detail-overlay-drawer",
     file: "web/src/components/detail/DetailDrawer.vue",
     tag: "aside",
-    hook: "data-detail",
+    hook: "data-detail-drawer",
     reason: "Fixed overlay slide-in task detail drawer (.td-drawer); daisyUI .drawer is a full-page layout wrapper.",
   }),
 ]);
@@ -167,6 +167,17 @@ function readStaticAttr(tagRaw, name) {
   const match = re.exec(tagRaw);
   if (!match) return null;
   return match[1] ?? match[2] ?? "";
+}
+
+/**
+ * Return true when `tagRaw` declares an exact HTML attribute name.
+ * Uses HTML attribute whitespace/delimiter boundaries rather than JS `\b`
+ * so hyphenated `data-*` attributes never prefix-match a sibling attribute
+ * (e.g. `data-detail` must not match `data-detail-drawer`).
+ */
+function hasHtmlAttr(tagRaw, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|\\s)${escaped}(?=[\\s/>=])`).test(tagRaw);
 }
 
 /** Split static `class="..."` attribute into a Set of class tokens. */
@@ -386,7 +397,7 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
     let count = 0;
     for (const file of VUE_FILES) {
       for (const openTag of scanOpenTags(file.template, ["button"])) {
-        if (!/\bdata-modal-close\b/.test(openTag.raw)) continue;
+        if (!hasHtmlAttr(openTag.raw, "data-modal-close")) continue;
         count += 1;
         const closeIdx = file.template.indexOf("</button>", openTag.end);
         const inner = closeIdx === -1 ? "" : file.template.slice(openTag.end, closeIdx);
@@ -422,7 +433,7 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
     for (const [rel, tagName, hook] of required) {
       const file = VUE_FILES.find((entry) => entry.rel === rel);
       assert.ok(file, `missing Vue file ${rel}`);
-      const match = scanOpenTags(file.template, [tagName]).find((tag) => new RegExp(`\\b${hook}\\b`).test(tag.raw));
+      const match = scanOpenTags(file.template, [tagName]).find((tag) => hasHtmlAttr(tag.raw, hook));
       if (!match) {
         violations.push(`${rel}: missing <${tagName} ${hook}>`);
       } else if (!/(?:^|\s)(?::|v-bind:)aria-invalid=/.test(match.raw)) {
@@ -457,7 +468,7 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
     assert.equal(detailsTags.length, 1, "UiSelect.vue must render a single root <details>");
     const detailsClasses = classTokens(detailsTags[0].raw);
     assert.ok(detailsClasses.has("dropdown"), "UiSelect.vue <details> must carry class dropdown");
-    assert.ok(/\bdata-dismiss-on-outside\b/.test(detailsTags[0].raw), "UiSelect.vue <details> must carry data-dismiss-on-outside");
+    assert.ok(hasHtmlAttr(detailsTags[0].raw, "data-dismiss-on-outside"), "UiSelect.vue <details> must carry data-dismiss-on-outside");
 
     const summaryTags = scanOpenTags(uiSelect.template, ["summary"]);
     assert.equal(summaryTags.length, 1, "UiSelect.vue must render one <summary>");
@@ -525,7 +536,7 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
 
       // No hand-rolled modal scrim wrappers left in modal consumers (DetailDrawer's own drawer scrim [data-detail-overlay] is excluded).
       for (const divTag of scanOpenTags(file.template, ["div"])) {
-        if (/\bdata-detail-overlay\b/.test(divTag.raw)) continue;
+        if (hasHtmlAttr(divTag.raw, "data-detail-overlay")) continue;
         const classes = classTokens(divTag.raw);
         if (classes.has("fixed") && classes.has("inset-0") && (classes.has("bg-(--brand-scrim)") || classes.has("td-scrim") || classes.has("td-access-scrim"))) {
           assert.fail(`${rel}: hand-rolled modal scrim must be replaced by UiModal.vue (${divTag.raw})`);
@@ -716,13 +727,13 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
     const toastFile = VUE_FILES.find((entry) => entry.rel === "web/src/components/shell/ToastRegion.vue");
     assert.ok(toastFile, "missing web/src/components/shell/ToastRegion.vue");
 
-    const toastRegions = scanOpenTags(toastFile.template, ["div"]).filter((tag) => /\bdata-toast-region\b/.test(tag.raw));
+    const toastRegions = scanOpenTags(toastFile.template, ["div"]).filter((tag) => hasHtmlAttr(tag.raw, "data-toast-region"));
     assert.equal(toastRegions.length, 1, "ToastRegion.vue must render one [data-toast-region]");
     for (const cls of ["toast", "toast-end", "toast-bottom"]) {
       assert.ok(classTokens(toastRegions[0].raw).has(cls), `ToastRegion [data-toast-region] must carry daisyUI class ${cls}`);
     }
 
-    const toastItems = scanOpenTags(toastFile.template, ["div"]).filter((tag) => /(?:^|\s)data-toast(?=[\s/>=])/.test(tag.raw));
+    const toastItems = scanOpenTags(toastFile.template, ["div"]).filter((tag) => hasHtmlAttr(tag.raw, "data-toast"));
     assert.ok(toastItems.length >= 2, `ToastRegion.vue must render template + live [data-toast] items, found ${toastItems.length}`);
     for (const item of toastItems) {
       const classes = classTokens(item.raw);
@@ -739,7 +750,7 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
     // 2. Error alerts (.td-error and .td-routing-bootstrap-error) → daisyUI .alert.alert-vertical
     const appFile = VUE_FILES.find((entry) => entry.rel === "web/src/App.vue");
     assert.ok(appFile, "missing web/src/App.vue");
-    const errorEl = scanOpenTags(appFile.template, ["div"]).find((tag) => /\bdata-error-state\b/.test(tag.raw));
+    const errorEl = scanOpenTags(appFile.template, ["div"]).find((tag) => hasHtmlAttr(tag.raw, "data-error-state"));
     assert.ok(errorEl, "App.vue must render [data-error-state]");
     for (const cls of ["alert", "alert-vertical", "td-error"]) {
       assert.ok(classTokens(errorEl.raw).has(cls), `App.vue [data-error-state] must carry class ${cls}`);
@@ -747,7 +758,7 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
 
     const routingFile = VUE_FILES.find((entry) => entry.rel === "web/src/components/board/RoutingRulesPanel.vue");
     assert.ok(routingFile, "missing web/src/components/board/RoutingRulesPanel.vue");
-    const bootstrapErrEl = scanOpenTags(routingFile.template, ["div"]).find((tag) => /\bdata-routing-bootstrap-error\b/.test(tag.raw));
+    const bootstrapErrEl = scanOpenTags(routingFile.template, ["div"]).find((tag) => hasHtmlAttr(tag.raw, "data-routing-bootstrap-error"));
     assert.ok(bootstrapErrEl, "RoutingRulesPanel.vue must render [data-routing-bootstrap-error]");
     for (const cls of ["alert", "alert-vertical", "td-routing-bootstrap-error"]) {
       assert.ok(classTokens(bootstrapErrEl.raw).has(cls), `RoutingRulesPanel [data-routing-bootstrap-error] must carry class ${cls}`);
@@ -813,7 +824,7 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
     const activityFile = VUE_FILES.find((entry) => entry.rel === "web/src/components/board/ActivityView.vue");
     assert.ok(activityFile, "missing web/src/components/board/ActivityView.vue");
 
-    const detailTags = scanOpenTags(activityFile.template, ["details"]).filter((tag) => /\bdata-activity-detail\b/.test(tag.raw));
+    const detailTags = scanOpenTags(activityFile.template, ["details"]).filter((tag) => hasHtmlAttr(tag.raw, "data-activity-detail"));
     assert.equal(detailTags.length, 1, "ActivityView.vue must render one native <details data-activity-detail>");
     for (const cls of ["collapse", "td-activity-detail"]) {
       assert.ok(classTokens(detailTags[0].raw).has(cls), `ActivityView [data-activity-detail] must carry class ${cls}`);
@@ -849,13 +860,19 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
       ],
     );
 
+    // Exact HTML attribute boundary check: hyphenated `data-*` attributes must never prefix-match sibling hooks.
+    assert.equal(hasHtmlAttr('<aside class="td-drawer" data-detail-drawer tabindex="-1">', "data-detail-drawer"), true);
+    assert.equal(hasHtmlAttr('<aside class="td-drawer" data-detail-drawer tabindex="-1">', "data-detail"), false);
+    assert.equal(hasHtmlAttr('<aside class="td-drawer" data-detail-foo tabindex="-1">', "data-detail-drawer"), false);
+    assert.equal(hasHtmlAttr('<div class="toast" data-toast-region>', "data-toast"), false);
+    assert.equal(hasHtmlAttr('<div class="alert td-toast" data-toast>', "data-toast"), true);
+    assert.equal(hasHtmlAttr('<div :data-detail-drawer="open">', "data-detail-drawer"), false);
+
     // Every whitelisted exception exists with its exact non-daisyUI contract.
     for (const exception of RETAINED_NON_DAISYUI_EXCEPTIONS) {
       const file = VUE_FILES.find((entry) => entry.rel === exception.file);
       assert.ok(file, `missing retained exception file ${exception.file}`);
-      const match = scanOpenTags(file.template, [exception.tag]).find((tag) =>
-        new RegExp(`\\b${exception.hook}\\b`).test(tag.raw),
-      );
+      const match = scanOpenTags(file.template, [exception.tag]).find((tag) => hasHtmlAttr(tag.raw, exception.hook));
       assert.ok(match, `${exception.file}: missing <${exception.tag} ${exception.hook}> for retained exception ${exception.id}`);
     }
 
@@ -868,7 +885,7 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
         if (type !== "file") continue;
         fileInputCount += 1;
         const classes = classTokens(tag.raw);
-        if (file.rel !== "web/src/components/detail/DetailDetailsTab.vue" || !classes.has("sr-only") || !/\bdata-attachment-file\b/.test(tag.raw)) {
+        if (file.rel !== "web/src/components/detail/DetailDetailsTab.vue" || !classes.has("sr-only") || !hasHtmlAttr(tag.raw, "data-attachment-file")) {
           fileInputViolations.push(`${file.rel}: unexpected <input type="file"> outside retained exception (${tag.raw})`);
         }
         if (classes.has("file-input")) {
@@ -881,17 +898,18 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
 
     // 2. MarkdownEditor transparent overlay <textarea> stays stacked over <pre data-md-highlight> without daisyUI textarea.
     const mdFile = VUE_FILES.find((entry) => entry.rel === "web/src/components/create/MarkdownEditor.vue");
-    const mdTextarea = scanOpenTags(mdFile.template, ["textarea"]).find((tag) => /\bdata-md-source\b/.test(tag.raw));
+    const mdTextarea = scanOpenTags(mdFile.template, ["textarea"]).find((tag) => hasHtmlAttr(tag.raw, "data-md-source"));
     const mdClasses = classTokens(mdTextarea.raw);
     assert.ok(mdClasses.has("td-md-text") && mdClasses.has("td-md-source"), "MarkdownEditor <textarea> must keep td-md-text td-md-source overlay classes");
     assert.equal(mdClasses.has("textarea"), false, "MarkdownEditor overlay <textarea> must not carry daisyUI textarea");
-    assert.ok(scanOpenTags(mdFile.template, ["pre"]).some((tag) => /\bdata-md-highlight\b/.test(tag.raw)), "MarkdownEditor must keep paired <pre data-md-highlight>");
+    assert.ok(scanOpenTags(mdFile.template, ["pre"]).some((tag) => hasHtmlAttr(tag.raw, "data-md-highlight")), "MarkdownEditor must keep paired <pre data-md-highlight>");
 
     // 3. DetailDrawer stays a fixed overlay .td-drawer (never daisyUI .drawer page wrapper).
     const drawerFile = VUE_FILES.find((entry) => entry.rel === "web/src/components/detail/DetailDrawer.vue");
-    const drawerAside = scanOpenTags(drawerFile.template, ["aside"]).find((tag) => /\bdata-detail\b/.test(tag.raw));
+    const drawerAside = scanOpenTags(drawerFile.template, ["aside"]).find((tag) => hasHtmlAttr(tag.raw, "data-detail-drawer"));
+    assert.ok(drawerAside, "DetailDrawer.vue must render <aside data-detail-drawer>");
     const drawerClasses = classTokens(drawerAside.raw);
-    assert.ok(drawerClasses.has("td-drawer"), "DetailDrawer <aside data-detail> must keep .td-drawer");
+    assert.ok(drawerClasses.has("td-drawer"), "DetailDrawer <aside data-detail-drawer> must keep .td-drawer");
     assert.equal(drawerClasses.has("drawer"), false, "DetailDrawer overlay <aside> must not adopt daisyUI .drawer layout wrapper");
   });
 });
