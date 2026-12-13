@@ -43,7 +43,7 @@ import AccessPanel from "./components/review/AccessPanel.vue";
  * detail / states / access surfaces).
  */
 function onKeydown(event) {
-  if (event.key !== "Escape") return;
+  if (event.key !== "Escape" || event.defaultPrevented) return;
   // TP-0125 — the confirmation is the topmost layer: Escape keeps the card
   // (the safe choice) before it dismisses anything underneath.
   if (confirm.open) return dismissConfirm();
@@ -91,7 +91,7 @@ function onPopState() {
 }
 
 onMounted(() => {
-  document.addEventListener("keydown", onKeydown);
+  globalThis.addEventListener?.("keydown", onKeydown);
   uninstallLightDismiss = installLightDismiss(document);
   uninstallAnchoredMenus = installAnchoredMenus(document);
   // The boot itself is an "an address arrived" event (§4.3): resolve the address
@@ -105,7 +105,7 @@ onMounted(() => {
   initBoard();
 });
 onUnmounted(() => {
-  document.removeEventListener("keydown", onKeydown);
+  globalThis.removeEventListener?.("keydown", onKeydown);
   globalThis.removeEventListener?.("popstate", onPopState);
   uninstallLightDismiss();
   uninstallAnchoredMenus();

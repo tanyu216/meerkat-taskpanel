@@ -855,6 +855,30 @@ svg[data-token-icon][hidden] { display: none; }
 .td-input[aria-invalid="true"] {
   border-color: var(--color-error);
 }
+/* Flat variant for inline combobox inputs (`ComboField.vue`, TP-0781):
+   transcribed from the prototype's `.td-input-flat` (`design/prototype/src/input.css:3138`)
+   while inheriting `.td-input`'s 3px brand focus halo and suppressing daisyUI's
+   2px focus outline. Uses `background-color:` (never `background:` shorthand). */
+.td-input-flat {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 6px;
+  font-size: var(--text-13);
+  background-color: transparent;
+  border-color: transparent;
+  border-radius: var(--radius-selector);
+}
+.td-input-flat:hover {
+  border-color: var(--brand-border);
+  background-color: var(--brand-hover);
+}
+.td-input-flat:focus,
+.td-input-flat:focus-visible {
+  outline: none;
+  border-color: var(--brand-accent);
+  background-color: var(--brand-surface);
+  box-shadow: 0 0 0 3px var(--brand-focus-ring);
+}
 /* R9 ② / TP-0780 — unified dropdown select trigger shell (`.td-label-trigger`):
    the 32px field height on the 4px grid, 12px/400 ink face on the surface,
    brand hairline and radius, and the 14px caret parked at `right 6px` — the
@@ -2757,25 +2781,22 @@ svg[data-token-icon][hidden] { display: none; }
 
 /* ------------------------------------------------------- dialog dark edge -- */
 
-/* R8 ① — in the dark the create dialogs' panel edge is the **strong** hairline.
-   `--brand-border` (`#1f262a`) sits on both the canvas (`#0f1417`) and the panel
-   surface (`#161b1e`), so the panel has no readable edge there; `-strong`
-   (`#313b41`) gives it one. The panel's *surface* is deliberately untouched —
-   this is the edge, not the face — and the light never reaches this rule, so
-   `--brand-border` still draws it there. Both dialogs share the geometry
-   (B11 rides B10's `.modal-box`), so both are named. Specificity is not the
-   load-bearing part: `app.css` is unlayered and Tailwind's utilities are not, so
-   this beats the `border-(--brand-border)` utility whoever is more specific. */
-html[data-theme="dark"] [data-create-task-panel],
-html[data-theme="dark"] [data-create-project-panel] {
+/* R8 ① / TP-0781 — in the dark every `UiModal` panel edge is the **strong**
+   hairline. `--brand-border` (`#1f262a`) sits on both the canvas (`#0f1417`)
+   and the panel surface (`#161b1e`), so the panel has no readable edge there;
+   `-strong` (`#313b41`) gives it one. The panel's *surface* is deliberately
+   untouched — this is the edge, not the face — and the light never reaches this
+   rule, so `--brand-border` still draws it there. Specificity is not the
+   load-bearing part: `app.css` is unlayered and Tailwind's utilities are not,
+   so this beats the `border-(--brand-border)` utility whoever is more specific. */
+html[data-theme="dark"] .td-modal-panel {
   border-color: var(--brand-border-strong);
 }
 
 /* The `auto` theme resolves to the dark palette by media query alone (F5), so the
    rule is restated for it — the same twin the token layer carries. */
 @media (prefers-color-scheme: dark) {
-  html[data-theme="auto"] [data-create-task-panel],
-  html[data-theme="auto"] [data-create-project-panel] {
+  html[data-theme="auto"] .td-modal-panel {
     border-color: var(--brand-border-strong);
   }
 }
@@ -3372,16 +3393,18 @@ button.td-prop-value:hover {
 
 /* ------------------------------------------------------- access settings -- */
 
-/* B19 · the settings dialog is the prototype's **centred modal**, not a right-hand
-   drawer (R6 ③, ruling F1): the same floating-panel geometry as the states
-   showcase, narrowed to a settings column. `[hidden]` has to be restated because
-   the `display:flex` below is an author declaration and the UA sheet's
-   `[hidden]{display:none}` is not. The measured width is 480px — the spec's
-   920px belonged to the *shared* rule the panel overrides (R2).
+/* `UiModal` centered transition variant (TP-0781, preserving B19's centred
+   modal geometry: R6 ③, ruling F1). `[hidden]` is restated explicitly because
+   `display: flex` below is an author declaration and outranks the UA sheet.
    The closed face (`opacity` / `visibility` / `scale(.98)`) and the 180ms pair
-   are the prototype's own: the component keeps the panel mounted for one frame
+   are the prototype's own: `UiModal` keeps the panel mounted for one frame
    after `data-state` flips so the transition has a start point. */
-.td-access-panel {
+.td-modal-scrim[hidden],
+.td-modal-backdrop[hidden],
+.td-modal-panel-centered[hidden] {
+  display: none;
+}
+.td-modal-panel-centered {
   position: fixed;
   top: 50%;
   left: 50%;
@@ -3401,12 +3424,23 @@ button.td-prop-value:hover {
     transform var(--dur-2) var(--ease-brand),
     visibility var(--dur-2) var(--ease-brand);
 }
-.td-access-panel[data-state="open"] {
+.td-modal-panel-centered[data-state="open"] {
   opacity: 1;
   visibility: visible;
   transform: translate(-50%, -50%) scale(1);
 }
-.td-access-panel[hidden] { display: none; }
+.td-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: var(--brand-scrim);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-2) var(--ease-brand);
+}
+.td-modal-backdrop[data-state="open"] {
+  opacity: 1;
+  pointer-events: auto;
+}
 .td-access-head {
   flex: none;
   display: flex;
@@ -3437,22 +3471,6 @@ button.td-prop-value:hover {
   font-size: var(--text-12);
   line-height: 1.5;
   color: var(--brand-text-3);
-}
-
-/* B19 · the scrim. `z-index` stays with the call site (`z-[80]`): this app has
-   more layers above the board than the prototype's one dialog, so the stacking
-   value is ours while the veil itself is `--brand-scrim`, as everywhere else. */
-.td-scrim {
-  position: fixed;
-  inset: 0;
-  background-color: var(--brand-scrim);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--dur-2) var(--ease-brand);
-}
-.td-scrim[data-state="open"] {
-  opacity: 1;
-  pointer-events: auto;
 }
 
 /* B19 · the panel's inner surface is transcribed from the prototype
@@ -3712,15 +3730,9 @@ button.td-prop-value:hover {
    neither, the ✕ stays `display: none`, so an empty field does not offer a
    button that cannot clear anything.
 
-   ⚠️ Both rules name the **element** (`> input`), not `.td-input`. The
-   prototype writes `.td-combo-field > .td-input`, but this repo's combobox box
-   is a hand-rolled stand-in that does **not** carry `td-input` (the create
-   dialog's *title* box does; the combobox's is 31px / `4px 8px` / 14px against
-   that one's 32px / `0 8px` / 13px). Transcribing the class would match nothing
-   and the ✕ would never appear. Giving the box `td-input` is a **different**
-   change — it would move all nine instances' metrics, and the prototype's drawer
-   deliberately uses the flat `.td-input-flat` instead — so it is registered and
-   left alone (T-20261015-233122 A6 #6). */
+   Both rules name the element (`> input`) so they match `ComboField.vue`'s
+   `input.td-input.td-input-flat` (TP-0781) cleanly without coupling to extra
+   utility classes. */
 .td-combo-clear {
   display: none; flex: none; align-items: center; justify-content: center;
   width: 20px; height: 20px; padding: 0; font-size: 14px; line-height: 1;

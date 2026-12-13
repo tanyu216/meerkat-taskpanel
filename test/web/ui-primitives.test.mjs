@@ -1,23 +1,24 @@
 /**
- * Static UI-primitive guard for `web/src/` (TP-0779 · Step 1, TP-0780 · Step 2).
+ * Static UI-primitive guard for `web/src/` (TP-0779 · Step 1, TP-0780 · Step 2, TP-0781 · Step 3).
  *
  * Browser-free, millisecond-fast checks over authored Vue templates and CSS
- * stylesheets so form controls, toggle switches, selects, icons and modal close
- * buttons stay on one canonical pattern and cannot silently drift back:
+ * stylesheets so form controls, toggle switches, selects, modals, floating menus,
+ * icons and modal close buttons stay on one canonical pattern and cannot silently
+ * drift back:
  *
  *   1. `<textarea>` — every textarea carries `td-textarea` (except the
  *      highlight-overlay `MarkdownEditor.vue` which carries `td-md-source`) and
  *      never mixes in `td-input` or daisyUI's bare `textarea` classes.
  *   2. `<input type="text|search">` — every text/search input carries
- *      `input input-sm td-input` (`ComboField.vue` is a temporary explicit
- *      whitelist retired in TP-0781).
+ *      `input input-sm td-input` with zero whitelist (`ComboField.vue` also
+ *      carries `td-input-flat`).
  *   3. Toggle switches — every `<input type="checkbox">` with `toggle` uses the
  *      single canonical `toggle toggle-sm td-toggle` size.
- *   4. Form CSS overrides — `.td-input`, `.td-textarea`, and `.td-label-trigger`
- *      never use the `background:` shorthand (which wipes out daisyUI's
- *      `background-image` caret), `.td-icon` declares its 16×16px default,
- *      `.td-textarea` declares `:focus-visible` + `[aria-invalid="true"]`, and
- *      `.td-label-trigger` declares `:focus-visible`.
+ *   4. Form CSS overrides — `.td-input`, `.td-input-flat`, `.td-textarea`, and
+ *      `.td-label-trigger` never use the `background:` shorthand (which wipes out
+ *      daisyUI's `background-image` caret), `.td-icon` declares its 16×16px
+ *      default, `.td-textarea` declares `:focus-visible` + `[aria-invalid="true"]`,
+ *      `.td-input-flat` and `.td-label-trigger` declare `:focus-visible`.
  *   5. `td-icon-*` classes — every `td-icon-*` modifier used in `.vue`
  *      templates has a definition in `web/src/styles/`.
  *   6. Modal close buttons — every `[data-modal-close]` button uses `td-iconbtn`
@@ -27,10 +28,16 @@
  *      CSS rules in `web/src/styles/`, and `UiSelect.vue` owns the shared
  *      `<details class="dropdown" data-dismiss-on-outside>` + `.td-label-trigger`
  *      + `.td-details-menu` shell with `[aria-selected="true"]` highlighting.
+ *   8. Unified modal shell & floating menu composable (TP-0781) — `UiModal.vue`
+ *      backs all five modal surfaces (`ConfirmDialog`, `CreateProjectModal`,
+ *      `CreateTaskModal`, `AccessPanel`, `DetailDrawer` reopen/send-back),
+ *      redundant `.td-access-scrim` / `.td-scrim` CSS rules are absent, and
+ *      `useFloatingMenu.js` is shared by `RoutingRulesPanel`, `ComboField`, and
+ *      `DetailDrawer`.
  */
 
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
@@ -39,12 +46,6 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../..");
 const WEB_SRC = resolve(ROOT, "web/src");
 const STYLE_DIR = resolve(ROOT, "web/src/styles");
-
-/**
- * Temporary explicit whitelist for `ComboField.vue`, whose `<input>` receives
- * its class list via `v-bind="inputAttrs"` and is converged in TP-0781.
- */
-const COMBO_INPUT_WHITELIST = new Set(["web/src/components/combo/ComboField.vue"]);
 
 /** Recursively collect files ending with `ext`, sorted in POSIX relative form. */
 function walkFiles(dir, ext) {
@@ -198,11 +199,10 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
     assert.deepEqual(violations, [], `textarea primitive violations:\n${violations.join("\n")}`);
   });
 
-  it("unifies every text/search <input> onto input input-sm td-input (ComboField temporarily whitelisted)", () => {
+  it("unifies every text/search <input> onto input input-sm td-input with zero whitelist (TP-0781)", () => {
     const violations = [];
     let count = 0;
     for (const file of VUE_FILES) {
-      if (COMBO_INPUT_WHITELIST.has(file.rel)) continue;
       for (const tag of scanOpenTags(file.template, ["input"])) {
         const type = (readStaticAttr(tag.raw, "type") ?? "text").toLowerCase();
         if (type !== "text" && type !== "search") continue;
@@ -212,9 +212,12 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
         if (missing.length > 0) {
           violations.push(`${file.rel}: <input type="${type}"> missing [${missing.join(", ")}] (${tag.raw})`);
         }
+        if (file.rel === "web/src/components/combo/ComboField.vue" && !classes.has("td-input-flat")) {
+          violations.push(`${file.rel}: ComboField <input> must carry td-input-flat (${tag.raw})`);
+        }
       }
     }
-    assert.ok(count >= 9, `expected to scan all text/search inputs, found ${count}`);
+    assert.ok(count >= 11, `expected to scan all text/search inputs including ComboField, found ${count}`);
     assert.deepEqual(violations, [], `input primitive violations:\n${violations.join("\n")}`);
   });
 
@@ -238,8 +241,8 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
     assert.deepEqual(violations, [], `toggle primitive violations:\n${violations.join("\n")}`);
   });
 
-  it("forbids background: shorthand on form override classes and requires .td-icon 16px default + .td-textarea/.td-label-trigger focus-visible", () => {
-    const formClassRe = /\.(?:td-input|td-textarea|td-label-trigger)(?![\w-])/;
+  it("forbids background: shorthand on form override classes and requires .td-icon 16px default + .td-textarea/.td-input-flat/.td-label-trigger focus-visible", () => {
+    const formClassRe = /\.(?:td-input|td-input-flat|td-textarea|td-label-trigger)(?![\w-])/;
     const shorthandViolations = [];
     for (const rule of ALL_CSS_RULES) {
       if (!formClassRe.test(rule.selector)) continue;
@@ -262,6 +265,11 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
       (rule) => /\.td-textarea\[aria-invalid=["']?true["']?\]/.test(rule.selector) && /border-color\s*:/.test(rule.body),
     );
     assert.ok(textareaInvalid, ".td-textarea must define [aria-invalid=\"true\"] border-color in web/src/styles/");
+
+    const inputFlatFocusVisible = ALL_CSS_RULES.some(
+      (rule) => /\.td-input-flat:focus-visible\b/.test(rule.selector) && /box-shadow\s*:\s*0\s+0\s+0\s+3px\s+var\(--brand-focus-ring\)/.test(rule.body),
+    );
+    assert.ok(inputFlatFocusVisible, ".td-input-flat must define :focus-visible with 3px --brand-focus-ring halo in web/src/styles/");
 
     const triggerFocusVisible = ALL_CSS_RULES.some((rule) => /\.td-label-trigger:focus-visible\b/.test(rule.selector));
     assert.ok(triggerFocusVisible, ".td-label-trigger must define :focus-visible in web/src/styles/");
@@ -311,7 +319,7 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
         }
       }
     }
-    assert.ok(count >= 2, `expected to scan modal close buttons, found ${count}`);
+    assert.ok(count >= 1, `expected to scan modal close buttons, found ${count}`);
     assert.deepEqual(violations, [], `modal close button violations:\n${violations.join("\n")}`);
   });
 
@@ -388,5 +396,77 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
     for (const cls of ["dropdown-content", "menu", "td-details-menu"]) {
       assert.ok(ulClasses.has(cls), `UiSelect.vue <ul> must carry class ${cls}`);
     }
+  });
+
+  it("unifies all five modal surfaces onto UiModal.vue, retires .td-access-scrim/.td-scrim, and shares useFloatingMenu.js (TP-0781)", () => {
+    const uiModal = VUE_FILES.find((entry) => entry.rel === "web/src/components/ui/UiModal.vue");
+    assert.ok(uiModal, "web/src/components/ui/UiModal.vue must exist");
+
+    const closeButtons = scanOpenTags(uiModal.template, ["button"]).filter((tag) => classTokens(tag.raw).has("td-iconbtn"));
+    assert.ok(closeButtons.length >= 1, "UiModal.vue must render a .td-iconbtn close button");
+    const modalSvgs = scanOpenTags(uiModal.template, ["svg"]);
+    assert.ok(
+      modalSvgs.some((tag) => classTokens(tag.raw).has("td-icon")),
+      "UiModal.vue close button must contain <svg class=\"td-icon\">",
+    );
+
+    const darkBorderRule = ALL_CSS_RULES.some(
+      (rule) => /html\[data-theme="dark"\]\s+\.td-modal-panel\b/.test(rule.selector) && /border-color\s*:\s*var\(--brand-border-strong\)/.test(rule.body),
+    );
+    assert.ok(darkBorderRule, ".td-modal-panel must define dark-theme --brand-border-strong border in web/src/styles/");
+
+    const retiredScrimRe = /\.(?:td-access-scrim|td-scrim)(?![\w-])/;
+    const scrimViolations = [];
+    for (const rule of ALL_CSS_RULES) {
+      if (retiredScrimRe.test(rule.selector)) {
+        scrimViolations.push(`${rule.file}: retired scrim selector "${rule.selector}" must be removed`);
+      }
+    }
+    assert.deepEqual(scrimViolations, [], `retired modal scrim CSS violations:\n${scrimViolations.join("\n")}`);
+
+    const modalConsumers = [
+      ["web/src/components/common/ConfirmDialog.vue", 1],
+      ["web/src/components/create/CreateProjectModal.vue", 1],
+      ["web/src/components/create/CreateTaskModal.vue", 1],
+      ["web/src/components/review/AccessPanel.vue", 1],
+      ["web/src/components/detail/DetailDrawer.vue", 2],
+    ];
+    for (const [rel, minCount] of modalConsumers) {
+      const file = VUE_FILES.find((entry) => entry.rel === rel);
+      assert.ok(file, `missing modal consumer ${rel}`);
+      assert.match(file.source, /import\s+UiModal\s+from\s+["'][^"']*UiModal\.vue["']/, `${rel} must import UiModal.vue`);
+      const usages = scanOpenTags(file.template, ["UiModal"]);
+      assert.ok(usages.length >= minCount, `${rel} must render at least ${minCount} <UiModal> instance(s), found ${usages.length}`);
+
+      // No hand-rolled modal scrim wrappers left in modal consumers (DetailDrawer's own drawer scrim [data-detail-overlay] is excluded).
+      for (const divTag of scanOpenTags(file.template, ["div"])) {
+        if (/\bdata-detail-overlay\b/.test(divTag.raw)) continue;
+        const classes = classTokens(divTag.raw);
+        if (classes.has("fixed") && classes.has("inset-0") && (classes.has("bg-(--brand-scrim)") || classes.has("td-scrim") || classes.has("td-access-scrim"))) {
+          assert.fail(`${rel}: hand-rolled modal scrim must be replaced by UiModal.vue (${divTag.raw})`);
+        }
+      }
+    }
+
+    const floatingMenuPath = resolve(WEB_SRC, "composables/useFloatingMenu.js");
+    assert.ok(existsSync(floatingMenuPath), "web/src/composables/useFloatingMenu.js must exist");
+
+    const floatingConsumers = [
+      "web/src/components/board/RoutingRulesPanel.vue",
+      "web/src/components/combo/ComboField.vue",
+      "web/src/components/detail/DetailDrawer.vue",
+    ];
+    for (const rel of floatingConsumers) {
+      const file = VUE_FILES.find((entry) => entry.rel === rel);
+      assert.ok(file, `missing floating-menu consumer ${rel}`);
+      assert.match(file.source, /import\s+\{[^}]*\buseFloatingMenu\b[^}]*\}\s+from\s+["'][^"']*useFloatingMenu\.js["']/, `${rel} must import useFloatingMenu`);
+    }
+
+    const routingPanel = VUE_FILES.find((entry) => entry.rel === "web/src/components/board/RoutingRulesPanel.vue");
+    assert.equal(
+      /document\.addEventListener\(\s*["'](?:click|keydown)["']/.test(routingPanel.source),
+      false,
+      "RoutingRulesPanel.vue must delegate document click/keydown listeners to useFloatingMenu",
+    );
   });
 });

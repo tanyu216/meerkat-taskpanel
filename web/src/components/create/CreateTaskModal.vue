@@ -26,6 +26,7 @@ import { board, createIntake } from "../../stores/board.js";
 import { createTaskOpen, pushToast } from "../../stores/ui.js";
 import { errorTextKey } from "../../i18n/messages.mjs";
 import { t } from "../../i18n/index.js";
+import UiModal from "../ui/UiModal.vue";
 import UiSelect from "../ui/UiSelect.vue";
 
 const form = reactive({
@@ -97,76 +98,70 @@ async function submit() {
 </script>
 
 <template>
-  <div
-    class="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto p-4 bg-(--brand-scrim)"
-    data-create-task
-    :hidden="!createTaskOpen"
-    role="dialog"
-    aria-modal="true"
+  <UiModal
+    :open="createTaskOpen"
+    as-form
+    :form-attrs="{ 'data-create-task-form': '' }"
+    scrim-class="p-4"
+    :scrim-attrs="{ 'data-create-task': '' }"
+    :panel-attrs="{ 'data-create-task-panel': '' }"
+    :title="$t('createTask.title')"
+    :title-attrs="{ 'data-create-task-title': '' }"
     :aria-label="$t('createTask.title')"
+    width="min(640px, 100%)"
+    :z-index="70"
+    header-class="flex items-center justify-between px-5 py-3 border-b border-b-(--brand-border)"
+    body-class="flex flex-col gap-4 p-5"
+    footer-class="flex justify-end gap-2 px-5 py-3 border-t border-t-(--brand-border)"
+    @close="createTaskOpen = false"
+    @submit="submit"
   >
-    <div
-      class="w-[min(640px,100%)] border border-(--brand-border) rounded-lg bg-(--brand-surface) [box-shadow:var(--shadow-pop)]"
-      data-create-task-panel
-    >
-      <form data-create-task-form @submit.prevent="submit">
-        <header class="flex items-center justify-between px-5 py-3 border-b border-b-(--brand-border)">
-          <h2 data-create-task-title>{{ $t("createTask.title") }}</h2>
-          <button type="button" class="td-iconbtn" data-modal-close :aria-label="$t('modal.close')" @click="createTaskOpen = false">
-            <svg class="td-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>
-          </button>
-        </header>
+    <label class="flex flex-col gap-1">
+      <span data-i18n="createTask.field.description">{{ $t("createTask.field.description") }}</span>
+      <textarea
+        v-model="form.text"
+        class="td-textarea w-full min-h-[8rem]"
+        rows="5"
+        data-create-task-text
+        :placeholder="$t('createTask.textHint')"
+        :aria-label="$t('createTask.field.description')"
+      ></textarea>
+      <span class="text-[11px] text-(--brand-text-3)" data-create-task-hint data-i18n="createTask.intakeHint">
+        {{ $t("createTask.intakeHint") }}
+      </span>
+    </label>
 
-        <div class="flex flex-col gap-4 p-5">
-          <label class="flex flex-col gap-1">
-            <span data-i18n="createTask.field.description">{{ $t("createTask.field.description") }}</span>
-            <textarea
-              v-model="form.text"
-              class="td-textarea w-full min-h-[8rem]"
-              rows="5"
-              data-create-task-text
-              :placeholder="$t('createTask.textHint')"
-              :aria-label="$t('createTask.field.description')"
-            ></textarea>
-            <span class="text-[11px] text-(--brand-text-3)" data-create-task-hint data-i18n="createTask.intakeHint">
-              {{ $t("createTask.intakeHint") }}
-            </span>
-          </label>
-
-          <div class="flex flex-col gap-2">
-            <span data-i18n="createTask.examples">{{ $t("createTask.examples") }}</span>
-            <div class="flex flex-col gap-2" data-create-task-examples>
-              <button
-                v-for="example in examples"
-                :key="example.key"
-                type="button"
-                class="btn btn-xs btn-ghost h-auto w-full max-w-full justify-start whitespace-normal text-left"
-                data-create-task-example
-                :data-example-kind="example.key"
-                @click="fillExample(example)"
-              >{{ example.text }}</button>
-            </div>
-          </div>
-
-          <div class="flex flex-col gap-1">
-            <span data-i18n="createTask.field.project">{{ $t("createTask.field.project") }}</span>
-            <UiSelect
-              v-model="form.project_id"
-              full-width
-              data-create-task-project
-              value-attr="data-create-task-project-value"
-              :options="projectOptions"
-              i18n-aria-label="createTask.field.project"
-              :aria-label="$t('createTask.field.project')"
-            />
-          </div>
-        </div>
-
-        <footer class="flex justify-end gap-2 px-5 py-3 border-t border-t-(--brand-border)">
-          <button type="button" class="btn btn-ghost btn-sm" @click="createTaskOpen = false">{{ $t("modal.cancel") }}</button>
-          <button type="submit" class="btn btn-primary btn-sm" :disabled="!canSubmit" data-create-task-submit>{{ $t("createTask.submit") }}</button>
-        </footer>
-      </form>
+    <div class="flex flex-col gap-2">
+      <span data-i18n="createTask.examples">{{ $t("createTask.examples") }}</span>
+      <div class="flex flex-col gap-2" data-create-task-examples>
+        <button
+          v-for="example in examples"
+          :key="example.key"
+          type="button"
+          class="btn btn-xs btn-ghost h-auto w-full max-w-full justify-start whitespace-normal text-left"
+          data-create-task-example
+          :data-example-kind="example.key"
+          @click="fillExample(example)"
+        >{{ example.text }}</button>
+      </div>
     </div>
-  </div>
+
+    <div class="flex flex-col gap-1">
+      <span data-i18n="createTask.field.project">{{ $t("createTask.field.project") }}</span>
+      <UiSelect
+        v-model="form.project_id"
+        full-width
+        data-create-task-project
+        value-attr="data-create-task-project-value"
+        :options="projectOptions"
+        i18n-aria-label="createTask.field.project"
+        :aria-label="$t('createTask.field.project')"
+      />
+    </div>
+
+    <template #footer>
+      <button type="button" class="btn btn-ghost btn-sm" @click="createTaskOpen = false">{{ $t("modal.cancel") }}</button>
+      <button type="submit" class="btn btn-primary btn-sm" :disabled="!canSubmit" data-create-task-submit>{{ $t("createTask.submit") }}</button>
+    </template>
+  </UiModal>
 </template>

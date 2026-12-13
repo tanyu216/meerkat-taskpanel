@@ -13,7 +13,7 @@
  *     controls, read-only fallback row (`[data-routing-default]`), and single atomic
  *     save bar (`[data-routing-bar]`).
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 import { lang, t } from "../../i18n/index.js";
 import {
@@ -48,6 +48,7 @@ import {
   triggerLlmRoutingBootstrap,
 } from "../../stores/llm-routing.js";
 import { pushToast } from "../../stores/ui.js";
+import { useFloatingMenu } from "../../composables/useFloatingMenu.js";
 import UiSelect from "../ui/UiSelect.vue";
 
 const props = defineProps({
@@ -58,8 +59,18 @@ const props = defineProps({
 });
 
 const rootEl = ref(null);
-const openMenuRuleId = ref(null);
 const modelMenuFiltering = ref(false);
+const {
+  activeKey: openMenuRuleId,
+  openMenu: openRuleMenu,
+  closeMenu: closeModelMenu,
+  ariaExpandedFor: modelMenuAriaExpanded,
+} = useFloatingMenu({
+  insideSelector: "[data-routing-model-combo]",
+  onClose: () => {
+    modelMenuFiltering.value = false;
+  },
+});
 const bootstrapSlow = ref(false);
 let slowTimer = null;
 
@@ -156,12 +167,7 @@ function isModelMenuOpen(rule) {
 }
 
 function openModelMenu(ruleId) {
-  openMenuRuleId.value = ruleId;
-  modelMenuFiltering.value = false;
-}
-
-function closeModelMenu() {
-  openMenuRuleId.value = null;
+  openRuleMenu(ruleId);
   modelMenuFiltering.value = false;
 }
 
@@ -181,7 +187,7 @@ function onTargetKindChange(index, value) {
 
 function onModelInput(index, ruleId, value) {
   setRoutingRuleTargetModel(index, value);
-  openMenuRuleId.value = ruleId;
+  openRuleMenu(ruleId);
   modelMenuFiltering.value = true;
 }
 
@@ -225,29 +231,8 @@ async function onSave() {
   }
 }
 
-function onDocumentClick(event) {
-  if (openMenuRuleId.value === null) return;
-  const target = event.target instanceof Element ? event.target : null;
-  if (!target?.closest("[data-routing-model-combo]")) {
-    closeModelMenu();
-  }
-}
-
-function onDocumentKeydown(event) {
-  if (event.key === "Escape" && openMenuRuleId.value !== null) {
-    closeModelMenu();
-  }
-}
-
-onMounted(() => {
-  document.addEventListener("click", onDocumentClick);
-  document.addEventListener("keydown", onDocumentKeydown);
-});
-
 onBeforeUnmount(() => {
   clearSlowTimer();
-  document.removeEventListener("click", onDocumentClick);
-  document.removeEventListener("keydown", onDocumentKeydown);
 });
 </script>
 
@@ -493,7 +478,7 @@ onBeforeUnmount(() => {
                   data-routing-target-model
                   role="combobox"
                   aria-autocomplete="list"
-                  :aria-expanded="String(isModelMenuOpen(rule))"
+                  :aria-expanded="modelMenuAriaExpanded(rule.id, modelOptionsFor(rule).length > 0)"
                   :value="rule.targetModel"
                   :aria-invalid="rowError(idx).modelInvalid ? 'true' : 'false'"
                   autocomplete="off"
@@ -504,14 +489,13 @@ onBeforeUnmount(() => {
                   @focus="openModelMenu(rule.id)"
                   @input="onModelInput(idx, rule.id, $event.target.value)"
                   @keydown.down.prevent="openModelMenu(rule.id)"
-                  @keydown.escape="closeModelMenu"
                 />
                 <button
                   type="button"
                   class="td-routing-model-toggle"
                   data-routing-model-toggle
                   tabindex="-1"
-                  :aria-expanded="String(isModelMenuOpen(rule))"
+                  :aria-expanded="modelMenuAriaExpanded(rule.id, modelOptionsFor(rule).length > 0)"
                   data-i18n-aria-label="routing.rule.modelLabel"
                   :aria-label="$t('routing.rule.modelLabel')"
                   @mousedown.prevent
