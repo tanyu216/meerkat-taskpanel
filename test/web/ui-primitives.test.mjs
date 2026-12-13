@@ -1,6 +1,6 @@
 /**
  * Static UI-primitive guard for `web/src/` (TP-0779 · Step 1, TP-0780 · Step 2,
- * TP-0781 · Step 3, TP-0782 · Step 4).
+ * TP-0781 · Step 3, TP-0782 · Step 4, TP-0783 · Step 5).
  *
  * Browser-free, millisecond-fast checks over authored Vue templates and CSS
  * stylesheets so form controls, toggle switches, selects, modals, floating menus,
@@ -34,13 +34,18 @@
  *      `CreateTaskModal`, `AccessPanel`, `DetailDrawer` reopen/send-back),
  *      redundant `.td-access-scrim` / `.td-scrim` CSS rules are absent, and
  *      `useFloatingMenu.js` is shared by `RoutingRulesPanel`, `ComboField`, and
- *      `DetailDrawer`.
+ *      `DetailDetailsTab`.
  *   9. Modular CSS & bidirectional `.td-*` guard (TP-0782) — `app.css` is a
  *      pure `@import`/`@plugin` entry, `primitives.css` uses `@layer components`,
  *      zero `background:` shorthands exist in `web/src/styles/`, every `td-*`
  *      class referenced in Vue templates or JS HTML builders is defined in CSS
  *      (no ghost classes), and every `.td-*` defined in CSS is referenced (no
  *      dead classes).
+ *  10. DetailDrawer modular split & rule-doc closure (TP-0783) — `DetailDrawer.vue`
+ *      stays a slim shell/orchestrator delegating header, 7 tab panels, and
+ *      attachment preview to 9 subcomponents under `web/src/components/detail/`,
+ *      and `AGENTS.md` + `docs/agents/rule-enforcement-map.md` register the
+ *      frontend UI primitive rules and their mechanical guards.
  */
 
 import assert from "node:assert/strict";
@@ -494,7 +499,7 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
     const floatingConsumers = [
       "web/src/components/board/RoutingRulesPanel.vue",
       "web/src/components/combo/ComboField.vue",
-      "web/src/components/detail/DetailDrawer.vue",
+      "web/src/components/detail/DetailDetailsTab.vue",
     ];
     for (const rel of floatingConsumers) {
       const file = VUE_FILES.find((entry) => entry.rel === rel);
@@ -593,5 +598,76 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
       [],
       `dead .td-* CSS classes (defined in web/src/styles/ but unreferenced in web/src/):\n${deadClasses.join("\n")}`,
     );
+  });
+
+  it("splits DetailDrawer.vue into 9 focused subcomponents and keeps the shell slim (TP-0783)", () => {
+    const requiredSubcomponents = [
+      ["DetailHeader", "data-detail-tabs"],
+      ["DetailDetailsTab", 'data-detail-panel="details"'],
+      ["DetailRelationsTab", 'data-detail-panel="relations"'],
+      ["DetailActivityTab", 'data-detail-panel="activity"'],
+      ["DetailReportsTab", 'data-detail-panel="reports"'],
+      ["DetailAcceptanceTab", 'data-detail-panel="acceptance"'],
+      ["DetailLeftoversTab", 'data-detail-panel="leftovers"'],
+      ["DetailSessionsTab", 'data-detail-panel="sessions"'],
+      ["DetailAttachmentPreview", "data-attachment-preview"],
+    ];
+
+    const drawer = VUE_FILES.find((entry) => entry.rel === "web/src/components/detail/DetailDrawer.vue");
+    assert.ok(drawer, "web/src/components/detail/DetailDrawer.vue must exist");
+
+    for (const [name, hook] of requiredSubcomponents) {
+      const rel = `web/src/components/detail/${name}.vue`;
+      const file = VUE_FILES.find((entry) => entry.rel === rel);
+      assert.ok(file, `missing split subcomponent ${rel}`);
+      assert.ok(file.template.includes(hook), `${rel} must own ${hook}`);
+      assert.match(
+        drawer.source,
+        new RegExp(`import\\s+${name}\\s+from\\s+["']\\./${name}\\.vue["']`),
+        `DetailDrawer.vue must import ${name}.vue`,
+      );
+      assert.ok(
+        scanOpenTags(drawer.template, [name]).length >= 1,
+        `DetailDrawer.vue must render <${name}>`,
+      );
+    }
+
+    const lineCount = drawer.source.split("\n").length;
+    assert.ok(
+      lineCount <= 700,
+      `DetailDrawer.vue must remain a slim shell/orchestrator (<= 700 lines), found ${lineCount}`,
+    );
+  });
+
+  it("documents frontend UI primitive rules and guards in AGENTS.md and rule-enforcement-map.md (TP-0783)", () => {
+    const agentsMd = readFileSync(resolve(ROOT, "AGENTS.md"), "utf8");
+    for (const token of [
+      "UiSelect.vue",
+      "<select>",
+      "td-textarea",
+      "td-iconbtn",
+      "background:",
+      ".td-*",
+      "test/web/ui-primitives.test.mjs",
+      "web/scripts/dom-smoke.mjs",
+    ]) {
+      assert.ok(agentsMd.includes(token), `AGENTS.md must document ${token}`);
+    }
+
+    const mapMd = readFileSync(resolve(ROOT, "docs/agents/rule-enforcement-map.md"), "utf8");
+    for (const token of [
+      "UiSelect.vue",
+      "UiModal.vue",
+      "useFloatingMenu.js",
+      "@layer components",
+      "background:",
+      ".td-*",
+      "DetailDetailsTab",
+      "DetailHeader.vue",
+      "test/web/ui-primitives.test.mjs",
+      "web/scripts/dom-smoke.mjs",
+    ]) {
+      assert.ok(mapMd.includes(token), `docs/agents/rule-enforcement-map.md must document ${token}`);
+    }
   });
 });

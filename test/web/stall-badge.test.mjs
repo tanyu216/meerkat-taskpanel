@@ -21,7 +21,8 @@ import { readAllStyles } from "./support/read-styles.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../..");
 const SRC = resolve(ROOT, "web/src");
-const DRAWER = readFileSync(resolve(SRC, "components/detail/DetailDrawer.vue"), "utf8");
+const HEADER = readFileSync(resolve(SRC, "components/detail/DetailHeader.vue"), "utf8");
+const DETAILS_TAB = readFileSync(resolve(SRC, "components/detail/DetailDetailsTab.vue"), "utf8");
 const CSS = readAllStyles();
 const SMOKE = readFileSync(resolve(ROOT, "web/scripts/dom-smoke.mjs"), "utf8");
 // `design/` is excluded from the container image (`.dockerignore`): the design
@@ -67,13 +68,13 @@ const REASONS = [
 
 describe("web · the stall marker", () => {
   it("draws the head badge and the notice, both gated on task.stall", () => {
-    const badge = tagCarrying(DRAWER, "data-detail-stall-badge");
+    const badge = tagCarrying(HEADER, "data-detail-stall-badge");
     assert.ok(badge, "the drawer head carries no stall badge");
     assert.match(badge, /v-if="stall"/, "the badge renders only while a stall is active");
     assert.match(badge, /role="status"/);
     assert.match(badge, /\$t\('drawer\.stall\.badge'\)/, "the badge carries the translated name");
 
-    const notice = tagCarrying(DRAWER, "data-detail-stall");
+    const notice = tagCarrying(DETAILS_TAB, "data-detail-stall");
     assert.ok(notice, "the drawer body carries no stall notice");
     assert.match(notice, /v-if="stall"/);
     for (const attribute of [
@@ -81,7 +82,7 @@ describe("web · the stall marker", () => {
       "data-detail-stall-paths",
       "data-detail-stall-next",
     ]) {
-      assert.ok(DRAWER.includes(attribute), `the notice is missing ${attribute}`);
+      assert.ok(DETAILS_TAB.includes(attribute), `the notice is missing ${attribute}`);
     }
   });
 

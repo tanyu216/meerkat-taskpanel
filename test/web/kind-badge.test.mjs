@@ -35,13 +35,14 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(HERE, "../../web/src");
 
 const CARD = readFileSync(resolve(SRC, "components/board/Card.vue"), "utf8");
+const HEADER = readFileSync(resolve(SRC, "components/detail/DetailHeader.vue"), "utf8");
 const DRAWER = readFileSync(resolve(SRC, "components/detail/DetailDrawer.vue"), "utf8");
 
 /** The card's kind chip span — the one `span` wearing the `td-kind` class. */
 const chipTag = CARD.match(/<span\b[^>]*\bclass="[^"]*\btd-kind\b[^"]*"[^>]*>/)?.[0] ?? "";
 
 /** The drawer's reopen button opening tag. */
-const reopenTag = DRAWER.match(/<button\b[^>]*\bdata-detail-reopen\b[^>]*>/)?.[0] ?? "";
+const reopenTag = HEADER.match(/<button\b[^>]*\bdata-detail-reopen\b[^>]*>/)?.[0] ?? "";
 
 /** True when `key` resolves in `language` from either table (extra first). */
 function hasCopy(language, key) {
@@ -92,8 +93,8 @@ describe("web · TP-0259 — every card states its kind", () => {
 
 describe("web · TP-0259 — the drawer's kind word", () => {
   it("draws the chip for every kind, task included (no task exemption)", () => {
-    const drawerChip = DRAWER.match(/<span\b[^>]*\bdata-detail-kind(?=[\s>])[^>]*>/s)?.[0] ?? "";
-    assert.ok(drawerChip, "DetailDrawer.vue no longer carries a [data-detail-kind] chip");
+    const drawerChip = HEADER.match(/<span\b[^>]*\bdata-detail-kind(?=[\s>])[^>]*>/s)?.[0] ?? "";
+    assert.ok(drawerChip, "DetailHeader.vue no longer carries a [data-detail-kind] chip");
     assert.doesNotMatch(
       drawerChip,
       /:hidden="kindValue === 'task'"|(?<!\S)hidden(?=[\s>])/,
@@ -104,7 +105,7 @@ describe("web · TP-0259 — the drawer's kind word", () => {
   it("resolves the capitalised Epic, never the raw lowercase value", () => {
     assert.equal(resolveText("en", "kind.epic"), "Epic");
     assert.match(
-      DRAWER,
+      HEADER,
       /\{\{\s*\$t\(`kind\.\$\{kindValue\}`\)\s*\}\}/,
       "the drawer's [data-detail-kind-label] must read the catalogue, not the stored value",
     );
@@ -113,7 +114,7 @@ describe("web · TP-0259 — the drawer's kind word", () => {
 
 describe("web · TP-0259 — the reopen control is a button, not a badge", () => {
   it("drops the badge look and keeps a real button appearance", () => {
-    assert.ok(reopenTag, "DetailDrawer.vue no longer carries [data-detail-reopen]");
+    assert.ok(reopenTag, "DetailHeader.vue no longer carries [data-detail-reopen]");
     for (const cls of ["badge", "badge-sm", "td-chip"]) {
       assert.doesNotMatch(
         reopenTag,
