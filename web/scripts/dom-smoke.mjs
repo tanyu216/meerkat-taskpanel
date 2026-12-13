@@ -10906,10 +10906,38 @@ export async function run() {
       await page.click("[data-access-close]");
       await page.waitForTimeout(240);
 
-      // 5. Detail Drawer — comment textarea + terminal reopen textarea & aria-invalid
+      // 5. Detail Drawer — ComboField (.td-input-flat + 3px halo + useFloatingMenu Escape/outside-click),
+      //    comment textarea, and terminal reopen UiModal (Escape closes modal without closing drawer)
       await page.evaluate(() => document.querySelector('[data-card][data-identifier="TD-1"]')?.click());
       await page.waitForTimeout(250);
       await auditVisibleIcons("detail drawer");
+      await auditFormFocus("[data-assignee-input]", "drawer assignee ComboField");
+      await auditFormFocus("[data-detail-label-input]", "drawer labels ComboField");
+      // Escape closes open ComboField menu via useFloatingMenu without closing the drawer
+      const labelExpandedBeforeEsc = await page.evaluate(
+        () => document.querySelector("[data-detail-label-input]")?.getAttribute("aria-expanded") ?? null,
+      );
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(60);
+      const afterComboEsc = await page.evaluate(() => ({
+        expanded: document.querySelector("[data-detail-label-input]")?.getAttribute("aria-expanded") ?? null,
+        drawerState: document.querySelector("[data-detail-drawer]")?.getAttribute("data-state") ?? null,
+      }));
+      uiPrimitivesCheck(
+        labelExpandedBeforeEsc === "true" && afterComboEsc.expanded === "false" && afterComboEsc.drawerState === "open",
+        `UI primitives (ComboField Escape): expected menu to close without closing drawer, got before=${labelExpandedBeforeEsc} after=${JSON.stringify(afterComboEsc)}`,
+      );
+      // Outside click closes DetailDrawer status floating menu via useFloatingMenu
+      await page.click("[data-detail-status]");
+      await page.waitForTimeout(50);
+      const statusOpened = await page.evaluate(() => document.querySelector("[data-detail-status]")?.getAttribute("aria-expanded") ?? null);
+      await page.click("[data-detail-title]");
+      await page.waitForTimeout(50);
+      const statusClosed = await page.evaluate(() => document.querySelector("[data-detail-status]")?.getAttribute("aria-expanded") ?? null);
+      uiPrimitivesCheck(
+        statusOpened === "true" && statusClosed === "false",
+        `UI primitives (drawer status menu outside-click): expected true -> false, got ${statusOpened} -> ${statusClosed}`,
+      );
       await page.click('[data-detail-tab="activity"]');
       await page.waitForTimeout(80);
       await auditFormFocus("[data-comment-input]", "drawer comment textarea");
@@ -10920,6 +10948,19 @@ export async function run() {
       await page.waitForTimeout(250);
       await page.evaluate(() => document.querySelector("[data-detail-reopen]")?.click());
       await page.waitForTimeout(80);
+      await auditVisibleIcons("drawer reopen modal");
+      const reopenModalShape = await page.evaluate(() => {
+        const panel = document.querySelector("[data-detail-reopen-panel]");
+        return {
+          inScrim: Boolean(panel?.closest(".td-modal-scrim")),
+          hasPanelClass: Boolean(panel?.classList.contains("td-modal-panel")),
+          hasCloseBtn: Boolean(panel?.querySelector("[data-modal-close].td-iconbtn svg.td-icon")),
+        };
+      });
+      uiPrimitivesCheck(
+        reopenModalShape.inScrim && reopenModalShape.hasPanelClass && reopenModalShape.hasCloseBtn,
+        `UI primitives (drawer reopen UiModal): expected UiModal shell, got ${JSON.stringify(reopenModalShape)}`,
+      );
       await auditFormFocus("[data-detail-reopen-reason]", "drawer reopen textarea");
       await page.evaluate(() => {
         const el = document.querySelector("[data-detail-reopen-reason]");
@@ -10941,7 +10982,30 @@ export async function run() {
         reopenAriaShort === "true" && reopenAriaValid === "false",
         `UI primitives (drawer reopen): expected aria-invalid "true" on short text and "false" on valid text, got ${JSON.stringify({ reopenAriaShort, reopenAriaValid })}`,
       );
-      await page.evaluate(() => document.querySelector("[data-detail-reopen-cancel]")?.click());
+      // Escape closes the reopen UiModal without dismissing the underlying drawer
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(80);
+      const afterReopenEsc = await page.evaluate(() => ({
+        panelPresent: document.querySelector("[data-detail-reopen-panel]") !== null,
+        drawerState: document.querySelector("[data-detail-drawer]")?.getAttribute("data-state") ?? null,
+      }));
+      uiPrimitivesCheck(
+        afterReopenEsc.panelPresent === false && afterReopenEsc.drawerState === "open",
+        `UI primitives (drawer reopen UiModal Escape): expected modal closed & drawer open, got ${JSON.stringify(afterReopenEsc)}`,
+      );
+      // Backdrop scrim click also closes the reopen UiModal without dismissing the underlying drawer
+      await page.evaluate(() => document.querySelector("[data-detail-reopen]")?.click());
+      await page.waitForTimeout(80);
+      await page.mouse.click(12, 12);
+      await page.waitForTimeout(80);
+      const afterReopenScrim = await page.evaluate(() => ({
+        panelPresent: document.querySelector("[data-detail-reopen-panel]") !== null,
+        drawerState: document.querySelector("[data-detail-drawer]")?.getAttribute("data-state") ?? null,
+      }));
+      uiPrimitivesCheck(
+        afterReopenScrim.panelPresent === false && afterReopenScrim.drawerState === "open",
+        `UI primitives (drawer reopen UiModal scrim click): expected modal closed & drawer open, got ${JSON.stringify(afterReopenScrim)}`,
+      );
       await page.evaluate(() => document.querySelector("[data-detail-close]")?.click());
       await page.waitForTimeout(180);
 

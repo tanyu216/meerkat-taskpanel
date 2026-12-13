@@ -24,13 +24,14 @@
  * the response says `source: "env"`; the panel then states that and disables
  * editing, because a save would be undone by the next process start.
  */
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 
 import { errorTextKey } from "../../i18n/messages.mjs";
 import { ERROR_CODE } from "../../lib/board-enums.js";
 import { accessOpen, pushToast } from "../../stores/ui.js";
 import { ApiError, api } from "../../services/api.js";
 import { t } from "../../i18n/index.js";
+import UiModal from "../ui/UiModal.vue";
 
 /* --------------------------------------------------------------- the draft */
 
@@ -176,96 +177,38 @@ function reset() {
 
 /* ------------------------------------------------------------- open/close -- */
 
-// The prototype removes `hidden` a frame before `data-state` flips, so the
-// 180ms transition has a start point, and keeps the element mounted until the
-// closing transition ends. `rendered` is the `hidden` half of that pair;
-// `state` is the `data-state` half.
-const rendered = ref(false);
-const state = ref("closed");
-const closeButton = ref(null);
-let closeTimer = null;
-let focusTimer = null;
-
-function openerElement() {
-  return document.querySelector("[data-access-open]");
-}
-
-watch(accessOpen, async (open) => {
-  clearTimeout(closeTimer);
-  clearTimeout(focusTimer);
-  if (open) {
-    void load();
-    rendered.value = true;
-    await nextTick();
-    // One frame with the closed face painted, then open — same forced-start
-    // the prototype gets from its `.width()` read.
-    requestAnimationFrame(() => {
-      state.value = "open";
-      // `visibility` is transitioned (`.td-access-panel` in `app.css`), so a
-      // frame-timed focus lands at progress 0 where it still resolves
-      // `hidden` and `.focus()` is a silent no-op (TP-0074 defect: the R6
-      // check caught exactly that). Mirror the prototype's `focusWhenOpen`:
-      // one transition length later, and only while the panel is still open.
-      focusTimer = setTimeout(() => {
-        if (state.value === "open") closeButton.value?.focus();
-      }, 200);
-    });
-  } else {
-    state.value = "closed";
-    // The prototype lands the caret back on the footer cell that opened it.
-    openerElement()?.focus();
-    closeTimer = setTimeout(() => {
-      rendered.value = false;
-    }, 180);
-  }
-});
-
-onBeforeUnmount(() => {
-  clearTimeout(closeTimer);
-  clearTimeout(focusTimer);
+watch(accessOpen, (open) => {
+  if (open) void load();
 });
 </script>
 
 <template>
-  <div
-    class="td-scrim fixed inset-0 z-[80]"
-    data-access-overlay
-    :data-state="state"
-    :hidden="!rendered"
-    @click="accessOpen = false"
-  ></div>
-
-  <!-- The prototype's centred modal, not a right-hand drawer (ruling F1): the
-       geometry is in `.td-access-panel` so the panel and the width it is capped
-       at are stated together. Named by `aria-labelledby`, so the heading is the
-       dialog's name rather than a string repeated on the section. -->
-  <section
-    class="td-access-panel z-[85]"
-    data-access-panel
-    :data-state="state"
-    :data-access-loaded="loaded ? 'true' : 'false'"
-    :aria-hidden="state === 'open' ? 'false' : 'true'"
-    :hidden="!rendered"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="td-access-title"
+  <!-- The prototype's centred modal, backed by `UiModal` (`centered` variant,
+       ruling F1): fixed 480×720 centred box with 180ms scale/opacity
+       transition, sibling scrim `[data-access-overlay]`, close-button focus
+       and focus return to `[data-access-open]`. -->
+  <UiModal
+    :open="accessOpen"
+    centered
+    :z-index="80"
+    width="min(480px, calc(100vw - 32px))"
+    title-id="td-access-title"
+    :title="$t('access.title')"
+    title-class="m-0 text-[16px] leading-[21.6px] font-semibold"
+    :title-attrs="{ 'data-i18n': 'access.title' }"
+    :close-label="$t('access.close')"
+    :close-attrs="{ 'data-access-close': '' }"
+    close-button-class="ms-auto"
+    auto-focus-close
+    return-focus-selector="[data-access-open]"
+    :scrim-attrs="{ 'data-access-overlay': '' }"
+    :panel-attrs="{ 'data-access-panel': '', 'data-access-loaded': loaded ? 'true' : 'false' }"
+    header-class="td-access-head"
+    body-class="td-access-body"
+    footer-class="td-access-foot"
+    @close="accessOpen = false"
   >
-    <header class="td-access-head">
-      <h2 class="m-0 text-[16px] leading-[21.6px] font-semibold" id="td-access-title" data-i18n="access.title">{{ $t("access.title") }}</h2>
-      <button
-        ref="closeButton"
-        type="button"
-        class="td-iconbtn ms-auto"
-        data-access-close
-        :aria-label="$t('access.close')"
-        @click="accessOpen = false"
-      >
-        <svg class="td-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>
-      </button>
-    </header>
-
-    <div class="td-access-body">
-      <p class="td-access-lead" data-i18n="access.model.bind">{{ $t("access.model.bind") }}</p>
+    <p class="td-access-lead" data-i18n="access.model.bind">{{ $t("access.model.bind") }}</p>
 
       <section class="td-cidr" data-cidr-whitelist :data-cidr-enabled="draftEnabled ? 'true' : 'false'">
         <!-- daisyUI `toggle` — the allow-list is a switch, so the panel says
@@ -392,16 +335,14 @@ onBeforeUnmount(() => {
         </p>
       </section>
 
-    </div>
-
     <!-- One Save for every pending edit: the allow-list draft and a staged
          token rotation. The token itself is the persisted credential, so a
          refresh never mints a new one. -->
-    <footer class="td-access-foot">
+    <template #footer>
       <p v-if="note !== ''" class="td-access-foot-note" data-access-note>{{ note }}</p>
       <button type="button" class="btn btn-primary btn-sm" data-access-save :disabled="!canSave" @click="save">
         {{ saving ? $t("access.saving") : $t("access.save") }}
       </button>
-    </footer>
-  </section>
+    </template>
+  </UiModal>
 </template>

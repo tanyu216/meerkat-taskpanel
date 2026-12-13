@@ -32,9 +32,11 @@ import { api, ApiError } from "../../services/api.js";
 import { llmRouting, loadLlmRouting } from "../../stores/llm-routing.js";
 import { pushToast } from "../../stores/ui.js";
 import { t, unit } from "../../i18n/index.js";
+import { useFloatingMenu } from "../../composables/useFloatingMenu.js";
 
 import ComboField from "../combo/ComboField.vue";
 import MarkdownEditor from "../create/MarkdownEditor.vue";
+import UiModal from "../ui/UiModal.vue";
 import MarkdownBlock from "./MarkdownBlock.vue";
 
 const {
@@ -164,6 +166,16 @@ watch(
 );
 
 /* ----------------------------------------------------- DOM refs & preview */
+const statusComboEl = ref(null);
+const priorityComboEl = ref(null);
+const { ariaExpanded: statusMenuExpanded } = useFloatingMenu({
+  open: statusMenuOpen,
+  containerRef: statusComboEl,
+});
+const { ariaExpanded: priorityMenuExpanded } = useFloatingMenu({
+  open: priorityMenuOpen,
+  containerRef: priorityComboEl,
+});
 const reopenInput = ref(null);
 const sendBackInput = ref(null);
 const fileInput = ref(null);
@@ -694,40 +706,6 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else class="td-drawer-body">
-      <!-- The reopen prompt. A terminal card's only writable surface: the
-           service requires a reason of at least 8 characters, so the confirm
-           stays disabled until the draft meets the same minimum. The textarea
-           deliberately does **not** carry `data-detail-save-field` (the
-           contract counts exactly 8 of those, all on field controls). -->
-      <div v-if="reopenOpen && readonly" class="flex flex-col gap-2 mb-4" data-detail-reopen-panel>
-        <label class="td-prop-label" for="td-reopen-reason">{{ $t("drawer.reopenReason") }}</label>
-        <textarea
-          id="td-reopen-reason"
-          ref="reopenInput"
-          v-model="reopenReason"
-          class="td-textarea w-full"
-          data-detail-reopen-reason
-          :aria-invalid="reopenReason.trim().length > 0 && !reopenReady ? 'true' : 'false'"
-        ></textarea>
-        <p v-if="reopenReason.trim().length > 0 && !reopenReady" class="text-xs text-(--brand-danger)">
-          {{ $t("drawer.reopenTooShort") }}
-        </p>
-        <div class="flex gap-2">
-          <button
-            type="button"
-            class="btn btn-sm"
-            data-detail-reopen-confirm
-            :disabled="!reopenReady || reopenBusy"
-            @click="confirmReopen"
-          >{{ $t("drawer.reopenConfirm") }}</button>
-          <button
-            type="button"
-            class="btn btn-sm btn-ghost"
-            data-detail-reopen-cancel
-            @click="cancelReopen"
-          >{{ $t("drawer.reopenCancel") }}</button>
-        </div>
-      </div>
       <!-- R10 ② — the drawer's save state, one region for all three editable
            fields. `data-save-state` is the source of truth (`idle` ships, as the
            resting state) and the alert below is its only visible half: hidden
@@ -780,19 +758,18 @@ onBeforeUnmount(() => {
                navigation. `data-status` stays on the option buttons (it is what
                the existing `[data-status=…]` colour rules key on) and
                `data-status-value` carries the value the control writes back. -->
-          <div class="td-combo td-prop-combo" data-detail-status-combo data-detail-save-field="status">
+          <div ref="statusComboEl" class="td-combo td-prop-combo" data-detail-status-combo data-detail-save-field="status">
             <button
               type="button"
               class="td-prop-value"
               data-detail-status
               :data-status="statusValue"
               aria-haspopup="listbox"
-              :aria-expanded="statusMenuOpen ? 'true' : 'false'"
+              :aria-expanded="statusMenuExpanded"
               aria-controls="td-status-menu-detail"
               :disabled="statusLocked"
               :aria-disabled="statusLocked ? 'true' : undefined"
               @click="toggleStatusMenu"
-              @keydown.esc="closePropMenus"
               @blur="closePropMenus"
             >
               <span class="td-status-dot" aria-hidden="true"></span>
@@ -828,19 +805,18 @@ onBeforeUnmount(() => {
                on the row itself, so the row's label text keeps the ink colour and
                only the glyph is tinted — the shape the trigger button already
                uses (T-20261014-212017-3 §4.1). -->
-          <div class="td-combo td-prop-combo" data-detail-priority-combo data-detail-save-field="priority">
+          <div ref="priorityComboEl" class="td-combo td-prop-combo" data-detail-priority-combo data-detail-save-field="priority">
             <button
               type="button"
               class="td-prop-value"
               data-detail-priority
               :data-priority="priority"
               aria-haspopup="listbox"
-              :aria-expanded="priorityMenuOpen ? 'true' : 'false'"
+              :aria-expanded="priorityMenuExpanded"
               aria-controls="td-priority-menu-detail"
               :disabled="readonly"
               :aria-disabled="readonly ? 'true' : undefined"
               @click="togglePriorityMenu"
-              @keydown.esc="closePropMenus"
               @blur="closePropMenus"
             >
               <span class="td-pri" :aria-label="$t(`priority.${priority}`)" role="img">
@@ -1665,23 +1641,6 @@ onBeforeUnmount(() => {
             <button type="button" class="btn btn-primary btn-sm" data-detail-accept @click="acceptCard">{{ $t("drawer.accept") }}</button>
             <button type="button" class="btn btn-sm" data-detail-send-back @click="openSendBack">{{ $t("drawer.sendBack") }}</button>
           </div>
-          <!-- Send back needs a note: the next worker has to know what to fix.
-               The note is written before the move — see `confirmSendBack`. -->
-          <div v-if="sendBackOpen && acceptanceWaiting" class="flex flex-col gap-2 mb-3" data-detail-send-back-panel>
-            <label class="td-prop-label" for="td-dv-send-back-note">{{ $t("drawer.sendBackReason") }}</label>
-            <textarea
-              id="td-dv-send-back-note"
-              ref="sendBackInput"
-              v-model="sendBackReason"
-              class="td-textarea w-full"
-              data-detail-send-back-note
-              :aria-invalid="sendBackReason.length > 0 && !sendBackReady ? 'true' : 'false'"
-            ></textarea>
-            <div class="flex gap-2">
-              <button type="button" class="btn btn-sm" data-detail-send-back-confirm :disabled="!sendBackReady || sendBackBusy" @click="confirmSendBack">{{ $t("drawer.sendBackConfirm") }}</button>
-              <button type="button" class="btn btn-sm btn-ghost" data-detail-send-back-cancel @click="cancelSendBack">{{ $t("modal.cancel") }}</button>
-            </div>
-          </div>
           <!-- TP-0368 — the evolution's frozen criteria are its item list and
                live here, once: each row carries the ledger's mark, the evaluation
                method it can prove and the round that answered it. The baseline
@@ -1941,6 +1900,93 @@ onBeforeUnmount(() => {
       </div>
     </div>
   </aside>
+
+  <!-- Audited reopen sub-dialog (terminal cards only, rendered via `UiModal`
+       outside `.td-drawer` so its fixed scrim sits above the drawer's transform). -->
+  <UiModal
+    v-if="reopenOpen && readonly"
+    :open="true"
+    :title="$t('drawer.reopen')"
+    :aria-label="$t('drawer.reopen')"
+    width="min(480px, 100%)"
+    :z-index="70"
+    :close-disabled="reopenBusy"
+    :panel-attrs="{ 'data-detail-reopen-panel': '' }"
+    @close="cancelReopen"
+  >
+    <div class="flex flex-col gap-2">
+      <label class="td-prop-label" for="td-reopen-reason">{{ $t("drawer.reopenReason") }}</label>
+      <textarea
+        id="td-reopen-reason"
+        ref="reopenInput"
+        v-model="reopenReason"
+        class="td-textarea w-full"
+        data-detail-reopen-reason
+        :aria-invalid="reopenReason.trim().length > 0 && !reopenReady ? 'true' : 'false'"
+      ></textarea>
+      <p v-if="reopenReason.trim().length > 0 && !reopenReady" class="m-0 text-xs text-(--brand-danger)">
+        {{ $t("drawer.reopenTooShort") }}
+      </p>
+    </div>
+    <template #footer>
+      <button
+        type="button"
+        class="btn btn-sm btn-ghost"
+        data-detail-reopen-cancel
+        :disabled="reopenBusy"
+        @click="cancelReopen"
+      >{{ $t("drawer.reopenCancel") }}</button>
+      <button
+        type="button"
+        class="btn btn-primary btn-sm"
+        data-detail-reopen-confirm
+        :disabled="!reopenReady || reopenBusy"
+        @click="confirmReopen"
+      >{{ $t("drawer.reopenConfirm") }}</button>
+    </template>
+  </UiModal>
+
+  <!-- Send-back-for-rework sub-dialog (acceptance-waiting cards only, rendered
+       via `UiModal` outside `.td-drawer`). The note is written before the move. -->
+  <UiModal
+    v-if="sendBackOpen && acceptanceWaiting"
+    :open="true"
+    :title="$t('drawer.sendBack')"
+    :aria-label="$t('drawer.sendBack')"
+    width="min(480px, 100%)"
+    :z-index="70"
+    :close-disabled="sendBackBusy"
+    :panel-attrs="{ 'data-detail-send-back-panel': '' }"
+    @close="cancelSendBack"
+  >
+    <div class="flex flex-col gap-2">
+      <label class="td-prop-label" for="td-dv-send-back-note">{{ $t("drawer.sendBackReason") }}</label>
+      <textarea
+        id="td-dv-send-back-note"
+        ref="sendBackInput"
+        v-model="sendBackReason"
+        class="td-textarea w-full"
+        data-detail-send-back-note
+        :aria-invalid="sendBackReason.length > 0 && !sendBackReady ? 'true' : 'false'"
+      ></textarea>
+    </div>
+    <template #footer>
+      <button
+        type="button"
+        class="btn btn-sm btn-ghost"
+        data-detail-send-back-cancel
+        :disabled="sendBackBusy"
+        @click="cancelSendBack"
+      >{{ $t("modal.cancel") }}</button>
+      <button
+        type="button"
+        class="btn btn-primary btn-sm"
+        data-detail-send-back-confirm
+        :disabled="!sendBackReady || sendBackBusy"
+        @click="confirmSendBack"
+      >{{ $t("drawer.sendBackConfirm") }}</button>
+    </template>
+  </UiModal>
 
   <!-- B09 · the attachment preview dialog. **Teleported to `<body>`** on purpose:
        `.td-drawer` carries a `transform`, which makes it the containing block for

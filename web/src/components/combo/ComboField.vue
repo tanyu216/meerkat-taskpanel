@@ -19,6 +19,7 @@ import { HUMAN_KIND } from "../../lib/board-enums.js";
 import { comboOptions, createRoster } from "../../lib/combo.js";
 import { identifierText } from "../../lib/identifier.js";
 import { t } from "../../i18n/index.js";
+import { useFloatingMenu } from "../../composables/useFloatingMenu.js";
 
 const props = defineProps({
   modelValue: { type: [String, Array], default: "" },
@@ -73,7 +74,8 @@ const props = defineProps({
 const emit = defineEmits(["update:modelValue", "blur"]);
 
 const query = ref(props.seed ? (props.multi ? "" : String(props.modelValue ?? "")) : "");
-const open = ref(false);
+const rootEl = ref(null);
+const { open, ariaExpanded, openMenu, closeMenu } = useFloatingMenu({ containerRef: rootEl });
 const active = ref(0);
 const inputEl = ref(null);
 
@@ -120,13 +122,11 @@ const inputHooks = computed(() => ({ [props.hookInput]: "", ...(props.hookLabel 
  * calls it replaces did.
  */
 const inputAttrs = computed(() => ({
-  type: "text",
-  class: "w-full border border-(--brand-border-strong) rounded-[6px] bg-(--brand-surface) px-2 py-1 text-(--brand-text)",
   autocomplete: "off",
   spellcheck: "false",
   ...inputHooks.value,
   "aria-label": props.ariaKey ? t(props.ariaKey) : undefined,
-  "aria-expanded": open.value ? "true" : "false",
+  "aria-expanded": ariaExpanded.value,
   placeholder: t(props.placeholderKey),
   disabled: props.disabled || undefined,
   "aria-disabled": props.disabled ? "true" : undefined,
@@ -173,14 +173,14 @@ function accept(entry) {
      * value, and `dom-smoke` asserts the empty box.
      */
     query.value = props.hookChips ? "" : name;
-    open.value = false;
+    closeMenu();
   }
   active.value = 0;
 }
 
 function onInput() {
   if (props.disabled) return;
-  open.value = true;
+  openMenu();
   active.value = 0;
 }
 
@@ -206,13 +206,13 @@ function move(delta) {
 function onKeydown(event) {
   if (event.key === "ArrowDown") {
     event.preventDefault();
-    if (!open.value) open.value = true;
+    if (!open.value) openMenu();
     else move(1);
     return;
   }
   if (event.key === "ArrowUp") {
     event.preventDefault();
-    if (!open.value) open.value = true;
+    if (!open.value) openMenu();
     else move(-1);
     return;
   }
@@ -224,18 +224,11 @@ function onKeydown(event) {
       accept(rows[active.value]);
     } else if (props.multi || !props.freeText) {
       event.preventDefault();
-      open.value = true;
+      openMenu();
     }
     return;
   }
-  if (event.key === "Escape") {
-    if (open.value) {
-      event.stopPropagation(); // the drawer also listens for Escape
-      open.value = false;
-    }
-    return;
-  }
-  if (event.key === "Tab") open.value = false;
+  if (event.key === "Tab") closeMenu();
 }
 
 /** The rows Enter can accept: the `· new` row (when offered) then the matches. */
@@ -282,7 +275,7 @@ function removeChip(name) {
  * is being accepted, so this fires on a real departure and not on a choice.
  */
 function onBlur() {
-  open.value = false;
+  closeMenu();
   const text = query.value.trim();
   if (!props.seed && !props.multi && !props.hookChips) {
     const model = String(props.modelValue ?? "");
@@ -301,7 +294,7 @@ function onBlur() {
 }
 
 function focus() {
-  open.value = true;
+  openMenu();
   nextTick(() => inputEl.value?.focus());
 }
 
@@ -313,7 +306,7 @@ function focus() {
  */
 function clear() {
   query.value = "";
-  open.value = false;
+  closeMenu();
 }
 
 /**
@@ -349,7 +342,7 @@ defineExpose({ focus, clear });
        ancestor (`.td-combo-menu` is `width: max(100%, …)`, so the popup is as
        wide as the box it belongs to) and the anchor the prototype's two `:has()`
        rules hang off. T-20261016-113131 ③.2. -->
-  <div class="relative" :class="{ 'td-combo': hookClear }" :data-drop="dropUp ? 'up' : 'down'">
+  <div ref="rootEl" class="relative" :class="{ 'td-combo': hookClear }" :data-drop="dropUp ? 'up' : 'down'">
     <!-- The accepted values read as chips *above* the field, which is where the
          prototype puts `.td-chips` for all four controls that carry them (the
          parent, depends-on, the create dialog's labels and the drawer's).
@@ -412,6 +405,8 @@ defineExpose({ focus, clear });
       <input
         ref="inputEl"
         v-model="query"
+        type="text"
+        class="input input-sm td-input td-input-flat w-full"
         v-bind="inputAttrs"
         @input="onInput"
         @focus="onFocus"
@@ -438,6 +433,8 @@ defineExpose({ focus, clear });
       v-else
       ref="inputEl"
       v-model="query"
+      type="text"
+      class="input input-sm td-input td-input-flat w-full"
       v-bind="inputAttrs"
       @input="onInput"
       @focus="onFocus"

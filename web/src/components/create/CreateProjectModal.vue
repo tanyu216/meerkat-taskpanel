@@ -24,6 +24,7 @@ import { ApiError, api } from "../../services/api.js";
 import { loadProjects, selectProject } from "../../stores/board.js";
 import { createProjectOpen, pushToast } from "../../stores/ui.js";
 import { t } from "../../i18n/index.js";
+import UiModal from "../ui/UiModal.vue";
 
 // The project carries no acceptance default; each card states its own mode.
 const form = reactive({ name: "", prefix: "" });
@@ -97,45 +98,36 @@ async function submit() {
 </script>
 
 <template>
-  <div
-    class="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto p-6 bg-(--brand-scrim)"
-    data-create-project
-    :hidden="!createProjectOpen"
-    role="dialog"
-    aria-modal="true"
+  <UiModal
+    :open="createProjectOpen"
+    as-form
+    :form-attrs="{ 'data-create-project-form': '' }"
+    :scrim-attrs="{ 'data-create-project': '' }"
+    :panel-attrs="{ 'data-create-project-panel': '' }"
+    :title="$t('createProject.title')"
+    :title-attrs="{ 'data-i18n': 'createProject.title' }"
     :aria-label="$t('createProject.title')"
+    width="min(480px, 100%)"
+    :z-index="70"
+    @close="createProjectOpen = false"
+    @submit="submit"
   >
-    <!-- R8 ① — same scrim token, same panel hook and same dark edge as the
-         create-task dialog: B11 shares B10's geometry, so it shares its
-         separation devices (see `CreateTaskModal.vue` and `app.css`). -->
-    <div class="w-[min(480px,100%)] border border-(--brand-border) rounded-lg bg-(--brand-surface) [box-shadow:var(--shadow-pop)]" data-create-project-panel>
-      <form data-create-project-form @submit.prevent="submit">
-        <header class="flex items-center justify-between px-4 py-3 border-b border-b-(--brand-border)">
-          <h2 data-i18n="createProject.title">{{ $t("createProject.title") }}</h2>
-          <button type="button" class="td-iconbtn" data-modal-close :aria-label="$t('modal.close')" @click="createProjectOpen = false">
-            <svg class="td-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>
-          </button>
-        </header>
-        <div class="p-4">
-          <label class="flex flex-col gap-1 mb-3">
-            <span data-i18n="createProject.field.name">{{ $t("createProject.field.name") }}</span>
-            <input v-model="form.name" class="input input-sm td-input w-full" type="text" data-create-project-name :aria-invalid="nameInvalid ? 'true' : 'false'" />
-          </label>
-          <label class="flex flex-col gap-1 mb-3">
-            <span data-i18n="createProject.field.prefix">{{ $t("createProject.field.prefix") }}</span>
-            <!-- C-PREFIX-1 M1/M2 — four characters, typed as upper-case where the
-                 keyboard offers it; the input carries no `pattern` (§7.3): the
-                 server's 1-4 [A-Z0-9] rule is the one authority, and a native
-                 pattern would block the POST whose refusal dom-smoke's M7 leg
-                 reads. -->
-            <input v-model="form.prefix" class="input input-sm td-input td-mono w-full" type="text" maxlength="4" required autocapitalize="characters" spellcheck="false" autocomplete="off" data-create-project-prefix :aria-invalid="prefixInvalid ? 'true' : 'false'" :placeholder="$t('createProject.field.prefixHint')" />
-          </label>
-        </div>
-        <footer class="flex justify-end gap-2 px-4 py-3 border-t border-t-(--brand-border)">
-          <button type="button" class="btn btn-ghost btn-sm" @click="createProjectOpen = false">{{ $t("modal.cancel") }}</button>
-          <button type="submit" class="btn btn-primary btn-sm" :disabled="!canSubmit">{{ $t("createProject.submit") }}</button>
-        </footer>
-      </form>
-    </div>
-  </div>
+    <label class="flex flex-col gap-1 mb-3">
+      <span data-i18n="createProject.field.name">{{ $t("createProject.field.name") }}</span>
+      <input v-model="form.name" class="input input-sm td-input w-full" type="text" data-create-project-name :aria-invalid="nameInvalid ? 'true' : 'false'" />
+    </label>
+    <label class="flex flex-col gap-1 mb-3">
+      <span data-i18n="createProject.field.prefix">{{ $t("createProject.field.prefix") }}</span>
+      <!-- C-PREFIX-1 M1/M2 — four characters, typed as upper-case where the
+           keyboard offers it; the input carries no `pattern` (§7.3): the
+           server's 1-4 [A-Z0-9] rule is the one authority, and a native
+           pattern would block the POST whose refusal dom-smoke's M7 leg
+           reads. -->
+      <input v-model="form.prefix" class="input input-sm td-input td-mono w-full" type="text" maxlength="4" required autocapitalize="characters" spellcheck="false" autocomplete="off" data-create-project-prefix :aria-invalid="prefixInvalid ? 'true' : 'false'" :placeholder="$t('createProject.field.prefixHint')" />
+    </label>
+    <template #footer>
+      <button type="button" class="btn btn-ghost btn-sm" @click="createProjectOpen = false">{{ $t("modal.cancel") }}</button>
+      <button type="submit" class="btn btn-primary btn-sm" :disabled="!canSubmit">{{ $t("createProject.submit") }}</button>
+    </template>
+  </UiModal>
 </template>
