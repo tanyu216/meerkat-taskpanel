@@ -113,6 +113,10 @@ function onAssignee(name) {
 
 <template>
   <aside class="td-sidebar" data-sidebar>
+    <!-- Scrollable upper body (`overflow-y: auto`) keeps `<SidebarFooter />`
+         outside the clipping scroller so footer `.tooltip` popovers never clip;
+         items inside this scroller intentionally retain native `title` (TP-0787). -->
+    <div class="td-sidebar-scroll">
     <nav class="td-nav" data-nav :aria-label="$t('nav.label')">
       <button
         v-for="item in nav"
@@ -313,6 +317,7 @@ function onAssignee(name) {
         </div>
       </div>
     </section>
+    </div>
 
     <SidebarFooter />
   </aside>

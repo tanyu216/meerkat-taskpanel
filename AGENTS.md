@@ -142,10 +142,13 @@ these matter:
 - **Frontend UI primitives stay on one canonical pattern (`web/src/`).** Zero native `<select>`
   (use `UiSelect.vue`); canonical form/toggle/icon/modal-close markup (`td-textarea`,
   `input input-sm td-input`, `toggle toggle-sm td-toggle`, `td-iconbtn` + `<svg class="td-icon">`,
-  `UiModal.vue`, `useFloatingMenu.js`); modular stylesheets under `web/src/styles/` with brand
-  primitives in `@layer components`, zero `background:` shorthands, and bidirectional `.td-*`
-  class parity (zero ghost classes in templates/JS, zero dead classes in CSS). Enforced by
-  `test/web/ui-primitives.test.mjs` and `web/scripts/dom-smoke.mjs` (`test/web/blocks.dom.test.mjs`).
+  `UiModal.vue`, `useFloatingMenu.js`); non-clipping toolbar/action controls use daisyUI
+  `.tooltip` (`data-tip` + explicit direction, reactive `en`/`zh`, zero duplicate native `title`),
+  while `overflow: hidden/auto/clip` truncation/scroll containers retain native `title` (TP-0787);
+  modular stylesheets under `web/src/styles/` with brand primitives in `@layer components`, zero
+  `background:` shorthands, and bidirectional `.td-*` class parity (zero ghost classes in
+  templates/JS, zero dead classes in CSS). Enforced by `test/web/ui-primitives.test.mjs` and
+  `web/scripts/dom-smoke.mjs` (`test/web/blocks.dom.test.mjs`).
 - **Every rule's enforcement is mapped** in `docs/agents/rule-enforcement-map.md` — each rule
   above and in `docs/agents/` is paired with the test, script, hook, CI job or board gate that
   guards it, or `none`, which is the guard-work backlog.

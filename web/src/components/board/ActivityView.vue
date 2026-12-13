@@ -638,9 +638,10 @@ onUnmounted(() => {
                 >{{ $t(item.stamp.key, item.stamp.arg) }}</time>
                 <button
                   type="button"
-                  class="btn btn-ghost btn-square td-iconbtn td-activity-open"
+                  class="btn btn-ghost btn-square td-iconbtn td-activity-open tooltip tooltip-left"
                   data-activity-open
                   :aria-label="$t('activity.open', item.identifier)"
+                  :data-tip="$t('activity.open', item.identifier)"
                   @click.stop="openItem(item)"
                 >
                   <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v16H4zM15 4v16" /></svg>

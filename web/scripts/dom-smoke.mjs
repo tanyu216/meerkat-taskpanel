@@ -10800,6 +10800,7 @@ export async function run() {
     const uiPrimitivesCheck = (ok, message) => { if (!ok) uiPrimitivesFailures.push(message); };
     let uiPrimitivesIconsChecked = 0;
     let uiPrimitivesFieldsChecked = 0;
+    let uiPrimitivesTooltipsChecked = 0;
     try {
       const auditVisibleIcons = async (surface) => {
         const icons = await page.evaluate(() =>
@@ -11019,6 +11020,186 @@ export async function run() {
       await page.$eval('[data-activity-filter="assignee"]', (el) => { el.open = false; });
       await page.evaluate(() => document.querySelector('[data-nav-item="board"]')?.click());
       await page.waitForTimeout(150);
+
+      // 7. TP-0787 · daisyUI `.tooltip` direction, zero viewport horizontal overflow,
+      //    and live `en` / `zh` `data-tip` + `data-i18n-title` synchronization.
+      const auditTooltipSurface = async (surface, checks) => {
+        const res = await page.evaluate((items) => {
+          const de = document.documentElement;
+          const restOverflow = de.scrollWidth - de.clientWidth;
+          const sidebar = document.querySelector("[data-sidebar]");
+          const sidebarRestOverflow = sidebar ? sidebar.scrollWidth - sidebar.clientWidth : 0;
+          const out = [];
+          for (const item of items) {
+            const el = document.querySelector(item.selector);
+            if (!el) {
+              out.push({ selector: item.selector, found: false });
+              continue;
+            }
+            const hasTip = (el.getAttribute("data-tip") ?? "").trim().length > 0;
+            const hasNativeTitle = el.hasAttribute("title");
+            const missingClasses = ["tooltip", ...(item.classes ?? [])].filter((c) => !el.classList.contains(c));
+            el.classList.add("tooltip-open");
+            const before = getComputedStyle(el, "::before");
+            const openOverflow = de.scrollWidth - de.clientWidth;
+            const visible = before.display !== "none" && before.opacity === "1" && before.content !== "none" && before.content !== '""';
+            const i18nTitle = el.getAttribute("data-i18n-title");
+            const dataTip = el.getAttribute("data-tip") ?? "";
+            el.classList.remove("tooltip-open");
+            out.push({
+              selector: item.selector,
+              found: true,
+              hasTip,
+              hasNativeTitle,
+              missingClasses,
+              visible,
+              openOverflow,
+              i18nTitle,
+              dataTip,
+            });
+          }
+          return { restOverflow, sidebarRestOverflow, out };
+        }, checks);
+
+        uiPrimitivesCheck(
+          res.restOverflow <= 1,
+          `TP-0787 (${surface}): document overflowed horizontally at rest by ${res.restOverflow}px`,
+        );
+        uiPrimitivesCheck(
+          res.sidebarRestOverflow <= 1,
+          `TP-0787 (${surface}): sidebar overflowed horizontally at rest by ${res.sidebarRestOverflow}px`,
+        );
+        for (const row of res.out) {
+          uiPrimitivesTooltipsChecked += 1;
+          uiPrimitivesCheck(row.found, `TP-0787 (${surface}): missing tooltip trigger ${row.selector}`);
+          if (!row.found) continue;
+          uiPrimitivesCheck(
+            row.hasTip && !row.hasNativeTitle && row.missingClasses.length === 0,
+            `TP-0787 (${surface}): ${row.selector} invalid tooltip markup (hasTip=${row.hasTip}, hasNativeTitle=${row.hasNativeTitle}, missing=${JSON.stringify(row.missingClasses)})`,
+          );
+          uiPrimitivesCheck(
+            row.visible,
+            `TP-0787 (${surface}): ${row.selector} .tooltip-open ::before did not become visible`,
+          );
+          uiPrimitivesCheck(
+            row.openOverflow <= 1,
+            `TP-0787 (${surface}): opening tooltip on ${row.selector} caused viewport horizontal overflow of ${row.openOverflow}px`,
+          );
+        }
+        return res.out;
+      };
+
+      const boardTooltipChecks = [
+        { selector: "[data-filter-toggle]", classes: ["tooltip-bottom"] },
+        { selector: "[data-revision-label]", classes: ["tooltip-bottom", "tooltip-end"] },
+        { selector: "[data-theme-switch]", classes: ["tooltip-top", "tooltip-start"] },
+        { selector: "[data-lang-select]", classes: ["tooltip-top"] },
+        { selector: "[data-access-open]", classes: ["tooltip-top", "tooltip-end"] },
+        { selector: "[data-column-add]", classes: ["tooltip-bottom"] },
+      ];
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.waitForTimeout(100);
+      const boardTipsEn = await auditTooltipSurface("board@1440 en", boardTooltipChecks);
+
+      // Access panel tooltips (non-clipping CIDR + token + modal close)
+      await page.click("[data-access-open]");
+      await page.waitForSelector('[data-access-panel][data-access-loaded="true"][data-state="open"]', { timeout: 5_000 });
+      await page.waitForTimeout(220);
+      await auditTooltipSurface("access-panel@1440", [
+        { selector: "[data-access-close]", classes: ["tooltip-left"] },
+        { selector: "[data-cidr-add]", classes: ["tooltip-left"] },
+        { selector: "[data-token-reveal]", classes: ["tooltip-left"] },
+        { selector: "[data-token-copy]", classes: ["tooltip-left"] },
+        { selector: "[data-token-reset]", classes: ["tooltip-left"] },
+      ]);
+      await page.click("[data-access-close]");
+      await page.waitForTimeout(220);
+
+      // Detail drawer header & description edit tooltips
+      await page.evaluate(() => document.querySelector('[data-card][data-identifier="TD-1"]')?.click());
+      await page.waitForTimeout(220);
+      await auditTooltipSurface("detail-drawer@1440", [
+        { selector: "[data-detail-close]", classes: ["tooltip-left"] },
+        { selector: "[data-detail-description-edit]", classes: ["tooltip-left"] },
+      ]);
+      await page.evaluate(() => document.querySelector("[data-detail-close]")?.click());
+      await page.waitForTimeout(180);
+
+      // Routing rules row action tooltips + `data-i18n-title` sync across en ↔ zh
+      await page.evaluate(() => document.querySelector('[data-nav-item="agents"]')?.click());
+      await page.waitForTimeout(200);
+      await page.evaluate(() => document.querySelector('[data-agents-tab="routing"]')?.click());
+      await page.waitForTimeout(220);
+      const routingTooltipChecks = [
+        { selector: "[data-routing-move-up]", classes: ["tooltip-left"] },
+        { selector: "[data-routing-move-down]", classes: ["tooltip-left"] },
+        { selector: "[data-routing-delete]", classes: ["tooltip-left"] },
+      ];
+      const routingTipsEn = await auditTooltipSurface("routing@1440 en", routingTooltipChecks);
+      for (const row of routingTipsEn) {
+        uiPrimitivesCheck(
+          Boolean(row.i18nTitle) && row.dataTip.length > 0,
+          `TP-0787 (routing en): ${row.selector} must keep data-i18n-title synced with data-tip, got ${JSON.stringify({ i18nTitle: row.i18nTitle, dataTip: row.dataTip })}`,
+        );
+      }
+
+      // Switch to zh and confirm live `data-tip` updates on both Routing and Board surfaces
+      await page.click("[data-lang-select]");
+      await page.waitForTimeout(60);
+      await page.evaluate(() => document.querySelector('[data-lang-option="zh"]')?.click());
+      await page.waitForTimeout(150);
+      const routingTipsZh = await auditTooltipSurface("routing@1440 zh", routingTooltipChecks);
+      for (let idx = 0; idx < routingTooltipChecks.length; idx += 1) {
+        const enTip = routingTipsEn[idx]?.dataTip ?? "";
+        const zhTip = routingTipsZh[idx]?.dataTip ?? "";
+        uiPrimitivesCheck(
+          enTip !== "" && zhTip !== "" && zhTip !== enTip && /[\u4e00-\u9fff]/.test(zhTip),
+          `TP-0787 (routing en->zh): ${routingTooltipChecks[idx].selector} data-tip did not translate (${JSON.stringify(enTip)} -> ${JSON.stringify(zhTip)})`,
+        );
+      }
+
+      await page.evaluate(() => document.querySelector('[data-nav-item="board"]')?.click());
+      await page.waitForTimeout(150);
+      const boardTipsZh = await auditTooltipSurface("board@1440 zh", boardTooltipChecks);
+      for (let idx = 0; idx < boardTooltipChecks.length; idx += 1) {
+        const enTip = boardTipsEn[idx]?.dataTip ?? "";
+        const zhTip = boardTipsZh[idx]?.dataTip ?? "";
+        uiPrimitivesCheck(
+          enTip !== "" && zhTip !== "" && zhTip !== enTip && /[\u4e00-\u9fff]/.test(zhTip),
+          `TP-0787 (board en->zh): ${boardTooltipChecks[idx].selector} data-tip did not translate (${JSON.stringify(enTip)} -> ${JSON.stringify(zhTip)})`,
+        );
+      }
+
+      // Rail & mobile viewports (980px / 430px): zero horizontal overflow when tooltips open & unclipped sidebar
+      for (const width of [980, 430]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.waitForTimeout(120);
+        await auditTooltipSurface(`board@${width} zh`, [
+          { selector: "[data-filter-toggle]", classes: ["tooltip-bottom"] },
+          { selector: "[data-revision-label]", classes: ["tooltip-bottom", "tooltip-end"] },
+          { selector: "[data-theme-switch]", classes: ["tooltip-top", "tooltip-start"] },
+          { selector: "[data-lang-select]", classes: ["tooltip-top"] },
+          { selector: "[data-access-open]", classes: ["tooltip-top", "tooltip-end"] },
+        ]);
+        const sidebarOverflow = await page.evaluate(() => getComputedStyle(document.querySelector("[data-sidebar]")).overflowX);
+        uiPrimitivesCheck(
+          sidebarOverflow === "visible",
+          `TP-0787 (rail@${width}): [data-sidebar] overflowX=${sidebarOverflow}, expected visible so footer tooltips are never clipped`,
+        );
+      }
+
+      // Restore en & desktop viewport cleanly
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.waitForTimeout(80);
+      await page.click("[data-lang-select]");
+      await page.waitForTimeout(60);
+      await page.evaluate(() => document.querySelector('[data-lang-option="en"]')?.click());
+      await page.waitForTimeout(150);
+      const restoredFilterTip = await page.evaluate(() => document.querySelector("[data-filter-toggle]")?.getAttribute("data-tip") ?? "");
+      uiPrimitivesCheck(
+        restoredFilterTip === boardTipsEn[0]?.dataTip,
+        `TP-0787 (zh->en restore): [data-filter-toggle] data-tip=${JSON.stringify(restoredFilterTip)}, expected ${JSON.stringify(boardTipsEn[0]?.dataTip)}`,
+      );
     } catch (err) {
       uiPrimitivesFailures.push(`UI primitives patrol could not run: ${err.message}`);
     }
@@ -11132,6 +11313,7 @@ export async function run() {
         failures: uiPrimitivesFailures,
         iconsChecked: uiPrimitivesIconsChecked,
         fieldsChecked: uiPrimitivesFieldsChecked,
+        tooltipsChecked: uiPrimitivesTooltipsChecked,
       },
       geometry,
       notMeasured,
@@ -11419,11 +11601,11 @@ if (isEntryPoint) run().then(
         );
       }
       if (report.uiPrimitives.failures.length > 0) {
-        console.log(`TP-0779 (UI primitives) — ${report.uiPrimitives.failures.length} failed:`);
+        console.log(`TP-0779/TP-0787 (UI primitives & tooltips) — ${report.uiPrimitives.failures.length} failed:`);
         for (const failure of report.uiPrimitives.failures) console.log(`  ✗ ${failure}`);
       } else {
         console.log(
-          `TP-0779 (UI primitives) — ${report.uiPrimitives.iconsChecked} visible svg.td-icon measurements (10–28px) and ${report.uiPrimitives.fieldsChecked} focused form fields (no 2px solid outline, 3px brand halo) all pass`,
+          `TP-0779/TP-0787 (UI primitives & tooltips) — ${report.uiPrimitives.iconsChecked} visible svg.td-icon measurements (10–28px), ${report.uiPrimitives.fieldsChecked} focused form fields, and ${report.uiPrimitives.tooltipsChecked} daisyUI .tooltip direction/i18n/overflow checks all pass`,
         );
       }
     }

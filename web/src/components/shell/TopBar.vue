@@ -169,12 +169,13 @@ function switchProject(id, event) {
          The `aria-label` carries the same name the word did. -->
     <button
       type="button"
-      class="btn btn-ghost btn-square td-iconbtn"
+      class="btn btn-ghost btn-square td-iconbtn tooltip tooltip-bottom"
       data-filter-toggle
       :aria-pressed="filtersOpen ? 'true' : 'false'"
       aria-controls="td-filters"
       :aria-label="$t('topbar.filters')"
       :data-i18n-aria-label="'topbar.filters'"
+      :data-tip="$t('topbar.filters')"
       @click="toggleFilters"
     >
       <svg class="td-icon size-4" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -218,7 +219,7 @@ function switchProject(id, event) {
       <span class="inline-flex items-center gap-1 text-[12px] text-(--brand-text-2)" data-revision>
         <span class="size-2 rounded-[999px] bg-success data-[connection=closed]:bg-warning data-[connection=connecting]:bg-warning" :data-connection="board.connection" aria-hidden="true"></span>
         <span data-label-text data-i18n="topbar.live">{{ $t("topbar.live") }}</span>
-        <span class="td-mono" data-revision-label :title="$t('topbar.revision.title')">
+        <span class="td-mono tooltip tooltip-bottom tooltip-end" data-revision-label :data-tip="$t('topbar.revision.title')">
           <span data-label-text>rev</span> <span data-revision-value>{{ board.revision }}</span>
         </span>
       </span>

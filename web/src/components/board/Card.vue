@@ -244,7 +244,9 @@ function onMenu(event) {
       <!-- R8 ③ — the same cap, the same function and the same pair of values as
            the list's row and the drawer's head: the text is the display value,
            `title` the full identifier, and the card root's `data-identifier`
-           (above) the full value lookups use. -->
+           (above) the full value lookups use. Cards live inside scrollable
+           `[data-column-body]` (`overflow-y: auto`), so all card metadata
+           intentionally retains native `title` rather than CSS `.tooltip` (TP-0787). -->
       <span
         class="td-mono td-id text-[11px] text-(--brand-text-3)"
         data-card-identifier

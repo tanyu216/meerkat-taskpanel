@@ -228,11 +228,11 @@ watch(accessOpen, (open) => {
           <p class="td-cidr-note" data-i18n="access.cidr.note">{{ $t("access.cidr.note") }}</p>
           <button
             type="button"
-            class="btn btn-ghost btn-square td-iconbtn"
+            class="btn btn-ghost btn-square td-iconbtn tooltip tooltip-left"
             data-cidr-add
             :disabled="!canEdit"
             :aria-label="$t('access.cidr.add')"
-            :title="$t('access.cidr.add')"
+            :data-tip="$t('access.cidr.add')"
             @click="addRange"
           >
             <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14" /></svg>
@@ -256,11 +256,11 @@ watch(accessOpen, (open) => {
             />
             <button
               type="button"
-              class="btn btn-ghost btn-square td-iconbtn"
+              class="btn btn-ghost btn-square td-iconbtn tooltip tooltip-left"
               data-cidr-remove
               :disabled="!canEdit"
               :aria-label="$t('access.cidr.remove')"
-              :title="$t('access.cidr.remove')"
+              :data-tip="$t('access.cidr.remove')"
               @click="removeRange(index)"
             >
               <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>
@@ -282,12 +282,12 @@ watch(accessOpen, (open) => {
 
           <button
             type="button"
-            class="btn btn-ghost btn-square td-iconbtn"
+            class="btn btn-ghost btn-square td-iconbtn tooltip tooltip-left"
             data-token-reveal
             :disabled="pendingRotate"
             :aria-pressed="revealed ? 'true' : 'false'"
             :aria-label="revealed ? $t('access.token.hide') : $t('access.token.reveal')"
-            :title="revealed ? $t('access.token.hide') : $t('access.token.reveal')"
+            :data-tip="revealed ? $t('access.token.hide') : $t('access.token.reveal')"
             @click="revealed = !revealed"
           >
             <!-- Two glyphs, one visible: the swap is the same presence-based
@@ -306,11 +306,11 @@ watch(accessOpen, (open) => {
 
           <button
             type="button"
-            class="btn btn-ghost btn-square td-iconbtn"
+            class="btn btn-ghost btn-square td-iconbtn tooltip tooltip-left"
             data-token-copy
             :disabled="token === '' || pendingRotate"
             :aria-label="$t('access.token.copy')"
-            :title="$t('access.token.copy')"
+            :data-tip="$t('access.token.copy')"
             @click="copy"
           >
             <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 9h10v10H9zM5 15V5h10" /></svg>
@@ -318,11 +318,11 @@ watch(accessOpen, (open) => {
 
           <button
             type="button"
-            class="btn btn-ghost btn-square td-iconbtn"
+            class="btn btn-ghost btn-square td-iconbtn tooltip tooltip-left"
             data-token-reset
             :disabled="!canEdit"
             :aria-label="$t('access.token.reset')"
-            :title="$t('access.token.reset')"
+            :data-tip="$t('access.token.reset')"
             @click="reset"
           >
             <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5" /></svg>

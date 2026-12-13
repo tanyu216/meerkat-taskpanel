@@ -95,10 +95,10 @@ onBeforeUnmount(() => {
         <span class="td-preview-name" data-attachment-preview-name>{{ row.name }}</span>
         <button
           type="button"
-          class="btn btn-ghost btn-square td-iconbtn"
+          class="btn btn-ghost btn-square td-iconbtn tooltip tooltip-left"
           data-attachment-preview-close
           :aria-label="$t('attachment.previewClose')"
-          :title="$t('attachment.previewClose')"
+          :data-tip="$t('attachment.previewClose')"
           @click="emit('close')"
         >
           <svg class="td-icon size-4" viewBox="0 0 24 24" aria-hidden="true" focusable="false">

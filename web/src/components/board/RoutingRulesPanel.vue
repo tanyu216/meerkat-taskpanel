@@ -244,6 +244,9 @@ onBeforeUnmount(() => {
       data-i18n-aria-label="routing.platforms.label"
       :aria-label="$t('routing.platforms.label')"
     >
+      <!-- Platform cards sit inside truncated/overflow-hidden slots
+           (`.td-routing-platform-models` ellipsis & `.td-st-missing` `—`
+           unavailable note) and intentionally retain native `title` (TP-0787). -->
       <div
         v-for="card in platformCards"
         :key="card.platform"
@@ -406,38 +409,38 @@ onBeforeUnmount(() => {
             <div class="td-routing-rule-actions">
               <button
                 type="button"
-                class="btn btn-ghost btn-square td-iconbtn td-routing-act"
+                class="btn btn-ghost btn-square td-iconbtn td-routing-act tooltip tooltip-left"
                 data-routing-move-up
                 :disabled="idx === 0"
                 data-i18n-aria-label="routing.rule.moveUp"
                 data-i18n-title="routing.rule.moveUp"
                 :aria-label="$t('routing.rule.moveUp')"
-                :title="$t('routing.rule.moveUp')"
+                :data-tip="$t('routing.rule.moveUp')"
                 @click="onMoveRule(idx, -1)"
               >
                 <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 15l-6-6-6 6" /></svg>
               </button>
               <button
                 type="button"
-                class="btn btn-ghost btn-square td-iconbtn td-routing-act"
+                class="btn btn-ghost btn-square td-iconbtn td-routing-act tooltip tooltip-left"
                 data-routing-move-down
                 :disabled="idx === draftRules.length - 1"
                 data-i18n-aria-label="routing.rule.moveDown"
                 data-i18n-title="routing.rule.moveDown"
                 :aria-label="$t('routing.rule.moveDown')"
-                :title="$t('routing.rule.moveDown')"
+                :data-tip="$t('routing.rule.moveDown')"
                 @click="onMoveRule(idx, 1)"
               >
                 <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6" /></svg>
               </button>
               <button
                 type="button"
-                class="btn btn-ghost btn-square td-iconbtn td-routing-act"
+                class="btn btn-ghost btn-square td-iconbtn td-routing-act tooltip tooltip-left"
                 data-routing-delete
                 data-i18n-aria-label="routing.rule.delete"
                 data-i18n-title="routing.rule.delete"
                 :aria-label="$t('routing.rule.delete')"
-                :title="$t('routing.rule.delete')"
+                :data-tip="$t('routing.rule.delete')"
                 @click="onDeleteRule(idx)"
               >
                 <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>

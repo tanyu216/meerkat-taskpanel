@@ -120,7 +120,6 @@
   list-style: none;
   border: var(--border) solid var(--brand-border);
   border-radius: var(--radius-field);
-  overflow: hidden;
 }
 .td-cidr-row {
   display: flex;
@@ -128,6 +127,14 @@
   gap: var(--space-1);
   padding: 6px var(--space-2);
   background-color: var(--brand-surface);
+}
+.td-cidr-row:first-child {
+  border-top-left-radius: calc(var(--radius-field) - 1px);
+  border-top-right-radius: calc(var(--radius-field) - 1px);
+}
+.td-cidr-row:last-child {
+  border-bottom-left-radius: calc(var(--radius-field) - 1px);
+  border-bottom-right-radius: calc(var(--radius-field) - 1px);
 }
 .td-cidr-row + .td-cidr-row {
   border-top: var(--border) solid var(--brand-border);
