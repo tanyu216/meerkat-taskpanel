@@ -546,7 +546,7 @@ onBeforeUnmount(() => {
         >
           <div class="td-routing-bootstrap-pending-row">
             <span class="td-presence" data-presence="running" aria-hidden="true"></span>
-            <span class="td-routing-bootstrap-pending-text" data-i18n="routing.bootstrap.pending">
+            <span data-i18n="routing.bootstrap.pending">
               {{ $t("routing.bootstrap.pending") }}
             </span>
           </div>

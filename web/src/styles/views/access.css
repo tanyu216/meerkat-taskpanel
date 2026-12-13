@@ -1,0 +1,150 @@
+/*
+ * Access settings panel (B19): modal inner header/body/footer, token block,
+ * and CIDR allow-list controls.
+ */
+
+.td-access-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--brand-border);
+}
+.td-access-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  overflow-y: auto;
+}
+.td-access-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--brand-border);
+}
+.td-access-foot-note {
+  margin: 0 auto 0 0;
+  font-size: var(--text-12);
+  line-height: 1.5;
+  color: var(--brand-text-3);
+}
+.td-access-lead {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: 1.5;
+  color: var(--brand-text-2);
+}
+.td-access-lead + .td-access-lead {
+  margin-top: var(--space-1);
+}
+
+/* ------------------------------------------------------------ token block */
+
+.td-token {
+  margin-top: var(--space-4);
+  padding: var(--space-3);
+  background-color: var(--brand-sunken);
+  border: var(--border) solid var(--brand-border);
+  border-radius: var(--radius-box);
+}
+.td-token-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-12);
+  font-weight: var(--weight-semibold);
+  color: var(--brand-text);
+}
+.td-token-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.td-token-value {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  height: var(--space-7);
+  padding: 0 10px;
+  overflow: hidden;
+  font-size: var(--text-12);
+  color: var(--brand-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background-color: var(--brand-surface);
+  border: var(--border) solid var(--brand-border);
+  border-radius: var(--radius-field);
+}
+.td-token-row .td-iconbtn {
+  background-color: var(--brand-surface);
+  border-color: var(--brand-border);
+}
+.td-token-notes {
+  margin: var(--space-2) 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--brand-text-3);
+}
+.td-token-notes > span {
+  display: block;
+}
+.td-token-placeholder {
+  color: var(--brand-text-3);
+  font-style: italic;
+}
+
+/* --------------------------------------------------------- CIDR whitelist */
+
+.td-cidr {
+  margin-top: var(--space-4);
+}
+.td-cidr-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.td-cidr-note {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-12);
+  line-height: 1.5;
+  color: var(--brand-text-3);
+}
+.td-cidr-list {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  border: var(--border) solid var(--brand-border);
+  border-radius: var(--radius-field);
+  overflow: hidden;
+}
+.td-cidr-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 6px var(--space-2);
+  background-color: var(--brand-surface);
+}
+.td-cidr-row + .td-cidr-row {
+  border-top: var(--border) solid var(--brand-border);
+}
+.td-cidr-value {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.td-cidr-row .td-iconbtn {
+  width: 28px;
+  height: 28px;
+  background-color: var(--brand-surface);
+  border-color: var(--brand-border);
+}
+.td-cidr + .td-access-lead {
+  margin-top: var(--space-4);
+}
+.td-cidr[data-cidr-enabled="false"] .td-cidr-list {
+  opacity: 0.45;
+}

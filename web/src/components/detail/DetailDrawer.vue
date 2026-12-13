@@ -758,7 +758,7 @@ onBeforeUnmount(() => {
                navigation. `data-status` stays on the option buttons (it is what
                the existing `[data-status=…]` colour rules key on) and
                `data-status-value` carries the value the control writes back. -->
-          <div ref="statusComboEl" class="td-combo td-prop-combo" data-detail-status-combo data-detail-save-field="status">
+          <div ref="statusComboEl" class="td-combo" data-detail-status-combo data-detail-save-field="status">
             <button
               type="button"
               class="td-prop-value"
@@ -805,7 +805,7 @@ onBeforeUnmount(() => {
                on the row itself, so the row's label text keeps the ink colour and
                only the glyph is tinted — the shape the trigger button already
                uses (T-20261014-212017-3 §4.1). -->
-          <div ref="priorityComboEl" class="td-combo td-prop-combo" data-detail-priority-combo data-detail-save-field="priority">
+          <div ref="priorityComboEl" class="td-combo" data-detail-priority-combo data-detail-save-field="priority">
             <button
               type="button"
               class="td-prop-value"
@@ -928,7 +928,7 @@ onBeforeUnmount(() => {
           <!-- R14 B16/D27 — the labels row's **root** is the value box itself
                (`.td-prop-value.td-prop-combo`): the row's 28px measure and its
                6px gutters belong to the row, not to a wrapper inside it. -->
-          <div class="td-prop-value td-prop-combo" data-detail-labels data-detail-save-field="labels">
+          <div class="td-prop-value" data-detail-labels data-detail-save-field="labels">
             <ComboField
               v-model="labelDraft"
               :options="labelOptions"
@@ -1544,7 +1544,7 @@ onBeforeUnmount(() => {
       <div class="td-dv-panel" role="tabpanel" id="td-dv-panel-reports" data-detail-panel="reports" aria-labelledby="td-dv-tab-reports" tabindex="0" :hidden="activeTab !== 'reports'">
         <section class="td-section" data-dv-tab-block="reports">
           <h3 class="td-section-title" data-i18n="drawer.tab.reports">{{ $t("drawer.tab.reports") }}</h3>
-          <div class="td-dv-reports">
+          <div>
             <article
               v-for="row in reportRows"
               :key="row.id"
@@ -1676,7 +1676,7 @@ onBeforeUnmount(() => {
                    ledger states only the evaluation form it can prove. -->
               <span
                 v-if="row.criterion && isReviewEvaluation(row.evaluation)"
-                class="badge badge-xs td-chip td-chip-muted"
+                class="badge badge-xs td-chip"
                 data-i18n="evo.eval.review"
               >{{ $t("evo.eval.review") }}</span>
               <span

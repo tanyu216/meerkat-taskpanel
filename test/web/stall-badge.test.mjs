@@ -16,12 +16,13 @@ import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
 import { EXTRA } from "../../web/src/i18n/extra.mjs";
+import { readAllStyles } from "./support/read-styles.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../..");
 const SRC = resolve(ROOT, "web/src");
 const DRAWER = readFileSync(resolve(SRC, "components/detail/DetailDrawer.vue"), "utf8");
-const CSS = readFileSync(resolve(SRC, "styles/app.css"), "utf8");
+const CSS = readAllStyles();
 const SMOKE = readFileSync(resolve(ROOT, "web/scripts/dom-smoke.mjs"), "utf8");
 // `design/` is excluded from the container image (`.dockerignore`): the design
 // record is host-only, like every other design-derived check. The contract half

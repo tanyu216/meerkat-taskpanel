@@ -1,10 +1,11 @@
 /**
- * Static UI-primitive guard for `web/src/` (TP-0779 · Step 1, TP-0780 · Step 2, TP-0781 · Step 3).
+ * Static UI-primitive guard for `web/src/` (TP-0779 · Step 1, TP-0780 · Step 2,
+ * TP-0781 · Step 3, TP-0782 · Step 4).
  *
  * Browser-free, millisecond-fast checks over authored Vue templates and CSS
  * stylesheets so form controls, toggle switches, selects, modals, floating menus,
- * icons and modal close buttons stay on one canonical pattern and cannot silently
- * drift back:
+ * icons, modal close buttons and modular stylesheets stay on one canonical pattern
+ * and cannot silently drift back:
  *
  *   1. `<textarea>` — every textarea carries `td-textarea` (except the
  *      highlight-overlay `MarkdownEditor.vue` which carries `td-md-source`) and
@@ -34,6 +35,12 @@
  *      redundant `.td-access-scrim` / `.td-scrim` CSS rules are absent, and
  *      `useFloatingMenu.js` is shared by `RoutingRulesPanel`, `ComboField`, and
  *      `DetailDrawer`.
+ *   9. Modular CSS & bidirectional `.td-*` guard (TP-0782) — `app.css` is a
+ *      pure `@import`/`@plugin` entry, `primitives.css` uses `@layer components`,
+ *      zero `background:` shorthands exist in `web/src/styles/`, every `td-*`
+ *      class referenced in Vue templates or JS HTML builders is defined in CSS
+ *      (no ghost classes), and every `.td-*` defined in CSS is referenced (no
+ *      dead classes).
  */
 
 import assert from "node:assert/strict";
@@ -42,10 +49,11 @@ import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
+import { readStyleFiles } from "./support/read-styles.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../..");
 const WEB_SRC = resolve(ROOT, "web/src");
-const STYLE_DIR = resolve(ROOT, "web/src/styles");
 
 /** Recursively collect files ending with `ext`, sorted in POSIX relative form. */
 function walkFiles(dir, ext) {
@@ -161,15 +169,47 @@ const VUE_FILES = walkFiles(WEB_SRC, ".vue").map((file) => ({
   template: readTemplate(readFileSync(file.abs, "utf8")),
 }));
 
-const CSS_FILES = walkFiles(STYLE_DIR, ".css").map((file) => ({
+const JS_FILES = [...walkFiles(WEB_SRC, ".js"), ...walkFiles(WEB_SRC, ".mjs")].map((file) => ({
   ...file,
-  css: readFileSync(file.abs, "utf8"),
+  source: readFileSync(file.abs, "utf8"),
 }));
+
+const CSS_FILES = readStyleFiles();
 
 const ALL_CSS = CSS_FILES.map((file) => file.css).join("\n");
 const ALL_CSS_RULES = CSS_FILES.flatMap((file) =>
   parseLeafCssRules(file.css).map((rule) => ({ ...rule, file: file.rel })),
 );
+
+/**
+ * Extract every `td-*` class name referenced in static `class="..."`,
+ * component `*-class="..."` props (e.g. `UiModal` `header-class`, `UiSelect`
+ * `menu-class`), or dynamic `:class="..."` / `v-bind:class="..."`.
+ * Deliberately ignores `id=`, `for=`, `title-id=`, and `aria-*` anchors.
+ */
+function extractTemplateTdClasses(template) {
+  const classes = new Set();
+  for (const match of template.matchAll(/(?:^|[\s:]|v-bind:)(?:[a-z0-9-]+-)?class=(?:"([^"]*)"|'([^']*)')/g)) {
+    const value = match[1] ?? match[2] ?? "";
+    for (const token of value.matchAll(/\b(td-[a-z0-9-]+)\b/g)) {
+      classes.add(token[1]);
+    }
+  }
+  return classes;
+}
+
+/** Extract `td-*` class names emitted into HTML strings by JS modules (e.g. `markdown-lite.js`). */
+function extractJsHtmlTdClasses(source) {
+  const clean = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  const classes = new Set();
+  for (const match of clean.matchAll(/class=(?:"([^"]*)"|'([^']*)')/g)) {
+    const value = match[1] ?? match[2] ?? "";
+    for (const token of value.matchAll(/\b(td-[a-z0-9-]+)\b/g)) {
+      classes.add(token[1]);
+    }
+  }
+  return classes;
+}
 
 describe("web/ui-primitives — static guard for forms, toggles, icons and modal close buttons", () => {
   it("unifies every <textarea> onto td-textarea (except MarkdownEditor) with no td-input or bare textarea class", () => {
@@ -467,6 +507,91 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
       /document\.addEventListener\(\s*["'](?:click|keydown)["']/.test(routingPanel.source),
       false,
       "RoutingRulesPanel.vue must delegate document click/keydown listeners to useFloatingMenu",
+    );
+  });
+
+  it("enforces modular stylesheet layout, @layer components in primitives.css, and zero background: shorthands (TP-0782)", () => {
+    const requiredStyles = [
+      "app.css",
+      "tokens.css",
+      "base.css",
+      "primitives.css",
+      "shell.css",
+      "views/board.css",
+      "views/list.css",
+      "views/activity.css",
+      "views/waiting.css",
+      "views/agents.css",
+      "views/routing.css",
+      "views/access.css",
+    ];
+    const present = new Set(CSS_FILES.map((file) => file.name));
+    const missingFiles = requiredStyles.filter((name) => !present.has(name));
+    assert.deepEqual(missingFiles, [], `missing modular stylesheets: ${missingFiles.join(", ")}`);
+
+    const appCss = CSS_FILES.find((file) => file.name === "app.css");
+    const appRules = parseLeafCssRules(appCss.css);
+    assert.deepEqual(
+      appRules.map((rule) => rule.selector),
+      [],
+      "web/src/styles/app.css must be a pure @import/@plugin entry with no leaf CSS rules",
+    );
+
+    const primitivesCss = CSS_FILES.find((file) => file.name === "primitives.css");
+    assert.match(
+      primitivesCss.css,
+      /@layer\s+components\s*\{/,
+      "web/src/styles/primitives.css must declare brand primitives inside @layer components",
+    );
+
+    const shorthandViolations = [];
+    for (const rule of ALL_CSS_RULES) {
+      if (/(?:^|[;\s])background\s*:/.test(rule.body)) {
+        shorthandViolations.push(`${rule.file}: "${rule.selector}" uses background: shorthand (use background-color:)`);
+      }
+    }
+    assert.deepEqual(
+      shorthandViolations,
+      [],
+      `authored CSS background: shorthand violations:\n${shorthandViolations.join("\n")}`,
+    );
+  });
+
+  it("enforces bidirectional .td-* class guard: zero ghost classes in templates/JS and zero dead classes in CSS (TP-0782)", () => {
+    const cssWithoutComments = ALL_CSS.replace(/\/\*[\s\S]*?\*\//g, "");
+    const defined = new Set(
+      [...cssWithoutComments.matchAll(/\.(td-[a-z0-9-]+)(?![\w-])/g)].map((match) => match[1]),
+    );
+
+    const referenced = new Set();
+    const ghostViolations = [];
+
+    for (const file of VUE_FILES) {
+      for (const cls of extractTemplateTdClasses(file.template)) {
+        referenced.add(cls);
+        if (!defined.has(cls)) {
+          ghostViolations.push(`${file.rel}: template references undefined .${cls}`);
+        }
+      }
+    }
+
+    for (const file of JS_FILES) {
+      for (const cls of extractJsHtmlTdClasses(file.source)) {
+        referenced.add(cls);
+        if (!defined.has(cls)) {
+          ghostViolations.push(`${file.rel}: HTML builder references undefined .${cls}`);
+        }
+      }
+    }
+
+    const deadClasses = [...defined].filter((cls) => !referenced.has(cls)).sort();
+
+    assert.ok(defined.size > 0, "expected defined .td-* classes in web/src/styles/");
+    assert.deepEqual(ghostViolations, [], `ghost .td-* class violations:\n${ghostViolations.join("\n")}`);
+    assert.deepEqual(
+      deadClasses,
+      [],
+      `dead .td-* CSS classes (defined in web/src/styles/ but unreferenced in web/src/):\n${deadClasses.join("\n")}`,
     );
   });
 });

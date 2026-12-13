@@ -36,20 +36,19 @@ import {
   implementationSelectors,
   parseHookSelector,
 } from "./blocks.contract.mjs";
+import { readStyleFiles } from "./support/read-styles.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../..");
 const DIST = resolve(ROOT, "web/dist");
 const ASSETS = resolve(DIST, "assets");
 const HAS_DIST = existsSync(resolve(DIST, "index.html"));
-const STYLE_DIR = resolve(ROOT, "web/src/styles");
 
 const SKIP_BUILD = HAS_DIST ? false : "web/dist is not built — run `npm -w web run build`";
 
-/** Every authored stylesheet, concatenated, with its filename for messages. */
+/** Every authored stylesheet under `web/src/styles/**`, with its relative name. */
 function readStyles() {
-  const files = readdirSync(STYLE_DIR).filter((name) => name.endsWith(".css"));
-  return files.map((name) => ({ name, css: readFileSync(resolve(STYLE_DIR, name), "utf8") }));
+  return readStyleFiles();
 }
 
 /** The bundle text (all JS chunks), or null when there is no build. */
@@ -179,7 +178,10 @@ describe("web/blocks.bundle — authored CSS source checks", () => {
   it("C09 · every platform's official colour is defined for all three theme states and mapped", () => {
     const styles = readStyles();
     const tokens = styles.find((entry) => entry.name === "tokens.css")?.css ?? "";
-    const app = styles.find((entry) => entry.name === "app.css")?.css ?? "";
+    const authored = styles
+      .filter((entry) => entry.name !== "tokens.css")
+      .map((entry) => entry.css)
+      .join("\n");
     for (const platform of DOMAINS.PLATFORM) {
       const token = `--brand-agent-${platform}`;
       // `:root`, `[data-theme="dark"]` and the auto-dark media block: the brand
@@ -187,7 +189,7 @@ describe("web/blocks.bundle — authored CSS source checks", () => {
       const definitions = tokens.match(new RegExp(`${token}:\\s*#[0-9a-fA-F]{6}`, "g")) ?? [];
       assert.equal(definitions.length, 3, `${token} must be defined in the light, dark and auto-dark blocks`);
       assert.match(
-        app,
+        authored,
         new RegExp(`\\[data-agent-brand="${platform}"\\][^\\n]*--agent-color:\\s*var\\(${token}\\)`),
         `${platform} must map [data-agent-brand] to ${token}`,
       );

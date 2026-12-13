@@ -1,0 +1,85 @@
+/*
+ * List view (B08 / B13): group shell, exclusive loading/data state switch,
+ * shared six-column track contract for head and rows, and phone narrow band.
+ */
+
+.td-list-group {
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-box);
+  overflow: hidden;
+}
+
+/* Exclusive state driven by `[data-list-state]` so skeleton and live rows never coexist. */
+[data-list][data-list-state="loading"] [data-list-rows],
+[data-list][data-list-state="loading"] .td-list-group:not([data-skeleton]) {
+  display: none;
+}
+[data-list][data-list-state="data"] [data-skeleton] {
+  display: none;
+}
+
+/* Single shared track declaration so header columns and row cells stay aligned. */
+.td-list-head,
+.td-list-row {
+  grid-template-columns: 74px minmax(0, 1fr) 108px 132px 96px 72px;
+  gap: var(--space-3);
+  padding: 0 var(--space-3);
+}
+.td-list-row {
+  display: grid;
+  align-items: center;
+  width: 100%;
+  min-height: 40px;
+  border-top: 1px solid var(--brand-border);
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-brand);
+}
+.td-list-row:hover {
+  background-color: var(--brand-hover);
+}
+.td-list-row:first-child {
+  border-top: 0;
+}
+.td-list-row > *,
+.td-list-head > * {
+  justify-self: start;
+  min-width: 0;
+}
+.td-list-row > [data-list-title] {
+  justify-self: stretch;
+}
+.td-list-row.is-skeleton {
+  cursor: default;
+}
+.td-list-row.is-skeleton:hover {
+  background-color: transparent;
+}
+
+.td-list-head {
+  display: grid;
+  align-items: center;
+  height: 32px;
+  font-size: var(--text-11);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--brand-text-3);
+  background-color: var(--brand-sunken);
+  border-bottom: 1px solid var(--brand-border);
+}
+/* Loading caption spans all six tracks without wrapping inside the 74px ID column. */
+.td-list-head > :only-child {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 759px) {
+  .td-list-head,
+  .td-list-row {
+    grid-template-columns: 64px minmax(0, 1fr) 84px;
+  }
+  .td-list-row > .td-hide-sm,
+  .td-list-head > .td-hide-sm {
+    display: none;
+  }
+}
