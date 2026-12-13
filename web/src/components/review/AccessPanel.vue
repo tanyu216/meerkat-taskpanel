@@ -228,7 +228,7 @@ watch(accessOpen, (open) => {
           <p class="td-cidr-note" data-i18n="access.cidr.note">{{ $t("access.cidr.note") }}</p>
           <button
             type="button"
-            class="td-iconbtn"
+            class="btn btn-ghost btn-square td-iconbtn"
             data-cidr-add
             :disabled="!canEdit"
             :aria-label="$t('access.cidr.add')"
@@ -256,7 +256,7 @@ watch(accessOpen, (open) => {
             />
             <button
               type="button"
-              class="td-iconbtn"
+              class="btn btn-ghost btn-square td-iconbtn"
               data-cidr-remove
               :disabled="!canEdit"
               :aria-label="$t('access.cidr.remove')"
@@ -282,7 +282,7 @@ watch(accessOpen, (open) => {
 
           <button
             type="button"
-            class="td-iconbtn"
+            class="btn btn-ghost btn-square td-iconbtn"
             data-token-reveal
             :disabled="pendingRotate"
             :aria-pressed="revealed ? 'true' : 'false'"
@@ -306,7 +306,7 @@ watch(accessOpen, (open) => {
 
           <button
             type="button"
-            class="td-iconbtn"
+            class="btn btn-ghost btn-square td-iconbtn"
             data-token-copy
             :disabled="token === '' || pendingRotate"
             :aria-label="$t('access.token.copy')"
@@ -318,7 +318,7 @@ watch(accessOpen, (open) => {
 
           <button
             type="button"
-            class="td-iconbtn"
+            class="btn btn-ghost btn-square td-iconbtn"
             data-token-reset
             :disabled="!canEdit"
             :aria-label="$t('access.token.reset')"

@@ -16,8 +16,7 @@
 }
 
 .td-col-add {
-  width: 24px;
-  height: 24px;
+  --size: 24px;
   margin-left: 2px;
 }
 

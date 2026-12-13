@@ -137,8 +137,7 @@
   min-width: 0;
 }
 .td-cidr-row .td-iconbtn {
-  width: 28px;
-  height: 28px;
+  --size: 28px;
   background-color: var(--brand-surface);
   border-color: var(--brand-border);
 }

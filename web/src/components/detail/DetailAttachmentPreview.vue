@@ -95,7 +95,7 @@ onBeforeUnmount(() => {
         <span class="td-preview-name" data-attachment-preview-name>{{ row.name }}</span>
         <button
           type="button"
-          class="td-iconbtn"
+          class="btn btn-ghost btn-square td-iconbtn"
           data-attachment-preview-close
           :aria-label="$t('attachment.previewClose')"
           :title="$t('attachment.previewClose')"

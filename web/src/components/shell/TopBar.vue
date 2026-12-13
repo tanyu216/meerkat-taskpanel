@@ -169,7 +169,7 @@ function switchProject(id, event) {
          The `aria-label` carries the same name the word did. -->
     <button
       type="button"
-      class="td-iconbtn"
+      class="btn btn-ghost btn-square td-iconbtn"
       data-filter-toggle
       :aria-pressed="filtersOpen ? 'true' : 'false'"
       aria-controls="td-filters"

@@ -219,7 +219,7 @@ onBeforeUnmount(() => {
           v-if="closable"
           ref="closeButtonEl"
           type="button"
-          class="td-iconbtn"
+          class="btn btn-ghost btn-square td-iconbtn"
           :class="closeButtonClass"
           :aria-label="closeLabel || $t('modal.close')"
           :disabled="closeDisabled"
@@ -270,7 +270,7 @@ onBeforeUnmount(() => {
             v-if="closable"
             ref="closeButtonEl"
             type="button"
-            class="td-iconbtn"
+            class="btn btn-ghost btn-square td-iconbtn"
             :class="closeButtonClass"
             data-modal-close
             :aria-label="closeLabel || $t('modal.close')"
@@ -302,7 +302,7 @@ onBeforeUnmount(() => {
             v-if="closable"
             ref="closeButtonEl"
             type="button"
-            class="td-iconbtn"
+            class="btn btn-ghost btn-square td-iconbtn"
             :class="closeButtonClass"
             data-modal-close
             :aria-label="closeLabel || $t('modal.close')"

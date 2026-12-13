@@ -499,10 +499,9 @@
   flex: none;
 }
 .td-waiting-open {
-  flex: none;
   width: auto;
   height: 24px;
-  padding: 0 6px;
+  padding-inline: 6px;
   gap: 4px;
 }
 .td-waiting-open-label {

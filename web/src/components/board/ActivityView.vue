@@ -638,15 +638,15 @@ onUnmounted(() => {
                 >{{ $t(item.stamp.key, item.stamp.arg) }}</time>
                 <button
                   type="button"
-                  class="td-iconbtn td-activity-open"
+                  class="btn btn-ghost btn-square td-iconbtn td-activity-open"
                   data-activity-open
                   :aria-label="$t('activity.open', item.identifier)"
                   @click.stop="openItem(item)"
                 >
                   <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v16H4zM15 4v16" /></svg>
                 </button>
-                <details class="td-activity-detail" data-activity-detail>
-                  <summary>
+                <details class="collapse td-activity-detail" data-activity-detail>
+                  <summary class="collapse-title">
                     <span
                       v-if="item.burst"
                       data-activity-burst-count-label
@@ -655,7 +655,7 @@ onUnmounted(() => {
                     >{{ $t("activity.burstCount", item.burst.count) }}</span>
                     <span v-else data-i18n="activity.detail.changes">{{ $t("activity.detail.changes") }}</span>
                   </summary>
-                  <ul class="td-activity-changes">
+                  <ul class="collapse-content td-activity-changes">
                     <li
                       v-for="(entry, position) in detailLines(item)"
                       :key="`${item.id}-${position}`"

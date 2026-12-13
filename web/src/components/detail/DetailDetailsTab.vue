@@ -363,7 +363,7 @@ function onFiles(event) {
         <h3 class="td-section-title" data-i18n="drawer.description">{{ $t("drawer.description") }}</h3>
         <button
           type="button"
-          class="td-iconbtn"
+          class="btn btn-ghost btn-square td-iconbtn"
           data-detail-description-edit
           :aria-label="$t('drawer.editDescription')"
           :title="$t('drawer.editDescription')"
@@ -437,7 +437,7 @@ function onFiles(event) {
               <button
                 v-if="file.previewKind"
                 type="button"
-                class="td-iconbtn"
+                class="btn btn-ghost btn-square td-iconbtn"
                 data-attachment-open
                 aria-haspopup="dialog"
                 :aria-controls="file.id ? `td-attachment-preview-${file.id}` : undefined"
@@ -454,7 +454,7 @@ function onFiles(event) {
               </button>
               <button
                 type="button"
-                class="td-iconbtn"
+                class="btn btn-ghost btn-square td-iconbtn"
                 data-attachment-download
                 :aria-label="$t('drawer.attachDownload')"
                 :title="$t('drawer.attachDownload')"
@@ -469,7 +469,7 @@ function onFiles(event) {
               </button>
               <button
                 type="button"
-                class="td-iconbtn"
+                class="btn btn-ghost btn-square td-iconbtn"
                 data-attachment-remove
                 :aria-label="$t('drawer.attachRemove')"
                 :title="$t('drawer.attachRemove')"
