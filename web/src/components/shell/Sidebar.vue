@@ -267,9 +267,9 @@ function onAssignee(name) {
                share a near-black or near-white mark (cursor / grok). It repeats
                on every agent row now, because every row is one agent. The rail
                hides it at ≤1023px by its `data-agent-platform` hook. -->
-          <span class="td-platform-badge" :data-agent-platform="agent.platform">
+          <span :data-agent-platform="agent.platform">
             <span class="td-platform-dot" aria-hidden="true"></span>
-            <span class="td-platform-name">{{ agent.platform }}</span>
+            <span>{{ agent.platform }}</span>
           </span>
           <!-- R11 ② · R13 — a name is a real `<button>` inside its own
                `[data-assignee-item]` wrapper. The wrapper is the capsule's shell
@@ -289,7 +289,6 @@ function onAssignee(name) {
                legitimately appears on several rows. -->
           <span class="td-mono flex-1" data-side-name data-agent-text>
             <span
-              class="td-assignee-item"
               :data-assignee-item="agent.name"
               :data-assignee-active="assigneeFilterValue() === agent.name ? 'true' : 'false'"
             >

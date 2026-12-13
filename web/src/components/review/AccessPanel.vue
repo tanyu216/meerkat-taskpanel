@@ -269,7 +269,7 @@ watch(accessOpen, (open) => {
         </ul>
       </section>
 
-      <p class="td-access-lead td-access-rule" data-i18n="access.model.token">{{ $t("access.model.token") }}</p>
+      <p class="td-access-lead" data-i18n="access.model.token">{{ $t("access.model.token") }}</p>
 
       <section class="td-token" :data-token-revealed="revealed ? 'true' : 'false'" data-token-block>
         <h3 class="td-token-title" data-i18n="access.token.title">{{ $t("access.token.title") }}</h3>

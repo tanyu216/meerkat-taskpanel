@@ -563,7 +563,7 @@ onUnmounted(() => {
            shape the feed will replace it with. It carries no `data-activity-*`
            name: that vocabulary is closed at 40 (B26), and a placeholder is not
            an event. The view's `aria-busy` is the announcement. -->
-      <div v-if="loadingNow" class="td-activity-skeleton" data-view-skeleton="activity" aria-hidden="true">
+      <div v-if="loadingNow" data-view-skeleton="activity" aria-hidden="true">
         <div class="td-activity-skeleton-day">
           <span class="skeleton" style="height: 12px; width: 72px"></span>
         </div>
@@ -677,7 +677,7 @@ onUnmounted(() => {
                           <span :data-i18n="`status.${line.transition.to}`">{{ $t(`status.${line.transition.to}`) }}</span>
                         </span>
                         <span v-else-if="line.tokens" class="td-activity-change-value">
-                          <span v-for="token in line.tokens" :key="token" class="badge td-chip td-chip-label">{{ token }}</span>
+                          <span v-for="token in line.tokens" :key="token" class="badge td-chip">{{ token }}</span>
                         </span>
                         <span v-else class="td-activity-change-value">{{ line.value }}</span>
                       </template>

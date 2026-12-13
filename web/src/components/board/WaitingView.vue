@@ -322,7 +322,7 @@ function openProjectBoard(projectId) {
         v-for="tab in tabs"
         :key="tab.key"
         type="button"
-        class="tab td-tab td-waiting-tab"
+        class="tab td-tab"
         :data-waiting-tab="tab.key"
         :aria-pressed="activeTab === tab.key ? 'true' : 'false'"
         @click="activeTab = tab.key"
@@ -724,7 +724,7 @@ function openProjectBoard(projectId) {
           </li>
         </ul>
         <div class="td-waiting-rail-foot" data-waiting-rail-foot>
-          <span class="td-waiting-rail-totals td-mono">{{ $t("waiting.rail.foot", totals.running, totals.review, totals.todo, totals.blocked) }}</span>
+          <span class="td-mono">{{ $t("waiting.rail.foot", totals.running, totals.review, totals.todo, totals.blocked) }}</span>
           <span class="td-waiting-rail-legend" aria-hidden="true">
             <span class="td-waiting-legend-item">
               <span class="td-waiting-legend-dot td-waiting-legend-fresh"></span>
@@ -739,7 +739,7 @@ function openProjectBoard(projectId) {
               <span data-i18n="waiting.rail.legend.stale">{{ $t("waiting.rail.legend.stale") }}</span>
             </span>
           </span>
-          <span class="td-waiting-rail-hint" data-i18n="waiting.rail.ageHint">{{ $t("waiting.rail.ageHint") }}</span>
+          <span data-i18n="waiting.rail.ageHint">{{ $t("waiting.rail.ageHint") }}</span>
         </div>
       </aside>
     </div>

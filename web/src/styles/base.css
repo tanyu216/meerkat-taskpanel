@@ -1,0 +1,199 @@
+/*
+ * Base layer: attribute colour maps (C03 / C09), document typography,
+ * default focus ring, tabular monospace (C04), icon sizing, and a11y helpers.
+ * Every colour resolves through `tokens.css` custom properties (C08).
+ */
+
+/* --------------------------------------------------- attribute colour maps */
+
+[data-status="backlog"] { --status-color: var(--brand-st-backlog); }
+[data-status="todo"] { --status-color: var(--brand-st-todo); }
+[data-status="in_progress"] { --status-color: var(--brand-st-progress); }
+[data-status="in_review"] { --status-color: var(--brand-st-review); }
+[data-status="blocked"] { --status-color: var(--brand-st-blocked); }
+[data-status="done"] { --status-color: var(--brand-st-done); }
+[data-status="canceled"] { --status-color: var(--brand-st-canceled); }
+/* Attention overlay — keeps status → colour total without adding an 8th stage token. */
+[data-status="awaiting"] { --status-color: var(--color-primary); }
+
+[data-priority="urgent"] { --pri-color: var(--brand-pri-urgent); }
+[data-priority="high"] { --pri-color: var(--brand-pri-high); }
+[data-priority="medium"] { --pri-color: var(--brand-pri-medium); }
+[data-priority="low"] { --pri-color: var(--brand-pri-low); }
+[data-priority="none"] { --pri-color: var(--brand-pri-none); }
+
+/* Platform primary hues mapped via `data-agent-brand` (not `data-agent-platform`,
+   which the ≤1023px sidebar rail hides). Hex values live only in `tokens.css`. */
+[data-agent-brand="claude"] { --agent-color: var(--brand-agent-claude); }
+[data-agent-brand="codex"] { --agent-color: var(--brand-agent-codex); }
+[data-agent-brand="cursor"] { --agent-color: var(--brand-agent-cursor); }
+[data-agent-brand="opencode"] { --agent-color: var(--brand-agent-opencode); }
+[data-agent-brand="pi"] { --agent-color: var(--brand-agent-pi); }
+[data-agent-brand="openclaw"] { --agent-color: var(--brand-agent-openclaw); }
+[data-agent-brand="grok"] { --agent-color: var(--brand-agent-grok); }
+[data-agent-brand="hermes"] { --agent-color: var(--brand-agent-hermes); }
+[data-agent-brand="gemini"] { --agent-color: var(--brand-agent-gemini); }
+[data-agent-brand="antigravity"] { --agent-color: var(--brand-agent-antigravity); }
+
+/* ----------------------------------------------------------- document base */
+
+:root {
+  font-family: var(--font-sans);
+  color: var(--brand-text);
+  background-color: var(--brand-bg);
+}
+
+body {
+  margin: 0;
+  background-color: var(--brand-bg);
+  color: var(--brand-text);
+  /* 14px base on `body` (not `html`) keeps `rem` anchored to 16px for the 4px grid. */
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* Default focus ring in `@layer base` so component and utility rules override cleanly. */
+@layer base {
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--brand-accent);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px var(--brand-focus-ring);
+    border-radius: var(--radius-selector);
+  }
+}
+
+/* ------------------------------------------------------- typography & a11y */
+
+/* C04 · literal `font-variant-numeric: tabular-nums` required by contract test. */
+.td-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Single-line identifier fallback cap (character slice lives in `lib/identifier.js`). */
+.td-id {
+  display: inline-block;
+  max-width: 9ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+/* Lifts `.td-id`'s width cap for the drawer head while preserving single-line alignment. */
+.td-id-full {
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* Visually hidden labels still painted for screen readers (`.td-sr` / `.sr-only`). */
+.td-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+
+/* ----------------------------------------------------- icons & shared marks */
+
+/* Default 16×16px lives in `@layer components` so Tailwind `size-*` utilities
+   and `.td-icon-sm` / `.td-icon-xs` override it without specificity conflicts. */
+@layer components {
+  .td-icon {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+.td-icon {
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.td-icon-sm {
+  width: 14px;
+  height: 14px;
+}
+.td-icon-xs {
+  width: 12px;
+  height: 12px;
+}
+
+/* Presence-based `[hidden]` on swapped inline SVG glyphs beats `size-*` utilities. */
+svg[data-theme-icon][hidden],
+svg[data-token-icon][hidden] {
+  display: none;
+}
+
+.td-logo {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  align-self: center;
+}
+.td-logo-lg {
+  width: 28px;
+  height: 28px;
+  align-self: auto;
+}
+
+/* Shared status/priority/presence indicators read from attribute colour maps. */
+.td-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: var(--status-color, var(--brand-text-3));
+}
+
+.td-pri {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--pri-color, var(--brand-text-3));
+  font-size: var(--text-11);
+  font-weight: var(--weight-medium);
+}
+
+.td-pri-glyph {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: var(--pri-color, var(--brand-text-3));
+  stroke-width: 1.4;
+}
+
+.td-presence {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: var(--brand-text-4);
+}
+.td-presence[data-presence="running"] {
+  background-color: var(--color-success);
+}
+.td-presence[data-presence="idle"] {
+  background-color: var(--brand-text-4);
+}
