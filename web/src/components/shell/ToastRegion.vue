@@ -15,14 +15,14 @@ import { toasts } from "../../stores/ui.js";
 </script>
 
 <template>
-  <div class="fixed bottom-4 end-4 z-[90] flex flex-col gap-2" data-toast-region role="status" aria-live="polite">
+  <div class="toast toast-end toast-bottom z-[90]" data-toast-region role="status" aria-live="polite">
     <template data-toast-template>
-      <div class="td-toast" data-toast data-toast-kind="info">
+      <div class="alert td-toast" data-toast data-toast-kind="info">
         <span data-toast-text></span>
       </div>
     </template>
 
-    <div v-for="toast in toasts" :key="toast.id" class="td-toast" data-toast :data-toast-kind="toast.kind" :data-state="toast.state">
+    <div v-for="toast in toasts" :key="toast.id" class="alert td-toast" data-toast :data-toast-kind="toast.kind" :data-state="toast.state">
       <span data-toast-text>{{ toast.text }}</span>
     </div>
   </div>

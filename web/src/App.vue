@@ -136,7 +136,7 @@ onUnmounted(() => {
            the design's flat danger-soft) and the separation from the filter bar
            stays `main`'s own 12px row gap, which is why the box carries no
            margin of its own. -->
-      <div class="td-error bg-error/12" data-error-state role="alert" :hidden="!board.error">
+      <div class="alert alert-vertical td-error bg-error/12" data-error-state role="alert" :hidden="!board.error">
         <!-- the glyph the design puts on this surface (`.td-error > .td-icon`),
              coloured from daisyUI's `--color-error` — the same `#c0392b` the
              prototype's danger icon reads, with no literal in either file. -->

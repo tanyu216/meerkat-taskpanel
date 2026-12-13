@@ -67,7 +67,7 @@ function onTabKeydown(event) {
       <span class="skeleton" style="height: 18px; width: 72px; border-radius: 999px" aria-hidden="true"></span>
       <button
         type="button"
-        class="td-iconbtn ml-auto"
+        class="btn btn-ghost btn-square td-iconbtn ml-auto"
         data-detail-close
         :aria-label="$t('drawer.close')"
         @click="emit('close')"
@@ -138,7 +138,7 @@ function onTabKeydown(event) {
       >{{ $t("drawer.reopen") }}</button>
       <button
         type="button"
-        class="td-iconbtn ml-auto"
+        class="btn btn-ghost btn-square td-iconbtn ml-auto"
         data-detail-close
         :aria-label="$t('drawer.close')"
         @click="emit('close')"

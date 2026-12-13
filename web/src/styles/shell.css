@@ -262,8 +262,8 @@
   background-color: var(--brand-hover);
   border-color: var(--brand-text-3);
 }
-.td-drawer .btn:disabled,
-.td-drawer .btn[disabled] {
+.td-drawer .btn:not(.td-iconbtn):disabled,
+.td-drawer .btn:not(.td-iconbtn)[disabled] {
   color: var(--brand-text-4);
   background-color: var(--brand-sunken);
   border-color: var(--brand-border);
@@ -893,15 +893,15 @@ button.td-prop-value:hover {
 
 /* ----------------------------------------------------------------- toasts */
 
+/* Paired with daisyUI `.alert` inside `.toast.toast-end.toast-bottom`. */
 .td-toast {
-  display: flex;
-  align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   font-size: var(--text-13);
+  color: var(--brand-text);
   background-color: var(--brand-surface);
-  border: 1px solid var(--brand-border);
-  border-radius: var(--radius-box);
+  background-image: none;
+  border-color: var(--brand-border);
   box-shadow: var(--shadow-pop);
 }
 .td-toast[data-toast-kind="success"] {

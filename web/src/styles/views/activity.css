@@ -180,9 +180,7 @@
   text-align: right;
 }
 .td-activity-open {
-  flex: none;
-  width: 24px;
-  height: 24px;
+  --size: 24px;
 }
 
 /* ----------------------------------------------------- burst & L3 detail */
@@ -201,30 +199,36 @@
   border-radius: var(--radius-full);
 }
 
+/* Paired with daisyUI `.collapse` / `.collapse-title` / `.collapse-content`:
+   static positioning + auto width keep the native `<details>` inline on the
+   30px row while `.td-activity-changes` floats against `.td-activity-row`. */
 .td-activity-detail {
+  position: static;
   flex: none;
+  width: auto;
+  isolation: auto;
+  border-radius: 0;
 }
-.td-activity-detail > summary {
+.td-activity-detail > .collapse-title {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  width: auto;
+  min-height: 0;
+  padding: 0;
   font-size: 11px;
   color: var(--brand-text-3);
   white-space: nowrap;
-  cursor: pointer;
   list-style: none;
 }
-.td-activity-detail > summary::-webkit-details-marker {
-  display: none;
-}
-.td-activity-detail > summary::before {
+.td-activity-detail > .collapse-title::before {
   content: "▸";
   font-size: 9px;
 }
-.td-activity-detail[open] > summary::before {
+.td-activity-detail[open] > .collapse-title::before {
   content: "▾";
 }
-.td-activity-detail > summary:hover {
+.td-activity-detail > .collapse-title:hover {
   color: var(--brand-text);
 }
 .td-activity-changes {

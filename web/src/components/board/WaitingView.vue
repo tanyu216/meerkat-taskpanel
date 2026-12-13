@@ -395,7 +395,7 @@ function openProjectBoard(projectId) {
                 >{{ $t(row.stamp.key, row.stamp.arg) }}</time>
                 <button
                   type="button"
-                  class="td-iconbtn td-waiting-open"
+                  class="btn btn-ghost btn-square td-iconbtn td-waiting-open"
                   data-waiting-open
                   :aria-label="$t(row.openKey, row.identifier)"
                   @click.stop="openDetail(row.identifier, { tab: row.tab })"

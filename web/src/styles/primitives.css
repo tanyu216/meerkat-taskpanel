@@ -1,12 +1,12 @@
 /*
- * Reusable UI primitives (TP-0779 / TP-0780 / TP-0781 / TP-0782).
+ * Reusable UI primitives (TP-0779 / TP-0780 / TP-0781 / TP-0782 / TP-0786).
  *
  * Layering contract for Tailwind v4 + daisyUI v5:
  *   1. Standalone brand primitives (no daisyUI component class on the same
  *      element) live inside `@layer components`, so Tailwind utilities (`w-full`,
  *      `ms-auto`, `bg-error/12`, etc.) override them cleanly.
  *   2. Brand overrides paired with daisyUI component classes (`input`, `btn`,
- *      `badge`, `tabs`, `tab`, `menu`, `toggle`) and dark-mode `.td-modal-panel`
+ *      `badge`, `tabs`, `tab`, `menu`, `toggle`, `alert`) and dark-mode `.td-modal-panel`
  *      edge overrides stay unlayered because Tailwind v4 emits `@plugin "daisyui"`
  *      inside `@layer utilities.daisyui.*`, which outranks `@layer components`.
  *   3. All fill declarations use `background-color:` (never `background:`
@@ -40,44 +40,6 @@
   }
   .td-textarea[aria-invalid="true"] {
     border-color: var(--color-error);
-  }
-
-  /* ---------------------------------------------------------- icon button */
-
-  .td-iconbtn {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    color: var(--brand-text-2);
-    background-color: transparent;
-    border: 1px solid transparent;
-    border-radius: var(--radius-field);
-    cursor: pointer;
-    transition:
-      background-color var(--dur-1) var(--ease-brand),
-      color var(--dur-1) var(--ease-brand),
-      border-color var(--dur-1) var(--ease-brand);
-  }
-  .td-iconbtn:hover {
-    color: var(--brand-text);
-    background-color: var(--brand-hover);
-    border-color: var(--brand-border);
-  }
-  .td-iconbtn:active,
-  .td-iconbtn[aria-pressed="true"] {
-    background-color: var(--brand-active);
-  }
-  .td-iconbtn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-  .td-iconbtn:disabled:hover {
-    color: var(--brand-text-2);
-    background-color: transparent;
-    border-color: transparent;
   }
 
   /* ------------------------------------------------- combobox & chip rows */
@@ -353,20 +315,6 @@
   }
   .td-empty-lg .td-empty-hint {
     font-size: 12px;
-  }
-  .td-error {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-4) var(--space-3);
-    color: var(--brand-text-2);
-    text-align: center;
-    border: 1px solid var(--brand-border);
-    border-radius: var(--radius-field);
-  }
-  .td-error > .td-icon {
-    color: var(--color-error);
   }
 }
 
@@ -698,6 +646,54 @@
 .td-toggle:checked {
   color: var(--brand-accent);
   --input-color: var(--brand-accent);
+}
+
+/* ---------------------------------------------------------- icon button */
+
+/* Paired with daisyUI `.btn.btn-ghost.btn-square`; `--size` holds the 32px
+   default (overridden to 28/26/24px by view modifiers) while daisyUI owns
+   button reset, disabled fading/pointer-events, and `:focus-visible`. */
+.td-iconbtn {
+  --size: 32px;
+  --btn-rest-fg: var(--brand-text-2);
+  --btn-fg: var(--brand-text);
+  min-height: 0;
+  font-weight: 500;
+  transition:
+    background-color var(--dur-1) var(--ease-brand),
+    color var(--dur-1) var(--ease-brand),
+    border-color var(--dur-1) var(--ease-brand);
+}
+.td-iconbtn:hover {
+  --btn-bg: var(--brand-hover);
+  --btn-border: var(--brand-border);
+}
+.td-iconbtn:active,
+.td-iconbtn[aria-pressed="true"] {
+  --btn-bg: var(--brand-active);
+  --btn-border: transparent;
+  translate: none;
+}
+.td-iconbtn:focus-visible {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--brand-focus-ring);
+}
+
+/* ----------------------------------------------------------- error alert */
+
+/* Paired with daisyUI `.alert.alert-vertical` (`bg-error/12` supplies the fill). */
+.td-error {
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-3);
+  color: var(--brand-text-2);
+  border-color: var(--brand-border);
+  border-radius: var(--radius-field);
+  background-image: none;
+  box-shadow: none;
+}
+.td-error > .td-icon {
+  color: var(--color-error);
 }
 
 /* ---------------------------------------------------- dark modal panel edge */

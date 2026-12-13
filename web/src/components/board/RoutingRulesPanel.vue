@@ -406,7 +406,7 @@ onBeforeUnmount(() => {
             <div class="td-routing-rule-actions">
               <button
                 type="button"
-                class="td-iconbtn td-routing-act"
+                class="btn btn-ghost btn-square td-iconbtn td-routing-act"
                 data-routing-move-up
                 :disabled="idx === 0"
                 data-i18n-aria-label="routing.rule.moveUp"
@@ -419,7 +419,7 @@ onBeforeUnmount(() => {
               </button>
               <button
                 type="button"
-                class="td-iconbtn td-routing-act"
+                class="btn btn-ghost btn-square td-iconbtn td-routing-act"
                 data-routing-move-down
                 :disabled="idx === draftRules.length - 1"
                 data-i18n-aria-label="routing.rule.moveDown"
@@ -432,7 +432,7 @@ onBeforeUnmount(() => {
               </button>
               <button
                 type="button"
-                class="td-iconbtn td-routing-act"
+                class="btn btn-ghost btn-square td-iconbtn td-routing-act"
                 data-routing-delete
                 data-i18n-aria-label="routing.rule.delete"
                 data-i18n-title="routing.rule.delete"
@@ -571,7 +571,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div
-          class="td-routing-bootstrap-error"
+          class="alert alert-vertical td-routing-bootstrap-error"
           data-routing-bootstrap-error
           role="alert"
           :hidden="bootstrapState !== LLM_ROUTING_BOOTSTRAP_STATUS.FAILED"

@@ -246,12 +246,7 @@
   margin-left: auto;
 }
 .td-routing-act {
-  width: 26px;
-  height: 26px;
-}
-.td-routing-act:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
+  --size: 26px;
 }
 
 /* ------------------------------------------------- rule prompt & target */
@@ -406,16 +401,16 @@
   font-size: var(--text-11);
   color: var(--brand-text-2);
 }
+/* Paired with daisyUI `.alert.alert-vertical`. */
 .td-routing-bootstrap-error {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   gap: 4px;
   max-width: 560px;
   padding: 8px 12px;
-  border: 1px solid var(--brand-border);
+  border-color: var(--brand-border);
   border-radius: var(--radius-field);
   background-color: var(--brand-sunken);
+  background-image: none;
+  box-shadow: none;
   font-size: var(--text-12);
   color: var(--color-error);
 }

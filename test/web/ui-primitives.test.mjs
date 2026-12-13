@@ -1,6 +1,6 @@
 /**
  * Static UI-primitive guard for `web/src/` (TP-0779 · Step 1, TP-0780 · Step 2,
- * TP-0781 · Step 3, TP-0782 · Step 4, TP-0783 · Step 5).
+ * TP-0781 · Step 3, TP-0782 · Step 4, TP-0783 · Step 5, TP-0786 · Step 6).
  *
  * Browser-free, millisecond-fast checks over authored Vue templates and CSS
  * stylesheets so form controls, toggle switches, selects, modals, floating menus,
@@ -46,6 +46,16 @@
  *      attachment preview to 9 subcomponents under `web/src/components/detail/`,
  *      and `AGENTS.md` + `docs/agents/rule-enforcement-map.md` register the
  *      frontend UI primitive rules and their mechanical guards.
+ *  11. Feedback, icon-button & activity-detail convergence + retained exceptions
+ *      (TP-0786) — `ToastRegion.vue` uses daisyUI `.toast` + `.alert`, error
+ *      alerts (`.td-error`, `.td-routing-bootstrap-error`) use `.alert.alert-vertical`,
+ *      all `.td-iconbtn` buttons carry `.btn.btn-ghost.btn-square` (preserving
+ *      32/28/26/24px size contracts), `ActivityView.vue` `[data-activity-detail]`
+ *      aligns `<details>` onto `.collapse` / `.collapse-title` / `.collapse-content`,
+ *      and the 3 intentional non-daisyUI exceptions (`DetailDetailsTab` `sr-only`
+ *      `<input type="file">`, `MarkdownEditor` transparent overlay `<textarea>`,
+ *      and `.td-drawer` overlay drawer) are explicitly frozen in
+ *      `RETAINED_NON_DAISYUI_EXCEPTIONS`.
  */
 
 import assert from "node:assert/strict";
@@ -59,6 +69,36 @@ import { readStyleFiles } from "./support/read-styles.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../..");
 const WEB_SRC = resolve(ROOT, "web/src");
+
+/**
+ * Explicit boundary list of the 3 intentional non-daisyUI UI elements retained
+ * after TP-0786. Any new non-daisyUI control outside this frozen list is a
+ * regression and must either adopt a daisyUI primitive or record an explicit
+ * decision here.
+ */
+const RETAINED_NON_DAISYUI_EXCEPTIONS = Object.freeze([
+  Object.freeze({
+    id: "detail-sr-only-file-input",
+    file: "web/src/components/detail/DetailDetailsTab.vue",
+    tag: "input",
+    hook: "data-attachment-file",
+    reason: "Programmatically triggered hidden sr-only <input type=\"file\">; daisyUI file-input renders visible chrome.",
+  }),
+  Object.freeze({
+    id: "markdown-editor-overlay-textarea",
+    file: "web/src/components/create/MarkdownEditor.vue",
+    tag: "textarea",
+    hook: "data-md-source",
+    reason: "Transparent syntax-highlight overlay <textarea> stacked pixel-for-pixel over <pre data-md-highlight>.",
+  }),
+  Object.freeze({
+    id: "detail-overlay-drawer",
+    file: "web/src/components/detail/DetailDrawer.vue",
+    tag: "aside",
+    hook: "data-detail",
+    reason: "Fixed overlay slide-in task detail drawer (.td-drawer); daisyUI .drawer is a full-page layout wrapper.",
+  }),
+]);
 
 /** Recursively collect files ending with `ext`, sorted in POSIX relative form. */
 function walkFiles(dir, ext) {
@@ -669,5 +709,189 @@ describe("web/ui-primitives — static guard for forms, toggles, icons and modal
     ]) {
       assert.ok(mapMd.includes(token), `docs/agents/rule-enforcement-map.md must document ${token}`);
     }
+  });
+
+  it("converges ToastRegion, error alerts, icon buttons and ActivityView detail collapse onto daisyUI toast/alert/btn/collapse (TP-0786)", () => {
+    // 1. ToastRegion.vue → daisyUI .toast + .alert
+    const toastFile = VUE_FILES.find((entry) => entry.rel === "web/src/components/shell/ToastRegion.vue");
+    assert.ok(toastFile, "missing web/src/components/shell/ToastRegion.vue");
+
+    const toastRegions = scanOpenTags(toastFile.template, ["div"]).filter((tag) => /\bdata-toast-region\b/.test(tag.raw));
+    assert.equal(toastRegions.length, 1, "ToastRegion.vue must render one [data-toast-region]");
+    for (const cls of ["toast", "toast-end", "toast-bottom"]) {
+      assert.ok(classTokens(toastRegions[0].raw).has(cls), `ToastRegion [data-toast-region] must carry daisyUI class ${cls}`);
+    }
+
+    const toastItems = scanOpenTags(toastFile.template, ["div"]).filter((tag) => /(?:^|\s)data-toast(?=[\s/>=])/.test(tag.raw));
+    assert.ok(toastItems.length >= 2, `ToastRegion.vue must render template + live [data-toast] items, found ${toastItems.length}`);
+    for (const item of toastItems) {
+      const classes = classTokens(item.raw);
+      for (const cls of ["alert", "td-toast"]) {
+        assert.ok(classes.has(cls), `ToastRegion [data-toast] must carry class ${cls} (${item.raw})`);
+      }
+    }
+
+    const toastBaseRule = ALL_CSS_RULES.find((rule) => rule.selector === ".td-toast");
+    assert.ok(toastBaseRule, ".td-toast rule must exist in web/src/styles/");
+    assert.equal(/\bdisplay\s*:\s*flex\b/.test(toastBaseRule.body), false, ".td-toast must inherit layout from daisyUI .alert instead of hand-rolling display: flex");
+    assert.equal(/\bborder-radius\s*:/.test(toastBaseRule.body), false, ".td-toast must inherit border-radius from daisyUI .alert");
+
+    // 2. Error alerts (.td-error and .td-routing-bootstrap-error) → daisyUI .alert.alert-vertical
+    const appFile = VUE_FILES.find((entry) => entry.rel === "web/src/App.vue");
+    assert.ok(appFile, "missing web/src/App.vue");
+    const errorEl = scanOpenTags(appFile.template, ["div"]).find((tag) => /\bdata-error-state\b/.test(tag.raw));
+    assert.ok(errorEl, "App.vue must render [data-error-state]");
+    for (const cls of ["alert", "alert-vertical", "td-error"]) {
+      assert.ok(classTokens(errorEl.raw).has(cls), `App.vue [data-error-state] must carry class ${cls}`);
+    }
+
+    const routingFile = VUE_FILES.find((entry) => entry.rel === "web/src/components/board/RoutingRulesPanel.vue");
+    assert.ok(routingFile, "missing web/src/components/board/RoutingRulesPanel.vue");
+    const bootstrapErrEl = scanOpenTags(routingFile.template, ["div"]).find((tag) => /\bdata-routing-bootstrap-error\b/.test(tag.raw));
+    assert.ok(bootstrapErrEl, "RoutingRulesPanel.vue must render [data-routing-bootstrap-error]");
+    for (const cls of ["alert", "alert-vertical", "td-routing-bootstrap-error"]) {
+      assert.ok(classTokens(bootstrapErrEl.raw).has(cls), `RoutingRulesPanel [data-routing-bootstrap-error] must carry class ${cls}`);
+    }
+
+    for (const selector of [".td-error", ".td-routing-bootstrap-error"]) {
+      const rule = ALL_CSS_RULES.find((entry) => entry.selector === selector);
+      assert.ok(rule, `${selector} rule must exist in web/src/styles/`);
+      assert.equal(/\bdisplay\s*:\s*flex\b/.test(rule.body), false, `${selector} must inherit layout from daisyUI .alert instead of display: flex`);
+      assert.equal(/\bflex-direction\s*:\s*column\b/.test(rule.body), false, `${selector} must inherit vertical stack from daisyUI .alert-vertical`);
+    }
+
+    // 3. Icon buttons (.td-iconbtn) → daisyUI .btn.btn-ghost.btn-square + 32/28/26/24px contracts
+    const iconBtnViolations = [];
+    let iconBtnCount = 0;
+    for (const file of VUE_FILES) {
+      for (const tag of scanOpenTags(file.template, ["button"])) {
+        const classes = classTokens(tag.raw);
+        if (!classes.has("td-iconbtn")) continue;
+        iconBtnCount += 1;
+        const missing = ["btn", "btn-ghost", "btn-square"].filter((cls) => !classes.has(cls));
+        if (missing.length > 0) {
+          iconBtnViolations.push(`${file.rel}: .td-iconbtn missing [${missing.join(", ")}] (${tag.raw})`);
+        }
+      }
+    }
+    assert.ok(iconBtnCount >= 18, `expected to scan all .td-iconbtn buttons, found ${iconBtnCount}`);
+    assert.deepEqual(iconBtnViolations, [], `.td-iconbtn daisyUI violations:\n${iconBtnViolations.join("\n")}`);
+
+    const iconBtnRule = ALL_CSS_RULES.find((rule) => rule.selector === ".td-iconbtn");
+    assert.ok(iconBtnRule, ".td-iconbtn rule must exist in web/src/styles/");
+    assert.match(iconBtnRule.body, /--size\s*:\s*32px\b/, ".td-iconbtn must declare 32px default via daisyUI --size token");
+    assert.equal(/\bdisplay\s*:\s*inline-flex\b/.test(iconBtnRule.body), false, ".td-iconbtn must inherit display from daisyUI .btn");
+    assert.equal(/\bcursor\s*:\s*pointer\b/.test(iconBtnRule.body), false, ".td-iconbtn must inherit cursor from daisyUI .btn");
+    assert.equal(
+      ALL_CSS_RULES.some((rule) => /\.td-iconbtn:disabled:hover\b/.test(rule.selector)),
+      false,
+      "redundant .td-iconbtn:disabled:hover rule must be removed (daisyUI .btn:disabled handles pointer-events: none)",
+    );
+    assert.ok(
+      ALL_CSS_RULES.some(
+        (rule) =>
+          /\.td-iconbtn:focus-visible\b/.test(rule.selector) &&
+          /outline\s*:\s*2px\s+solid\s+var\(--brand-accent\)/.test(rule.body) &&
+          /box-shadow\s*:\s*0\s+0\s+0\s+4px\s+var\(--brand-focus-ring\)/.test(rule.body),
+      ),
+      ".td-iconbtn:focus-visible must preserve the brand 2px --brand-accent outline and 4px --brand-focus-ring halo",
+    );
+
+    const sizeContracts = [
+      [".td-cidr-row .td-iconbtn", /--size\s*:\s*28px\b/],
+      [".td-routing-act", /--size\s*:\s*26px\b/],
+      [".td-col-add", /--size\s*:\s*24px\b/],
+      [".td-activity-open", /--size\s*:\s*24px\b/],
+      [".td-waiting-open", /\bheight\s*:\s*24px\b/],
+    ];
+    for (const [selector, pattern] of sizeContracts) {
+      const matched = ALL_CSS_RULES.some((rule) => rule.selector === selector && pattern.test(rule.body));
+      assert.ok(matched, `${selector} must preserve its icon button size contract (${pattern})`);
+    }
+
+    // 4. ActivityView [data-activity-detail] → daisyUI .collapse / .collapse-title / .collapse-content
+    const activityFile = VUE_FILES.find((entry) => entry.rel === "web/src/components/board/ActivityView.vue");
+    assert.ok(activityFile, "missing web/src/components/board/ActivityView.vue");
+
+    const detailTags = scanOpenTags(activityFile.template, ["details"]).filter((tag) => /\bdata-activity-detail\b/.test(tag.raw));
+    assert.equal(detailTags.length, 1, "ActivityView.vue must render one native <details data-activity-detail>");
+    for (const cls of ["collapse", "td-activity-detail"]) {
+      assert.ok(classTokens(detailTags[0].raw).has(cls), `ActivityView [data-activity-detail] must carry class ${cls}`);
+    }
+
+    const detailCloseIdx = activityFile.template.indexOf("</details>", detailTags[0].end);
+    assert.ok(detailCloseIdx > detailTags[0].end, "ActivityView [data-activity-detail] must have closing </details>");
+    const detailInner = activityFile.template.slice(detailTags[0].end, detailCloseIdx);
+
+    const detailSummary = scanOpenTags(detailInner, ["summary"])[0];
+    assert.ok(detailSummary, "ActivityView [data-activity-detail] must contain <summary>");
+    assert.ok(classTokens(detailSummary.raw).has("collapse-title"), "ActivityView detail <summary> must carry daisyUI class collapse-title");
+
+    const detailList = scanOpenTags(detailInner, ["ul"]).find((tag) => classTokens(tag.raw).has("td-activity-changes"));
+    assert.ok(detailList, "ActivityView [data-activity-detail] must contain <ul class=\"... td-activity-changes\">");
+    assert.ok(classTokens(detailList.raw).has("collapse-content"), "ActivityView .td-activity-changes must carry daisyUI class collapse-content");
+
+    assert.equal(
+      ALL_CSS_RULES.some((rule) => /\.td-activity-detail\s*>\s*summary::-webkit-details-marker/.test(rule.selector)),
+      false,
+      "redundant .td-activity-detail > summary::-webkit-details-marker must be removed (inherited from daisyUI .collapse)",
+    );
+  });
+
+  it("codifies the 3 retained non-daisyUI exceptions (sr-only file input, MarkdownEditor overlay textarea, .td-drawer) (TP-0786)", () => {
+    assert.equal(RETAINED_NON_DAISYUI_EXCEPTIONS.length, 3, "retained non-daisyUI exceptions list must contain exactly 3 items");
+    assert.deepEqual(
+      RETAINED_NON_DAISYUI_EXCEPTIONS.map((item) => item.id),
+      [
+        "detail-sr-only-file-input",
+        "markdown-editor-overlay-textarea",
+        "detail-overlay-drawer",
+      ],
+    );
+
+    // Every whitelisted exception exists with its exact non-daisyUI contract.
+    for (const exception of RETAINED_NON_DAISYUI_EXCEPTIONS) {
+      const file = VUE_FILES.find((entry) => entry.rel === exception.file);
+      assert.ok(file, `missing retained exception file ${exception.file}`);
+      const match = scanOpenTags(file.template, [exception.tag]).find((tag) =>
+        new RegExp(`\\b${exception.hook}\\b`).test(tag.raw),
+      );
+      assert.ok(match, `${exception.file}: missing <${exception.tag} ${exception.hook}> for retained exception ${exception.id}`);
+    }
+
+    // 1. Every <input type="file"> across web/src must be the single whitelisted sr-only file input (no daisyUI file-input drift).
+    const fileInputViolations = [];
+    let fileInputCount = 0;
+    for (const file of VUE_FILES) {
+      for (const tag of scanOpenTags(file.template, ["input"])) {
+        const type = (readStaticAttr(tag.raw, "type") ?? "text").toLowerCase();
+        if (type !== "file") continue;
+        fileInputCount += 1;
+        const classes = classTokens(tag.raw);
+        if (file.rel !== "web/src/components/detail/DetailDetailsTab.vue" || !classes.has("sr-only") || !/\bdata-attachment-file\b/.test(tag.raw)) {
+          fileInputViolations.push(`${file.rel}: unexpected <input type="file"> outside retained exception (${tag.raw})`);
+        }
+        if (classes.has("file-input")) {
+          fileInputViolations.push(`${file.rel}: hidden sr-only file input must not mix in daisyUI file-input (${tag.raw})`);
+        }
+      }
+    }
+    assert.equal(fileInputCount, 1, `expected exactly 1 retained sr-only <input type="file">, found ${fileInputCount}`);
+    assert.deepEqual(fileInputViolations, [], `file input exception violations:\n${fileInputViolations.join("\n")}`);
+
+    // 2. MarkdownEditor transparent overlay <textarea> stays stacked over <pre data-md-highlight> without daisyUI textarea.
+    const mdFile = VUE_FILES.find((entry) => entry.rel === "web/src/components/create/MarkdownEditor.vue");
+    const mdTextarea = scanOpenTags(mdFile.template, ["textarea"]).find((tag) => /\bdata-md-source\b/.test(tag.raw));
+    const mdClasses = classTokens(mdTextarea.raw);
+    assert.ok(mdClasses.has("td-md-text") && mdClasses.has("td-md-source"), "MarkdownEditor <textarea> must keep td-md-text td-md-source overlay classes");
+    assert.equal(mdClasses.has("textarea"), false, "MarkdownEditor overlay <textarea> must not carry daisyUI textarea");
+    assert.ok(scanOpenTags(mdFile.template, ["pre"]).some((tag) => /\bdata-md-highlight\b/.test(tag.raw)), "MarkdownEditor must keep paired <pre data-md-highlight>");
+
+    // 3. DetailDrawer stays a fixed overlay .td-drawer (never daisyUI .drawer page wrapper).
+    const drawerFile = VUE_FILES.find((entry) => entry.rel === "web/src/components/detail/DetailDrawer.vue");
+    const drawerAside = scanOpenTags(drawerFile.template, ["aside"]).find((tag) => /\bdata-detail\b/.test(tag.raw));
+    const drawerClasses = classTokens(drawerAside.raw);
+    assert.ok(drawerClasses.has("td-drawer"), "DetailDrawer <aside data-detail> must keep .td-drawer");
+    assert.equal(drawerClasses.has("drawer"), false, "DetailDrawer overlay <aside> must not adopt daisyUI .drawer layout wrapper");
   });
 });
