@@ -32,8 +32,8 @@ function createFakeDocument() {
       for (const entry of [...listeners.click]) entry.fn(event);
       return event;
     },
-    dispatchKeydown(key) {
-      let prevented = false;
+    dispatchKeydown(key, { defaultPrevented = false } = {}) {
+      let prevented = defaultPrevented;
       let stopped = false;
       const event = {
         key,
@@ -101,9 +101,12 @@ describe("web/composables/useFloatingMenu — single-menu mode", () => {
     assert.equal(menu.ariaExpanded.value, "false");
     assert.equal(closeCalls, 1);
 
-    // Toggle opens, Escape closes and stops propagation so outer drawers/modals stay open.
+    // Toggle opens, already-prevented Escape is skipped, normal Escape closes and stops propagation.
     menu.toggleMenu();
     assert.equal(menu.open.value, true);
+    const preventedEsc = doc.dispatchKeydown("Escape", { defaultPrevented: true });
+    assert.equal(menu.open.value, true);
+    assert.equal(preventedEsc.propagationStopped, false);
     const activeEsc = doc.dispatchKeydown("Escape");
     assert.equal(menu.open.value, false);
     assert.equal(activeEsc.defaultPrevented, true);

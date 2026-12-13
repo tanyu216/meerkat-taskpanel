@@ -10993,6 +10993,19 @@ export async function run() {
         afterReopenEsc.panelPresent === false && afterReopenEsc.drawerState === "open",
         `UI primitives (drawer reopen UiModal Escape): expected modal closed & drawer open, got ${JSON.stringify(afterReopenEsc)}`,
       );
+      // Backdrop scrim click also closes the reopen UiModal without dismissing the underlying drawer
+      await page.evaluate(() => document.querySelector("[data-detail-reopen]")?.click());
+      await page.waitForTimeout(80);
+      await page.mouse.click(12, 12);
+      await page.waitForTimeout(80);
+      const afterReopenScrim = await page.evaluate(() => ({
+        panelPresent: document.querySelector("[data-detail-reopen-panel]") !== null,
+        drawerState: document.querySelector("[data-detail-drawer]")?.getAttribute("data-state") ?? null,
+      }));
+      uiPrimitivesCheck(
+        afterReopenScrim.panelPresent === false && afterReopenScrim.drawerState === "open",
+        `UI primitives (drawer reopen UiModal scrim click): expected modal closed & drawer open, got ${JSON.stringify(afterReopenScrim)}`,
+      );
       await page.evaluate(() => document.querySelector("[data-detail-close]")?.click());
       await page.waitForTimeout(180);
 

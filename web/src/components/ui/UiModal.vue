@@ -101,15 +101,20 @@ const closeButtonEl = ref(null);
 
 /* ---- centered transition state (B19 AccessPanel 180ms scale/opacity) ---- */
 const rendered = ref(props.centered ? props.open : false);
-const state = ref(props.centered && props.open ? "open" : "closed");
+const isShown = ref(props.centered && props.open);
 let closeTimer = null;
 let focusTimer = null;
+let rafId = null;
 
 function clearTimers() {
   clearTimeout(closeTimer);
   clearTimeout(focusTimer);
+  if (rafId !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(rafId);
+  }
   closeTimer = null;
   focusTimer = null;
+  rafId = null;
 }
 
 function requestClose() {
@@ -152,16 +157,19 @@ watch(
     if (isOpen) {
       rendered.value = true;
       await nextTick();
-      requestAnimationFrame(() => {
-        state.value = "open";
+      if (!props.open) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        if (!props.open) return;
+        isShown.value = true;
         if (props.autoFocusClose) {
           focusTimer = setTimeout(() => {
-            if (state.value === "open") closeButtonEl.value?.focus();
+            if (isShown.value) closeButtonEl.value?.focus();
           }, 200);
         }
       });
     } else {
-      state.value = "closed";
+      isShown.value = false;
       if (props.returnFocusSelector && typeof document !== "undefined") {
         document.querySelector(props.returnFocusSelector)?.focus();
       }
@@ -184,7 +192,7 @@ onBeforeUnmount(() => {
       class="td-modal-backdrop fixed inset-0"
       :class="scrimClass"
       :style="{ zIndex }"
-      :data-state="state"
+      :data-state="isShown ? 'open' : 'closed'"
       :hidden="!rendered"
       v-bind="scrimAttrs"
       @click="onScrimClick"
@@ -194,8 +202,8 @@ onBeforeUnmount(() => {
       class="td-modal-panel td-modal-panel-centered"
       :class="panelClass"
       :style="centeredPanelStyle"
-      :data-state="state"
-      :aria-hidden="state === 'open' ? 'false' : 'true'"
+      :data-state="isShown ? 'open' : 'closed'"
+      :aria-hidden="isShown ? 'false' : 'true'"
       :hidden="!rendered"
       role="dialog"
       aria-modal="true"

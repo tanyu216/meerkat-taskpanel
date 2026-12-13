@@ -91,7 +91,7 @@ export function useFloatingMenu(options = {}) {
   }
 
   function onDocumentKeydown(event) {
-    if (event?.key !== "Escape" || !isOpen.value) return;
+    if (event?.key !== "Escape" || event?.defaultPrevented || !isOpen.value) return;
     closeMenu();
     if (stopEscapePropagation) {
       event.preventDefault?.();
