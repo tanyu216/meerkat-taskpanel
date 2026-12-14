@@ -538,12 +538,15 @@ describe("pi session capabilities — BM-11 opt-in undetectable resumeRejected a
     assert.equal(pool.declaredCapabilities.resumeRejectionUndetectable, true);
     assert.equal(pool.declaredCapabilities.resumeRejected, false);
     assert.equal(pool.declaredCapabilities.terminalObserved, true);
-    assert.equal(pool.declaredCapabilities.supplement, false);
+    assert.equal(pool.declaredCapabilities.supplement, true);
 
     const handle = pool.openSession({ cwd: f.project, sessionId: "pi-saved-1", role: "worker" });
     assert.equal(handle.capabilities.resumeRejected, null);
-    assert.equal(handle.capabilities.supplement, null);
-    assert.equal((await invokeSupplement(handle, { text: "steer" })).supported, false);
+    assert.equal(typeof handle.capabilities.supplement, "function");
+    const idleSup = await invokeSupplement(handle, { text: "steer" });
+    assert.equal(idleSup.ok, false);
+    assert.equal(idleSup.supported, true);
+    assert.equal(idleSup.reason, "session_closed");
 
     const outcome = await handle.send("hello", { timeoutMs: 5000 });
     assert.equal(outcome.ok, true, outcome.error);

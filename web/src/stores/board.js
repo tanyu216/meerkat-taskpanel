@@ -1564,6 +1564,26 @@ async function announceIntake(id) {
   }
 }
 
+export async function createSupplement(ref, payload) {
+  try {
+    const data = await api.createSupplement(ref, payload);
+    if (board.detail && board.detail.task?.identifier === ref) {
+      const fresh = await api.taskSupplements(ref).catch(() => null);
+      if (fresh && board.detail && board.detail.task?.identifier === ref) {
+        board.detail = {
+          ...board.detail,
+          supplements: fresh.supplements ?? [],
+          activeRun: fresh.active_run ?? null,
+        };
+      }
+    }
+    return data;
+  } catch (err) {
+    pushToast(t(errorTextKey(err), ref), "danger");
+    throw err;
+  }
+}
+
 export async function addComment(ref, body) {
   try {
     const data = await api.addComment(ref, { body, kind: COMMENT_KIND.DISCUSS });
@@ -1947,7 +1967,7 @@ export async function openDetail(identifier, { tab, focus } = {}) {
     // direct collections (`comments`, `reports`, `relations`, `sessions`,
     // `attachments`). Only the audit trail stays a separate read: it is an
     // unbounded stream and no item payload carries it.
-    const [taskData, activities, reviews] = await Promise.all([
+    const [taskData, activities, reviews, supplementData] = await Promise.all([
       // The drawer reads its 200-row trail; the item route's default is the
       // list-shaped 50.
       api.task(identifier, { comment_limit: DETAIL_COMMENT_LIMIT }),
@@ -1959,6 +1979,8 @@ export async function openDetail(identifier, { tab, focus } = {}) {
       // the panel falls back to the loaded board reading rather than claiming
       // the card has no reviews.
       api.tasks({ review_of: identifier, limit: 200 }).catch(() => null),
+      // 0019 / BM-12 — mid-run supplements and live active_run steering metadata.
+      api.taskSupplements(identifier).catch(() => ({ supplements: [], active_run: null })),
     ]);
     if (!current()) return;
     // TP-0352 — the evolution ledger's verdict authority is this round's review
@@ -1986,6 +2008,8 @@ export async function openDetail(identifier, { tab, focus } = {}) {
       relations: taskData.relations ?? {},
       activities: activities.activities ?? [],
       sessions: taskData.sessions ?? [],
+      supplements: supplementData?.supplements ?? [],
+      activeRun: supplementData?.active_run ?? null,
       reports: taskData.reports ?? [],
       reviewReport,
       reviews: reviews === null ? null : (reviews.tasks ?? []),
@@ -2088,6 +2112,10 @@ async function refreshDetail(wanted, taskId) {
   });
   read("sessions", () => api.taskSessions(identifier), (data) => {
     patch.sessions = data.sessions ?? [];
+  });
+  read("supplements", () => api.taskSupplements(identifier), (data) => {
+    patch.supplements = data.supplements ?? [];
+    patch.activeRun = data.active_run ?? null;
   });
   read("reports", () => api.taskReports(identifier), (data) => {
     patch.reports = data.reports ?? [];

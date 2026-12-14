@@ -60,6 +60,10 @@ import {
   SESSION_STATUSES,
   STATUS as WEB_STATUS,
   STATUSES as WEB_STATUSES,
+  SUPPLEMENT_FAILURE_REASON,
+  SUPPLEMENT_FAILURE_REASONS,
+  SUPPLEMENT_STATUS,
+  SUPPLEMENT_STATUSES,
   TASK_KIND,
   TASK_KINDS,
   TERMINAL_STATUSES as WEB_TERMINAL_STATUSES,
@@ -127,6 +131,8 @@ describe("web/enums.drift — the browser's copies of the board's closed sets", 
     ["acceptance statuses", ACCEPTANCE_STATUS, boardVocabulary.ACCEPTANCE_STATUS],
     ["intake statuses", INTAKE_STATUS, boardVocabulary.INTAKE_STATUS],
     ["activity events", ACTIVITY_EVENT, boardVocabulary.ACTIVITY_EVENT],
+    ["supplement statuses", SUPPLEMENT_STATUS, boardVocabulary.SUPPLEMENT_STATUS],
+    ["supplement failure reasons", SUPPLEMENT_FAILURE_REASON, boardVocabulary.SUPPLEMENT_FAILURE_REASON],
   ]) {
     it(`mirrors the ${label}, name for name`, () => {
       assert.deepEqual({ ...webValue }, { ...domainValue });
@@ -143,6 +149,8 @@ describe("web/enums.drift — the browser's copies of the board's closed sets", 
       [ACCEPTANCE_STATUSES, ACCEPTANCE_STATUS],
       [INTAKE_STATUSES, INTAKE_STATUS],
       [ACTIVITY_EVENTS, ACTIVITY_EVENT],
+      [SUPPLEMENT_STATUSES, SUPPLEMENT_STATUS],
+      [SUPPLEMENT_FAILURE_REASONS, SUPPLEMENT_FAILURE_REASON],
     ]) {
       assert.deepEqual([...values], Object.values(object));
     }

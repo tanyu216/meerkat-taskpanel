@@ -95,6 +95,9 @@ export const STATE_FILES = Object.freeze({
   // row, written before the row walks terminal, consumed by the
   // 补交付 (redelivery) drain.
   deliveries: "deliveries",
+  // TP-0804 / BM-12 · the cross-process run-steering mailbox (`orchestrator/
+  // supplements.mjs`). One file per pending/retryable supplement id.
+  supplements: "supplements",
   // TP-0749 / ADR 0055 · Gate 4 bounded LRU semantic-routing decision cache.
   llmRoutesCache: "llm-routes.cache.json",
   // TP-0749 / ADR 0055 · per-platform CLI model discovery hash/snapshot cache.

@@ -212,6 +212,8 @@ export const ACTIVITY_EVENT = Object.freeze({
   INTAKE_FAILED: "intake_failed",
   LLM_ROUTING_UPDATED: "llm_routing.updated",
   LLM_ROUTING_BOOTSTRAP_REQUESTED: "llm_routing_bootstrap_requested",
+  SUPPLEMENT_REQUESTED: "supplement_requested",
+  SUPPLEMENT_RECEIPT: "supplement_receipt",
 });
 
 export const ACTIVITY_EVENTS = Object.freeze(Object.values(ACTIVITY_EVENT));
@@ -237,6 +239,10 @@ export const ERROR_CODE = Object.freeze({
   ACCEPTANCE_INCOMPLETE: "ACCEPTANCE_INCOMPLETE",
   ROUTING_RULES_NOT_EMPTY: "ROUTING_RULES_NOT_EMPTY",
   ROUTING_BOOTSTRAP_NOT_FOUND: "ROUTING_BOOTSTRAP_NOT_FOUND",
+  NO_INFLIGHT_RUN: "NO_INFLIGHT_RUN",
+  SUPPLEMENT_SELF_STEER_FORBIDDEN: "SUPPLEMENT_SELF_STEER_FORBIDDEN",
+  SUPPLEMENT_CAP_REACHED: "SUPPLEMENT_CAP_REACHED",
+  SUPPLEMENT_UNSUPPORTED: "SUPPLEMENT_UNSUPPORTED",
 });
 
 /**
@@ -286,3 +292,26 @@ export const LLM_ROUTING_BOOTSTRAP_LANG = Object.freeze({
 export const LLM_ROUTING_BOOTSTRAP_LANGS = Object.freeze(
   Object.values(LLM_ROUTING_BOOTSTRAP_LANG),
 );
+
+/** 0019 / BM-12 — per-run supplement delivery receipt statuses & failure reasons. */
+export const SUPPLEMENT_STATUS = Object.freeze({
+  PENDING: "pending",
+  DELIVERED: "delivered",
+  RETRYABLE: "retryable",
+  FAILED: "failed",
+});
+
+export const SUPPLEMENT_STATUSES = Object.freeze(Object.values(SUPPLEMENT_STATUS));
+
+export const SUPPLEMENT_FAILURE_REASON = Object.freeze({
+  CAPABILITY_UNSUPPORTED: "capability_unsupported",
+  RUN_ENDED: "run_ended",
+  STALE_DISPATCH: "stale_dispatch",
+  TURN_NOT_READY: "turn_not_ready",
+  SESSION_CLOSED: "session_closed",
+  TIMEOUT: "timeout",
+  TRANSPORT_ERROR: "transport_error",
+  REJECTED_BY_RUNTIME: "rejected_by_runtime",
+});
+
+export const SUPPLEMENT_FAILURE_REASONS = Object.freeze(Object.values(SUPPLEMENT_FAILURE_REASON));

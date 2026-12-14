@@ -280,6 +280,9 @@ export const ACTIVITY_EVENT = Object.freeze({
   LLM_ROUTING_UPDATED: "llm_routing.updated",
   // 0018 — one-click LLM routing bootstrap requested from an empty rule table (TP-0751).
   LLM_ROUTING_BOOTSTRAP_REQUESTED: "llm_routing_bootstrap_requested",
+  // 0019 — run steering (BM-12): mid-run guidance persisted & per-run delivery receipt recorded.
+  SUPPLEMENT_REQUESTED: "supplement_requested",
+  SUPPLEMENT_RECEIPT: "supplement_receipt",
 });
 
 export const ACTIVITY_EVENTS = Object.freeze(Object.values(ACTIVITY_EVENT));
@@ -330,3 +333,35 @@ export const LLM_ROUTING_BOOTSTRAP_LANG = Object.freeze({
 export const LLM_ROUTING_BOOTSTRAP_LANGS = Object.freeze(
   Object.values(LLM_ROUTING_BOOTSTRAP_LANG),
 );
+
+/** 0019 — per-run supplement delivery receipt status (BM-12 / ADR 0056). */
+export const SUPPLEMENT_STATUS = Object.freeze({
+  PENDING: "pending",
+  DELIVERED: "delivered",
+  RETRYABLE: "retryable",
+  FAILED: "failed",
+});
+
+export const SUPPLEMENT_STATUSES = Object.freeze(Object.values(SUPPLEMENT_STATUS));
+
+/** 0019 — structured failure/retry reason for a run supplement receipt (BM-12 / ADR 0056). */
+export const SUPPLEMENT_FAILURE_REASON = Object.freeze({
+  CAPABILITY_UNSUPPORTED: "capability_unsupported",
+  RUN_ENDED: "run_ended",
+  STALE_DISPATCH: "stale_dispatch",
+  TURN_NOT_READY: "turn_not_ready",
+  SESSION_CLOSED: "session_closed",
+  TIMEOUT: "timeout",
+  TRANSPORT_ERROR: "transport_error",
+  REJECTED_BY_RUNTIME: "rejected_by_runtime",
+});
+
+export const SUPPLEMENT_FAILURE_REASONS = Object.freeze(Object.values(SUPPLEMENT_FAILURE_REASON));
+
+/** 0019 — allowed `author_kind` values on `run_supplements` (never any agent platform). */
+export const SUPPLEMENT_AUTHOR_KIND = Object.freeze({
+  HUMAN: "human",
+  SYSTEM: "system",
+});
+
+export const SUPPLEMENT_AUTHOR_KINDS = Object.freeze(Object.values(SUPPLEMENT_AUTHOR_KIND));

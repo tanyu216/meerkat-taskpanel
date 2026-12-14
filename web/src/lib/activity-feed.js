@@ -132,6 +132,8 @@ export const FEED_EXCLUDED_EVENTS = Object.freeze([
   // 0017 / 0018 / ADR 0055 — task-less routing configuration, model catalog, and bootstrap updates.
   ACTIVITY_EVENT.LLM_ROUTING_UPDATED,
   ACTIVITY_EVENT.LLM_ROUTING_BOOTSTRAP_REQUESTED,
+  ACTIVITY_EVENT.SUPPLEMENT_REQUESTED,
+  ACTIVITY_EVENT.SUPPLEMENT_RECEIPT,
 ]);
 
 /**

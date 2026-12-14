@@ -255,6 +255,25 @@ export const TURN_IDLE_MS_ENV = "MEERKAT_TASKPANEL_TURN_IDLE_MS";
  * Independent larger budget while at least one tool call is in flight; 0 disables it.
  */
 export const TURN_TOOL_MS_ENV = "MEERKAT_TASKPANEL_TURN_TOOL_MS";
+/**
+ * Maximum effective mid-run supplements per run `(session_id, dispatch_gen)` (BM-12 / ADR 0056).
+ * Effective count excludes terminal `failed` rows; range 1..10, default 3.
+ */
+export const MAX_SUPPLEMENTS_PER_RUN_ENV = "MEERKAT_TASKPANEL_MAX_SUPPLEMENTS_PER_RUN";
+export const MAX_SUPPLEMENTS_PER_RUN_DEFAULT = 3;
+export const MAX_SUPPLEMENTS_PER_RUN_MIN = 1;
+export const MAX_SUPPLEMENTS_PER_RUN_MAX = 10;
+/**
+ * Maximum delivery attempts per supplement before a `retryable` failure escalates to `failed` (BM-12).
+ */
+export const SUPPLEMENT_MAX_ATTEMPTS_ENV = "MEERKAT_TASKPANEL_SUPPLEMENT_MAX_ATTEMPTS";
+export const SUPPLEMENT_MAX_ATTEMPTS_DEFAULT = 3;
+/**
+ * Set to `1` by the resident pool on Worker/Reviewer child processes (BM-12).
+ * `taskctl steer` refuses locally when this marker is set, preventing agents from steering
+ * themselves even if they pass `--as-human`. Never written by hand; stripped from spawned `taskd`.
+ */
+export const AGENT_TURN_ENV = "MEERKAT_TASKPANEL_AGENT_TURN";
 
 /**
  * Keys `.env` may carry. Anything else in our namespaces is a typo; keys
@@ -279,6 +298,7 @@ export const CLIENT_CONFIG_KEYS = Object.freeze([
   LOG_KEEP_ENV,
   AGENT_ENV,
   HUMAN_ENV,
+  MAX_SUPPLEMENTS_PER_RUN_ENV,
   ...SLA_ENV_KEY_LIST,
 ]);
 
@@ -336,6 +356,7 @@ export const LOOP_CONFIG_KEYS = Object.freeze([
   "MEERKAT_TASKPANEL_SLA_PEER",
   STATE_DIR_ENV,
   "MEERKAT_TASKPANEL_SUBAGENT_BACKGROUND",
+  SUPPLEMENT_MAX_ATTEMPTS_ENV,
   TURN_IDLE_MS_ENV,
   TURN_TOOL_MS_ENV,
   "MEERKAT_TASKPANEL_WORKFLOW",
@@ -363,7 +384,7 @@ export const SHIM_CONFIG_KEYS = Object.freeze([
  * The restricted-lane identity the loop pins on a session at spawn (TP-0594).
  * Never written by an installer template or by hand — the pool injects it.
  */
-export const LANE_CONFIG_KEYS = Object.freeze([LANE_ENV]);
+export const LANE_CONFIG_KEYS = Object.freeze([LANE_ENV, AGENT_TURN_ENV]);
 
 /**
  * The configuration surface, grouped by the file (or channel) each key lands in.

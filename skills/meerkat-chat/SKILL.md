@@ -63,6 +63,7 @@ Open the page before answering; read it once.
 | answer a question for the human | [`references/answer.md`](references/answer.md) |
 | accept a delivered card (`in_review → done`) | [`references/accept.md`](references/accept.md) |
 | health, abnormal or stuck cards | [`references/health.md`](references/health.md) · [`references/console.md`](references/console.md) |
+| guide a running card mid-turn (Run Steering) | `taskctl steer <ref> "<message>" --as-human` · `taskctl supplement list <ref> --json` |
 | create a card, submit intake, confirm evolution, release backlog, small edits (on request) | [`references/edit.md`](references/edit.md) |
 
 ## Write discipline
@@ -76,6 +77,12 @@ Open the page before answering; read it once.
    not a retry.
 5. **The comment is the record.** The in-session question is the front end; the board stores the
    human's words, append-only.
+6. **Mid-run steering (`taskctl steer`).** When the human wants to steer an actively running card
+   without interrupting its turn, show the exact `taskctl steer <ref> "<message>" --as-human`
+   command first, run it on confirmation, and report delivery receipt status (`pending`,
+   `retryable`, `delivered`, `failed`) via `taskctl supplement list <ref> --json`. If the running
+   platform does not support steering (`SUPPLEMENT_UNSUPPORTED`) or the per-run cap is reached
+   (`SUPPLEMENT_CAP_REACHED`), explain why and offer a regular comment for the next turn.
 
 Deep references: [`references/console.md`](references/console.md) (payloads, abnormal-card
 playbook), [`references/watch.md`](references/watch.md) (event clock, dedupe),

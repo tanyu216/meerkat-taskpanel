@@ -180,6 +180,9 @@ export const api = {
   // scopes them to the board's own task set.
   boardActivities: (query) => get("/activities", query),
   taskSessions: (ref) => get(`/tasks/${encodeURIComponent(ref)}/sessions`),
+  // 0019 / BM-12 — mid-run steering supplements & active-run state.
+  taskSupplements: (ref, query) => get(`/tasks/${encodeURIComponent(ref)}/supplements`, query),
+  createSupplement: (ref, body) => post(`/tasks/${encodeURIComponent(ref)}/supplements`, body),
   // TP-0612 / TP-0614 — 7d role observability summary & board-wide session list.
   sessionsSummary: (query) => get("/tasks/sessions/summary", query),
   sessions: (query) => get("/sessions", query),

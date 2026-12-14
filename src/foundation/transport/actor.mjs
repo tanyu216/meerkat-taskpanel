@@ -44,9 +44,11 @@
 import {
   ACTOR_KIND_ENV,
   AGENT_ENV,
+  DIRECTOR_ACTOR_ID,
   HUMAN_ENV,
   HUMAN_KIND,
   SESSION_ID_ENV,
+  SYSTEM_KIND,
 } from "../constants.mjs";
 import { DomainError, ERROR_CODE } from "../errors.mjs";
 
@@ -94,6 +96,22 @@ export function resolveActor(input = {}) {
   }
 
   const asHuman = flags.asHuman === true;
+  const asDirector = flags.asDirector === true;
+  if (asHuman && asDirector) {
+    throw new DomainError(ERROR_CODE.CLI_USAGE, {
+      message: "--as-human and --as-director are mutually exclusive",
+      details: { fields: ["asHuman", "asDirector"] },
+      hint: { fix: "pass either --as-human or --as-director, not both" },
+    });
+  }
+  if (asDirector) {
+    return {
+      actor: { kind: SYSTEM_KIND, id: DIRECTOR_ACTOR_ID },
+      session,
+      kind: SYSTEM_KIND,
+      id: DIRECTOR_ACTOR_ID,
+    };
+  }
   const kind = asHuman ? HUMAN_KIND : (declared ?? HUMAN_KIND);
   // `TASKCTL_HUMAN` names the person, not a role. An agent that forgets
   // `--agent` must not inherit it as its own id — two roles sharing one agent kind

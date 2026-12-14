@@ -44,6 +44,9 @@ import {
   LOG_KEEP_ENV,
   LOG_LEVEL_ENV,
   LOG_MAX_BYTES_ENV,
+  MAX_SUPPLEMENTS_PER_RUN_ENV,
+  MAX_SUPPLEMENTS_PER_RUN_MAX,
+  MAX_SUPPLEMENTS_PER_RUN_MIN,
   NO_AUTOSTART_ENV,
   PER_KIND_CONFIG_KEYS,
   PORT_ENV,
@@ -209,6 +212,17 @@ function validateValue(key, value) {
         throw configError(`${key} must be true or false`, { key });
       }
       return value;
+    case MAX_SUPPLEMENTS_PER_RUN_ENV: {
+      const text = value.trim();
+      const parsed = Number(text);
+      if (!/^\d+$/.test(text) || parsed < MAX_SUPPLEMENTS_PER_RUN_MIN || parsed > MAX_SUPPLEMENTS_PER_RUN_MAX) {
+        throw configError(
+          `${key} must be an integer ${MAX_SUPPLEMENTS_PER_RUN_MIN}–${MAX_SUPPLEMENTS_PER_RUN_MAX}`,
+          { key },
+        );
+      }
+      return text;
+    }
     default: {
       const text = value.trim();
       if (text === "") throw configError(`${key} is empty`, { key });

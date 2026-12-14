@@ -10,7 +10,7 @@
  * model-invocable `meerkat-chat` console a human uses.
  */
 
-import { ROLE_LANE } from "../../foundation/board-vocabulary.mjs";
+import { ROLE_LANE, SUPPLEMENT_FAILURE_REASON } from "../../foundation/board-vocabulary.mjs";
 import { UNKNOWN_VALUE } from "../../foundation/constants.mjs";
 import { isValidModelId } from "../../foundation/llm-routing.mjs";
 import { readOnlyDeniedTools } from "../../foundation/role-tools.mjs";
@@ -215,18 +215,88 @@ function noteUserEvidence(event, ctx) {
   }
 }
 
+const CLAUDE_SUPPLEMENT_SETTLE_GRACE_MS = 250;
+
+function clearSettleGrace(state) {
+  if (state?.settleTimer !== null && state?.settleTimer !== undefined) {
+    clearTimeout(state.settleTimer);
+    state.settleTimer = null;
+  }
+}
+
+function noteFollowUpAfterDeferredResult(ctx) {
+  if (ctx.state.deferredResult === null) return;
+  clearSettleGrace(ctx.state);
+  ctx.state.deferredResult = null;
+  if (ctx.state.pendingSupplements > 0) {
+    ctx.state.pendingSupplements -= 1;
+  }
+}
+
+function finalizeResult(event, ctx) {
+  clearSettleGrace(ctx.state);
+  ctx.state.deferredResult = null;
+  ctx.state.pendingSupplements = 0;
+  const parts = ctx.state.accumulatedResults;
+  ctx.state.accumulatedResults = [];
+  if (typeof event?.result === "string" && event.result !== "") {
+    parts.push(event.result);
+  }
+  const combinedResult =
+    parts.length > 0 ? parts.join("\n\n") : (event?.result ?? null);
+  ctx.markTerminalObserved();
+  ctx.finish({
+    ok: event.is_error !== true,
+    terminal: true,
+    result: combinedResult,
+    error: event.is_error === true ? resultError(event) : null,
+  });
+}
+
 const claudePool = createPerSessionAdapter({
   actorKind: "claude",
   defaultBin: "claude",
   args: sessionArgs,
-  initState: () => ({ runtimeVersion: null }),
+  initState: () => ({
+    runtimeVersion: null,
+    pendingSupplements: 0,
+    accumulatedResults: [],
+    deferredResult: null,
+    settleTimer: null,
+  }),
   capabilities: {
     terminalObserved: true,
     resumeRejected: true,
+    async supplement(input, ctx) {
+      if (ctx.closed || ctx.exited || !ctx.inFlight) {
+        return { ok: false, retryable: false, reason: SUPPLEMENT_FAILURE_REASON.SESSION_CLOSED };
+      }
+      const text = typeof input === "string" ? input : String(input?.text ?? input?.body ?? "");
+      try {
+        ctx.writeJson({
+          type: "user",
+          message: { role: "user", content: text },
+          parent_tool_use_id: null,
+        });
+        ctx.state.pendingSupplements += 1;
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          retryable: false,
+          reason: SUPPLEMENT_FAILURE_REASON.SESSION_CLOSED,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    },
   },
   interrupt: interruptWithSignal,
 
   send(prompt, ctx) {
+    clearSettleGrace(ctx.state);
+    ctx.state.pendingSupplements = 0;
+    ctx.state.accumulatedResults = [];
+    ctx.state.deferredResult = null;
     try {
       ctx.writeJson({
         type: "user",
@@ -236,6 +306,13 @@ const claudePool = createPerSessionAdapter({
     } catch (err) {
       ctx.finish({ ok: false, error: `session stdin closed: ${err?.message ?? String(err)}` });
     }
+  },
+
+  onClosed(ctx) {
+    clearSettleGrace(ctx.state);
+    ctx.state.deferredResult = null;
+    ctx.state.pendingSupplements = 0;
+    ctx.state.accumulatedResults = [];
   },
 
   onLine(event, ctx) {
@@ -265,17 +342,18 @@ const claudePool = createPerSessionAdapter({
       return;
     }
     if (event.type === "assistant") {
+      noteFollowUpAfterDeferredResult(ctx);
       noteToolUses(event, ctx);
       ctx.emit({ type: "assistant", text: assistantText(event).slice(0, 500) });
       return;
     }
     if (event.type === "user") {
+      noteFollowUpAfterDeferredResult(ctx);
       ctx.activity("user");
       noteUserEvidence(event, ctx);
       return;
     }
     if (event.type === "result") {
-      ctx.markTerminalObserved();
       const usage = usageFromResult(event);
       if (usage !== null) {
         ctx.emit({
@@ -289,12 +367,44 @@ const claudePool = createPerSessionAdapter({
         });
       }
       ctx.emit({ type: "result", result: event });
-      ctx.finish({
-        ok: event.is_error !== true,
-        terminal: true,
-        result: event.result ?? null,
-        error: event.is_error === true ? resultError(event) : null,
-      });
+
+      if (event.is_error === true || ctx.state.pendingSupplements <= 0) {
+        finalizeResult(event, ctx);
+        return;
+      }
+
+      // If a previous result was already deferred and another result arrives
+      // directly (paired results without intermediate assistant frame), absorb
+      // the previous one and decrement pendingSupplements.
+      if (ctx.state.deferredResult !== null) {
+        clearSettleGrace(ctx.state);
+        ctx.state.deferredResult = null;
+        ctx.state.pendingSupplements = Math.max(0, ctx.state.pendingSupplements - 1);
+        if (ctx.state.pendingSupplements <= 0) {
+          finalizeResult(event, ctx);
+          return;
+        }
+      }
+
+      if (typeof event.result === "string" && event.result !== "") {
+        ctx.state.accumulatedResults.push(event.result);
+      }
+      ctx.state.deferredResult = event;
+      const graceMs = Number.isFinite(Number(ctx.opts?.claudeSupplementSettleGraceMs))
+        ? Math.max(0, Number(ctx.opts.claudeSupplementSettleGraceMs))
+        : CLAUDE_SUPPLEMENT_SETTLE_GRACE_MS;
+      ctx.state.settleTimer = setTimeout(() => {
+        ctx.state.settleTimer = null;
+        const deferred = ctx.state.deferredResult;
+        if (deferred === null || ctx.closed || !ctx.inFlight) return;
+        // Single merged result: no follow-up turn started within the grace window.
+        // Pop the last entry we just pushed so finalizeResult does not duplicate it.
+        if (typeof deferred.result === "string" && deferred.result !== "") {
+          ctx.state.accumulatedResults.pop();
+        }
+        finalizeResult(deferred, ctx);
+      }, graceMs);
+      ctx.state.settleTimer.unref?.();
       return;
     }
     ctx.emit({

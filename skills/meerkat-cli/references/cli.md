@@ -19,6 +19,7 @@
 | `--if-version <n>` | Refuse the write with `VERSION_CONFLICT` if the task moved on. |
 | `--actor-kind <name>` | The platform (`claude`, `codex`, `openclaw`, `pi`; automation uses `system`). **Required on every command that talks to the board** (`--help`/`--version`, the local read `board`, and `project map` need none); `human` is reserved — use `--as-human`. |
 | `--as-human` | Write as the configured human (`$TASKCTL_HUMAN`) — for conversation with the human or their explicit instruction; never for the loop's or your own writes. Also satisfies the identity requirement. |
+| `--as-director` | Write as the cross-role Director (`system:Director`, mutually exclusive with `--as-human`) — used by the Director lane for cross-role `steer`. |
 | `--session-id <id>` | Agent session identifier. Requires `--actor-kind`. |
 | `--agent <name>` | The role/person recorded on writes (`developer`, `reviewer`, …); defaults to `$TASKCTL_AGENT` / `$USER`. |
 | `--version` | Print the version and exit. |
@@ -275,5 +276,19 @@ local path answers offline).
 | `llm rules list` / `llm rules set --file <path\|->` | List or atomically replace ordered LLM routing rules (`GET\|PUT /api/v1/llm-routing`, ADR 0055). |
 | `llm match <id\|identifier> [--kind <claude\|codex\|pi\|antigravity>] [--home <dir>] [--roles-dir <dir>] [--state-dir <dir>] [--no-cache]` | Locally diagnose five-gate routing resolution, pre-filter candidates, semantic match rule, and final `(actor_kind, requested_model)` (ADR 0055). |
 | `llm bootstrap list [--status <pending\|completed\|failed\|canceled>] [--limit <n>]` / `complete <id> --file <path\|->` / `fail <id> --reason <text>` / `cancel <id>` / `run [--lang <en\|zh>] [--dry-run] [--kind <claude\|codex\|pi\|antigravity>] [--home <dir>] [--roles-dir <dir>] [--state-dir <dir>]` | List, CAS-settle, fail, cancel, or locally execute one-click empty-table routing bootstrap (`POST /api/v1/llm-routing/bootstrap`, TP-0751). |
+
+### `steer` (no group) & `supplement`
+
+Mid-run guidance (`BM-12` / ADR 0056). **Agent roles (Worker / Reviewer) are strictly forbidden
+from calling `steer`**: active agent turns carry `MEERKAT_TASKPANEL_AGENT_TURN=1` (refused locally
+before any board contact), `--agent` is rejected, and both the server and SQLite trigger
+`tr_supplements_no_self_steer` enforce `SUPPLEMENT_SELF_STEER_FORBIDDEN`.
+
+| Command | Purpose |
+|---|---|
+| `steer <ref> <message> (--as-human \| --as-director) [--idem <key>]` | Send mid-run guidance (1..4000 chars) to a card's live running session (`POST /api/v1/tasks/:ref/supplements`). Requires `--as-human` or `--as-director`; never callable by Worker/Reviewer agents. |
+| `supplement list <ref> [--session <id>] [--dispatch-gen <n>] [--status <pending\|delivered\|retryable\|failed>] [--limit <n>]` | List mid-run supplements and `active_run` steering metadata (`can_supplement`, `used`, `limit`) for a card (`GET /api/v1/tasks/:ref/supplements`). |
+| `supplement get <supplement-id>` | Fetch one mid-run supplement row (`GET /api/v1/supplements/:id`). |
+| `supplement receipt <supplement-id> --status <delivered\|retryable\|failed> --dispatch-gen <n> [--reason <code>] [--error <text>] [--no-attempt]` | Record a CAS delivery receipt (`POST /api/v1/supplements/:id/receipt`; `Board` system identity only). |
 
 The full prose for each group is in `cli/core.md`, `cli/issue.md` and `cli/ops.md`.
