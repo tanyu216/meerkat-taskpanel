@@ -16,7 +16,7 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { ACTIVITY_EVENT } from "../foundation/board-vocabulary.mjs";
-import { MAX_SUPPLEMENTS_PER_RUN_DEFAULT } from "../foundation/constants.mjs";
+import { HUMAN_KIND, MAX_SUPPLEMENTS_PER_RUN_DEFAULT } from "../foundation/constants.mjs";
 import { STATE_FILES } from "../foundation/loop-state.mjs";
 import { createDirectoryMailbox } from "./loop-store.mjs";
 
@@ -247,7 +247,7 @@ export function formatSupplementPrompt(input) {
   const author =
     typeof input?.author === "string" && input.author.trim() !== ""
       ? input.author.trim()
-      : "human";
+      : HUMAN_KIND;
   const stamp =
     typeof input?.createdAt === "string" && input.createdAt.trim() !== ""
       ? input.createdAt.trim()
