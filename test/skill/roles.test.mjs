@@ -37,12 +37,21 @@ describe("role skills: identity, discovery and model invocation", () => {
     }
   });
 
-  it("ships concise single-file SKILL.md and role.json for every role", () => {
+  it("ships concise SKILL.md and role.json for every role, plus reviewer's security checklist", () => {
     for (const role of ROLES) {
       assert.ok(existsSync(join(roleDir(role), "SKILL.md")), `${role}: SKILL.md must exist`);
       assert.ok(existsSync(join(roleDir(role), "role.json")), `${role}: role.json must exist`);
-      assert.equal(existsSync(join(roleDir(role), "references")), false, `${role}: no references/ subtree`);
       assert.ok(read(role).startsWith("---\n"), `${role}: SKILL.md opens with frontmatter`);
+      if (role === "reviewer") {
+        const refs = readdirSync(join(roleDir(role), "references")).sort();
+        assert.deepEqual(
+          refs,
+          ["security-checklist.md"],
+          "reviewer carries only references/security-checklist.md",
+        );
+      } else {
+        assert.equal(existsSync(join(roleDir(role), "references")), false, `${role}: no references/ subtree`);
+      }
     }
   });
 
@@ -138,10 +147,38 @@ describe("role workflows: concise, workflow-only steps", () => {
     assert.match(text, /Testing review/i);
     assert.match(text, /Generic review/i);
     assert.match(text, /docs\/agents\/review-scenarios\//);
+    assert.match(text, /references\/security-checklist\.md/);
     assert.match(text, /VERDICT: APPROVE/);
     assert.match(text, /VERDICT: REJECT/);
     assert.doesNotMatch(text, /product planning|product prototype/i, "removed non-default product scenarios");
     assert.doesNotMatch(text, /\btaskctl\b/, "no low-level CLI commands in workflow prose");
+  });
+
+  it("restores the security checklist and makes it mandatory in Reviewer's development review", () => {
+    const text = read("reviewer");
+    const devStart = text.indexOf("**Development review**");
+    const testStart = text.indexOf("**Testing review**");
+    assert.ok(devStart >= 0 && testStart > devStart, "Development review section precedes Testing review");
+    const devSection = text.slice(devStart, testStart);
+    assert.match(devSection, /references\/security-checklist\.md/, "Development review cites security-checklist.md");
+    assert.match(devSection, /mandatory|required/i, "Security checklist is explicitly mandatory in Development review");
+
+    const checklist = read("reviewer", "references/security-checklist.md");
+    assert.match(checklist, /## Tier 1 — core/);
+    for (const id of ["C1", "C2", "C3", "C4", "C5", "C6"]) {
+      assert.match(checklist, new RegExp(`\\|\\s*${id}\\s*\\|`), `Tier 1 includes ${id}`);
+    }
+    assert.match(checklist, /## Tier 2 — OWASP Top 10 \(2025\)/);
+    for (const id of ["A01", "A02", "A03", "A04", "A05", "A06", "A07", "A08", "A09", "A10"]) {
+      assert.match(checklist, new RegExp(`\\|\\s*${id}\\s*\\|`), `Tier 2 includes ${id}`);
+    }
+    assert.match(checklist, /## Tier 3 — OWASP ASVS/);
+    for (let i = 1; i <= 14; i += 1) {
+      assert.match(checklist, new RegExp(`\\|\\s*V${i}\\s*\\|`), `Tier 3 includes V${i}`);
+    }
+    assert.match(checklist, /## Recording a finding/);
+    assert.match(checklist, /REJECT/);
+    assert.doesNotMatch(checklist, /\btaskctl\b/, "security checklist stays free of taskctl CLI details");
   });
 });
 
@@ -171,6 +208,11 @@ describe("role skill wording: context, not authority", () => {
       assert.doesNotMatch(read(role), forbidden, `${role}/SKILL.md uses duties/boundaries, not capability grants`);
       assert.doesNotMatch(read(role, "role.json"), forbidden, `${role}/role.json uses duties/boundaries`);
     }
+    assert.doesNotMatch(
+      read("reviewer", "references/security-checklist.md"),
+      forbidden,
+      "reviewer/references/security-checklist.md uses duties/boundaries",
+    );
     assert.doesNotMatch(
       readFileSync(join(SKILLS, "meerkat-chat", "SKILL.md"), "utf8"),
       forbidden,

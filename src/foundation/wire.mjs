@@ -521,6 +521,7 @@ export function sessionToWire(session) {
     phase: session.phase ?? null,
     pid: session.pid ?? null,
     status: session.status,
+    dispatch_gen: Number(session.dispatchGen ?? 1),
     ts: session.ts,
     goal: session.goal ?? "",
     // 0017 / ADR 0055 — dispatch-time routing provenance, strictly separate from
@@ -714,6 +715,53 @@ export function reportToWire(report, options = {}) {
     // there is no `origin` to expose or hide: the board records the report, and
     // the consumer judges who wrote it.
     is_rollup: report.isRollup === true,
+  };
+}
+
+/**
+ * @param {object} supplement a core RunSupplement DTO (0019 / BM-12 / ADR 0056)
+ * @param {{lookup?: (kind: string, id: string) => object|null}} [options]
+ */
+export function supplementToWire(supplement, options = {}) {
+  if (supplement === null || supplement === undefined) return null;
+  const lookup = options.lookup ?? NO_LOOKUP;
+  return {
+    id: supplement.id,
+    task_id: supplement.taskId,
+    session_id: supplement.sessionId,
+    dispatch_gen: Number(supplement.dispatchGen ?? 1),
+    seq: Number(supplement.seq ?? 1),
+    idem: supplement.idem ?? null,
+    body: supplement.body,
+    author_kind: supplement.authorKind,
+    author_id: supplement.authorId,
+    author: actorRef(supplement.authorId, supplement.authorKind, lookup),
+    status: supplement.status,
+    attempts: Number(supplement.attempts ?? 0),
+    failure_reason: supplement.failureReason ?? null,
+    error_detail: supplement.errorDetail ?? null,
+    created_at: supplement.createdAt,
+    updated_at: supplement.updatedAt,
+    delivered_at: supplement.deliveredAt ?? null,
+  };
+}
+
+/**
+ * Active-run projection returned alongside `GET /api/v1/tasks/:ref/supplements`.
+ *
+ * @param {object|null|undefined} activeRun
+ */
+export function activeRunToWire(activeRun) {
+  if (activeRun === null || activeRun === undefined) return null;
+  return {
+    session_id: activeRun.sessionId,
+    dispatch_gen: Number(activeRun.dispatchGen ?? 1),
+    owner: activeRun.owner,
+    owner_kind: activeRun.ownerKind,
+    seg: activeRun.seg,
+    can_supplement: activeRun.canSupplement === null ? null : Boolean(activeRun.canSupplement),
+    used: Number(activeRun.used ?? 0),
+    limit: Number(activeRun.limit ?? 0),
   };
 }
 

@@ -615,7 +615,15 @@ function createSessionHarness({
     {
       supplement:
         typeof rawCaps.supplement === "function"
-          ? (input) => rawCaps.supplement(input, getCtx?.())
+          ? async (input) => {
+              const res = await rawCaps.supplement(input, getCtx?.());
+              if (res && typeof res === "object" && res.ok === true) {
+                // BM-10 × BM-12: a delivered mid-run supplement is real turn activity;
+                // refresh the awake silence timer so the watchdog never kills a steered turn.
+                activity("supplement");
+              }
+              return res;
+            }
           : null,
       terminalObserved:
         typeof rawCaps.terminalObserved === "function"

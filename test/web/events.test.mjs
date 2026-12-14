@@ -66,7 +66,10 @@ describe("web/events — the refresh map", () => {
     assert.deepEqual(detailRefetch({ event: "comment_added" }), ["comments", "activities"]);
     assert.deepEqual(detailRefetch({ event: "relation_added" }), ["relations", "activities"]);
     assert.deepEqual(detailRefetch({ event: "report_written" }), ["reports", "activities"]);
-    assert.deepEqual(detailRefetch({ event: "session_registered" }), ["sessions", "activities"]);
+    assert.deepEqual(detailRefetch({ event: "session_registered" }), ["sessions", "supplements", "activities"]);
+    assert.deepEqual(detailRefetch({ event: "session_closed" }), ["sessions", "supplements", "activities"]);
+    assert.deepEqual(detailRefetch({ event: "supplement_requested" }), ["supplements", "activities"]);
+    assert.deepEqual(detailRefetch({ event: "supplement_receipt" }), ["supplements", "activities"]);
     assert.deepEqual(detailRefetch({ event: "attachment_removed" }), ["attachments", "activities"]);
     assert.deepEqual(detailRefetch({ event: "progress" }), ["activities"]);
     assert.deepEqual(detailRefetch({ event: "task_moved" }), ["activities"]);

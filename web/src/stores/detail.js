@@ -23,6 +23,7 @@ import {
   board,
   cardBadgeOf,
   COLUMN_STATUSES,
+  createSupplement,
   dependsCandidates,
   detailDepends,
   isAgentKind,
@@ -47,6 +48,7 @@ import {
   PRIORITY,
   SESSION_STATUS,
   STATUS,
+  SUPPLEMENT_STATUS,
   TASK_KIND,
 } from "../lib/board-enums.js";
 import { mergeById } from "../lib/board-merge.js";
@@ -105,6 +107,13 @@ function sameSet(a, b) {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
+function newSteerIdem() {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return `steer-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
 /**
  * Create a reactive detail-drawer store bound to `board.detail`.
  *
@@ -114,6 +123,10 @@ export function createDetailStore() {
   /* --------------------------------------------------------------- drafts */
   const commentDraft = ref("");
   const commentBusy = ref(false);
+  const steerDraft = ref("");
+  const steerIdem = ref(newSteerIdem());
+  const steerBusy = ref(false);
+  const steerError = ref("");
   const assigneeDraft = ref("");
   const labelDraft = ref([]);
   const dependsAddDraft = ref("");
@@ -205,7 +218,11 @@ export function createDetailStore() {
 
   /* ------------------------------------------------------ tabs & sessions */
   const sessions = computed(() => detail.value?.sessions ?? []);
-  const hasSessions = computed(() => sessions.value.length > 0);
+  const supplements = computed(() => detail.value?.supplements ?? []);
+  const activeRun = computed(() => detail.value?.activeRun ?? null);
+  const hasSessions = computed(
+    () => sessions.value.length > 0 || supplements.value.length > 0 || activeRun.value !== null,
+  );
   const tabs = computed(() =>
     TAB_ORDER.map((name) => ({
       name,
@@ -213,6 +230,64 @@ export function createDetailStore() {
       visible: name !== "sessions" || hasSessions.value,
     })),
   );
+
+  const supplementGroups = computed(() => {
+    const active = activeRun.value;
+    const activeKey = active ? `${active.session_id}#${active.dispatch_gen}` : null;
+    /** @type {Map<string, {key: string, sessionId: string, dispatchGen: number, isCurrent: boolean, latestAt: string, items: object[]}>} */
+    const grouped = new Map();
+    for (const row of supplements.value) {
+      const key = `${row.session_id}#${row.dispatch_gen}`;
+      let group = grouped.get(key);
+      if (!group) {
+        group = {
+          key,
+          sessionId: row.session_id,
+          dispatchGen: Number(row.dispatch_gen ?? 1),
+          isCurrent: activeKey !== null && key === activeKey,
+          latestAt: String(row.created_at ?? ""),
+          items: [],
+        };
+        grouped.set(key, group);
+      }
+      if (String(row.created_at ?? "") > group.latestAt) {
+        group.latestAt = String(row.created_at ?? "");
+      }
+      const authorName = row.author?.display_name ?? row.author_id ?? "—";
+      const reasonKey = row.failure_reason ? `drawer.steer.reason.${row.failure_reason}` : "";
+      const reasonText = reasonKey ? t(reasonKey) : "";
+      const resolvedReason = reasonText && reasonText !== reasonKey ? reasonText : (row.failure_reason ?? "");
+      const detailParts = [];
+      if (resolvedReason) detailParts.push(resolvedReason);
+      if (row.status === SUPPLEMENT_STATUS.RETRYABLE && Number(row.attempts ?? 0) > 0) {
+        detailParts.push(t("drawer.steer.attempts", row.attempts));
+      }
+      if (row.error_detail) detailParts.push(row.error_detail);
+      group.items.push({
+        id: row.id,
+        seq: Number(row.seq ?? 0),
+        body: row.body ?? "",
+        status: row.status,
+        attempts: Number(row.attempts ?? 0),
+        failureReason: row.failure_reason ?? null,
+        errorDetail: row.error_detail ?? null,
+        receiptTitle: detailParts.join(" · "),
+        authorName,
+        authorKind: row.author_kind ?? "",
+        stamp: relativeTime(row.created_at),
+        deliveredStamp: row.delivered_at ? relativeTime(row.delivered_at) : null,
+      });
+    }
+    const groups = [...grouped.values()];
+    for (const group of groups) {
+      group.items.sort((a, b) => a.seq - b.seq);
+    }
+    groups.sort((a, b) => {
+      if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+      return b.latestAt.localeCompare(a.latestAt);
+    });
+    return groups;
+  });
 
   const sessionTrail = computed(() => {
     const rows = [...sessions.value];
@@ -617,11 +692,37 @@ export function createDetailStore() {
     }
   }
 
+  async function submitSteer() {
+    const body = steerDraft.value.trim();
+    const currentRun = activeRun.value;
+    if (!body || !task.value || !currentRun || steerBusy.value) return;
+    steerBusy.value = true;
+    steerError.value = "";
+    try {
+      await createSupplement(task.value.identifier, {
+        body,
+        idem: steerIdem.value,
+        expected_session_id: currentRun.session_id,
+        expected_dispatch_gen: currentRun.dispatch_gen,
+      });
+      steerDraft.value = "";
+      steerIdem.value = newSteerIdem();
+      pushToast(t("drawer.steer.sent"), "success");
+    } catch (err) {
+      steerError.value = t(errorTextKey(err), task.value.identifier);
+    } finally {
+      steerBusy.value = false;
+    }
+  }
+
   /* --------------------------------------------------- lifecycle syncs */
   function syncCardOpen() {
     assigneeDraft.value = assigneeName.value;
     labelDraft.value = [...labelNames.value];
     commentDraft.value = "";
+    steerDraft.value = "";
+    steerError.value = "";
+    steerIdem.value = newSteerIdem();
     descriptionMode.value = "read";
     descriptionDraft.value = task.value?.description ?? "";
     dependsAddDraft.value = "";
@@ -658,6 +759,9 @@ export function createDetailStore() {
     // drafts & UI state
     commentDraft,
     commentBusy,
+    steerDraft,
+    steerBusy,
+    steerError,
     assigneeDraft,
     labelDraft,
     dependsAddDraft,
@@ -708,6 +812,9 @@ export function createDetailStore() {
     commentRows,
     // tabs & sessions
     sessions,
+    supplements,
+    activeRun,
+    supplementGroups,
     hasSessions,
     tabs,
     sessionTrail,
@@ -779,6 +886,7 @@ export function createDetailStore() {
     removeDependsRow,
     removeAttachmentRow,
     submitComment,
+    submitSteer,
     // lifecycle syncs
     syncCardOpen,
     syncRemoteFields,

@@ -379,12 +379,29 @@ export function streamCli(opts, agent, args, hooks = {}) {
     let stderrTail = "";
     let terminal = null;
     let settled = false;
+    let terminating = false;
     let killTimer = null;
 
-    function onAbort() {
-      child.kill("SIGTERM");
-      killTimer = setTimeout(() => child.kill("SIGKILL"), Math.max(1, killGraceMs));
+    function terminateChild() {
+      if (terminating || settled) return;
+      terminating = true;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // Already exited.
+      }
+      killTimer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }, Math.max(1, killGraceMs));
       if (typeof killTimer.unref === "function") killTimer.unref();
+    }
+
+    function onAbort() {
+      terminateChild();
     }
 
     const finish = (outcome) => {
@@ -431,6 +448,7 @@ export function streamCli(opts, agent, args, hooks = {}) {
 
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk) => {
+      if (terminating) return;
       pending += chunk;
       stdoutTail = `${stdoutTail}${chunk}`.slice(-65_536);
       if (pending.length > maxLineBytes) {
@@ -439,7 +457,7 @@ export function streamCli(opts, agent, args, hooks = {}) {
           error: { code: ERROR_CODE.CLI_IO, message: `a stream line exceeded ${maxLineBytes} bytes` },
         };
         pending = "";
-        child.kill("SIGTERM");
+        terminateChild();
         return;
       }
       let newline = pending.indexOf("\n");

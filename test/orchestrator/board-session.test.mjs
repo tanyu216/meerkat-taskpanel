@@ -220,6 +220,98 @@ describe("board session writer", () => {
     ]);
   });
 
+  it("reconciles running rows on terminal cards past grace even when resident pool pid is alive (TP-0806)", () => {
+    const nowMs = Date.parse("2026-12-14T08:00:00.000Z");
+    const pastGraceTs = "2026-12-14T07:58:00.000Z";
+    const insideGraceTs = "2026-12-14T07:59:50.000Z";
+    const closed = [];
+    const issueLookups = [];
+    const rows = [
+      {
+        task_id: "t-done-old",
+        seg: "worker",
+        owner: "Developer",
+        owner_kind: "claude",
+        pid: 222,
+        ts: pastGraceTs,
+        meta: { loop: loopId, kind: BOARD_SESSION_META_KIND },
+      },
+      {
+        task_id: "t-canceled-old",
+        seg: "reviewer",
+        owner: "Reviewer",
+        owner_kind: "claude",
+        pid: 222,
+        ts: pastGraceTs,
+        meta: { loop: loopId, kind: BOARD_SESSION_META_KIND },
+      },
+      {
+        task_id: "t-done-fresh",
+        seg: "worker",
+        owner: "Developer",
+        owner_kind: "claude",
+        pid: 222,
+        ts: insideGraceTs,
+        meta: { loop: loopId, kind: BOARD_SESSION_META_KIND },
+      },
+      {
+        task_id: "t-active-old",
+        seg: "worker",
+        owner: "Developer",
+        owner_kind: "claude",
+        pid: 222,
+        ts: pastGraceTs,
+        meta: { loop: loopId, kind: BOARD_SESSION_META_KIND },
+      },
+      {
+        task_id: "t-unreadable-old",
+        seg: "worker",
+        owner: "Developer",
+        owner_kind: "claude",
+        pid: 222,
+        ts: pastGraceTs,
+        meta: { loop: loopId, kind: BOARD_SESSION_META_KIND },
+      },
+    ];
+    const statuses = {
+      "t-done-old": "done",
+      "t-canceled-old": "canceled",
+      "t-done-fresh": "done",
+      "t-active-old": "in_progress",
+    };
+    const { run } = recorder((args) => {
+      if (args[0] === "session" && args[1] === "list") return { ok: true, data: { sessions: rows } };
+      if (args[0] === "issue" && args[1] === "get") {
+        issueLookups.push(args[2]);
+        const st = statuses[args[2]];
+        if (!st) return { ok: false, error: "board unreachable" };
+        return { ok: true, data: { task: { id: args[2], status: st } } };
+      }
+      closed.push(args);
+      return { ok: true, data: {} };
+    });
+    const board = createBoardSession({
+      opts: { state },
+      run,
+      log: () => {},
+      isAlive: (pid) => pid === 222,
+    });
+    const result = board.reconcile({
+      liveKeys: new Set(),
+      deadline: nowMs + 60_000,
+      now: () => nowMs,
+      graceMs: 30_000,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.closed, 2, "only done and canceled rows past grace are closed");
+    assert.equal(result.skipped, 3, "inside-grace, in_progress, and unreadable rows stay skipped");
+    assert.equal(issueLookups.includes("t-done-fresh"), false, "inside-grace row skips issue lookup");
+    assert.deepEqual(closed, [
+      ["session", "close", "t-done-old", "--seg", "worker", "--owner", "Developer", "--owner-kind", "claude"],
+      ["session", "close", "t-canceled-old", "--seg", "reviewer", "--owner", "Reviewer", "--owner-kind", "claude"],
+    ]);
+  });
+
   it("closes nothing when the list read fails", () => {
     const { run, calls } = recorder(() => ({ ok: false, error: "down" }));
     const board = createBoardSession({ opts: { state }, run, log: () => {} });

@@ -88,6 +88,7 @@ import { registerProjectRoutes } from "./routes/projects.mjs";
 import { registerRelationRoutes } from "./routes/relations.mjs";
 import { registerSessionRoutes } from "./routes/sessions.mjs";
 import { registerSlaRoutes } from "./routes/sla.mjs";
+import { registerSupplementRoutes } from "./routes/supplements.mjs";
 import { registerTaskRoutes } from "./routes/tasks.mjs";
 import { registerTokenRoutes } from "./routes/token.mjs";
 import { openEventStream, revisionFromRequest } from "./sse.mjs";
@@ -197,6 +198,7 @@ export function registerApiRoutes(router, surface) {
   registerCommentRoutes(router, surface);
   registerRelationRoutes(router, surface);
   registerSessionRoutes(router, surface);
+  registerSupplementRoutes(router, surface);
   registerSlaRoutes(router, surface);
   registerDictionaryRoutes(router, surface);
   registerLabelRoutes(router, surface);

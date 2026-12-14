@@ -19,7 +19,12 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { ROLE_LANE, SESSION_STATUS, TURN_OUTCOME, TURN_OUTCOMES } from "../foundation/board-vocabulary.mjs";
-import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
+import {
+  BOARD_ACTOR_ID,
+  SESSION_REAP_GRACE_MS,
+  SYSTEM_KIND,
+  TERMINAL_STATUSES,
+} from "../foundation/constants.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 
 import { isProcessAlive, runCli, runCliAsync } from "./runtime.mjs";
@@ -54,6 +59,8 @@ export const NATIVE_SESSION_META_CWD = "cwd";
  * the board, like every other `meta` key.
  */
 export const NATIVE_SESSION_META_BRANCH = "branch";
+/** Flat capability snapshot reported at session registration (BM-12 / ADR 0056). */
+export const NATIVE_SESSION_META_CAN_SUPPLEMENT = "can_supplement";
 
 /** `meta` object → the CLI's repeated `--meta k=v` pairs. */
 function metaArgs(meta) {
@@ -467,12 +474,16 @@ export function createBoardSession(input = {}) {
     const rows = Array.isArray(listed.data?.sessions) ? listed.data.sessions : [];
     const liveKeys = input.liveKeys instanceof Set ? input.liveKeys : new Set();
     const deadline = Number.isFinite(input.deadline) ? Number(input.deadline) : null;
+    const currentNow = typeof input.now === "function" ? input.now : Date.now;
+    const graceMs = Number.isFinite(input.graceMs)
+      ? Math.max(0, Number(input.graceMs))
+      : SESSION_REAP_GRACE_MS;
     let closed = 0;
     let skipped = 0;
     let failed = 0;
     let timedOut = false;
     for (const row of rows) {
-      if (deadline !== null && Date.now() > deadline) {
+      if (deadline !== null && currentNow() > deadline) {
         timedOut = true;
         break;
       }
@@ -496,16 +507,32 @@ export function createBoardSession(input = {}) {
         continue;
       }
       const pid = Number(row?.pid);
-      if (Number.isInteger(pid) && pid > 1 && isAlive(pid)) {
-        skipped += 1;
-        continue;
+      const pidAlive = Number.isInteger(pid) && pid > 1 && isAlive(pid);
+      let terminalCard = false;
+      if (pidAlive) {
+        // TP-0806 — a resident pool child keeps its pid alive across turns, so a
+        // terminal card (`done`/`canceled`) past grace is closed instead of
+        // skipped while non-terminal or inside-grace rows stay untouched.
+        const registeredAt = Date.parse(String(row?.ts ?? ""));
+        const pastGrace = Number.isFinite(registeredAt) && currentNow() - registeredAt >= graceMs;
+        if (!pastGrace) {
+          skipped += 1;
+          continue;
+        }
+        const issue = call(["issue", "get", taskId, "--json"], { ignore: [ERROR_CODE.NOT_FOUND] });
+        const taskStatus = issue?.ok === true ? String(issue.data?.task?.status ?? "") : "";
+        if (!TERMINAL_STATUSES.includes(taskStatus)) {
+          skipped += 1;
+          continue;
+        }
+        terminalCard = true;
       }
       const result = close({
         card: taskId,
         seg: String(row?.seg ?? ""),
         owner: String(row?.owner ?? ""),
         ...(rowKind === "" ? {} : { ownerKind: rowKind }),
-        failed: true,
+        failed: !terminalCard,
       });
       if (result?.ok === true) closed += 1;
       else failed += 1;
@@ -513,5 +540,72 @@ export function createBoardSession(input = {}) {
     return { ok: true, closed, skipped, failed, timedOut };
   }
 
-  return { loopId, register, annotate, annotateAsync, close, read, reconcile };
+  /** Fetch one supplement row by id (used by Pool mailbox hydration). */
+  async function getSupplement(id) {
+    const cleanId = String(id ?? "").trim();
+    if (cleanId === "") return { ok: false, error: "supplement id is required" };
+    return callAsync(["supplement", "get", cleanId, "--json"], { ignore: [ERROR_CODE.NOT_FOUND] });
+  }
+
+  /** List supplements for a card/run (used on startup/periodic reconcile for missed SSE frames). */
+  async function listSupplements(card, filter = {}) {
+    const ref = String(card ?? "").trim();
+    if (ref === "") return { ok: false, error: "card ref is required" };
+    const args = ["supplement", "list", ref, "--json"];
+    if (typeof filter.sessionId === "string" && filter.sessionId !== "") {
+      args.push("--session", filter.sessionId);
+    }
+    if (Number.isInteger(filter.dispatchGen) && filter.dispatchGen >= 1) {
+      args.push("--dispatch-gen", String(filter.dispatchGen));
+    }
+    if (typeof filter.status === "string" && filter.status !== "") {
+      args.push("--status", filter.status);
+    }
+    return callAsync(args);
+  }
+
+  /** Record a delivery receipt under `system:Board` identity. */
+  async function recordSupplementReceipt(input = {}) {
+    const id = String(input.id ?? "").trim();
+    const status = String(input.status ?? "").trim();
+    const dispatchGen = Number(input.dispatchGen);
+    if (id === "" || status === "" || !Number.isInteger(dispatchGen) || dispatchGen < 1) {
+      return { ok: false, error: "supplement receipt needs id, status and dispatchGen" };
+    }
+    const args = [
+      "supplement",
+      "receipt",
+      id,
+      "--status",
+      status,
+      "--dispatch-gen",
+      String(dispatchGen),
+      "--json",
+    ];
+    if (typeof input.reason === "string" && input.reason !== "") {
+      args.push("--reason", input.reason);
+    }
+    if (typeof input.error === "string" && input.error.trim() !== "") {
+      args.push("--error", input.error.trim().slice(0, 500));
+    }
+    if (input.noAttempt === true) {
+      args.push("--no-attempt");
+    }
+    return callAsync(args, {
+      ignore: [ERROR_CODE.NOT_FOUND, ERROR_CODE.INVALID_TRANSITION, ERROR_CODE.SESSION_STALE_DISPATCH],
+    });
+  }
+
+  return {
+    loopId,
+    register,
+    annotate,
+    annotateAsync,
+    close,
+    read,
+    reconcile,
+    getSupplement,
+    listSupplements,
+    recordSupplementReceipt,
+  };
 }

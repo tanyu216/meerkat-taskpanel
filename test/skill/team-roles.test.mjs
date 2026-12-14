@@ -39,11 +39,18 @@ describe("team roles: the cross-file seams", () => {
     for (const role of ["developer", "tester", "worker", "reviewer", "director"]) {
       const text = read(`skills/${role}/SKILL.md`);
       assert.doesNotMatch(text, /\btaskctl\b/, `${role}/SKILL.md stays workflow-only (no taskctl CLI details)`);
-      assert.equal(
-        existsSync(join(ROOT, "skills", role, "references")),
-        false,
-        `${role} has no fragmented references/ subtree`,
-      );
+      if (role === "reviewer") {
+        assert.ok(
+          existsSync(join(ROOT, "skills", role, "references", "security-checklist.md")),
+          "reviewer carries references/security-checklist.md",
+        );
+      } else {
+        assert.equal(
+          existsSync(join(ROOT, "skills", role, "references")),
+          false,
+          `${role} has no fragmented references/ subtree`,
+        );
+      }
     }
   });
 

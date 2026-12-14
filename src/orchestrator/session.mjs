@@ -39,6 +39,7 @@ import {
   STATUS_IN_REVIEW,
   STATUS_TODO,
   AGENT_ENV,
+  AGENT_TURN_ENV,
   LANE_ENV,
   BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
@@ -1556,10 +1557,13 @@ export function createSessionPool(input = {}) {
     // convention: the row's agent is pinned as TASKCTL_AGENT on the session
     // process at spawn, so a board write stays attributed when the model omits
     // `--agent` (the shim's fallback must never win a lane write). Unlike the
-    // system prompt this survives a resume, which never re-sends the prompt. A
-    // row without an agent injects nothing — the ambient env decides.
-    const agentEnv =
-      typeof row?.agent === "string" && row.agent !== "" ? { [AGENT_ENV]: row.agent } : null;
+    // system prompt this survives a resume, which never re-sends the prompt.
+    // BM-12 — Worker and Reviewer sessions also carry MEERKAT_TASKPANEL_AGENT_TURN=1
+    // so `taskctl steer` refuses self-steering locally even with `--as-human`.
+    const agentEnv = {
+      ...(typeof row?.agent === "string" && row.agent !== "" ? { [AGENT_ENV]: row.agent } : {}),
+      [AGENT_TURN_ENV]: "1",
+    };
     const handle = getKindPool(actorKind).openSession({
       cwd: options.cwd,
       sessionId: resumeId,
@@ -1567,7 +1571,7 @@ export function createSessionPool(input = {}) {
       model: requestedModel,
       skillPath: options.skillPath ?? null,
       systemPrompt,
-      ...(agentEnv === null ? {} : { agentEnv }),
+      agentEnv,
     });
     const entry = {
       key,
@@ -2234,6 +2238,8 @@ export function createSessionPool(input = {}) {
     settleInterrupted,
     drainInterrupts,
     drainDeliveries,
+    drainSupplements,
+    reconcileSupplements,
   } = createSessionDrains({
     opts,
     stateDir,
@@ -2252,7 +2258,9 @@ export function createSessionPool(input = {}) {
     clearRowInterrupted,
     forgetSession,
     closeEntry,
+    closeBoardSession,
     settleAnalytics,
+    boardSession,
   });
 
   /**
@@ -3327,8 +3335,12 @@ export function createSessionPool(input = {}) {
   }
 
   /** Whether `completeCards` actually walked this generation's row terminal (not stale, not already settled, not IO error). */
-  function completedOwnRow(result) {
-    return result?.ok === true && Number(result.updated ?? 0) > 0 && !isStaleCasResult(result);
+  function completedOwnRow(result, rowId = null) {
+    if (result?.ok !== true) return false;
+    if (rowId !== null && rowId !== undefined && Array.isArray(result.updatedIds)) {
+      return result.updatedIds.includes(String(rowId));
+    }
+    return Number(result.updated ?? 0) > 0 && !isStaleCasResult(result);
   }
 
   async function settleOneJob(job, settledJob) {
@@ -3477,7 +3489,7 @@ export function createSessionPool(input = {}) {
       }
       // BM-08 — if queue CAS rejected our completion (stale generation or already
       // settled), never overwrite the ledger or close the newer generation's board session.
-      if (!completedOwnRow(walked)) {
+      if (!completedOwnRow(walked, row.id)) {
         if (walked.ok === true) {
           log(
             `session: ${row.card} stale or already-settled completion skipped (gen ${row.dispatch_gen ?? 0}, updated=${walked.updated ?? 0}, stale=${walked.staleIds?.length ?? 0})`,
@@ -3597,7 +3609,7 @@ export function createSessionPool(input = {}) {
           },
         },
       });
-      if (!completedOwnRow(walked)) {
+      if (!completedOwnRow(walked, row.id)) {
         log(
           `session: worker ${row.card} stale or unwalked failed-resume skipped (gen ${row.dispatch_gen ?? 0}, ok=${walked.ok}, updated=${walked.updated ?? 0}, stale=${walked.staleIds?.length ?? 0})`,
           { level: "warn", event: "stale_dispatch_settle_skipped", card: row.card, gen: row.dispatch_gen ?? 0 },
@@ -3634,7 +3646,7 @@ export function createSessionPool(input = {}) {
           status: QUEUE_STATUS.DONE,
           error: `not re-dispatched: card is ${live.status}`,
         });
-        staleSettlement = !completedOwnRow(walked);
+        staleSettlement = !completedOwnRow(walked, row.id);
         entry.worker.status = "idle";
         stillWorkable = false;
         if (!staleSettlement) {
@@ -3890,13 +3902,13 @@ export function createSessionPool(input = {}) {
       const closed = { ...dispatchFenceOf(row), status: QUEUE_STATUS.FAILED, error, failureReason: reason };
       if (live?.ok === true && live.status !== STATUS_IN_PROGRESS) {
         const walked = completeCards(stateDir, [row.id], closed);
-        if (!completedOwnRow(walked)) return { terminal: false, stale: true };
+        if (!completedOwnRow(walked, row.id)) return { terminal: false, stale: true };
         log(`session: ${label}${row.card} is ${live.status} after a ${reason} failure — row failed, card not held`);
         return { terminal: true, stale: false };
       }
       if (live?.ok === false) {
         const walked = completeCards(stateDir, [row.id], closed);
-        if (!completedOwnRow(walked)) return { terminal: false, stale: true };
+        if (!completedOwnRow(walked, row.id)) return { terminal: false, stale: true };
         log(
           `session: ${label}${row.card} failed (${reason}) and could not be re-checked — row failed, the stale-claim recovery owns the claim`,
           { level: "warn" },
@@ -3904,7 +3916,7 @@ export function createSessionPool(input = {}) {
         return { terminal: true, stale: false };
       }
       const walked = completeCards(stateDir, [row.id], closed);
-      if (!completedOwnRow(walked)) {
+      if (!completedOwnRow(walked, row.id)) {
         log(
           `session: ${label}${row.card} stale or unwalked ${reason} failure skipped (gen ${row.dispatch_gen ?? 0}, ok=${walked.ok}, updated=${walked.updated ?? 0}, stale=${walked.staleIds?.length ?? 0})`,
           { level: "warn", event: "stale_dispatch_settle_skipped", card: row.card, gen: row.dispatch_gen ?? 0 },
@@ -4661,6 +4673,14 @@ export function createSessionPool(input = {}) {
     async drainDeliveries() {
       return drainDeliveries();
     },
+    /** BM-12 — consume cross-process mid-run steering supplements (always after drainInterrupts). */
+    async drainSupplements() {
+      return drainSupplements();
+    },
+    /** BM-12 — backstop pull of open supplements for live runs (covers missed SSE frames). */
+    async reconcileSupplements() {
+      return reconcileSupplements();
+    },
     async evictIdle() {
       return evictIdle();
     },
@@ -4864,6 +4884,13 @@ export async function runSession(opts, deps = {}) {
     drainingInterrupts = true;
     inFlightDrain = pool
       .drainInterrupts()
+      .then(() =>
+        stopping
+          ? null
+          : pool
+              .drainSupplements()
+              .catch((err) => log(`session: supplement drain failed: ${err.message}`, { level: "error" })),
+      )
       .catch((err) => log(`session: interrupt tick failed: ${err.message}`, { level: "error" }))
       .finally(() => {
         drainingInterrupts = false;
@@ -4975,6 +5002,10 @@ export async function runSession(opts, deps = {}) {
       await pool
         .drainInterrupts()
         .catch((err) => log(`session: post-reattach interrupt drain failed: ${err?.message ?? String(err)}`, { level: "warn" }));
+      await pool
+        .reconcileSupplements()
+        .then(() => pool.drainSupplements())
+        .catch((err) => log(`session: post-reattach supplement drain failed: ${err?.message ?? String(err)}`, { level: "warn" }));
       // Only now: the startup pass and its drains own these rows until they
       // finish, and a shutdown may have begun while they ran.
       if (stopping) return;

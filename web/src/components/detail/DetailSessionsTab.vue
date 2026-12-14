@@ -1,21 +1,50 @@
 <script setup>
 /**
- * B09 · B16 Sessions tabpanel — agent session trail (running first, then
- * newest-first), workspace directory/branch, telemetry strip, goal, resume
- * command, and resting hidden contract placeholder.
+ * B09 · B16 Sessions tabpanel — Run Steering (BM-12) composer & receipt trail
+ * plus agent session trail (running first, then newest-first), workspace
+ * directory/branch, telemetry strip, goal, resume command, and resting hidden
+ * contract placeholder.
  */
-defineProps({
+import { computed } from "vue";
+
+const props = defineProps({
   active: { type: Boolean, default: false },
   hasSessions: { type: Boolean, default: false },
   sessionTrail: { type: Array, default: () => [] },
+  activeRun: { type: Object, default: null },
+  supplementGroups: { type: Array, default: () => [] },
+  steerDraft: { type: String, default: "" },
+  steerBusy: { type: Boolean, default: false },
+  steerError: { type: String, default: "" },
   isAgent: { type: Boolean, default: false },
   platform: { type: String, default: "" },
 });
 
-const emit = defineEmits(["copy-text"]);
+const emit = defineEmits(["copy-text", "update:steerDraft", "submit-steer"]);
+
+const currentGroup = computed(() => props.supplementGroups.find((group) => group.isCurrent) ?? null);
+const historyGroups = computed(() => props.supplementGroups.filter((group) => !group.isCurrent));
+const historyCount = computed(() => historyGroups.value.reduce((sum, group) => sum + group.items.length, 0));
+const steerUnsupported = computed(() => props.activeRun !== null && props.activeRun.can_supplement === false);
+const steerCapReached = computed(
+  () => props.activeRun !== null && !steerUnsupported.value && props.activeRun.used >= props.activeRun.limit,
+);
+const canSendSteer = computed(
+  () => props.activeRun !== null && !steerUnsupported.value && !steerCapReached.value,
+);
+const steerReady = computed(() => canSendSteer.value && props.steerDraft.trim().length > 0 && !props.steerBusy);
 
 function copyText(value) {
   emit("copy-text", value);
+}
+
+function onSteerInput(event) {
+  emit("update:steerDraft", event.target.value);
+}
+
+function submitSteer() {
+  if (!steerReady.value) return;
+  emit("submit-steer");
 }
 </script>
 
@@ -29,6 +58,109 @@ function copyText(value) {
     tabindex="0"
     :hidden="!active"
   >
+    <section
+      v-if="activeRun || supplementGroups.length > 0"
+      class="td-section td-steer"
+      data-run-steering
+    >
+      <div class="td-steer-head">
+        <h3 class="td-section-title" data-i18n="drawer.steer.title">{{ $t("drawer.steer.title") }}</h3>
+        <span v-if="activeRun" class="td-steer-quota td-mono" data-steer-quota>
+          {{ $t("drawer.steer.quota", activeRun.used, activeRun.limit) }}
+        </span>
+      </div>
+
+      <p v-if="steerUnsupported" class="td-steer-notice" data-steer-unsupported>
+        {{ $t("drawer.steer.unsupported", activeRun.owner_kind) }}
+      </p>
+      <p v-else-if="steerCapReached" class="td-steer-notice" data-steer-cap-reached>
+        {{ $t("drawer.steer.capReached", activeRun.used, activeRun.limit) }}
+      </p>
+      <form v-else-if="canSendSteer" class="td-steer-form" data-steer-form @submit.prevent="submitSteer">
+        <textarea
+          class="td-textarea td-steer-input w-full"
+          rows="2"
+          :value="steerDraft"
+          :disabled="steerBusy"
+          :placeholder="$t('drawer.steer.placeholder')"
+          data-steer-input
+          @input="onSteerInput"
+        ></textarea>
+        <div class="td-steer-actions">
+          <p v-if="steerError" class="td-steer-error" data-steer-error>{{ steerError }}</p>
+          <button
+            type="submit"
+            class="btn btn-primary btn-xs"
+            data-steer-submit
+            :disabled="!steerReady"
+          >{{ steerBusy ? $t("drawer.steer.sending") : $t("drawer.steer.send") }}</button>
+        </div>
+      </form>
+
+      <div v-if="currentGroup" class="td-steer-list" data-steer-list="current">
+        <div
+          v-for="item in currentGroup.items"
+          :key="item.id"
+          class="td-steer-item"
+          data-steer-item
+          :data-steer-id="item.id"
+          :data-steer-status="item.status"
+        >
+          <div class="td-steer-item-head">
+            <span class="td-mono text-xs text-(--brand-text-3)">#{{ item.seq }}</span>
+            <span class="text-xs font-medium text-(--brand-text-2)">{{ item.authorName }}</span>
+            <span
+              class="td-steer-badge"
+              data-steer-status-badge
+              :data-steer-status="item.status"
+              :title="item.receiptTitle || undefined"
+            >{{ $t(`drawer.steer.status.${item.status}`) }}</span>
+            <span v-if="item.deliveredStamp" class="td-activity-ts" :title="item.deliveredStamp.absolute">
+              {{ $t(item.deliveredStamp.key, item.deliveredStamp.arg) }}
+            </span>
+            <span v-else-if="item.stamp" class="td-activity-ts" :title="item.stamp.absolute">
+              {{ $t(item.stamp.key, item.stamp.arg) }}
+            </span>
+          </div>
+          <p class="td-steer-body">{{ item.body }}</p>
+        </div>
+      </div>
+
+      <details v-if="historyGroups.length > 0" class="td-steer-history" data-steer-history>
+        <summary class="td-steer-history-summary">
+          {{ $t("drawer.steer.historyTitle", historyCount) }}
+        </summary>
+        <div v-for="group in historyGroups" :key="group.key" class="td-steer-history-group" data-steer-list="history">
+          <div class="td-steer-run-label td-mono">
+            {{ $t("drawer.steer.runHeader", group.dispatchGen) }} · {{ group.sessionId }}
+          </div>
+          <div
+            v-for="item in group.items"
+            :key="item.id"
+            class="td-steer-item"
+            data-steer-item
+            :data-steer-id="item.id"
+            :data-steer-status="item.status"
+          >
+            <div class="td-steer-item-head">
+              <span class="td-mono text-xs text-(--brand-text-3)">#{{ item.seq }}</span>
+              <span class="text-xs font-medium text-(--brand-text-2)">{{ item.authorName }}</span>
+              <span
+                class="td-steer-badge"
+                data-steer-status-badge
+                :data-steer-status="item.status"
+                :title="item.receiptTitle || undefined"
+              >{{ $t(`drawer.steer.status.${item.status}`) }}</span>
+              <span v-if="item.stamp" class="td-activity-ts" :title="item.stamp.absolute">
+                {{ $t(item.stamp.key, item.stamp.arg) }}
+              </span>
+            </div>
+            <p class="td-steer-body">{{ item.body }}</p>
+          </div>
+        </div>
+      </details>
+    </section>
+
     <section class="td-section" data-detail-agent-session :hidden="!hasSessions">
       <h3 class="td-section-title" data-i18n="drawer.session">{{ $t("drawer.session") }}</h3>
       <div data-detail-agent-session-body>

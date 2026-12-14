@@ -161,6 +161,10 @@
       "http": 409
     },
     {
+      "code": "IMMUTABLE_RECORD",
+      "http": 409
+    },
+    {
       "code": "INTAKE_NOT_FOUND",
       "http": 404
     },
@@ -191,6 +195,10 @@
     {
       "code": "NOT_FOUND",
       "http": 404
+    },
+    {
+      "code": "NO_INFLIGHT_RUN",
+      "http": 409
     },
     {
       "code": "PROJECT_DIR_MISSING",
@@ -351,6 +359,18 @@
     {
       "code": "SSE_LIMIT_REACHED",
       "http": 503
+    },
+    {
+      "code": "SUPPLEMENT_CAP_REACHED",
+      "http": 409
+    },
+    {
+      "code": "SUPPLEMENT_SELF_STEER_FORBIDDEN",
+      "http": 403
+    },
+    {
+      "code": "SUPPLEMENT_UNSUPPORTED",
+      "http": 422
     },
     {
       "code": "TERMINAL_STATE",
@@ -1209,6 +1229,58 @@
           "required": [],
           "type": "object"
         }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/supplements/:id",
+      "request": {
+        "body": null,
+        "query": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/supplements/:id/receipt",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "attempted": {
+              "type": "boolean"
+            },
+            "dispatch_gen": {
+              "type": "integer"
+            },
+            "error": {
+              "type": "string"
+            },
+            "reason": {
+              "enum": [
+                "capability_unsupported",
+                "rejected_by_runtime",
+                "run_ended",
+                "session_closed",
+                "stale_dispatch",
+                "timeout",
+                "transport_error",
+                "turn_not_ready"
+              ],
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "delivered",
+                "failed",
+                "retryable"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "query": null
       }
     },
     {
@@ -2460,6 +2532,64 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/tasks/:ref/supplements",
+      "request": {
+        "body": null,
+        "query": {
+          "additionalProperties": true,
+          "properties": {
+            "dispatch_gen": {
+              "type": "string"
+            },
+            "limit": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "delivered",
+                "failed",
+                "pending",
+                "retryable"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tasks/:ref/supplements",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "expected_dispatch_gen": {
+              "type": "integer"
+            },
+            "expected_session_id": {
+              "type": "string"
+            },
+            "idem": {
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/tasks/candidates",
       "request": {
         "body": null,
@@ -2571,6 +2701,19 @@
   ],
   "schema_version": 5,
   "wire": [
+    {
+      "fields": {
+        "can_supplement": "boolean",
+        "dispatch_gen": "number",
+        "limit": "number",
+        "owner": "string",
+        "owner_kind": "string",
+        "seg": "string",
+        "session_id": "string",
+        "used": "number"
+      },
+      "shape": "active_run"
+    },
     {
       "fields": {
         "actor_id": "string",
@@ -2751,6 +2894,7 @@
     },
     {
       "fields": {
+        "dispatch_gen": "number",
         "goal": "string",
         "id": "string",
         "meta": "object",
@@ -2848,6 +2992,36 @@
         "version": "number"
       },
       "shape": "sla_config"
+    },
+    {
+      "fields": {
+        "attempts": "number",
+        "author": "object",
+        "author_id": "string",
+        "author_kind": "string",
+        "body": "string",
+        "created_at": "string",
+        "delivered_at": "string",
+        "dispatch_gen": "number",
+        "error_detail": "string",
+        "failure_reason": "string",
+        "id": "string",
+        "idem": "string",
+        "seq": "number",
+        "session_id": "string",
+        "status": "string",
+        "task_id": "string",
+        "updated_at": "string"
+      },
+      "shape": "supplement"
+    },
+    {
+      "fields": {
+        "display_name": "string",
+        "id": "string",
+        "kind": "string"
+      },
+      "shape": "supplement.author"
     },
     {
       "fields": {

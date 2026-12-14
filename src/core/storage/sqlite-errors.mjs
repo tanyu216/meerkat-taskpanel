@@ -124,6 +124,15 @@ export const UNIQUE_KEY_CODES = Object.freeze([
   { columns: ["actors.id"], code: ERROR_CODE.ID_CONFLICT },
   { columns: ["labels.id"], code: ERROR_CODE.ID_CONFLICT },
   { columns: ["agent_sessions.id"], code: ERROR_CODE.ID_CONFLICT },
+  {
+    columns: ["run_supplements.session_id", "run_supplements.dispatch_gen", "run_supplements.idem"],
+    code: ERROR_CODE.IDEM_EXISTS,
+  },
+  {
+    columns: ["run_supplements.session_id", "run_supplements.dispatch_gen", "run_supplements.seq"],
+    code: ERROR_CODE.ID_CONFLICT,
+  },
+  { columns: ["run_supplements.id"], code: ERROR_CODE.ID_CONFLICT },
   { columns: ["attachments.id"], code: ERROR_CODE.ID_CONFLICT },
 ]);
 

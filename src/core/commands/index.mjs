@@ -18,6 +18,7 @@ import * as relations from "./relations.mjs";
 import * as reports from "./reports.mjs";
 import * as rollup from "./rollup.mjs";
 import * as sla from "./sla.mjs";
+import * as supplements from "./supplements.mjs";
 import * as tasks from "./tasks.mjs";
 import * as workflow from "./workflow.mjs";
 import { withCommandLogging } from "./logging.mjs";
@@ -110,6 +111,12 @@ export function createCommands(ctx) {
     summarizeSessions: (input) => agentSessions.summarizeSessions(ctx, input),
     // Internal housekeeping, like the label GC: the daemon's reaper calls it.
     reapDeadSessions: (input) => agentSessions.reapDeadSessions(ctx, input),
+
+    // run steering supplements (0019 / BM-12 / ADR 0056) ---------------------
+    createSupplement: (input) => supplements.createSupplement(ctx, input),
+    listSupplements: (input) => supplements.listSupplements(ctx, input),
+    getSupplement: (input) => supplements.getSupplement(ctx, input),
+    recordSupplementReceipt: (input) => supplements.recordSupplementReceipt(ctx, input),
 
     // attachments (the write half; reads stay on the repository) -------------
     addAttachment: (input) => attachments.addAttachment(ctx, input),

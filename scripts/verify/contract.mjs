@@ -69,6 +69,7 @@ import { createRouter } from "../../src/server/router.mjs";
 import { CONTRACT_SCHEMA_VERSION } from "../../src/foundation/constants.mjs";
 import { ERROR_CODES } from "../../src/foundation/errors.mjs";
 import {
+  activeRunToWire,
   activityToWire,
   commentToWire,
   dictionaryEntryToWire,
@@ -83,6 +84,7 @@ import {
   sessionToWire,
   slaAlertToWire,
   slaConfigToWire,
+  supplementToWire,
   taskToWire,
   workflowToWire,
 } from "../../src/foundation/wire.mjs";
@@ -366,6 +368,7 @@ const PROBE_SESSION = {
   phase: "probe",
   pid: 1,
   status: "probe",
+  dispatchGen: 1,
   ts: "probe",
   goal: "probe",
   requestedModel: "probe",
@@ -392,6 +395,36 @@ const PROBE_SESSION = {
   turns: 1,
   tokenSource: "probe",
   runtimeVersion: "probe",
+};
+
+const PROBE_SUPPLEMENT = {
+  id: "probe",
+  taskId: "probe",
+  sessionId: "probe",
+  dispatchGen: 1,
+  seq: 1,
+  idem: "probe",
+  body: "probe",
+  authorKind: "human",
+  authorId: "probe",
+  status: "delivered",
+  attempts: 1,
+  failureReason: "timeout",
+  errorDetail: "probe",
+  createdAt: "probe",
+  updatedAt: "probe",
+  deliveredAt: "probe",
+};
+
+const PROBE_ACTIVE_RUN = {
+  sessionId: "probe",
+  dispatchGen: 1,
+  owner: "probe",
+  ownerKind: "claude",
+  seg: "worker",
+  canSupplement: true,
+  used: 1,
+  limit: 3,
 };
 
 /**
@@ -548,6 +581,7 @@ export function collectWire() {
     },
   });
   const shapes = {
+    active_run: activeRunToWire(PROBE_ACTIVE_RUN),
     activity: activityToWire(PROBE_ACTIVITY),
     comment,
     dictionary_entry: dictionaryEntryToWire(PROBE_DICTIONARY_ENTRY),
@@ -562,6 +596,7 @@ export function collectWire() {
     session: sessionToWire(PROBE_SESSION),
     sla_alert: slaAlertToWire(PROBE_SLA_ALERT),
     sla_config: slaConfigToWire(DEFAULT_SLA_CONFIG),
+    supplement: supplementToWire(PROBE_SUPPLEMENT, { lookup: PROBE_ACTOR_LOOKUP }),
     task,
     task_summary: taskSummary,
     workflow_plan: workflow,
@@ -574,6 +609,7 @@ export function collectWire() {
   // frozen as `task.title`.
   out.push({ shape: "comment.author", fields: fieldTypes(comment.author) });
   out.push({ shape: "report.author", fields: fieldTypes(report.author) });
+  out.push({ shape: "supplement.author", fields: fieldTypes(shapes.supplement.author) });
   // 0013 — a client reads `telemetry.duration.active_ms` / `.tokens.input`, so
   // the nested telemetry shapes are as frozen as the flat session ones.
   const telemetry = shapes.session.telemetry;

@@ -658,8 +658,12 @@ describe("codex session capabilities — BM-11 fail-closed contract and tri-stat
     const poolOk = createCodexPool({ opts: {}, bin: f.bin, log: f.log });
     t.after(() => poolOk.close());
     const resumedOk = poolOk.openSession({ cwd: f.app, sessionId: "th-existing", role: "worker" });
-    assert.equal(resumedOk.capabilities.supplement, null);
-    assert.equal((await invokeSupplement(resumedOk, { text: "steer" })).supported, false);
+    assert.equal(typeof resumedOk.capabilities.supplement, "function");
+    // Before any turn is in flight, supplement fails closed as session_closed.
+    const idleSup = await invokeSupplement(resumedOk, { text: "steer" });
+    assert.equal(idleSup.ok, false);
+    assert.equal(idleSup.supported, true);
+    assert.equal(idleSup.reason, "session_closed");
 
     const okOutcome = await resumedOk.send("hello", { timeoutMs: 5000 });
     assert.equal(okOutcome.ok, true, okOutcome.error);

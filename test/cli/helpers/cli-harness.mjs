@@ -31,6 +31,26 @@ export const CLI = join(ROOT, "src", "cli", "index.mjs");
 export const SERVER = join(ROOT, "src", "server", "main.mjs");
 
 const tempDirs = [];
+const liveChildren = new Set();
+let exitHookRegistered = false;
+
+function trackChild(child) {
+  liveChildren.add(child);
+  child.once("exit", () => liveChildren.delete(child));
+  if (!exitHookRegistered) {
+    exitHookRegistered = true;
+    process.on("exit", () => {
+      for (const proc of liveChildren) {
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+      liveChildren.clear();
+    });
+  }
+}
 
 /** A temp dir removed by `cleanupTempDirs()` in an `after` hook. */
 export function makeTempDir(prefix = "meerkat-taskpanel-cli-") {
@@ -103,6 +123,7 @@ export async function startTaskd(options = {}) {
   };
 
   const child = spawn(process.execPath, [SERVER], { env, stdio: "ignore", detached: false });
+  trackChild(child);
   const ready = await waitUntil(() => pointerIsHealthy(pointerPath), {
     timeoutMs: options.waitMs ?? 10_000,
   });
@@ -185,7 +206,10 @@ export function runCli(args, options = {}) {
     args.some(
       (arg) =>
         typeof arg === "string" &&
-        (arg === "--as-human" || arg === "--actor-kind" || arg.startsWith("--actor-kind=")),
+        (arg === "--as-human" ||
+          arg === "--as-director" ||
+          arg === "--actor-kind" ||
+          arg.startsWith("--actor-kind=")),
     ) ||
     (typeof options.env?.TASKCTL_ACTOR_KIND === "string" && options.env.TASKCTL_ACTOR_KIND.trim() !== "");
   const identity =
