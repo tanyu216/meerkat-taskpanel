@@ -576,6 +576,7 @@ describe("shared/transport/autostart — the spawn path", () => {
           env: { ...baseEnv(), TASKD_DATA_DIR: dir },
           pointerPath: join(dir, "runtime.json"),
           waitMs: 80,
+          isAlive: () => false,
           // A "process" that starts and does nothing.
           spawnFn: () => ({ pid: 4242, unref() {} }),
         }),

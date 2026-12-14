@@ -28,6 +28,7 @@
  */
 
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,6 +61,8 @@ import {
   buildSlaAlert,
 } from "../../src/foundation/sla-patrol.mjs";
 import { applySlaOverrides } from "../../src/foundation/sla-config.mjs";
+import { pidAlive } from "../../src/foundation/daemon-state.mjs";
+import { runNotifyCommand } from "../../src/orchestrator/notify-exec.mjs";
 import { notifySlaAlerts, notifyReal } from "../../src/orchestrator/runners.mjs";
 
 /**
@@ -1810,6 +1813,194 @@ describe("notifyReal (the transport)", () => {
     assert.equal(calls[0][0], "custom-notifier --urgent");
     assert.equal(calls[0][1].shell, true);
     assert.equal(calls[0][1].windowsHide, true);
+  });
+
+  it("escalates SIGTERM to SIGKILL when a timed-out notify script ignores SIGTERM", () => {
+    const root = mkdtempSync(join(tmpdir(), "meerkat-notify-sigkill-"));
+    let spawnedPid = null;
+    try {
+      const script = join(root, "hang-term.mjs");
+      const pidFile = join(root, "child.pid");
+      writeFileSync(
+        script,
+        [
+          'import { writeFileSync } from "node:fs";',
+          'process.on("SIGTERM", () => {});',
+          `writeFileSync(${JSON.stringify(pidFile)}, String(process.pid), "utf8");`,
+          "setTimeout(() => {}, 4_000);",
+        ].join("\n"),
+        "utf8",
+      );
+      const lines = [];
+      const started = Date.now();
+      const notify = notifyReal(
+        { notify: script },
+        (line) => lines.push(line),
+        { timeoutMs: 250, killGraceMs: 120 },
+      );
+      const delivered = notify({ kind: "test_timeout" });
+      const elapsed = Date.now() - started;
+      spawnedPid = Number(readFileSync(pidFile, "utf8").trim());
+      assert.equal(delivered, false);
+      assert.ok(lines.some((line) => line.includes("notify timed out")), lines.join("\n"));
+      assert.ok(elapsed < 2_500, `expected SIGKILL escalation well before child's 4s timer, took ${elapsed}ms`);
+      assert.equal(pidAlive(spawnedPid), false, "SIGTERM-ignoring notify process must be killed by SIGKILL");
+    } finally {
+      if (Number.isInteger(spawnedPid) && spawnedPid > 1) {
+        try {
+          process.kill(spawnedPid, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      }
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("kills shell=true grandchildren via POSIX process group on timeout", (t) => {
+    if (process.platform === "win32") {
+      t.skip("POSIX process-group cleanup applies to non-win32 platforms");
+      return;
+    }
+    const root = mkdtempSync(join(tmpdir(), "meerkat-notify-pgid-"));
+    let grandchildPid = null;
+    try {
+      const grandchild = join(root, "grandchild.mjs");
+      const pidFile = join(root, "grandchild.pid");
+      writeFileSync(
+        grandchild,
+        [
+          'import { writeFileSync } from "node:fs";',
+          'process.on("SIGTERM", () => {});',
+          `writeFileSync(${JSON.stringify(pidFile)}, String(process.pid), "utf8");`,
+          "setTimeout(() => {}, 4_000);",
+        ].join("\n"),
+        "utf8",
+      );
+      // Compound shell command prevents `/bin/sh` from exec-optimizing away the shell,
+      // guaranteeing a distinct grandchild process in the same process group.
+      const shellCmd = `${JSON.stringify(process.execPath)} ${JSON.stringify(grandchild)} & wait`;
+      const lines = [];
+      const started = Date.now();
+      const notify = notifyReal(
+        { notify: shellCmd },
+        (line) => lines.push(line),
+        { timeoutMs: 350, killGraceMs: 150 },
+      );
+      const delivered = notify({ kind: "test_pgid_timeout" });
+      const elapsed = Date.now() - started;
+      grandchildPid = Number(readFileSync(pidFile, "utf8").trim());
+      assert.equal(delivered, false);
+      assert.ok(lines.some((line) => line.includes("notify timed out")), lines.join("\n"));
+      assert.ok(elapsed < 2_500, `expected process-group SIGKILL well before 4s, took ${elapsed}ms`);
+      assert.equal(pidAlive(grandchildPid), false, "grandchild spawned under shell=true must not survive timeout");
+    } finally {
+      if (Number.isInteger(grandchildPid) && grandchildPid > 1) {
+        try {
+          process.kill(grandchildPid, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      }
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("runNotifyCommand targets POSIX process group (-pid) for SIGTERM → SIGKILL including surviving grandchildren", async () => {
+    const signals = [];
+    let groupAlive = true;
+    let capturedOpts = null;
+    const child = Object.assign(new EventEmitter(), {
+      pid: 7777,
+      stdin: { on() {}, end() {}, destroy() {} },
+      kill(sig) {
+        signals.push(["child", sig]);
+      },
+    });
+    const result = await runNotifyCommand(
+      {
+        command: "slow-webhook",
+        shell: true,
+        input: '{"kind":"test"}',
+        timeoutMs: 20,
+        killGraceMs: 40,
+        reapWaitMs: 40,
+        pollMs: 10,
+        platform: "linux",
+      },
+      {
+        spawnFn: (_cmd, opts) => {
+          capturedOpts = opts;
+          return child;
+        },
+        killFn: (pid, sig) => {
+          if (sig === 0) {
+            if (!groupAlive) {
+              const err = new Error("ESRCH");
+              err.code = "ESRCH";
+              throw err;
+            }
+            return;
+          }
+          signals.push([pid, sig]);
+          if (sig === "SIGTERM") {
+            // Leader exits on SIGTERM, but a grandchild in PGID 7777 survives until SIGKILL.
+            child.emit("exit", null, "SIGTERM");
+          } else if (sig === "SIGKILL") {
+            groupAlive = false;
+          }
+        },
+      },
+    );
+    assert.equal(capturedOpts.detached, true);
+    assert.equal(capturedOpts.shell, true);
+    assert.equal(result.timedOut, true);
+    assert.equal(result.escalated, true);
+    assert.deepEqual(signals, [
+      [-7777, "SIGTERM"],
+      [-7777, "SIGKILL"],
+    ]);
+  });
+
+  it("runNotifyCommand escalates SIGTERM → SIGKILL on win32 without detached process groups", async () => {
+    const childSignals = [];
+    const killFnCalls = [];
+    let capturedOpts = null;
+    const child = Object.assign(new EventEmitter(), {
+      pid: 8888,
+      stdin: { on() {}, end() {}, destroy() {} },
+      kill(sig) {
+        childSignals.push(sig);
+        if (sig === "SIGKILL") child.emit("exit", null, "SIGKILL");
+      },
+    });
+    const result = await runNotifyCommand(
+      {
+        command: "C:\\notify.cmd",
+        shell: true,
+        input: '{"kind":"test"}',
+        timeoutMs: 20,
+        killGraceMs: 30,
+        reapWaitMs: 30,
+        pollMs: 10,
+        platform: "win32",
+      },
+      {
+        spawnFn: (_cmd, opts) => {
+          capturedOpts = opts;
+          return child;
+        },
+        killFn: (pid, sig) => {
+          killFnCalls.push([pid, sig]);
+        },
+      },
+    );
+    assert.equal(capturedOpts.detached, undefined, "win32 does not create POSIX process groups");
+    assert.equal(capturedOpts.windowsHide, true);
+    assert.equal(result.timedOut, true);
+    assert.equal(result.escalated, true);
+    assert.deepEqual(childSignals, ["SIGTERM", "SIGKILL"]);
+    assert.deepEqual(killFnCalls, [], "win32 never sends negative-pid process-group signals");
   });
 });
 
