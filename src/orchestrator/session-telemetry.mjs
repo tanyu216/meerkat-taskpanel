@@ -792,7 +792,7 @@ export function createSessionTelemetry(deps) {
           : `${taskId}|${boardSegmentOf(entry)}|${ownerKind}|${owner}`,
       );
     }
-    const current = await boardSession.reconcile({ loopId: boardSession.loopId, liveKeys, deadline });
+    const current = await boardSession.reconcile({ loopId: boardSession.loopId, liveKeys, deadline, now });
 
     const marker = join(stateDir, STATE_FILES.legacyLoopIds);
     const legacy = readJsonFile(marker, null);
@@ -806,7 +806,7 @@ export function createSessionTelemetry(deps) {
         log,
         isAlive,
       });
-      const outcome = await previous.reconcile({ loopId: previous.loopId, liveKeys, deadline });
+      const outcome = await previous.reconcile({ loopId: previous.loopId, liveKeys, deadline, now });
       if (outcome.ok !== true) legacyOk = false;
     }
     if (legacyOk && dirs.length > 0) {

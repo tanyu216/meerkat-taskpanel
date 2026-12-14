@@ -8128,6 +8128,60 @@ describe("session pool — BM-08 dispatch generation fence", () => {
     await pool.stop();
   });
 
+  it("closes board session and settles normally even when a legacy duplicate terminal row shares the same id (TP-0806)", async (t) => {
+    const f = fixture(t);
+    const cli = recordCli(f);
+    const logs = [];
+    const kindPool = fakePool({
+      behavior: async () => ({ ok: true, result: "delivered cleanly" }),
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      log: (line, meta) => logs.push({ line, meta }),
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-906", f.app),
+      round: 2,
+      worker_key: workerKey("T-906", 2),
+    });
+    // Simulate a legacy cards.queue.json containing an earlier terminal row (within 24h retention)
+    // with the same id.
+    const queuePath = join(f.dir, "cards.queue.json");
+    const raw = JSON.parse(readFileSync(queuePath, "utf8"));
+    const recentPast = new Date(Date.now() - 60_000).toISOString();
+    raw.cards.unshift({
+      ...raw.cards[0],
+      round: 1,
+      status: "done",
+      dispatch_gen: 1,
+      dispatchedAt: recentPast,
+      completedAt: recentPast,
+    });
+    writeFileSync(queuePath, JSON.stringify(raw), "utf8");
+
+    await pool.tick();
+
+    const rows = readCards(f.dir).value.cards.filter((r) => r.id === "T-906-worker");
+    assert.equal(rows.every((r) => r.status === "done"), true, "live row walks to done");
+    const staleLogs = logs.filter((entry) => entry.meta?.event === "stale_dispatch_settle_skipped");
+    assert.equal(staleLogs.length, 0, "historical duplicate must not trigger stale_dispatch_settle_skipped");
+    const closedCalls = cli().filter(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("T-906"),
+    );
+    assert.equal(closedCalls.length, 1, "settlement must call closeBoardSession");
+    assert.equal(closedCalls[0].includes("--failed"), false, "successful turn closes with closed status");
+    const completedLedger = readLedger(f.dir).value.subagents.filter(
+      (item) => item.card === "T-906" && item.status === "completed",
+    );
+    assert.equal(completedLedger.length, 1, "ledger records the completed turn");
+    await pool.stop();
+  });
+
   it("skips holdCard and closeBoardSession when gen-1 hits a non-retryable failure after gen-2 takeover", async (t) => {
     const f = fixture(t);
     const cli = recordCli(f);

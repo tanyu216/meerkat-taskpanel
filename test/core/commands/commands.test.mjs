@@ -744,6 +744,56 @@ describe("commands/agent-sessions — the dead-row reaper", () => {
       assert.deepEqual(JSON.parse(rows[0].changes_json), { sessionId: session.id, status: "failed" });
     }, { clock: () => now });
   });
+
+  it("reaps running sessions on terminal cards (done/canceled) past grace even when pid is alive (TP-0806)", async () => {
+    let now = TS;
+    await board(({ db, commands }) => {
+      const doneTask = commands.createTask({ projectId: "proj", title: "done-live-pid", acceptanceMode: "off", actor: AGENT });
+      const canceledTask = commands.createTask({ projectId: "proj", title: "canceled-live-pid", actor: AGENT });
+      const activeTask = commands.createTask({ projectId: "proj", title: "active-live-pid", actor: AGENT });
+      const doneNoPidTask = commands.createTask({ projectId: "proj", title: "done-no-pid", acceptanceMode: "off", actor: AGENT });
+
+      const doneSession = register(commands, doneTask, { pid: process.pid });
+      const canceledSession = register(commands, canceledTask, { pid: process.pid });
+      const activeSession = register(commands, activeTask, { pid: process.pid });
+      const doneNoPidSession = register(commands, doneNoPidTask, {});
+
+      // Walk cards through legal transitions (DB triggers enforce the state machine).
+      for (const t of [doneTask, doneNoPidTask]) {
+        commands.moveStatus({ id: t.id, to: "in_progress", actor: AGENT });
+        commands.moveStatus({ id: t.id, to: "in_review", actor: HUMAN, noReport: true, reason: "test setup waiver" });
+        commands.moveStatus({ id: t.id, to: "done", actor: HUMAN });
+      }
+      commands.moveStatus({ id: canceledTask.id, to: "canceled", actor: HUMAN });
+      commands.moveStatus({ id: activeTask.id, to: "in_progress", actor: AGENT });
+
+      // Inside grace window: terminal cards are not reaped prematurely.
+      now = TS2; // 1 minute after TS
+      const insideGrace = commands.reapDeadSessions({ graceMs: 120_000 });
+      assert.deepEqual(insideGrace.reaped, [], "terminal cards inside grace wait for normal settle");
+
+      // Past grace window: terminal cards are closed even though process.pid is alive (or pid is null).
+      now = "2026-10-08T00:03:00.000Z";
+      const pastGrace = commands.reapDeadSessions({ graceMs: 120_000 });
+      assert.deepEqual(
+        pastGrace.reaped.map((row) => [row.id, row.status]).sort((a, b) => a[0].localeCompare(b[0])),
+        [
+          [canceledSession.id, "closed"],
+          [doneNoPidSession.id, "closed"],
+          [doneSession.id, "closed"],
+        ].sort((a, b) => a[0].localeCompare(b[0])),
+      );
+      assert.equal(
+        commands.listSessions({ taskId: activeTask.id })[0].status,
+        "running",
+        "non-terminal card with live pid stays running",
+      );
+      assert.equal(commands.listSessions({ taskId: doneTask.id })[0].status, "closed");
+      assert.equal(commands.listSessions({ taskId: canceledTask.id })[0].status, "closed");
+      assert.equal(commands.listSessions({ taskId: doneNoPidTask.id })[0].status, "closed");
+      assert.equal(activeSession.status, "running");
+    }, { clock: () => now });
+  });
 });
 
 describe("commands — the project surface", () => {

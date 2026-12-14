@@ -148,6 +148,7 @@ export function createSessionDrains(deps) {
     clearRowInterrupted,
     forgetSession,
     closeEntry,
+    closeBoardSession = null,
     settleAnalytics = () => undefined,
     boardSession = null,
     supplementInvokeTimeoutMs = SUPPLEMENT_INVOKE_TIMEOUT_MS,
@@ -183,9 +184,12 @@ export function createSessionDrains(deps) {
   }
 
   /** Whether `completeCards` walked this generation's row terminal (not stale / not already settled). */
-  function completedOwnRow(result) {
+  function completedOwnRow(result, rowId = null) {
+    if (result?.ok !== true) return false;
+    if (rowId !== null && rowId !== undefined && Array.isArray(result.updatedIds)) {
+      return result.updatedIds.includes(String(rowId));
+    }
     return (
-      result?.ok === true &&
       Number(result.updated ?? 0) > 0 &&
       !(Array.isArray(result.staleIds) && result.staleIds.length > 0)
     );
@@ -230,7 +234,7 @@ export function createSessionDrains(deps) {
     if (stale) {
       return { ok: false, stale: true, error: "stale dispatch" };
     }
-    const walkedHere = completedOwnRow(completed);
+    const walkedHere = completedOwnRow(completed, row.id);
     if (!walkedHere) {
       const fence = dispatchFenceOf(row);
       const current = readCards(stateDir).value.cards.find(
@@ -265,7 +269,7 @@ export function createSessionDrains(deps) {
       error: "card left its claim cycle",
     });
     const stale = Array.isArray(completed.staleIds) && completed.staleIds.length > 0;
-    if (completedOwnRow(completed)) {
+    if (completedOwnRow(completed, row.id)) {
       forgetSession(key);
       recordInterrupt(row, key);
       clearRowInterrupted(row);
@@ -333,7 +337,7 @@ export function createSessionDrains(deps) {
             status: QUEUE_STATUS.INTERRUPTED,
             error: "card left its claim cycle before its turn started",
           });
-          if (completedOwnRow(completed)) {
+          if (completedOwnRow(completed, row.id)) {
             forgetSession(row.worker_key);
             recordInterrupt(row, row.worker_key);
             consume();
@@ -377,7 +381,7 @@ export function createSessionDrains(deps) {
           status: QUEUE_STATUS.INTERRUPTED,
           error: "card left its claim cycle; no live turn to interrupt",
         });
-        if (completedOwnRow(completed)) {
+        if (completedOwnRow(completed, row.id)) {
           forgetSession(row.worker_key);
           recordInterrupt(row, row.worker_key);
           consume();
@@ -438,6 +442,61 @@ export function createSessionDrains(deps) {
     writeLedgerState();
   }
 
+  /**
+   * Close any lingering `running` board-session row owned by a redelivered turn (TP-0806).
+   *
+   * Skips an entry that is actively busy with a newer turn or already marked closed
+   * in memory; when the entry is gone (restart / eviction) closes directly by natural key.
+   */
+  function closeRedeliveredBoardSession(record, row, { failed = false } = {}) {
+    if (opts?.dryRun === true) return;
+    const sessionKey = record?.sessionKey ?? row?.worker_key ?? null;
+    const entry =
+      (typeof sessionKey === "string" && sessionKey !== "" ? sessions.get(sessionKey) : undefined) ??
+      [...sessions.values()].find((item) => item?.worker?.queueId === row?.id);
+    if (entry?.busy === true) return;
+    if (entry?.boardSession?.status === SESSION_STATUS.CLOSED) return;
+    const closeStatus = failed ? SESSION_STATUS.FAILED : SESSION_STATUS.CLOSED;
+    if (entry?.boardSession?.status === SESSION_STATUS.RUNNING) {
+      if (typeof closeBoardSession === "function") {
+        closeBoardSession(entry, closeStatus);
+        return;
+      }
+      if (boardSession !== null && typeof boardSession.close === "function") {
+        const card = String(entry.worker?.card ?? row?.card ?? record?.card ?? "").trim();
+        const owner = String(entry.worker?.agent ?? row?.agent ?? row?.agent_role ?? "").trim();
+        const ownerKind = entry.actorKind ?? record?.actorKind ?? row?.actor_kind ?? opts?.actorKind ?? null;
+        if (card !== "" && owner !== "") {
+          boardSession.close({
+            card,
+            seg: entry.boardSession.seg,
+            owner,
+            ...(ownerKind ? { ownerKind } : {}),
+            failed,
+          });
+          entry.boardSession.status = SESSION_STATUS.CLOSED;
+        }
+      }
+      return;
+    }
+    if (boardSession === null || typeof boardSession.close !== "function") return;
+    const card = String(row?.card ?? record?.card ?? "").trim();
+    const owner = String(entry?.worker?.agent ?? row?.agent ?? row?.agent_role ?? "").trim();
+    if (card === "" || owner === "") return;
+    const seg =
+      String(row?.role ?? record?.role ?? ROLE_LANE.WORKER) === ROLE_LANE.REVIEWER
+        ? ROLE_LANE.REVIEWER
+        : ROLE_LANE.WORKER;
+    const ownerKind = record?.actorKind ?? row?.actor_kind ?? opts?.actorKind ?? null;
+    boardSession.close({
+      card,
+      seg,
+      owner,
+      ...(ownerKind ? { ownerKind } : {}),
+      failed,
+    });
+  }
+
   /** Consume pending-delivery records left behind by a crash. */
   async function drainDeliveries() {
     const index = readDeliveryRecords(stateDir);
@@ -470,6 +529,7 @@ export function createSessionDrains(deps) {
           if (walked.ok !== true) continue;
         }
         upsertDeliveryLedger(record, row);
+        closeRedeliveredBoardSession(record, row, { failed: false });
         removeDeliveryRecord(stateDir, record.id);
         applied += 1;
         log(`session: redelivered the completed turn for ${row.card} (round ${record.round})`, {
@@ -502,6 +562,7 @@ export function createSessionDrains(deps) {
           if (held.ok !== true) continue;
         }
       }
+      closeRedeliveredBoardSession(record, row, { failed: true });
       removeDeliveryRecord(stateDir, record.id);
       applied += 1;
       log(`session: redelivered the failed turn for ${row.card} (round ${record.round})`, {

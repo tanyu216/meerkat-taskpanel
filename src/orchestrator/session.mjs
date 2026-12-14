@@ -1815,6 +1815,7 @@ export function createSessionPool(input = {}) {
     clearRowInterrupted,
     forgetSession,
     closeEntry,
+    closeBoardSession,
     settleAnalytics,
     boardSession,
   });
@@ -2891,8 +2892,12 @@ export function createSessionPool(input = {}) {
   }
 
   /** Whether `completeCards` actually walked this generation's row terminal (not stale, not already settled, not IO error). */
-  function completedOwnRow(result) {
-    return result?.ok === true && Number(result.updated ?? 0) > 0 && !isStaleCasResult(result);
+  function completedOwnRow(result, rowId = null) {
+    if (result?.ok !== true) return false;
+    if (rowId !== null && rowId !== undefined && Array.isArray(result.updatedIds)) {
+      return result.updatedIds.includes(String(rowId));
+    }
+    return Number(result.updated ?? 0) > 0 && !isStaleCasResult(result);
   }
 
   async function settleOneJob(job, settledJob) {
@@ -3041,7 +3046,7 @@ export function createSessionPool(input = {}) {
       }
       // BM-08 — if queue CAS rejected our completion (stale generation or already
       // settled), never overwrite the ledger or close the newer generation's board session.
-      if (!completedOwnRow(walked)) {
+      if (!completedOwnRow(walked, row.id)) {
         if (walked.ok === true) {
           log(
             `session: ${row.card} stale or already-settled completion skipped (gen ${row.dispatch_gen ?? 0}, updated=${walked.updated ?? 0}, stale=${walked.staleIds?.length ?? 0})`,
@@ -3161,7 +3166,7 @@ export function createSessionPool(input = {}) {
           },
         },
       });
-      if (!completedOwnRow(walked)) {
+      if (!completedOwnRow(walked, row.id)) {
         log(
           `session: worker ${row.card} stale or unwalked failed-resume skipped (gen ${row.dispatch_gen ?? 0}, ok=${walked.ok}, updated=${walked.updated ?? 0}, stale=${walked.staleIds?.length ?? 0})`,
           { level: "warn", event: "stale_dispatch_settle_skipped", card: row.card, gen: row.dispatch_gen ?? 0 },
@@ -3198,7 +3203,7 @@ export function createSessionPool(input = {}) {
           status: QUEUE_STATUS.DONE,
           error: `not re-dispatched: card is ${live.status}`,
         });
-        staleSettlement = !completedOwnRow(walked);
+        staleSettlement = !completedOwnRow(walked, row.id);
         entry.worker.status = "idle";
         stillWorkable = false;
         if (!staleSettlement) {
@@ -3454,13 +3459,13 @@ export function createSessionPool(input = {}) {
       const closed = { ...dispatchFenceOf(row), status: QUEUE_STATUS.FAILED, error, failureReason: reason };
       if (live?.ok === true && live.status !== STATUS_IN_PROGRESS) {
         const walked = completeCards(stateDir, [row.id], closed);
-        if (!completedOwnRow(walked)) return { terminal: false, stale: true };
+        if (!completedOwnRow(walked, row.id)) return { terminal: false, stale: true };
         log(`session: ${label}${row.card} is ${live.status} after a ${reason} failure — row failed, card not held`);
         return { terminal: true, stale: false };
       }
       if (live?.ok === false) {
         const walked = completeCards(stateDir, [row.id], closed);
-        if (!completedOwnRow(walked)) return { terminal: false, stale: true };
+        if (!completedOwnRow(walked, row.id)) return { terminal: false, stale: true };
         log(
           `session: ${label}${row.card} failed (${reason}) and could not be re-checked — row failed, the stale-claim recovery owns the claim`,
           { level: "warn" },
@@ -3468,7 +3473,7 @@ export function createSessionPool(input = {}) {
         return { terminal: true, stale: false };
       }
       const walked = completeCards(stateDir, [row.id], closed);
-      if (!completedOwnRow(walked)) {
+      if (!completedOwnRow(walked, row.id)) {
         log(
           `session: ${label}${row.card} stale or unwalked ${reason} failure skipped (gen ${row.dispatch_gen ?? 0}, ok=${walked.ok}, updated=${walked.updated ?? 0}, stale=${walked.staleIds?.length ?? 0})`,
           { level: "warn", event: "stale_dispatch_settle_skipped", card: row.card, gen: row.dispatch_gen ?? 0 },
