@@ -117,20 +117,26 @@ describe("cli/autostart — refusals need no process", () => {
     const dataDir = makeTempDir();
     const dead = await closedPortUrl();
     const port = new URL(dead).port;
-    const result = runCli(["project", "list", "--json"], {
-      dataDir,
-      noUrl: true,
-      // Remove the harness's `TASKD_PORT=0` so the configured URL's port is the
-      // one the lazy start is asked to bind.
-      env: { TASKD_URL: dead, TASKD_NO_AUTOSTART: "", TASKD_PORT: "" },
-      timeout: 60_000,
-    });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    const pointer = readJsonFile(join(dataDir, "runtime.json"));
-    assert.notEqual(pointer, null, "the lazy start wrote its pointer");
-    assert.equal(String(pointer.port), port, "the configured URL's port was used");
-    await requestGracefulShutdown({ dir: dataDir, name: "taskd", pid: pointer.pid, timeoutMs: 5_000 });
-    await waitUntil(() => !existsSync(join(dataDir, "runtime.json")), { timeoutMs: 5_000 });
+    try {
+      const result = runCli(["project", "list", "--json"], {
+        dataDir,
+        noUrl: true,
+        // Remove the harness's `TASKD_PORT=0` so the configured URL's port is the
+        // one the lazy start is asked to bind.
+        env: { TASKD_URL: dead, TASKD_NO_AUTOSTART: "", TASKD_PORT: "" },
+        timeout: 60_000,
+      });
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      const pointer = readJsonFile(join(dataDir, "runtime.json"));
+      assert.notEqual(pointer, null, "the lazy start wrote its pointer");
+      assert.equal(String(pointer.port), port, "the configured URL's port was used");
+    } finally {
+      const pointer = readJsonFile(join(dataDir, "runtime.json"));
+      if (typeof pointer?.pid === "number") {
+        await requestGracefulShutdown({ dir: dataDir, name: "taskd", pid: pointer.pid, timeoutMs: 5_000 });
+        await waitUntil(() => !existsSync(join(dataDir, "runtime.json")), { timeoutMs: 5_000 });
+      }
+    }
   });
 
   it("tells the daemon it starts which pointer file to write", async () => {
