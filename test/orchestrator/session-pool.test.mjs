@@ -445,8 +445,8 @@ describe("session pool", () => {
     assert.equal(opened.length, 1);
     assert.deepEqual(
       opened[0].agentEnv,
-      { TASKCTL_AGENT: "Reviewer" },
-      "the reviewer lane's open options carry the row's agent",
+      { TASKCTL_AGENT: "Reviewer", MEERKAT_TASKPANEL_AGENT_TURN: "1" },
+      "the reviewer lane's open options carry the row's agent and agent-turn guard",
     );
     await pool.stop();
   });
@@ -464,10 +464,10 @@ describe("session pool", () => {
     await pool.tick();
     const opened = fake.opened.filter((handle) => handle.role === "worker");
     assert.equal(opened.length, 1);
-    assert.equal(
-      opened[0].agentEnv === undefined,
-      true,
-      "a row without an agent injects nothing — the open options lack the key",
+    assert.deepEqual(
+      opened[0].agentEnv,
+      { MEERKAT_TASKPANEL_AGENT_TURN: "1" },
+      "a row without an agent omits TASKCTL_AGENT while keeping the agent-turn guard",
     );
     await pool.stop();
   });
