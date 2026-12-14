@@ -34,6 +34,7 @@ import { COMMANDS as roleCommands } from "./role.mjs";
 import { COMMANDS as sessionCommands } from "./session.mjs";
 import { COMMANDS as skillCommands } from "./skill.mjs";
 import { COMMANDS as slaCommands } from "./sla.mjs";
+import { COMMANDS as supplementCommands, TOP_LEVEL_COMMANDS as steerCommands } from "./supplement.mjs";
 import { COMMANDS as tokenCommands } from "./token.mjs";
 import { COMMANDS as worktreeCommands } from "./worktree.mjs";
 
@@ -45,6 +46,7 @@ export const groups = Object.freeze([
   { name: "intake", summary: "Free-text work requests: submit, read, settle.", commands: intakeCommands },
   { name: "attachment", summary: "A card's files: add, list, download, remove.", commands: attachmentCommands },
   { name: "session", summary: "Agent sessions per task.", commands: sessionCommands },
+  { name: "supplement", summary: "Mid-run steering supplements and delivery receipts.", commands: supplementCommands },
   { name: "actors", summary: "Read-only dictionary of actors (assignees and reporters).", commands: actorCommands },
   { name: "labels", summary: "Read-only registry of labels.", commands: labelCommands },
   { name: "report", summary: "Write reports; generate templates.", commands: reportCommands },
@@ -102,7 +104,7 @@ export const groups = Object.freeze([
  * units — and reads the loop's runtime verdict. The parser matches this list
  * before `groups`, so a name may not appear in both; the registry test pins that.
  */
-export const topLevel = Object.freeze([...boardCommands, ...loopCommands]);
+export const topLevel = Object.freeze([...boardCommands, ...loopCommands, ...steerCommands]);
 
 export const registry = Object.freeze({ globals: GLOBAL_FLAGS, groups, topLevel });
 

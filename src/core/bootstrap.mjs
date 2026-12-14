@@ -15,6 +15,7 @@
  * alike, which is why it is the only place that knows all of the above.
  */
 
+import { MAX_SUPPLEMENTS_PER_RUN_ENV } from "../foundation/constants.mjs";
 import { readConfigFileVars } from "../foundation/env-config.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { readSlaConfig } from "../foundation/sla-config.mjs";
@@ -173,10 +174,20 @@ export async function openBoard(options = {}) {
       env: processEnv ?? env,
       envVars: envFile ? readConfigFileVars(envFile) : (envVars ?? new Map()),
     });
+  const maxSupplementsPerRun = () => {
+    const activeEnv = processEnv ?? env;
+    const fromEnv = activeEnv?.[MAX_SUPPLEMENTS_PER_RUN_ENV];
+    if (typeof fromEnv === "string" && fromEnv.trim() !== "") return fromEnv.trim();
+    const vars = envFile ? readConfigFileVars(envFile) : (envVars ?? new Map());
+    if (vars instanceof Map) return vars.get(MAX_SUPPLEMENTS_PER_RUN_ENV);
+    if (vars !== null && typeof vars === "object") return vars[MAX_SUPPLEMENTS_PER_RUN_ENV];
+    return undefined;
+  };
   const ctx = createContext({
     db,
     repos,
     slaConfig,
+    maxSupplementsPerRun,
     ...(clock === undefined ? {} : { clock }),
     ...(idFactory === undefined ? {} : { idFactory }),
     logger,

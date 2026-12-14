@@ -18,6 +18,8 @@ import {
   EVENT_DEBOUNCE_MS,
   RUNTIME_GC_ENV,
   SSE_SUBSCRIBE_IDLE_MS,
+  SUPPLEMENT_MAX_ATTEMPTS_DEFAULT,
+  SUPPLEMENT_MAX_ATTEMPTS_ENV,
   TURN_IDLE_MS_ENV,
   TURN_TOOL_MS_ENV,
 } from "../foundation/constants.mjs";
@@ -560,6 +562,16 @@ export function parseArgs(argv, env = process.env) {
     },
     DEFAULT_TURN_TOOL_MS,
   );
+  // BM-12 run steering retry cap before `retryable` escalates to `failed`.
+  const rawMaxAttempts =
+    opts.supplementMaxAttempts ??
+    env[SUPPLEMENT_MAX_ATTEMPTS_ENV] ??
+    opts.configFile[SUPPLEMENT_MAX_ATTEMPTS_ENV];
+  const parsedMaxAttempts = Number.parseInt(String(rawMaxAttempts ?? "").trim(), 10);
+  opts.supplementMaxAttempts =
+    Number.isInteger(parsedMaxAttempts) && parsedMaxAttempts >= 1 && parsedMaxAttempts <= 10
+      ? parsedMaxAttempts
+      : SUPPLEMENT_MAX_ATTEMPTS_DEFAULT;
   // A git project's cards get their own worktree by default. `shared` is the
   // explicit old behaviour: every card in the project's checkout.
   const workspaceMode = String(

@@ -43,6 +43,9 @@ const ASSIGNEE_FIELD = "assignee";
 const {
   commentDraft,
   commentBusy,
+  steerDraft,
+  steerBusy,
+  steerError,
   assigneeDraft,
   labelDraft,
   dependsAddDraft,
@@ -86,6 +89,8 @@ const {
   activityRows,
   commentRows,
   sessions,
+  activeRun,
+  supplementGroups,
   hasSessions,
   tabs,
   sessionTrail,
@@ -142,6 +147,7 @@ const {
   removeDependsRow,
   removeAttachmentRow,
   submitComment,
+  submitSteer,
   syncCardOpen,
   syncRemoteFields,
   syncSessionsPresence,
@@ -552,9 +558,15 @@ onBeforeUnmount(() => {
         :active="activeTab === 'sessions'"
         :has-sessions="hasSessions"
         :session-trail="sessionTrail"
+        :active-run="activeRun"
+        :supplement-groups="supplementGroups"
+        v-model:steer-draft="steerDraft"
+        :steer-busy="steerBusy"
+        :steer-error="steerError"
         :is-agent="isAgent"
         :platform="platform"
         @copy-text="copyText"
+        @submit-steer="submitSteer"
       />
     </div>
 

@@ -243,6 +243,34 @@ export function closeSession(ctx, input) {
         changes: { sessionId: session.id, status: session.status },
         createdAt: now,
       });
+      // BM-12: settle all open (pending/retryable) supplements for this run in
+      // the same transaction so neither closeSession nor reapDeadSessions leaves
+      // dangling pending supplements, and emit one `supplement_receipt` per row.
+      if (ctx.repos.supplements !== undefined) {
+        const closedSupplements = ctx.repos.supplements.failOpenForRun({
+          sessionId: session.id,
+          dispatchGen: session.dispatchGen,
+          now,
+        });
+        for (const supp of closedSupplements) {
+          ctx.repos.activities.append({
+            taskId: session.taskId,
+            actorKind: actor.kind,
+            actorId: actor.id,
+            event: ACTIVITY_EVENT.SUPPLEMENT_RECEIPT,
+            changes: {
+              supplement_id: supp.id,
+              session_id: supp.sessionId,
+              dispatch_gen: supp.dispatchGen,
+              seq: supp.seq,
+              status: supp.status,
+              attempts: supp.attempts,
+              failure_reason: supp.failureReason,
+            },
+            createdAt: now,
+          });
+        }
+      }
       return session;
     },
     { op: "sessions.close" },

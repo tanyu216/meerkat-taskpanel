@@ -290,6 +290,27 @@ export const ERROR_CODES = Object.freeze({
   // that a newer generation has superseded (or a raw write violated monotonic
   // generation progression).
   SESSION_STALE_DISPATCH: spec(409, "This dispatch generation is stale; a newer run has already superseded it."),
+  // 0019 — BM-12 run steering (ADR 0056): mid-run supplements and per-run receipts.
+  NO_INFLIGHT_RUN: spec(
+    409,
+    "No live in-flight run is active on this card to receive mid-run guidance.",
+    { fix: "wait until a worker or reviewer session is running, or add a regular comment for the next turn" },
+  ),
+  SUPPLEMENT_SELF_STEER_FORBIDDEN: spec(
+    403,
+    "Agents may never steer themselves; only a human or Director (on another actor's run) may steer.",
+  ),
+  SUPPLEMENT_CAP_REACHED: spec(
+    409,
+    "This run has reached its maximum number of mid-run supplements.",
+    { fix: "add a regular comment for the next turn or wait for this run to finish" },
+  ),
+  SUPPLEMENT_UNSUPPORTED: spec(
+    422,
+    "The active run's platform does not support mid-run steering.",
+    { fix: "add a regular comment for the next turn instead" },
+  ),
+  IMMUTABLE_RECORD: spec(409, "This record is immutable and cannot be modified or deleted."),
   NOT_FOUND: spec(404, "Not found."),
   // 0007 — an intake request id that is not on the board. Writes on a request
   // that is already terminal converge on the row instead of naming this code;
@@ -413,6 +434,11 @@ export const DB_RAISE_CODES = Object.freeze([
   "VALIDATION_FAILED",
   // 0018 — TP-0751 one-click routing bootstrap empty-table insert & CAS triggers.
   "ROUTING_RULES_NOT_EMPTY",
+  // 0019 — BM-12 run steering database-first invariants (ADR 0056).
+  "NO_INFLIGHT_RUN",
+  "SUPPLEMENT_SELF_STEER_FORBIDDEN",
+  "SUPPLEMENT_CAP_REACHED",
+  "IMMUTABLE_RECORD",
 ]);
 
 /** Codes produced by mapping SQLite failures (constraints, and lock contention). */
@@ -536,6 +562,8 @@ export const JS_ONLY_CODES = Object.freeze([
   // stream registry and the process's own resource use); no table or trigger
   // can raise it.
   "SSE_LIMIT_REACHED",
+  // 0019 — BM-12 preflight capability check (`meta.can_supplement === "false"`).
+  "SUPPLEMENT_UNSUPPORTED",
 ]);
 
 /**

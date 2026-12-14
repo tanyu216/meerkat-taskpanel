@@ -12,15 +12,28 @@
  * Node builtins only; no network, no dependencies.
  */
 
-import { ROLE_LANE, TURN_OUTCOME } from "../foundation/board-vocabulary.mjs";
-import { STATUS_IN_PROGRESS, UNKNOWN_VALUE } from "../foundation/constants.mjs";
+import {
+  ROLE_LANE,
+  SESSION_STATUS,
+  SUPPLEMENT_FAILURE_REASON,
+  SUPPLEMENT_FAILURE_REASONS,
+  SUPPLEMENT_STATUS,
+  TURN_OUTCOME,
+} from "../foundation/board-vocabulary.mjs";
+import {
+  HUMAN_KIND,
+  STATUS_IN_PROGRESS,
+  SUPPLEMENT_MAX_ATTEMPTS_DEFAULT,
+  UNKNOWN_VALUE,
+} from "../foundation/constants.mjs";
+import { ERROR_CODE } from "../foundation/errors.mjs";
 import {
   DELIVERY_OUTCOME,
   DISPATCH_REJECT_REASON,
   LEDGER_STATUS,
   QUEUE_STATUS,
 } from "../foundation/loop-state.mjs";
-import { invokeInterrupt } from "./adapter-capabilities.mjs";
+import { invokeInterrupt, invokeSupplement } from "./adapter-capabilities.mjs";
 import {
   readDeliveryRecords,
   removeDeliveryRecord,
@@ -42,7 +55,18 @@ import {
   isTerminalCardRow,
   readCards,
 } from "./queue.mjs";
-import { roundOf } from "./worker-session.mjs";
+import {
+  SUPPLEMENT_BACKOFF_MS,
+  SUPPLEMENT_INVOKE_TIMEOUT_MS,
+  SUPPLEMENT_UNMATCHED_GRACE_MS,
+  enqueueSupplement,
+  formatSupplementPrompt,
+  pruneSupplementMailbox,
+  readSupplementMailbox,
+  removeSupplementMail,
+  updateSupplementMail,
+} from "./supplements.mjs";
+import { appendWorkerTurn, roundOf } from "./worker-session.mjs";
 
 export const INTERRUPT_SETTLE_MS = 10_000;
 
@@ -125,9 +149,15 @@ export function createSessionDrains(deps) {
     forgetSession,
     closeEntry,
     settleAnalytics = () => undefined,
+    boardSession = null,
+    supplementInvokeTimeoutMs = SUPPLEMENT_INVOKE_TIMEOUT_MS,
+    supplementBackoffMs = SUPPLEMENT_BACKOFF_MS,
+    supplementUnmatchedGraceMs = SUPPLEMENT_UNMATCHED_GRACE_MS,
+    maxSupplementAttempts = null,
   } = deps;
 
   let drainingInterrupts = false;
+  let drainingSupplements = false;
 
   function recordInterrupt(row, key) {
     const isReviewer = String(row?.role ?? ROLE_LANE.WORKER) === "reviewer";
@@ -484,11 +514,364 @@ export function createSessionDrains(deps) {
     return { ok: true, applied, dropped, error: null };
   }
 
+  function normalizeFailureReason(raw, fallback = SUPPLEMENT_FAILURE_REASON.REJECTED_BY_RUNTIME) {
+    if (typeof raw === "string" && SUPPLEMENT_FAILURE_REASONS.includes(raw)) return raw;
+    return fallback;
+  }
+
+  /**
+   * Consume `stateDir/supplements/` on the pool's 1 s clock (strictly AFTER
+   * `drainInterrupts` so claim-cycle exit interrupts always take precedence).
+   *
+   * Enforces:
+   *   - multi-host `loop_id` ownership isolation;
+   *   - strict serial delivery per `(session_id, dispatch_gen)` by ascending `seq`;
+   *   - exact board anchor match (`entry.boardSession.boardSessionId` & `boardDispatchGen`);
+   *   - one-time body hydration via `taskctl supplement get` cached in the mailbox;
+   *   - bounded 10s invocation timeout;
+   *   - 1s -> 2s -> 4s backoff on `retryable` up to `maxSupplementAttempts`;
+   *   - replay transcript append on `delivered` (BM-10 watchdog refreshed by harness).
+   */
+  async function drainSupplements() {
+    if (drainingSupplements) {
+      return { ok: true, delivered: 0, retryable: 0, failed: 0, skipped: 0, error: null };
+    }
+    drainingSupplements = true;
+    try {
+      const mailbox = readSupplementMailbox(stateDir);
+      for (const file of mailbox.corrupt) {
+        log(`session: discarded a corrupt supplement mailbox entry (${file})`, { level: "warn" });
+      }
+      if (mailbox.entries.length === 0) {
+        return { ok: true, delivered: 0, retryable: 0, failed: 0, skipped: 0, error: null };
+      }
+      pruneSupplementMailbox(stateDir, { now: now() });
+
+      const resolvedMaxAttempts = Number.isInteger(Number(maxSupplementAttempts)) && Number(maxSupplementAttempts) >= 1
+        ? Number(maxSupplementAttempts)
+        : Number.isInteger(Number(opts?.supplementMaxAttempts)) && Number(opts.supplementMaxAttempts) >= 1
+          ? Number(opts.supplementMaxAttempts)
+          : SUPPLEMENT_MAX_ATTEMPTS_DEFAULT;
+      const localLoopId = typeof boardSession?.loopId === "string" && boardSession.loopId !== ""
+        ? boardSession.loopId
+        : null;
+
+      // Group by `(session_id, dispatch_gen)` — already sorted by `seq` ascending.
+      const groups = new Map();
+      for (const mail of mailbox.entries) {
+        const groupKey = `${mail.session_id}#${mail.dispatch_gen}`;
+        const list = groups.get(groupKey) ?? [];
+        list.push(mail);
+        groups.set(groupKey, list);
+      }
+
+      let delivered = 0;
+      let retryable = 0;
+      let failed = 0;
+      let skipped = 0;
+
+      for (const list of groups.values()) {
+        for (const mail of list) {
+          // Multi-host guard: never touch another host's run.
+          if (mail.loop_id !== null && localLoopId !== null && mail.loop_id !== localLoopId) {
+            removeSupplementMail(mail);
+            skipped += 1;
+            continue;
+          }
+
+          // Respect per-item retry backoff (and preserve serial seq order within this run).
+          if (mail.next_attempt_at !== null) {
+            const readyAt = Date.parse(mail.next_attempt_at);
+            if (Number.isFinite(readyAt) && readyAt > now()) {
+              skipped += 1;
+              break;
+            }
+          }
+
+          // Find live session entry matching the board-authoritative `boardSessionId`.
+          const matched = [...sessions.values()].find(
+            (entry) => entry.boardSession?.boardSessionId === mail.session_id,
+          );
+
+          if (matched === undefined) {
+            const sameTaskEntry = mail.task_id === null
+              ? undefined
+              : [...sessions.values()].find(
+                  (entry) =>
+                    entry.worker?.taskId === mail.task_id &&
+                    entry.boardSession?.status === SESSION_STATUS.RUNNING,
+                );
+            const ageMs = now() - Date.parse(mail.requested_at);
+            if (sameTaskEntry === undefined && Number.isFinite(ageMs) && ageMs < supplementUnmatchedGraceMs) {
+              skipped += 1;
+              break;
+            }
+            const reason =
+              sameTaskEntry !== undefined
+                ? SUPPLEMENT_FAILURE_REASON.STALE_DISPATCH
+                : SUPPLEMENT_FAILURE_REASON.RUN_ENDED;
+            if (boardSession !== null) {
+              await boardSession.recordSupplementReceipt({
+                id: mail.supplement_id,
+                status: SUPPLEMENT_STATUS.FAILED,
+                dispatchGen: mail.dispatch_gen,
+                reason,
+                error:
+                  reason === SUPPLEMENT_FAILURE_REASON.STALE_DISPATCH
+                    ? "superseded by a newer live session"
+                    : "target session is no longer live in pool",
+                noAttempt: true,
+              });
+            }
+            removeSupplementMail(mail);
+            failed += 1;
+            continue;
+          }
+
+          // Generation fence against the board's `agent_sessions.dispatch_gen`.
+          const liveGen = Number(matched.boardSession?.boardDispatchGen ?? 0);
+          if (liveGen !== mail.dispatch_gen) {
+            if (boardSession !== null) {
+              await boardSession.recordSupplementReceipt({
+                id: mail.supplement_id,
+                status: SUPPLEMENT_STATUS.FAILED,
+                dispatchGen: mail.dispatch_gen,
+                reason: SUPPLEMENT_FAILURE_REASON.STALE_DISPATCH,
+                error: `live session is at dispatch_gen=${liveGen}, not ${mail.dispatch_gen}`,
+                noAttempt: true,
+              });
+            }
+            removeSupplementMail(mail);
+            failed += 1;
+            continue;
+          }
+
+          // Interrupted or closed session cannot receive mid-run guidance.
+          if (
+            matched.interrupted === true ||
+            matched.boardSession?.status !== SESSION_STATUS.RUNNING ||
+            matched.handle?.closed === true
+          ) {
+            if (boardSession !== null) {
+              await boardSession.recordSupplementReceipt({
+                id: mail.supplement_id,
+                status: SUPPLEMENT_STATUS.FAILED,
+                dispatchGen: mail.dispatch_gen,
+                reason: SUPPLEMENT_FAILURE_REASON.RUN_ENDED,
+                error: "session ended or was interrupted before supplement delivery",
+                noAttempt: true,
+              });
+            }
+            removeSupplementMail(mail);
+            failed += 1;
+            continue;
+          }
+
+          // Hydrate body once from board and cache locally for zero-read retries.
+          let hydrated = mail;
+          if (hydrated.body === null) {
+            if (boardSession === null) {
+              skipped += 1;
+              break;
+            }
+            const fetched = await boardSession.getSupplement(mail.supplement_id);
+            if (fetched?.ok !== true) {
+              if (fetched?.code === ERROR_CODE.NOT_FOUND) {
+                removeSupplementMail(mail);
+                skipped += 1;
+                continue;
+              }
+              // Transient board error: retry on next beat without dropping mail.
+              skipped += 1;
+              break;
+            }
+            const supp = fetched.data?.supplement;
+            if (!supp || supp.status === SUPPLEMENT_STATUS.DELIVERED || supp.status === SUPPLEMENT_STATUS.FAILED) {
+              removeSupplementMail(mail);
+              skipped += 1;
+              continue;
+            }
+            hydrated = {
+              ...mail,
+              body: supp.body,
+              author_name: supp.author?.display_name ?? supp.author_id ?? supp.author_kind ?? HUMAN_KIND,
+              author_kind: supp.author_kind ?? null,
+              created_at: supp.created_at ?? mail.requested_at,
+              attempts: Number.isInteger(supp.attempts) ? Math.max(mail.attempts, supp.attempts) : mail.attempts,
+            };
+            updateSupplementMail(stateDir, hydrated);
+          }
+
+          const formatted = formatSupplementPrompt({
+            seq: hydrated.seq,
+            limit: hydrated.limit,
+            author: hydrated.author_name ?? hydrated.author_kind ?? HUMAN_KIND,
+            createdAt: hydrated.created_at ?? hydrated.requested_at,
+            body: hydrated.body,
+          });
+
+          const outcome = await Promise.race([
+            invokeSupplement(matched.handle, {
+              id: hydrated.supplement_id,
+              seq: hydrated.seq,
+              text: formatted,
+              body: hydrated.body,
+              author: hydrated.author_name,
+            }),
+            boundedWait(supplementInvokeTimeoutMs).then(() => ({
+              ok: false,
+              supported: true,
+              retryable: false,
+              reason: SUPPLEMENT_FAILURE_REASON.TIMEOUT,
+              error: `supplement delivery timed out after ${supplementInvokeTimeoutMs}ms`,
+            })),
+          ]);
+
+          if (outcome.ok === true) {
+            // Persist delivered guidance into bounded replay transcript so a crash
+            // or cross-platform rework never loses delivered steering.
+            if (typeof matched.key === "string" && matched.key !== "") {
+              appendWorkerTurn(stateDir, matched.key, {
+                at: new Date(now()).toISOString(),
+                kind: "supplement",
+                text: formatted,
+              });
+            }
+            if (boardSession !== null) {
+              await boardSession.recordSupplementReceipt({
+                id: hydrated.supplement_id,
+                status: SUPPLEMENT_STATUS.DELIVERED,
+                dispatchGen: hydrated.dispatch_gen,
+              });
+            }
+            removeSupplementMail(hydrated);
+            delivered += 1;
+            continue;
+          }
+
+          if (outcome.supported === false) {
+            if (boardSession !== null) {
+              await boardSession.recordSupplementReceipt({
+                id: hydrated.supplement_id,
+                status: SUPPLEMENT_STATUS.FAILED,
+                dispatchGen: hydrated.dispatch_gen,
+                reason: SUPPLEMENT_FAILURE_REASON.CAPABILITY_UNSUPPORTED,
+                error: outcome.error ?? `adapter ${matched.actorKind ?? UNKNOWN_VALUE} does not support mid-run steering`,
+              });
+            }
+            removeSupplementMail(hydrated);
+            failed += 1;
+            continue;
+          }
+
+          const nextAttempts = hydrated.attempts + 1;
+          const failureReason = normalizeFailureReason(
+            outcome.reason,
+            outcome.retryable === true
+              ? SUPPLEMENT_FAILURE_REASON.TURN_NOT_READY
+              : SUPPLEMENT_FAILURE_REASON.REJECTED_BY_RUNTIME,
+          );
+
+          if (outcome.retryable === true && nextAttempts < resolvedMaxAttempts) {
+            const backoffDelay =
+              supplementBackoffMs[Math.min(nextAttempts - 1, supplementBackoffMs.length - 1)] ?? 4_000;
+            updateSupplementMail(stateDir, {
+              ...hydrated,
+              attempts: nextAttempts,
+              next_attempt_at: new Date(now() + backoffDelay).toISOString(),
+            });
+            if (boardSession !== null) {
+              await boardSession.recordSupplementReceipt({
+                id: hydrated.supplement_id,
+                status: SUPPLEMENT_STATUS.RETRYABLE,
+                dispatchGen: hydrated.dispatch_gen,
+                reason: failureReason,
+                error: outcome.error ?? null,
+              });
+            }
+            retryable += 1;
+            // Preserve strict serial order within this run while retrying.
+            break;
+          }
+
+          if (boardSession !== null) {
+            await boardSession.recordSupplementReceipt({
+              id: hydrated.supplement_id,
+              status: SUPPLEMENT_STATUS.FAILED,
+              dispatchGen: hydrated.dispatch_gen,
+              reason: failureReason,
+              error: outcome.error ?? null,
+            });
+          }
+          removeSupplementMail(hydrated);
+          failed += 1;
+        }
+      }
+
+      return { ok: true, delivered, retryable, failed, skipped, error: null };
+    } finally {
+      drainingSupplements = false;
+    }
+  }
+
+  /**
+   * Startup / periodic backstop: pull any open (`pending` / `retryable`)
+   * supplements for live sessions on this pool in case SSE missed a frame.
+   */
+  async function reconcileSupplements() {
+    if (boardSession === null) return { ok: true, enqueued: 0 };
+    const existing = new Set(
+      readSupplementMailbox(stateDir).entries.map((entry) => entry.supplement_id),
+    );
+    let enqueued = 0;
+    for (const entry of sessions.values()) {
+      if (entry.boardSession?.status !== SESSION_STATUS.RUNNING) continue;
+      const sessionId = entry.boardSession.boardSessionId;
+      const dispatchGen = entry.boardSession.boardDispatchGen;
+      const card = entry.worker?.card ?? entry.worker?.taskId ?? null;
+      if (!sessionId || !dispatchGen || !card) continue;
+      const listed = await boardSession.listSupplements(card, { sessionId, dispatchGen });
+      if (listed?.ok !== true) continue;
+      const rows = Array.isArray(listed.data?.supplements) ? listed.data.supplements : [];
+      for (const row of rows) {
+        if (
+          row.status !== SUPPLEMENT_STATUS.PENDING &&
+          row.status !== SUPPLEMENT_STATUS.RETRYABLE
+        ) {
+          continue;
+        }
+        if (existing.has(row.id)) continue;
+        const written = enqueueSupplement(stateDir, {
+          supplementId: row.id,
+          taskId: row.task_id ?? entry.worker?.taskId ?? null,
+          sessionId: row.session_id,
+          dispatchGen: row.dispatch_gen,
+          seq: row.seq,
+          loopId: boardSession.loopId ?? null,
+          projectId: entry.worker?.project ?? null,
+          requestedAt: row.created_at ?? new Date(now()).toISOString(),
+          body: row.body ?? null,
+          authorName: row.author?.display_name ?? row.author_id ?? row.author_kind ?? null,
+          authorKind: row.author_kind ?? null,
+          createdAt: row.created_at ?? null,
+          attempts: Number(row.attempts ?? 0),
+        });
+        if (written.ok === true) {
+          existing.add(row.id);
+          enqueued += 1;
+        }
+      }
+    }
+    return { ok: true, enqueued };
+  }
+
   return {
     recordInterrupt,
     abortEntry,
     settleInterrupted,
     drainInterrupts,
     drainDeliveries,
+    drainSupplements,
+    reconcileSupplements,
   };
 }

@@ -20,7 +20,8 @@
  * state so `--supervisor=status` can tell streaming from reconnect-looping.
  */
 
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import { installEntryCrashGuard, registerLongLivedEntry } from "../foundation/crash-guard.mjs";
 import { processStartToken } from "../foundation/daemon-state.mjs";
@@ -49,11 +50,16 @@ import {
 } from "../foundation/constants.mjs";
 import { CLI_EXIT } from "../foundation/constants.mjs";
 import { ACTIVITY_EVENT, COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
-import { statePathsForDir } from "../foundation/loop-state.mjs";
+import { STATE_FILES, statePathsForDir } from "../foundation/loop-state.mjs";
 import { localProjectIdentities } from "../foundation/project-dir.mjs";
 
 import { beginBootHealth } from "./boot-health.mjs";
 import { isInterruptActivity, requestInterrupt } from "./interrupts.mjs";
+import {
+  belongsToLoop,
+  enqueueSupplement,
+  isSupplementRequestedActivity,
+} from "./supplements.mjs";
 import { parseArgs, resolveLoopConfig, selectMode, USAGE } from "./options.mjs";
 import { createLogger, saveSubscribeState, streamCli, subscribeStatePath } from "./runtime.mjs";
 import { runContinueOnce } from "./passes.mjs";
@@ -136,6 +142,10 @@ export const IGNORED_EVENTS = Object.freeze([
   // 0017 / ADR 0055 — routing rules or model catalog updated; next dispatch reads
   // the fresh table without forcing an immediate continue turn.
   ACTIVITY_EVENT.LLM_ROUTING_UPDATED,
+  // 0019 / BM-12 — mid-run supplements travel via the local `supplements/` mailbox
+  // to the resident pool; neither event triggers a `continue` dispatch turn.
+  ACTIVITY_EVENT.SUPPLEMENT_REQUESTED,
+  ACTIVITY_EVENT.SUPPLEMENT_RECEIPT,
 ]);
 
 /**
@@ -496,6 +506,17 @@ export async function runSubscribe(opts, env = process.env, deps = {}) {
   const stateDir =
     deps.stateDir ??
     (typeof opts.state === "string" && opts.state !== "" ? dirname(opts.state) : null);
+  const localLoopId = (() => {
+    if (typeof deps.loopId === "string" && deps.loopId.trim() !== "") return deps.loopId.trim();
+    if (stateDir === null || stateDir === undefined || stateDir === "") return null;
+    try {
+      const stored = readFileSync(join(stateDir, STATE_FILES.loopId), "utf8").trim();
+      if (stored !== "") return stored;
+    } catch {
+      // Older state dir without loop.id falls back to its resolved path (matches board-session.mjs).
+    }
+    return resolve(stateDir);
+  })();
 
   // What `--supervisor=status` reads. A quiet board produces no events, so the
   // useful liveness facts are "when did we last open a stream" and "are we
@@ -619,6 +640,34 @@ export async function runSubscribe(opts, env = process.env, deps = {}) {
               log(`subscribe: could not write an interrupt request: ${written.error}`, { level: "debug" });
             }
           }
+          // BM-12 — a mid-run supplement targets one running session on one host.
+          // Enqueue unconditionally (before `classify`/`isOwnWrite`, because Director
+          // writes are in `BOARD_ACTOR_IDS`), filtered strictly by `loop_id` so a
+          // second host never touches another host's run.
+          if (
+            stateDir !== null &&
+            stateDir !== undefined &&
+            stateDir !== "" &&
+            isSupplementRequestedActivity(data) &&
+            belongsToLoop(data.changes, { loopId: localLoopId, isLocalProject })
+          ) {
+            const enqueued = enqueueSupplement(stateDir, {
+              supplementId: data.changes?.supplement_id ?? null,
+              taskId: typeof data.task_id === "string" ? data.task_id : null,
+              sessionId: data.changes?.session_id ?? null,
+              dispatchGen: data.changes?.dispatch_gen ?? null,
+              seq: data.changes?.seq ?? null,
+              loopId: data.changes?.loop_id ?? null,
+              projectId: data.changes?.project_id ?? null,
+              requestedAt:
+                typeof data.created_at === "string" && data.created_at !== ""
+                  ? data.created_at
+                  : new Date(now()).toISOString(),
+            });
+            if (!enqueued.ok) {
+              log(`subscribe: could not enqueue supplement mailbox entry: ${enqueued.error}`, { level: "debug" });
+            }
+          }
           if (
             dispatchEnabled &&
             classify(data, { agents: opts.agents, isLocalProject }) === "dispatch"
@@ -664,6 +713,17 @@ export async function runOnce(opts, env = process.env, deps = {}) {
   const stateDir =
     deps.stateDir ??
     (typeof opts.state === "string" && opts.state !== "" ? dirname(opts.state) : null);
+  const localLoopId = (() => {
+    if (typeof deps.loopId === "string" && deps.loopId.trim() !== "") return deps.loopId.trim();
+    if (stateDir === null || stateDir === undefined || stateDir === "") return null;
+    try {
+      const stored = readFileSync(join(stateDir, STATE_FILES.loopId), "utf8").trim();
+      if (stored !== "") return stored;
+    } catch {
+      // Older state dir without loop.id falls back to its resolved path (matches board-session.mjs).
+    }
+    return resolve(stateDir);
+  })();
   const control =
     stateDir !== null && stateDir !== ""
       ? watchShutdownControl({

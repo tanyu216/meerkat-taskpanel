@@ -148,6 +148,7 @@ const MUTATORS = {
     "cancelBootstrap",
   ],
   sessions: ["upsertByNaturalKey", "close", "closeByNaturalKey"],
+  supplements: ["insert", "updateReceiptCas", "failOpenForRun"],
 };
 
 /** Reads, so an unclassified pair is a finding rather than a silent pass. */
@@ -173,6 +174,7 @@ const READERS = {
   ],
   reports: ["latestForRound", "listByTask", "listGateReports"],
   sessions: ["list", "listByTask", "listRunning", "listRunningByTasks", "summarize"],
+  supplements: ["get", "getByIdem", "listByTask", "runStats"],
   tasks: [
     "findByIdemActive", "findByIdentifierAnyProject", "get", "list", "listReviewsOf",
     "listSlaSnapshot", "listWorkflowSnapshot", "requireAnyRef", "resolve",

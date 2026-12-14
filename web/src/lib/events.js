@@ -177,6 +177,9 @@ const KNOWN_EVENTS = new Set([
   // (task-less; does not trigger a full kanban board reload).
   ACTIVITY_EVENT.LLM_ROUTING_UPDATED,
   ACTIVITY_EVENT.LLM_ROUTING_BOOTSTRAP_REQUESTED,
+  // 0019 / BM-12 — mid-run supplements and delivery receipts refresh the open drawer.
+  ACTIVITY_EVENT.SUPPLEMENT_REQUESTED,
+  ACTIVITY_EVENT.SUPPLEMENT_RECEIPT,
 ]);
 
 /** @param {string|null|undefined} event */
@@ -208,7 +211,10 @@ export function detailRefetch(activity) {
       return ["relations", "activities"];
     case ACTIVITY_EVENT.SESSION_REGISTERED:
     case ACTIVITY_EVENT.SESSION_CLOSED:
-      return ["sessions", "activities"];
+      return ["sessions", "supplements", "activities"];
+    case ACTIVITY_EVENT.SUPPLEMENT_REQUESTED:
+    case ACTIVITY_EVENT.SUPPLEMENT_RECEIPT:
+      return ["supplements", "activities"];
     case ACTIVITY_EVENT.REPORT_WRITTEN:
       return ["reports", "activities"];
     case ACTIVITY_EVENT.TASK_DELIVERED:

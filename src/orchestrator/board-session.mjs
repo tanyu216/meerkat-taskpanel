@@ -54,6 +54,8 @@ export const NATIVE_SESSION_META_CWD = "cwd";
  * the board, like every other `meta` key.
  */
 export const NATIVE_SESSION_META_BRANCH = "branch";
+/** Flat capability snapshot reported at session registration (BM-12 / ADR 0056). */
+export const NATIVE_SESSION_META_CAN_SUPPLEMENT = "can_supplement";
 
 /** `meta` object → the CLI's repeated `--meta k=v` pairs. */
 function metaArgs(meta) {
@@ -513,5 +515,72 @@ export function createBoardSession(input = {}) {
     return { ok: true, closed, skipped, failed, timedOut };
   }
 
-  return { loopId, register, annotate, annotateAsync, close, read, reconcile };
+  /** Fetch one supplement row by id (used by Pool mailbox hydration). */
+  async function getSupplement(id) {
+    const cleanId = String(id ?? "").trim();
+    if (cleanId === "") return { ok: false, error: "supplement id is required" };
+    return callAsync(["supplement", "get", cleanId, "--json"], { ignore: [ERROR_CODE.NOT_FOUND] });
+  }
+
+  /** List supplements for a card/run (used on startup/periodic reconcile for missed SSE frames). */
+  async function listSupplements(card, filter = {}) {
+    const ref = String(card ?? "").trim();
+    if (ref === "") return { ok: false, error: "card ref is required" };
+    const args = ["supplement", "list", ref, "--json"];
+    if (typeof filter.sessionId === "string" && filter.sessionId !== "") {
+      args.push("--session", filter.sessionId);
+    }
+    if (Number.isInteger(filter.dispatchGen) && filter.dispatchGen >= 1) {
+      args.push("--dispatch-gen", String(filter.dispatchGen));
+    }
+    if (typeof filter.status === "string" && filter.status !== "") {
+      args.push("--status", filter.status);
+    }
+    return callAsync(args);
+  }
+
+  /** Record a delivery receipt under `system:Board` identity. */
+  async function recordSupplementReceipt(input = {}) {
+    const id = String(input.id ?? "").trim();
+    const status = String(input.status ?? "").trim();
+    const dispatchGen = Number(input.dispatchGen);
+    if (id === "" || status === "" || !Number.isInteger(dispatchGen) || dispatchGen < 1) {
+      return { ok: false, error: "supplement receipt needs id, status and dispatchGen" };
+    }
+    const args = [
+      "supplement",
+      "receipt",
+      id,
+      "--status",
+      status,
+      "--dispatch-gen",
+      String(dispatchGen),
+      "--json",
+    ];
+    if (typeof input.reason === "string" && input.reason !== "") {
+      args.push("--reason", input.reason);
+    }
+    if (typeof input.error === "string" && input.error.trim() !== "") {
+      args.push("--error", input.error.trim().slice(0, 500));
+    }
+    if (input.noAttempt === true) {
+      args.push("--no-attempt");
+    }
+    return callAsync(args, {
+      ignore: [ERROR_CODE.NOT_FOUND, ERROR_CODE.INVALID_TRANSITION, ERROR_CODE.SESSION_STALE_DISPATCH],
+    });
+  }
+
+  return {
+    loopId,
+    register,
+    annotate,
+    annotateAsync,
+    close,
+    read,
+    reconcile,
+    getSupplement,
+    listSupplements,
+    recordSupplementReceipt,
+  };
 }

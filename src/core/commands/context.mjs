@@ -7,7 +7,11 @@
  * trivially testable with a frozen clock and a temp database.
  */
 
-import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../../foundation/constants.mjs";
+import {
+  BOARD_ACTOR_ID,
+  MAX_SUPPLEMENTS_PER_RUN_DEFAULT,
+  SYSTEM_KIND,
+} from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { newId } from "../../foundation/ids.mjs";
 import { DEFAULT_SLA_CONFIG } from "../../foundation/sla-config.mjs";
@@ -30,12 +34,18 @@ export function createContext(input) {
   // callers) runs the defaults.
   const slaConfig =
     typeof input.slaConfig === "function" ? input.slaConfig : () => DEFAULT_SLA_CONFIG;
+  const maxSupplementsPerRun =
+    typeof input.maxSupplementsPerRun === "function"
+      ? input.maxSupplementsPerRun
+      : () => MAX_SUPPLEMENTS_PER_RUN_DEFAULT;
   return {
     db,
     repos,
     logger,
     /** The effective SLA table in force for the next SLA read. */
     slaConfig,
+    /** The effective per-run mid-run supplement cap (`1..10`, default 3). */
+    maxSupplementsPerRun,
     /** The one clock in the process. Always an ISO-8601 UTC millisecond string. */
     now() {
       return clock === undefined ? new Date().toISOString() : toIsoMillis(clock(), "clock");

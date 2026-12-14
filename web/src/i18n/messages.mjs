@@ -84,6 +84,11 @@ export const ERROR_TEXT_KEYS = Object.freeze({
   CROSS_PROJECT_RELATION: "error.relationCrossProject",
   ATTACHMENT_TOO_LARGE: "error.attachTooLarge",
   ATTACHMENT_TYPE_UNSUPPORTED: "error.attachType",
+  // 0019 / BM-12 — mid-run steering refusals.
+  NO_INFLIGHT_RUN: "error.noInflightRun",
+  SUPPLEMENT_SELF_STEER_FORBIDDEN: "error.supplementSelfSteer",
+  SUPPLEMENT_CAP_REACHED: "error.supplementCapReached",
+  SUPPLEMENT_UNSUPPORTED: "error.supplementUnsupported",
 });
 
 /**

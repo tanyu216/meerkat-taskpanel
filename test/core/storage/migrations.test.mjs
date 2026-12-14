@@ -55,7 +55,7 @@ const TINY = {
 describe("storage/migrations — the shipped set", () => {
   it("reads the shipped migrations in version order with stable checksums", () => {
     const migrations = listMigrations();
-    assert.deepEqual(migrations.map((m) => m.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018"]);
+    assert.deepEqual(migrations.map((m) => m.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019"]);
     assert.deepEqual(migrations.map((m) => m.name), [
       "init",
       "card_acceptance_model",
@@ -75,6 +75,7 @@ describe("storage/migrations — the shipped set", () => {
       "session_cas_dispatch_gen",
       "llm_routing",
       "llm_routing_bootstrap",
+      "run_supplements",
     ]);
     for (const migration of migrations) {
       assert.match(migration.checksum, /^[0-9a-f]{64}$/);
@@ -88,17 +89,17 @@ describe("storage/migrations — the shipped set", () => {
     const board = await createTempBoard({ migrate: false });
     try {
       const first = applyMigrations(board.db);
-      assert.deepEqual(first.applied.map((a) => a.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018"]);
+      assert.deepEqual(first.applied.map((a) => a.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019"]);
       assert.deepEqual(first.skipped, []);
       for (const entry of first.applied) assert.equal(typeof entry.ms, "number");
 
       const second = applyMigrations(board.db);
       assert.deepEqual(second.applied, [], "re-apply must be a no-op");
-      assert.deepEqual(second.skipped, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018"]);
+      assert.deepEqual(second.skipped, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019"]);
 
       const rows = board.db.prepare("SELECT version, checksum FROM schema_migrations ORDER BY version").all();
       assert.equal(rows.length, listMigrations().length, "one bookkeeping row per shipped file");
-      assert.deepEqual([...appliedMigrations(board.db).keys()], ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018"]);
+      assert.deepEqual([...appliedMigrations(board.db).keys()], ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019"]);
     } finally {
       board.close();
     }
@@ -1405,11 +1406,45 @@ describe("storage/migrations — the 0018 LLM routing bootstrap upgrade (TP-0751
         .run(TS, TS);
 
       const upgraded = applyMigrations(board.db, { dir: defaultMigrationsDir() });
-      assert.deepEqual(upgraded.applied.map((m) => m.version), ["0018"]);
+      assert.deepEqual(upgraded.applied.map((m) => m.version), ["0018", "0019"]);
 
       assert.equal(board.db.prepare("SELECT COUNT(*) AS n FROM llm_routing_rules").get().n, 1);
       assert.equal(board.db.prepare("SELECT COUNT(*) AS n FROM agent_kind_models").get().n, 1);
       assert.equal(board.db.prepare("SELECT COUNT(*) AS n FROM llm_routing_bootstraps").get().n, 0);
+      assert.equal(board.db.prepare("SELECT COUNT(*) AS n FROM run_supplements").get().n, 0);
+      assert.equal(board.db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+      assert.deepEqual(board.db.prepare("PRAGMA foreign_key_check").all(), []);
+    } finally {
+      board.close();
+    }
+  });
+});
+
+describe("storage/migrations — the 0019 run_supplements upgrade (TP-0804)", () => {
+  const shipped = listMigrations();
+  const through0018 = shipped.filter((m) => m.version <= "0018");
+  const fileName = (m) => `${m.version}_${m.name}.sql`;
+
+  it("adds run_supplements, indexes, and all six triggers cleanly over 0018", async () => {
+    const dir = stageMigrations(Object.fromEntries(through0018.map((m) => [fileName(m), m.sql])));
+    const board = await createTempBoard({ migrate: false });
+    try {
+      applyMigrations(board.db, { dir });
+      const upgraded = applyMigrations(board.db, { dir: defaultMigrationsDir() });
+      assert.deepEqual(upgraded.applied.map((m) => m.version), ["0019"]);
+      assert.equal(board.db.prepare("SELECT COUNT(*) AS n FROM run_supplements").get().n, 0);
+      const triggers = board.db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'run_supplements' ORDER BY name")
+        .all()
+        .map((r) => r.name);
+      assert.deepEqual(triggers, [
+        "tr_supplements_immutable_fields",
+        "tr_supplements_no_delete",
+        "tr_supplements_no_self_steer",
+        "tr_supplements_receipt_transition",
+        "tr_supplements_require_running",
+        "tr_supplements_run_cap",
+      ]);
       assert.equal(board.db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
       assert.deepEqual(board.db.prepare("PRAGMA foreign_key_check").all(), []);
     } finally {

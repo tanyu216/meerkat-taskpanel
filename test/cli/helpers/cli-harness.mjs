@@ -185,7 +185,10 @@ export function runCli(args, options = {}) {
     args.some(
       (arg) =>
         typeof arg === "string" &&
-        (arg === "--as-human" || arg === "--actor-kind" || arg.startsWith("--actor-kind=")),
+        (arg === "--as-human" ||
+          arg === "--as-director" ||
+          arg === "--actor-kind" ||
+          arg.startsWith("--actor-kind=")),
     ) ||
     (typeof options.env?.TASKCTL_ACTOR_KIND === "string" && options.env.TASKCTL_ACTOR_KIND.trim() !== "");
   const identity =

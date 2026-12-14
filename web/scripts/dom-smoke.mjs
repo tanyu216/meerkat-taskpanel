@@ -1736,6 +1736,10 @@ export function startServer() {
       const task = data.tasks.find((entry) => entry.identifier === ref || entry.id === ref);
       return ok({ task_id: task?.id ?? ref, attachments: data.attachments[task?.id] ?? [] });
     }
+    const supplementsFor = /^\/api\/v1\/tasks\/([^/]+)\/supplements$/.exec(path);
+    if (supplementsFor && req.method === "GET") {
+      return ok({ supplements: [], active_run: null });
+    }
     // TP-0612 / TP-0614 — 7d role observability summary & board-wide sessions.
     // Matched ahead of `/api/v1/tasks/:ref` so `sessions` is never read as a ref.
     if (req.method === "GET" && path === "/api/v1/tasks/sessions/summary") {

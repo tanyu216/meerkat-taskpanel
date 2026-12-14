@@ -3069,6 +3069,37 @@
       ]
     },
     {
+      "name": "steer",
+      "positionals": [
+        {
+          "name": "ref",
+          "summary": "Task id or identifier."
+        },
+        {
+          "name": "message",
+          "summary": "Mid-run guidance text (1..4000 chars)."
+        }
+      ],
+      "flags": [
+        {
+          "flag": "as-director",
+          "as": "boolean",
+          "value": null,
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "idem",
+          "as": "string",
+          "value": "<key>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        }
+      ]
+    },
+    {
       "name": "subscribe",
       "positionals": [],
       "flags": [
@@ -7405,6 +7436,116 @@
               "as": "number",
               "value": "<n>",
               "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "supplement",
+      "default_command": null,
+      "commands": [
+        {
+          "name": "get",
+          "positionals": [
+            {
+              "name": "id",
+              "summary": "Supplement id."
+            }
+          ],
+          "flags": []
+        },
+        {
+          "name": "list",
+          "positionals": [
+            {
+              "name": "ref",
+              "summary": "Task id or identifier."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "dispatch-gen",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "limit",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "session",
+              "as": "string",
+              "value": "<id>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "status",
+              "as": "string",
+              "value": "<status>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
+          "name": "receipt",
+          "positionals": [
+            {
+              "name": "id",
+              "summary": "Supplement id."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "dispatch-gen",
+              "as": "number",
+              "value": "<n>",
+              "required": true,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "error",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "no-attempt",
+              "as": "boolean",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "reason",
+              "as": "string",
+              "value": "<code>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "status",
+              "as": "string",
+              "value": "<status>",
+              "required": true,
               "repeat": false,
               "short": null
             }
