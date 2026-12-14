@@ -3466,4 +3466,103 @@ describe("taskctl doctor — TP-0799 orphaned and leaked child processes", () =>
       false,
     );
   });
+
+  it("does not misreport healthy idle shared JSON-RPC servers listed in managedPids as orphaned_children", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: 4242,
+      phase: "running",
+      heartbeatAt: new Date(NOW).toISOString(),
+      managedPids: [5555, 5556],
+      projects: {
+        // Logical sessions were closed/evicted (pid=null), while shared servers stay idle.
+        "worker:T-801:r1": {
+          kind: "worker-session",
+          actorKind: "codex",
+          card: "T-801",
+          cwd: "/tmp/wt-codex",
+          pid: null,
+          pidStart: null,
+          status: "idle",
+          closedAt: at(5 * MIN),
+        },
+      },
+    });
+
+    const customDeps = deps({
+      isAlive: (pid) => pid === 4242 || pid === 5555 || pid === 5556,
+      listChildProcesses: (ppid) =>
+        ppid === 4242
+          ? [
+              { pid: 5555, ppid: 4242, command: "codex app-server --listen stdio://" },
+              { pid: 5556, ppid: 4242, command: "agy acp --stdio" },
+            ]
+          : [],
+    });
+
+    const opts = optsFor(dir, script);
+    const report = doctorReport(opts, { HOME: dir }, customDeps);
+    assert.equal(report.orphaned_children.total, 0);
+    assert.deepEqual(report.orphaned_children.leaked, []);
+    assert.deepEqual(report.orphaned_children.untracked, []);
+    assert.equal(
+      report.attention_reasons.some((reason) => reason.startsWith("orphaned_children")),
+      false,
+    );
+
+    const sup = probeSupervisor(opts, customDeps);
+    assert.equal(sup.orphaned_children.total, 0);
+    assert.deepEqual(sup.orphaned_children.leaked, []);
+    assert.deepEqual(sup.orphaned_children.untracked, []);
+  });
+
+  it("reports leaked:server tombstone written by failed pool.stop() under orphaned_children and raises attention", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: null,
+      phase: "stopped",
+      heartbeatAt: new Date(NOW).toISOString(),
+      managedPids: [],
+      projects: {
+        "leaked:server:codex:5555": {
+          actorKind: "codex",
+          cwd: "/tmp/pool-cwd",
+          pid: 5555,
+          pidStart: "tok-5555",
+          leaked: true,
+          dropped: true,
+          leakedAt: at(2 * MIN),
+          closeMethod: "leaked",
+          lastCloseError: "codex[server] did not exit after SIGTERM and SIGKILL",
+          closedAt: at(2 * MIN),
+        },
+      },
+    });
+
+    const customDeps = deps({
+      isAlive: (pid) => pid === 5555,
+      startToken: (pid) => (pid === 5555 ? "tok-5555" : null),
+      listChildProcesses: () => [],
+    });
+
+    const opts = optsFor(dir, script);
+    const report = doctorReport(opts, { HOME: dir }, customDeps);
+    assert.equal(report.orphaned_children.total, 1);
+    assert.equal(report.orphaned_children.leaked.length, 1);
+    assert.equal(report.orphaned_children.leaked[0].key, "leaked:server:codex:5555");
+    assert.equal(report.orphaned_children.leaked[0].pid, 5555);
+    assert.equal(report.orphaned_children.leaked[0].alive, true);
+    assert.equal(report.attention, true);
+    assert.ok(report.attention_reasons.includes("orphaned_children: 1"));
+
+    const sup = probeSupervisor(opts, customDeps);
+    assert.equal(sup.orphaned_children.total, 1);
+    assert.equal(sup.orphaned_children.leaked[0].key, "leaked:server:codex:5555");
+  });
 });

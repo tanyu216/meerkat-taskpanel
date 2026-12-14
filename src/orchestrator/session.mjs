@@ -401,6 +401,7 @@ export function poolStatus(input = {}) {
     reason: null,
     file,
     poolPid: null,
+    managedPids: [],
     projects: {},
     workers: {},
     capabilities: [],
@@ -421,6 +422,11 @@ export function poolStatus(input = {}) {
   }
   const capabilities = Array.isArray(value.capabilities)
     ? value.capabilities.filter((entry) => typeof entry === "string")
+    : [];
+  const managedPids = Array.isArray(value.managedPids)
+    ? value.managedPids
+        .map((entry) => Number(entry))
+        .filter((pid) => Number.isInteger(pid) && pid > 1)
     : [];
   const rawPid = Number(value.poolPid);
   const poolPid = Number.isInteger(rawPid) && rawPid > 0 ? rawPid : null;
@@ -443,6 +449,7 @@ export function poolStatus(input = {}) {
     verdict: verdict.verdict,
     reason: verdict.reason,
     poolPid: verdict.verdict === POOL_VERDICT.GONE ? null : poolPid,
+    managedPids: verdict.verdict === POOL_VERDICT.GONE ? [] : managedPids,
     projects,
     workers,
     capabilities,
@@ -601,6 +608,8 @@ export function createSessionPool(input = {}) {
   const kindPools = new Map();
   const injectedKindPool = input.kindPool ?? null;
   const injectedKindPools = input.kindPools instanceof Map ? input.kindPools : new Map();
+  const kindPoolFactory =
+    typeof input.createKindPool === "function" ? input.createKindPool : createKindPool;
   let started = false;
   // The liveness verdict's inputs. `phase` is the pool's own lifecycle; the
   // heartbeat is its proof that the event loop still turns. `startStartedAt`,
@@ -688,7 +697,7 @@ export function createSessionPool(input = {}) {
     const kind = typeof actorKind === "string" && actorKind !== "" ? actorKind : (opts.actorKind ?? "claude");
     if (injectedKindPools.has(kind)) return injectedKindPools.get(kind);
     if (!kindPools.has(kind)) {
-      kindPools.set(kind, createKindPool({
+      kindPools.set(kind, kindPoolFactory({
         actorKind: kind,
         opts,
         log,
@@ -766,6 +775,7 @@ export function createSessionPool(input = {}) {
       if (Number.isInteger(pid) && pid > 1 && pid !== process.pid) tracked.add(pid);
     };
     for (const entry of sessions.values()) {
+      if (entry.handle?.exited === true || entry.handle?.closed === true) continue;
       recordPid(entry.handle?.pid);
     }
     const inspectKindPool = (pool) => {
@@ -780,6 +790,18 @@ export function createSessionPool(input = {}) {
     for (const pool of injectedKindPools.values()) inspectKindPool(pool);
     for (const pool of kindPools.values()) inspectKindPool(pool);
     return tracked;
+  }
+
+  /**
+   * Collect sorted unique live managed child/server PIDs owned by this pool
+   * (active sessions and live kind pools, including idle shared JSON-RPC
+   * servers) for persistence in `sessions.state.json`.
+   *
+   * @returns {number[]}
+   */
+  function activeManagedPids() {
+    if (phase === "stopped") return [];
+    return [...activeTrackedPids()].sort((a, b) => a - b);
   }
 
   /**
@@ -1199,6 +1221,7 @@ export function createSessionPool(input = {}) {
       // An observational marker only: it records who started the pool and changes
       // neither its lifetime nor its dispatch. It is not a session.
       controlMode,
+      managedPids: activeManagedPids(),
       orphanScan: { ...orphanStats },
       projects,
     };
@@ -4436,16 +4459,58 @@ export function createSessionPool(input = {}) {
       // Every kind's pool is ours to close. An injected pool (tests) is not:
       // its owner decides when it ends.
       let poolCloseFailed = false;
-      for (const pool of kindPools.values()) {
+      const leakedServers = [];
+      const readPoolPids = (target) => {
+        if (Array.isArray(target?.pids)) {
+          return target.pids
+            .map(Number)
+            .filter((pid) => Number.isInteger(pid) && pid > 1 && pid !== process.pid);
+        }
+        const single = Number(target?.pid);
+        return Number.isInteger(single) && single > 1 && single !== process.pid ? [single] : [];
+      };
+      for (const [kind, pool] of kindPools.entries()) {
+        const preClosePids = readPoolPids(pool);
+        const preCloseTokens = new Map();
+        for (const pid of preClosePids) {
+          preCloseTokens.set(pid, getStartToken(pid));
+        }
+        let closeErr = null;
         try {
           await pool.close();
         } catch (err) {
+          closeErr = err;
           poolCloseFailed = true;
           log(`session: pool close failed: ${err.message}`, {
             level: "error",
             event: "pool_close_failed",
+            actorKind: kind,
             ...(err?.code ? { code: err.code } : {}),
           });
+        }
+        const postClosePids =
+          closeErr !== null || Array.isArray(pool?.pids) ? readPoolPids(pool) : [];
+        const candidatePids = new Set(postClosePids);
+        const errPid = Number(closeErr?.details?.pid);
+        if (closeErr !== null && Number.isInteger(errPid) && errPid > 1 && errPid !== process.pid) {
+          candidatePids.add(errPid);
+        }
+        if (closeErr !== null && candidatePids.size === 0) {
+          for (const pid of preClosePids) candidatePids.add(pid);
+        }
+        for (const pid of candidatePids) {
+          const pidStart = preCloseTokens.get(pid) ?? getStartToken(pid);
+          if (pidMatches(pid, pidStart, { isAlive, startToken: getStartToken })) {
+            leakedServers.push({
+              kind:
+                typeof pool?.actorKind === "string" && pool.actorKind !== ""
+                  ? pool.actorKind
+                  : kind,
+              pid,
+              pidStart,
+              error: closeErr?.message ?? `${kind} server child process still alive after pool stop`,
+            });
+          }
         }
       }
       kindPools.clear();
@@ -4458,6 +4523,13 @@ export function createSessionPool(input = {}) {
           if (Date.now() > deadline) break;
           await drainBoardSessionSync(entry);
           closeBoardSession(entry, SESSION_STATUS.CLOSED);
+        }
+      }
+      const recordedLeakedPids = new Set();
+      for (const record of Object.values(state.projects ?? {})) {
+        if (record?.leaked === true) {
+          const pid = Number(record?.pid);
+          if (Number.isInteger(pid) && pid > 1) recordedLeakedPids.add(pid);
         }
       }
       for (const entry of [...sessions.values()]) {
@@ -4474,6 +4546,7 @@ export function createSessionPool(input = {}) {
               (poolCloseFailed || injectedKindPool === null) &&
               pidMatches(pid, pidStart, { isAlive, startToken: getStartToken })));
         if (stillAlive && pid !== null) {
+          recordedLeakedPids.add(pid);
           state.projects[entry.key] = {
             ...(stored ?? { actorKind: entry.actorKind ?? opts.actorKind ?? "claude", cwd: entry.cwd ?? null }),
             pid,
@@ -4500,6 +4573,31 @@ export function createSessionPool(input = {}) {
           };
         }
         sessions.delete(entry.key);
+      }
+      for (const server of leakedServers) {
+        if (recordedLeakedPids.has(server.pid)) continue;
+        recordedLeakedPids.add(server.pid);
+        const leakKey = `leaked:server:${server.kind}:${server.pid}`;
+        state.projects[leakKey] = {
+          actorKind: server.kind,
+          cwd: process.cwd(),
+          pid: server.pid,
+          pidStart: server.pidStart,
+          leaked: true,
+          dropped: true,
+          leakedAt: nowIso(now),
+          closeMethod: "leaked",
+          lastCloseError: server.error,
+          closedAt: nowIso(now),
+        };
+        log(`session: pool stop left leaked shared server pid=${server.pid} for ${leakKey}`, {
+          level: "error",
+          event: "session_close_leaked",
+          key: leakKey,
+          actorKind: server.kind,
+          pid: server.pid,
+          pidStart: server.pidStart,
+        });
       }
       // Only the lock owner may publish the stopped state: a start that never
       // took the lock (another pool owns it) must not clobber that pool's file.

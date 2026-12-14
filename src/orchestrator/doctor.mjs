@@ -1768,8 +1768,12 @@ export function doctorReport(opts, env = process.env, deps = {}) {
         typeof sessionsRead.value.projects === "object"
           ? sessionsRead.value.projects
           : (supervisor?.pool?.projects ?? {});
+      const managedPids = Array.isArray(sessionsRead.value?.managedPids)
+        ? sessionsRead.value.managedPids
+        : (supervisor?.pool?.managedPids ?? []);
       const detected = detectOrphanedChildren({
         projects,
+        managedPids,
         poolPid: supervisor?.pool?.poolPid ?? null,
         poolLive: supervisor?.pool?.live === true,
         isAlive: typeof deps.isAlive === "function" ? deps.isAlive : isProcessAlive,

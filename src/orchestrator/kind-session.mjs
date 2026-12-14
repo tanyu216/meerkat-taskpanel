@@ -1227,19 +1227,29 @@ export function createPerSessionAdapter(spec) {
           getCtx: () => ctx,
           interrupt: typeof spec.interrupt === "function" ? () => spec.interrupt(ctx) : null,
           close: async () => {
-            if (spec.closeSession) {
-              await spec.closeSession(ctx);
+            try {
+              if (spec.closeSession) {
+                try {
+                  await spec.closeSession(ctx);
+                } catch (err) {
+                  log(`${label} closeSession hook failed: ${err?.message ?? String(err)}`, {
+                    level: "warn",
+                    event: "session_close_hook_failed",
+                    pid: proc?.pid ?? null,
+                  });
+                }
+              }
+              return await terminateChildProcess(proc, {
+                label,
+                log,
+                opts: poolInput.opts ?? {},
+              });
+            } finally {
+              if (!driver.closed) {
+                driver.markClosed({ error: "session is closed", resumeFailed: false });
+              }
+              sessions.delete(handle);
             }
-            const result = await terminateChildProcess(proc, {
-              label,
-              log,
-              opts: poolInput.opts ?? {},
-            });
-            if (!driver.closed) {
-              driver.markClosed({ error: "session is closed", resumeFailed: false });
-            }
-            sessions.delete(handle);
-            return result;
           },
         });
 
@@ -1359,16 +1369,20 @@ export function createPerSessionAdapter(spec) {
         for (let i = 0; i < list.length; i += 1) {
           if (settled[i].status === "rejected") {
             errors.push(settled[i].reason);
-            if (list[i].exited) sessions.delete(list[i]);
-          } else {
-            sessions.delete(list[i]);
           }
+          sessions.delete(list[i]);
         }
         if (errors.length > 0) throw errors[0];
       },
       get pids() {
         return [...sessions]
-          .filter((session) => !session.exited && Number.isInteger(session.pid) && session.pid > 1)
+          .filter(
+            (session) =>
+              !session.closed &&
+              !session.exited &&
+              Number.isInteger(session.pid) &&
+              session.pid > 1,
+          )
           .map((session) => session.pid);
       },
       get size() {
@@ -1620,9 +1634,22 @@ export function createJsonRpcAdapter(spec) {
           close: async () => {
             const startedAt = Date.now();
             const sid = driver.sessionId;
-            driver.markClosed({ error: "session is closed", resumeFailed: false });
-            if (spec.closeSession) await spec.closeSession(ctx, sid);
-            sessions.delete(item);
+            try {
+              driver.markClosed({ error: "session is closed", resumeFailed: false });
+              if (spec.closeSession) {
+                try {
+                  await spec.closeSession(ctx, sid);
+                } catch (err) {
+                  log(`${spec.actorKind}: closeSession hook failed: ${err?.message ?? String(err)}`, {
+                    level: "warn",
+                    event: "session_close_hook_failed",
+                    pid: proc.pid ?? null,
+                  });
+                }
+              }
+            } finally {
+              sessions.delete(item);
+            }
             return {
               ok: true,
               exited: proc.exited,
@@ -1677,7 +1704,17 @@ export function createJsonRpcAdapter(spec) {
         for (const item of [...sessions]) {
           const sid = item.driver.sessionId;
           item.driver.markClosed({ error: "session is closed", resumeFailed: false });
-          if (spec.closeSession) await spec.closeSession(item.ctx, sid);
+          if (spec.closeSession) {
+            try {
+              await spec.closeSession(item.ctx, sid);
+            } catch (err) {
+              log(`${spec.actorKind}[server] closeSession hook failed: ${err?.message ?? String(err)}`, {
+                level: "warn",
+                event: "session_close_hook_failed",
+                pid: proc.pid ?? null,
+              });
+            }
+          }
         }
         sessions.clear();
         return await terminateChildProcess(proc, {

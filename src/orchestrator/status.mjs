@@ -238,6 +238,9 @@ export function probeSupervisor(opts, deps = {}) {
   const health = readBootHealth(stateDir);
   const orphanedChildren = detectOrphanedChildren({
     projects: pool.projects ?? {},
+    managedPids: Array.isArray(sessions?.managedPids)
+      ? sessions.managedPids
+      : (pool.managedPids ?? []),
     poolPid: pool.poolPid ?? null,
     poolLive: pool.live === true,
     isAlive,

@@ -500,6 +500,7 @@ export async function reapVerifiedPids(pids, options = {}) {
  *
  * @param {{
  *   projects?: Record<string, object>|null,
+ *   managedPids?: number[]|null,
  *   poolPid?: number|null,
  *   poolLive?: boolean,
  *   isAlive?: (pid: number) => boolean,
@@ -566,6 +567,14 @@ export function detectOrphanedChildren(input = {}) {
 
   const untracked = [];
   const poolPid = Number(input.poolPid);
+  if (Array.isArray(input.managedPids)) {
+    for (const raw of input.managedPids) {
+      const pid = Number(raw);
+      if (Number.isInteger(pid) && pid > 1 && pid !== poolPid && !leakedPids.has(pid)) {
+        activeTrackedPids.add(pid);
+      }
+    }
+  }
   if (input.poolLive === true && Number.isInteger(poolPid) && poolPid > 0) {
     let children = [];
     try {
