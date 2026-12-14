@@ -196,6 +196,14 @@ export function planWorkerOpen(stored, options = {}) {
   }
   const generation =
     Number.isInteger(stored.generation) && stored.generation > 0 ? stored.generation : 1;
+  if (stored.dropped === true) {
+    return {
+      mode: "fresh",
+      generation: generation + 1,
+      reason: "previous session dropped",
+      transcriptReset: true,
+    };
+  }
   if (stored.blocked === true) {
     return { mode: "blocked", generation, reason: String(stored.lastError ?? "worker session blocked") };
   }

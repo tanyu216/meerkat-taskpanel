@@ -52,6 +52,7 @@ import {
 import { loadRoles, normalizeKindOrder } from "../foundation/roles.mjs";
 import { describeRolePlatforms } from "../foundation/role-platforms.mjs";
 import { availableKinds } from "./platforms.mjs";
+import { detectOrphanedChildren } from "./process-reaper.mjs";
 import {
   isProcessAlive,
   loadContinueLock,
@@ -235,6 +236,16 @@ export function probeSupervisor(opts, deps = {}) {
   // The boot ledger is the only record of *why* a long-lived entry kept dying;
   // `poolStatus` reports the current tick, this reports the last crash.
   const health = readBootHealth(stateDir);
+  const orphanedChildren = detectOrphanedChildren({
+    projects: pool.projects ?? {},
+    poolPid: pool.poolPid ?? null,
+    poolLive: pool.live === true,
+    isAlive,
+    startToken: typeof deps.startToken === "function" ? deps.startToken : undefined,
+    listChildren:
+      typeof deps.listChildProcesses === "function" ? deps.listChildProcesses : undefined,
+    nowMs: typeof now === "function" ? now() : Date.now(),
+  });
   // TP-0278 — the host CPU gate, as a read-only fact. `cpuPct` is sampled by
   // `main` (a short window, one reading) and injected; a caller that does not
   // sample (console, doctor, `takeOver`) reports `null` = "not sampled", never
@@ -323,6 +334,7 @@ export function probeSupervisor(opts, deps = {}) {
     // `supervisor.health.json` projected, `null` when the ledger has never been
     // written (a loop that never ran a long-lived entry).
     health,
+    orphaned_children: orphanedChildren,
   };
 }
 
@@ -516,6 +528,12 @@ function humanReport(report) {
     `  pool:      ${pool}`,
     `  host:      ${cpuLine}`,
     `  health:    ${healthLine}`,
+    ...((report.orphaned_children?.total ?? 0) > 0
+      ? [
+          `  orphans:   ${report.orphaned_children.total} orphaned/leaked child process(es) ` +
+            `(leaked ${report.orphaned_children.leaked.length}, untracked ${report.orphaned_children.untracked.length})`,
+        ]
+      : []),
     ...(workerRecords.length > 0 ? [`  sessions:  ${workerLine}`] : []),
     `  continue:  ${report.continue.oneShot ? `one-shot pid ${report.continue.oneShot.pid}` : "idle"}`,
     `  subscribe: ${report.subscribe.live ? `running (pid ${report.subscribe.pid})` : "not running"}`,

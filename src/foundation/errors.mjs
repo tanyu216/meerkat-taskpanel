@@ -290,6 +290,12 @@ export const ERROR_CODES = Object.freeze({
   // that a newer generation has superseded (or a raw write violated monotonic
   // generation progression).
   SESSION_STALE_DISPATCH: spec(409, "This dispatch generation is stale; a newer run has already superseded it."),
+  // TP-0799 — a resident agent child process ignored SIGTERM and still failed
+  // to exit within the post-SIGKILL verification window.
+  SESSION_CLOSE_FAILED: spec(
+    500,
+    "The agent child process did not exit after SIGTERM and SIGKILL.",
+  ),
   NOT_FOUND: spec(404, "Not found."),
   // 0007 — an intake request id that is not on the board. Writes on a request
   // that is already terminal converge on the row instead of naming this code;
@@ -536,6 +542,9 @@ export const JS_ONLY_CODES = Object.freeze([
   // stream registry and the process's own resource use); no table or trigger
   // can raise it.
   "SSE_LIMIT_REACHED",
+  // TP-0799 — raised by the orchestrator when a resident agent child process
+  // fails to exit after SIGTERM and SIGKILL escalation.
+  "SESSION_CLOSE_FAILED",
 ]);
 
 /**
