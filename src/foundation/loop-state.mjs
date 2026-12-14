@@ -195,6 +195,13 @@ export const STALE_CLAIM_FALLBACK_MS = 2 * 60 * 60_000;
 export const DEAD_ROW_SCAN_MS = 1_000;
 
 /**
+ * How often the resident pool scans for leaked or untracked orphaned agent
+ * child processes (TP-0799). Infrequent enough to keep OS inspection negligible
+ * and frequent enough to bound any orphan accumulation to one minute.
+ */
+export const ORPHAN_SCAN_MS = 60_000;
+
+/**
  * The grace an outside authority gives a wedged start before it acts. The
  * verdict calls a start `wedged` at its budget; the ping waits one more minute
  * so a process that is merely slow to finish starting is never killed. It is

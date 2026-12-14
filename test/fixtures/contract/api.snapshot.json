@@ -333,6 +333,10 @@
       "http": 422
     },
     {
+      "code": "SESSION_CLOSE_FAILED",
+      "http": 500
+    },
+    {
       "code": "SESSION_DUPLICATE",
       "http": 409
     },

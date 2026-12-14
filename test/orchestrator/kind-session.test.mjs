@@ -25,7 +25,10 @@ import {
   extractNpmCmdTarget,
   interruptWithSignal,
   prepareSpawn,
+  terminateChildProcess,
 } from "../../src/orchestrator/kind-session.mjs";
+import { ERROR_CODE, isDomainError } from "../../src/foundation/errors.mjs";
+import { skipOnWindows } from "../helpers/cross-platform.mjs";
 import {
   classifyTurnError,
   FAILURE_REASON,
@@ -983,5 +986,390 @@ describe("cross-platform spawn preparation (Windows .cmd/.bat)", () => {
     await interruptWithSignal(hungCtx, { platform: "win32", graceMs: 30, exitWaitMs: 300 });
     assert.deepEqual(hungCalls, ["endStdin", "kill:SIGTERM"]);
     assert.equal(hungCtx.exited, true, "interruptWithSignal must wait for child exit after win32 kill");
+  });
+});
+
+describe("TP-0799 — close(), spec.closeSession, and pool.close() SIGKILL escalation and exit verification", () => {
+  function isPidAlive(pid) {
+    if (!Number.isInteger(pid) || pid <= 1) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return err?.code === "EPERM";
+    }
+  }
+
+  it("per-session close() escalates endStdin -> SIGTERM -> SIGKILL when child ignores SIGTERM", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
+    const dir = makeTempDir();
+    const logs = [];
+    const bin = makeFakeCli(
+      dir,
+      "ignore-sigterm-per-session.mjs",
+      `
+      import readline from "node:readline";
+      process.on("SIGTERM", () => {});
+      process.on("SIGINT", () => {});
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", () => {
+        console.log(JSON.stringify({ type: "done", sessionId: "s-stubborn", result: "ready" }));
+      });
+      setInterval(() => {}, 1000);
+      `,
+    );
+    const createStubbornPool = createPerSessionAdapter({
+      actorKind: "stubborn",
+      defaultBin: "stubborn",
+      args: () => [],
+      send(prompt, ctx) {
+        ctx.writeJson({ prompt });
+      },
+      onLine(msg, ctx) {
+        if (msg.sessionId) ctx.learnSessionId(msg.sessionId);
+        if (msg.type === "done") ctx.finish({ ok: true, terminal: true, result: msg.result });
+      },
+    });
+
+    const pool = createStubbornPool({
+      opts: { closeStdinGraceMs: 40, closeTermGraceMs: 60, closeKillGraceMs: 1000 },
+      log: (line, meta) => logs.push({ line, meta }),
+      bin,
+    });
+    const session = pool.openSession({ cwd: dir });
+    const turn = await session.send("hi");
+    assert.equal(turn.ok, true);
+    const pid = session.pid;
+    assert.ok(Number.isInteger(pid) && pid > 1);
+
+    const closed = await session.close();
+    assert.equal(closed.method, "sigkill");
+    assert.equal(session.exited, true);
+    assert.equal(isPidAlive(pid), false, "SIGTERM-ignoring child must be dead after SIGKILL");
+    assert.ok(logs.some((e) => e.meta?.level === "warn" && e.meta?.event === "session_close_sigterm"));
+    assert.ok(logs.some((e) => e.meta?.level === "warn" && e.meta?.event === "session_close_sigkill"));
+  });
+
+  it("spec.closeSession calling markClosed() before SIGTERM still verifies real OS exit and escalates to SIGKILL", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
+    const dir = makeTempDir();
+    const logs = [];
+    const bin = makeFakeCli(
+      dir,
+      "ignore-sigterm-pi-like.mjs",
+      `
+      import readline from "node:readline";
+      process.on("SIGTERM", () => {});
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", () => {
+        console.log(JSON.stringify({ type: "done", result: "ok" }));
+      });
+      setInterval(() => {}, 1000);
+      `,
+    );
+    const createHookPool = createPerSessionAdapter({
+      actorKind: "pi-like",
+      defaultBin: "pi-like",
+      args: () => [],
+      send(prompt, ctx) {
+        ctx.writeJson({ prompt });
+      },
+      onLine(msg, ctx) {
+        if (msg.type === "done") ctx.finish({ ok: true, terminal: true, result: msg.result });
+      },
+      async closeSession(ctx) {
+        // Mirrors pi.mjs: logical markClosed() happens before kill("SIGTERM").
+        ctx.markClosed({ error: "session is closed", resumeFailed: false });
+        ctx.endStdin();
+        ctx.kill("SIGTERM");
+      },
+    });
+
+    const pool = createHookPool({
+      opts: { closeStdinGraceMs: 40, closeTermGraceMs: 60, closeKillGraceMs: 1000 },
+      log: (line, meta) => logs.push({ line, meta }),
+      bin,
+    });
+    const session = pool.openSession({ cwd: dir });
+    assert.equal((await session.send("ping")).ok, true);
+    const pid = session.pid;
+
+    const closed = await session.close();
+    assert.equal(closed.method, "sigkill");
+    assert.equal(session.exited, true);
+    assert.equal(isPidAlive(pid), false, "spec.closeSession must not skip real exit check / SIGKILL");
+    assert.ok(logs.some((e) => e.meta?.event === "session_close_sigkill"));
+  });
+
+  it("pool.close() escalates to SIGKILL on both per-session and JSON-RPC servers that ignore SIGTERM", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
+    const dir = makeTempDir();
+    const rpcBin = makeFakeCli(
+      dir,
+      "ignore-sigterm-rpc-server.mjs",
+      `
+      import readline from "node:readline";
+      process.on("SIGTERM", () => {});
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+        } else if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "rpc-1" } }));
+        } else if (msg.method === "prompt") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: "ok" } }));
+        }
+      });
+      setInterval(() => {}, 1000);
+      `,
+    );
+    const createStubbornRpcPool = createJsonRpcAdapter({
+      actorKind: "stubborn-rpc",
+      defaultBin: "stubborn-rpc",
+      serverArgs: () => [],
+      async handshake({ requestRaw }) {
+        await requestRaw("initialize", {});
+      },
+      routeKey: (_m, p) => p?.sid,
+      async open({ cwd }, ctx) {
+        const res = await ctx.rpc.request("open", { cwd });
+        ctx.setRouteId(res.sid);
+        ctx.learnSessionId(res.sid);
+        return { ok: true };
+      },
+      send(prompt, ctx) {
+        return ctx.rpc
+          .request("prompt", { sid: ctx.sessionId, prompt })
+          .then((res) => ctx.finish({ ok: true, terminal: true, result: res.text }));
+      },
+      onNotification() {},
+    });
+
+    const logs = [];
+    const pool = createStubbornRpcPool({
+      opts: { closeStdinGraceMs: 40, closeTermGraceMs: 60, closeKillGraceMs: 1000 },
+      log: (line, meta) => logs.push({ line, meta }),
+      bin: rpcBin,
+    });
+    const session = pool.openSession({ cwd: dir });
+    assert.equal((await session.send("hi")).ok, true);
+    const serverPid = pool.pid;
+    assert.ok(Number.isInteger(serverPid) && serverPid > 1);
+    assert.deepEqual(pool.pids, [serverPid]);
+
+    await pool.close();
+    assert.equal(isPidAlive(serverPid), false, "JSON-RPC server ignoring SIGTERM must die via SIGKILL on pool.close()");
+    assert.ok(logs.some((e) => e.meta?.event === "session_close_sigkill"));
+  });
+
+  it("logs error and throws DomainError(SESSION_CLOSE_FAILED) when child remains alive after SIGKILL", async () => {
+    const signals = [];
+    const logs = [];
+    const unkillableProc = {
+      pid: 999999,
+      exited: false,
+      sigtermSent: false,
+      sigkillSent: false,
+      endStdin() {
+        signals.push("endStdin");
+      },
+      kill(sig) {
+        signals.push(sig);
+        if (sig === "SIGTERM") this.sigtermSent = true;
+        if (sig === "SIGKILL") this.sigkillSent = true;
+      },
+    };
+
+    await assert.rejects(
+      () =>
+        terminateChildProcess(unkillableProc, {
+          label: "claude[/tmp]",
+          log: (line, meta) => logs.push({ line, meta }),
+          stdinGraceMs: 20,
+          termGraceMs: 20,
+          killGraceMs: 20,
+        }),
+      (err) => {
+        assert.equal(isDomainError(err), true, "must throw a DomainError, never a bare Error");
+        assert.equal(err.code, ERROR_CODE.SESSION_CLOSE_FAILED);
+        assert.equal(err.details.pid, 999999);
+        assert.equal(err.details.method, "leaked");
+        return true;
+      },
+    );
+    assert.deepEqual(signals, ["endStdin", "SIGTERM", "SIGKILL"]);
+    assert.ok(logs.some((e) => e.meta?.level === "error" && e.meta?.event === "session_close_failed"));
+  });
+
+  it("createPerSessionAdapter close() marks closed and removes leaked handle from pool.pids/size even on SESSION_CLOSE_FAILED", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "ignore-sigterm-fail-grace.mjs",
+      `
+      import readline from "node:readline";
+      process.on("SIGTERM", () => {});
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", () => {
+        console.log(JSON.stringify({ type: "done", result: "ok" }));
+      });
+      setInterval(() => {}, 1000);
+      `,
+    );
+    const createStubbornPool = createPerSessionAdapter({
+      actorKind: "stubborn-leak",
+      defaultBin: "stubborn-leak",
+      args: () => [],
+      send(prompt, ctx) {
+        ctx.writeJson({ prompt });
+      },
+      onLine(msg, ctx) {
+        if (msg.type === "done") ctx.finish({ ok: true, terminal: true, result: msg.result });
+      },
+    });
+    const pool = createStubbornPool({
+      // closeKillGraceMs=0 deterministically triggers SESSION_CLOSE_FAILED before libuv reaps SIGKILL exit.
+      opts: { closeStdinGraceMs: 20, closeTermGraceMs: 20, closeKillGraceMs: 0 },
+      log: () => {},
+      bin,
+    });
+    const session = pool.openSession({ cwd: dir });
+    assert.equal((await session.send("hi")).ok, true);
+    const pid = session.pid;
+    t.after(() => {
+      try {
+        if (pid) process.kill(pid, "SIGKILL");
+      } catch {
+        // Already exited.
+      }
+    });
+    assert.deepEqual(pool.pids, [pid]);
+    assert.equal(pool.size, 1);
+
+    await assert.rejects(
+      () => session.close(),
+      (err) => isDomainError(err) && err.code === ERROR_CODE.SESSION_CLOSE_FAILED,
+    );
+    assert.equal(session.closed, true, "driver.markClosed() must still run in finally on SESSION_CLOSE_FAILED");
+    assert.equal(pool.size, 0, "leaked handle must be removed from per-session pool sessions set");
+    assert.deepEqual(pool.pids, [], "leaked pid must not remain in kindPool.pids and block scanOrphans()");
+  });
+
+  it("spec.closeSession throwing still executes terminateChildProcess (SIGKILL) on both per-session and JSON-RPC pools", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
+    const dir = makeTempDir();
+    const logs = [];
+    const perBin = makeFakeCli(
+      dir,
+      "ignore-sigterm-throwing-hook.mjs",
+      `
+      import readline from "node:readline";
+      process.on("SIGTERM", () => {});
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", () => {
+        console.log(JSON.stringify({ type: "done", result: "ok" }));
+      });
+      setInterval(() => {}, 1000);
+      `,
+    );
+    const createThrowingPerPool = createPerSessionAdapter({
+      actorKind: "hook-throws",
+      defaultBin: "hook-throws",
+      args: () => [],
+      send(prompt, ctx) {
+        ctx.writeJson({ prompt });
+      },
+      onLine(msg, ctx) {
+        if (msg.type === "done") ctx.finish({ ok: true, terminal: true, result: msg.result });
+      },
+      async closeSession() {
+        throw new Error("per-session hook boom");
+      },
+    });
+    const perPool = createThrowingPerPool({
+      opts: { closeStdinGraceMs: 20, closeTermGraceMs: 40, closeKillGraceMs: 1000 },
+      log: (line, meta) => logs.push({ line, meta }),
+      bin: perBin,
+    });
+    const perSession = perPool.openSession({ cwd: dir });
+    assert.equal((await perSession.send("hi")).ok, true);
+    const perPid = perSession.pid;
+    t.after(() => {
+      try {
+        if (perPid) process.kill(perPid, "SIGKILL");
+      } catch {
+        // Already exited.
+      }
+    });
+    const perClosed = await perSession.close();
+    assert.equal(perClosed.method, "sigkill");
+    assert.equal(perSession.exited, true);
+    assert.equal(perPool.size, 0);
+    assert.equal(isPidAlive(perPid), false);
+
+    const rpcBin = makeFakeCli(
+      dir,
+      "ignore-sigterm-rpc-throwing-hook.mjs",
+      `
+      import readline from "node:readline";
+      process.on("SIGTERM", () => {});
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+        } else if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "rpc-hook" } }));
+        } else if (msg.method === "prompt") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: "ok" } }));
+        }
+      });
+      setInterval(() => {}, 1000);
+      `,
+    );
+    const createThrowingRpcPool = createJsonRpcAdapter({
+      actorKind: "rpc-hook-throws",
+      defaultBin: "rpc-hook-throws",
+      serverArgs: () => [],
+      async handshake({ requestRaw }) {
+        await requestRaw("initialize", {});
+      },
+      routeKey: (_m, p) => p?.sid,
+      async open({ cwd }, ctx) {
+        const res = await ctx.rpc.request("open", { cwd });
+        ctx.setRouteId(res.sid);
+        ctx.learnSessionId(res.sid);
+        return { ok: true };
+      },
+      send(prompt, ctx) {
+        return ctx.rpc
+          .request("prompt", { sid: ctx.sessionId, prompt })
+          .then((res) => ctx.finish({ ok: true, terminal: true, result: res.text }));
+      },
+      onNotification() {},
+      async closeSession() {
+        throw new Error("rpc hook boom");
+      },
+    });
+    const rpcPool = createThrowingRpcPool({
+      opts: { closeStdinGraceMs: 20, closeTermGraceMs: 40, closeKillGraceMs: 1000 },
+      log: (line, meta) => logs.push({ line, meta }),
+      bin: rpcBin,
+    });
+    const rpcSession = rpcPool.openSession({ cwd: dir });
+    assert.equal((await rpcSession.send("hi")).ok, true);
+    const rpcPid = rpcPool.pid;
+    t.after(() => {
+      try {
+        if (rpcPid) process.kill(rpcPid, "SIGKILL");
+      } catch {
+        // Already exited.
+      }
+    });
+    await rpcPool.close();
+    assert.equal(isPidAlive(rpcPid), false, "JSON-RPC server must still be terminated even when spec.closeSession throws");
+    assert.equal(logs.filter((e) => e.meta?.event === "session_close_hook_failed").length >= 2, true);
   });
 });
