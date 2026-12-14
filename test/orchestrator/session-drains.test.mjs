@@ -332,4 +332,206 @@ describe("orchestrator/session-drains — interrupt and pending-delivery drains"
     assert.deepEqual(forgotten, ["worker:TP-4:r1"]);
     assert.equal(readCards(dir).value.cards[0].status, "interrupted");
   });
+
+  it("drainDeliveries closes lingering running board sessions after redelivering COMPLETED records (TP-0806)", async (t) => {
+    const dir = makeTempDir(t);
+    // Card 1: entry already absent from in-memory sessions (restart / eviction path).
+    enqueueCard(dir, {
+      id: "QM-0293-worker",
+      card: "QM-0293",
+      role: "worker",
+      agent: "Developer",
+      actor_kind: "claude",
+      worker_key: "worker:QM-0293:r1",
+      round: 1,
+      target_dir: dir,
+    });
+    writeDeliveryRecord(dir, {
+      id: "QM-0293-worker",
+      card: "QM-0293",
+      role: "worker",
+      round: 1,
+      outcome: "completed",
+      report: "done",
+      sessionKey: "worker:QM-0293:r1",
+      actorKind: "claude",
+      at: "2026-12-14T06:25:39.000Z",
+    });
+
+    // Card 2: entry still in sessions with boardSession.status === "running" (missed settle close).
+    enqueueCard(dir, {
+      id: "QM-0294-reviewer",
+      card: "QM-0294",
+      role: "reviewer",
+      agent: "Reviewer",
+      actor_kind: "claude",
+      worker_key: "reviewer:QM-0294:r1",
+      round: 1,
+      target_dir: dir,
+    });
+    writeDeliveryRecord(dir, {
+      id: "QM-0294-reviewer",
+      card: "QM-0294",
+      role: "reviewer",
+      round: 1,
+      outcome: "completed",
+      report: "VERDICT: APPROVE",
+      sessionKey: "reviewer:QM-0294:r1",
+      actorKind: "claude",
+      at: "2026-12-14T06:26:00.000Z",
+    });
+
+    // Card 3: entry already closed in memory — must not issue a redundant close call.
+    enqueueCard(dir, {
+      id: "QM-0295-worker",
+      card: "QM-0295",
+      role: "worker",
+      agent: "Developer",
+      actor_kind: "claude",
+      worker_key: "worker:QM-0295:r1",
+      round: 1,
+      target_dir: dir,
+    });
+    writeDeliveryRecord(dir, {
+      id: "QM-0295-worker",
+      card: "QM-0295",
+      role: "worker",
+      round: 1,
+      outcome: "completed",
+      report: "already closed",
+      sessionKey: "worker:QM-0295:r1",
+      actorKind: "claude",
+      at: "2026-12-14T06:26:10.000Z",
+    });
+
+    const runningEntry = {
+      key: "reviewer:QM-0294:r1",
+      busy: false,
+      actorKind: "claude",
+      worker: { queueId: "QM-0294-reviewer", card: "QM-0294", agent: "Reviewer" },
+      boardSession: { seg: "reviewer", status: "running" },
+    };
+    const alreadyClosedEntry = {
+      key: "worker:QM-0295:r1",
+      busy: false,
+      actorKind: "claude",
+      worker: { queueId: "QM-0295-worker", card: "QM-0295", agent: "Developer" },
+      boardSession: { seg: "worker", status: "closed" },
+    };
+    const sessions = new Map([
+      [runningEntry.key, runningEntry],
+      [alreadyClosedEntry.key, alreadyClosedEntry],
+    ]);
+
+    const boardCloses = [];
+    const entryCloses = [];
+    let ledger = { version: 1, subagents: [] };
+    const drains = createSessionDrains({
+      opts: { actorKind: "claude" },
+      stateDir: dir,
+      sessions,
+      now: () => Date.parse("2026-12-14T06:27:00.000Z"),
+      log: () => {},
+      revalidateCard: null,
+      getLedger: () => ledger,
+      setLedger: (next) => {
+        ledger = next;
+      },
+      writeLedgerState: () => {},
+      markRowInterrupted: () => {},
+      clearRowInterrupted: () => {},
+      forgetSession: () => {},
+      closeEntry: async () => {},
+      closeBoardSession: (entry, status) => {
+        entryCloses.push({ key: entry.key, status });
+        entry.boardSession.status = "closed";
+      },
+      boardSession: {
+        close: (payload) => {
+          boardCloses.push(payload);
+          return { ok: true };
+        },
+      },
+    });
+
+    const outcome = await drains.drainDeliveries();
+    assert.equal(outcome.ok, true);
+    assert.equal(outcome.applied, 3);
+    assert.deepEqual(boardCloses, [
+      {
+        card: "QM-0293",
+        seg: "worker",
+        owner: "Developer",
+        ownerKind: "claude",
+        failed: false,
+      },
+    ]);
+    assert.deepEqual(entryCloses, [{ key: "reviewer:QM-0294:r1", status: "closed" }]);
+    assert.equal(runningEntry.boardSession.status, "closed");
+    assert.equal(readDeliveryRecords(dir).records.length, 0);
+  });
+
+  it("drainDeliveries closes lingering running board session as failed on FAILED redelivery (TP-0806)", async (t) => {
+    const dir = makeTempDir(t);
+    enqueueCard(dir, {
+      id: "QM-0296-worker",
+      card: "QM-0296",
+      role: "worker",
+      agent: "Developer",
+      actor_kind: "claude",
+      worker_key: "worker:QM-0296:r1",
+      round: 1,
+      target_dir: dir,
+    });
+    writeDeliveryRecord(dir, {
+      id: "QM-0296-worker",
+      card: "QM-0296",
+      role: "worker",
+      round: 1,
+      outcome: "failed",
+      error: "turn failed",
+      sessionKey: "worker:QM-0296:r1",
+      actorKind: "claude",
+      at: "2026-12-14T06:28:00.000Z",
+    });
+
+    const boardCloses = [];
+    let ledger = { version: 1, subagents: [] };
+    const drains = createSessionDrains({
+      opts: { actorKind: "claude" },
+      stateDir: dir,
+      sessions: new Map(),
+      now: () => Date.parse("2026-12-14T06:29:00.000Z"),
+      log: () => {},
+      revalidateCard: null,
+      getLedger: () => ledger,
+      setLedger: (next) => {
+        ledger = next;
+      },
+      writeLedgerState: () => {},
+      markRowInterrupted: () => {},
+      clearRowInterrupted: () => {},
+      forgetSession: () => {},
+      closeEntry: async () => {},
+      boardSession: {
+        close: (payload) => {
+          boardCloses.push(payload);
+          return { ok: true };
+        },
+      },
+    });
+
+    const outcome = await drains.drainDeliveries();
+    assert.equal(outcome.ok, true);
+    assert.equal(outcome.applied, 1);
+    assert.deepEqual(boardCloses, [
+      {
+        card: "QM-0296",
+        seg: "worker",
+        owner: "Developer",
+        ownerKind: "claude",
+        failed: true,
+      },
+    ]);
+  });
 });

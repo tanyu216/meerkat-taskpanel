@@ -11,6 +11,7 @@ import {
 } from "../domain/session-telemetry.mjs";
 import { pidMatches, processStartToken } from "../../foundation/daemon-state.mjs";
 import { ACTIVITY_EVENT, SESSION_STATUS } from "../../foundation/board-vocabulary.mjs";
+import { TERMINAL_STATUSES } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { requireSessionMeta } from "../storage/repositories/agent-sessions.mjs";
 import { isProcessAlive } from "../storage/writer-lock.mjs";
@@ -307,16 +308,21 @@ export function reapDeadSessions(ctx, input = {}) {
   const rows = ctx.repos.sessions.listRunning();
   const reaped = [];
   for (const row of rows) {
-    if (row.pid === null || row.pid === undefined) continue;
     const registeredAt = Date.parse(row.ts);
     // An unreadable or future stamp is not proof of age; leave the row alone.
     if (!Number.isFinite(registeredAt) || registeredAt > cutoff) continue;
-    if (isSessionLive(row)) continue;
+    const hasPid = row.pid !== null && row.pid !== undefined;
+    const dead = hasPid && !isSessionLive(row);
+    // TP-0806 — a resident pool child keeps its pid alive across turns, so a
+    // terminal card (`done`/`canceled`) whose settle close was missed must be
+    // closed once past grace even when `isSessionLive(row)` is true.
+    const taskTerminal = TERMINAL_STATUSES.includes(row.taskStatus);
+    if (!dead && !taskTerminal) continue;
     try {
       reaped.push(
         closeSession(ctx, {
           sessionId: row.id,
-          status: SESSION_STATUS.FAILED,
+          status: dead ? SESSION_STATUS.FAILED : SESSION_STATUS.CLOSED,
           expectedDispatchGen: row.dispatchGen,
           expectedDispatchedAt: row.dispatchedAt,
         }),

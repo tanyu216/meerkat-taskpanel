@@ -19,7 +19,12 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { ROLE_LANE, SESSION_STATUS, TURN_OUTCOME, TURN_OUTCOMES } from "../foundation/board-vocabulary.mjs";
-import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
+import {
+  BOARD_ACTOR_ID,
+  SESSION_REAP_GRACE_MS,
+  SYSTEM_KIND,
+  TERMINAL_STATUSES,
+} from "../foundation/constants.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 
 import { isProcessAlive, runCli, runCliAsync } from "./runtime.mjs";
@@ -469,12 +474,16 @@ export function createBoardSession(input = {}) {
     const rows = Array.isArray(listed.data?.sessions) ? listed.data.sessions : [];
     const liveKeys = input.liveKeys instanceof Set ? input.liveKeys : new Set();
     const deadline = Number.isFinite(input.deadline) ? Number(input.deadline) : null;
+    const currentNow = typeof input.now === "function" ? input.now : Date.now;
+    const graceMs = Number.isFinite(input.graceMs)
+      ? Math.max(0, Number(input.graceMs))
+      : SESSION_REAP_GRACE_MS;
     let closed = 0;
     let skipped = 0;
     let failed = 0;
     let timedOut = false;
     for (const row of rows) {
-      if (deadline !== null && Date.now() > deadline) {
+      if (deadline !== null && currentNow() > deadline) {
         timedOut = true;
         break;
       }
@@ -498,16 +507,32 @@ export function createBoardSession(input = {}) {
         continue;
       }
       const pid = Number(row?.pid);
-      if (Number.isInteger(pid) && pid > 1 && isAlive(pid)) {
-        skipped += 1;
-        continue;
+      const pidAlive = Number.isInteger(pid) && pid > 1 && isAlive(pid);
+      let terminalCard = false;
+      if (pidAlive) {
+        // TP-0806 — a resident pool child keeps its pid alive across turns, so a
+        // terminal card (`done`/`canceled`) past grace is closed instead of
+        // skipped while non-terminal or inside-grace rows stay untouched.
+        const registeredAt = Date.parse(String(row?.ts ?? ""));
+        const pastGrace = Number.isFinite(registeredAt) && currentNow() - registeredAt >= graceMs;
+        if (!pastGrace) {
+          skipped += 1;
+          continue;
+        }
+        const issue = call(["issue", "get", taskId, "--json"], { ignore: [ERROR_CODE.NOT_FOUND] });
+        const taskStatus = issue?.ok === true ? String(issue.data?.task?.status ?? "") : "";
+        if (!TERMINAL_STATUSES.includes(taskStatus)) {
+          skipped += 1;
+          continue;
+        }
+        terminalCard = true;
       }
       const result = close({
         card: taskId,
         seg: String(row?.seg ?? ""),
         owner: String(row?.owner ?? ""),
         ...(rowKind === "" ? {} : { ownerKind: rowKind }),
-        failed: true,
+        failed: !terminalCard,
       });
       if (result?.ok === true) closed += 1;
       else failed += 1;

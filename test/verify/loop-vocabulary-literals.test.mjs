@@ -223,6 +223,11 @@ const LOCAL_LITERALS = Object.freeze([
     meaning: "the TaskPanel daemon guard's report state",
   },
   {
+    file: "scripts/install/lib/taskd-guard.mjs",
+    value: "failed",
+    meaning: "the TaskPanel daemon guard's uninstall report state, not QUEUE/LEDGER/DELIVERY failed",
+  },
+  {
     file: "scripts/install/lib/role-record.mjs",
     value: "absent",
     meaning: "the role record's state (a missing role), not SUPERVISOR_VERDICT.ABSENT",

@@ -177,7 +177,7 @@ export function requireSessionMeta(meta) {
 }
 
 const SELECT_SESSION_WITH_TASK = `
-  SELECT s.*, t.identifier AS task_identifier, t.title AS task_title
+  SELECT s.*, t.identifier AS task_identifier, t.title AS task_title, t.status AS task_status
   FROM agent_sessions s
   LEFT JOIN tasks t ON t.id = s.task_id
 `;
@@ -195,6 +195,7 @@ export function agentSessionFromRow(row) {
   }
   out.taskIdentifier = row.task_identifier ?? null;
   out.taskTitle = row.task_title ?? null;
+  out.taskStatus = row.task_status ?? null;
   // `meta_json` is TEXT; the DTO carries the decoded object, never the string.
   out.meta = decodeMeta(row.meta_json);
   // 0013 — the telemetry columns are part of the same record. The two lists are

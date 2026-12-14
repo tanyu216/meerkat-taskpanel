@@ -59,7 +59,7 @@ import {
 } from "../../src/orchestrator/board-port.mjs";
 import { createDeferralRecorder, readDeferralLedger } from "../../src/orchestrator/deferrals.mjs";
 import { holdCard, releaseCard } from "../../src/orchestrator/holds.mjs";
-import { claimCards, enqueueCard, QUEUE_FILES, readCards } from "../../src/orchestrator/queue.mjs";
+import { claimCards, enqueueCard, QUEUE_FILES, questionDispatches, readCards } from "../../src/orchestrator/queue.mjs";
 import { findWorkspace, upsertWorkspaceRecord } from "../../src/orchestrator/workspace.mjs";
 import {
   runIntakeTick,
@@ -1177,12 +1177,17 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
 
     poll();
     assert.equal(routeRows().length, 1, "the first window routes the card");
+    assert.equal(routeRows()[0].status, "pending");
+    assert.equal(questionDispatches(dir, "route:T-9"), 1);
     finishRows();
     poll();
-    assert.equal(routeRows().length, 2, "the second window dispatches once more");
+    assert.equal(routeRows().length, 1, "the second window replaces the terminal row in place (TP-0806)");
+    assert.equal(routeRows()[0].status, "pending", "the second window dispatches once more");
+    assert.equal(questionDispatches(dir, "route:T-9"), 2);
     finishRows();
     poll();
-    assert.equal(routeRows().length, 2, "the third window is capped");
+    assert.equal(routeRows().length, 1, "the third window is capped");
+    assert.equal(questionDispatches(dir, "route:T-9"), 2);
     assert.equal(routeRows().some((row) => row.status === "pending"), false);
   });
 
