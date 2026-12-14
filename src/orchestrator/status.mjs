@@ -339,6 +339,9 @@ export async function takeOver(opts, deps = {}) {
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const spawnFn = deps.spawn ?? spawn;
+  const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal));
+  const platform = deps.platform ?? process.platform;
+  const readStartToken = deps.startToken ?? processStartToken;
   const report = probeSupervisor(opts, deps);
   if (report.verdict !== SUPERVISOR_VERDICT.ABSENT) {
     return { ok: false, reason: `supervisor is ${report.verdict}` };
@@ -368,26 +371,56 @@ export async function takeOver(opts, deps = {}) {
     cwd: opts.repo ?? process.cwd(),
     env: process.env,
   });
+  let childExited =
+    (child.exitCode !== null && child.exitCode !== undefined) ||
+    (child.signalCode !== null && child.signalCode !== undefined);
+  child.once?.("exit", () => {
+    childExited = true;
+  });
   child.unref?.();
 
+  const path = recordPath(opts);
   const record = {
     version: 1,
     poolPid: child.pid,
-    pidStart: processStartToken(child.pid),
+    pidStart: readStartToken(child.pid),
     controlMode: CONTROL_MODE.EXTERNAL,
     startedAt: new Date(now()).toISOString(),
     log: opts.log,
     config: opts.config ?? null,
   };
-  writeJson(recordPath(opts), record);
+  writeJson(path, record);
 
   const deadline = now() + (deps.waitMs ?? 30_000);
   while (now() < deadline) {
     if (poolStatus({ opts, isAlive, now }).live === true) {
       return { ok: true, poolPid: child.pid, log: opts.log, stop: "status.mjs --stop" };
     }
-    if (!isAlive(child.pid)) break;
+    if (childExited || !isAlive(child.pid)) break;
     await sleep(deps.pollMs ?? 200);
+  }
+
+  let rolledBack = true;
+  if (!childExited && Number.isInteger(child.pid) && child.pid > 1) {
+    const shutdown = await requestGracefulShutdown({
+      dir: dirname(String(opts.state)),
+      name: "session",
+      pid: child.pid,
+      pidStart: record.pidStart,
+      reason: "takeover_timeout_rollback",
+      timeoutMs: deps.rollbackWaitMs ?? 2_000,
+      killTimeoutMs: deps.killWaitMs ?? 2_000,
+      pollMs: deps.pollMs ?? 200,
+      platform,
+      isAlive,
+      kill,
+      sleep,
+      now,
+    });
+    rolledBack = shutdown.ok;
+  }
+  if (rolledBack) {
+    rmSync(path, { force: true });
   }
   return {
     ok: false,
@@ -404,7 +437,7 @@ export async function takeOver(opts, deps = {}) {
  *
  * @param {object} opts
  * @param {{kill?: Function, isAlive?: Function, now?: Function, sleep?: Function,
- *          waitMs?: number, pollMs?: number}} [deps]
+ *          waitMs?: number, killWaitMs?: number, pollMs?: number, platform?: string}} [deps]
  */
 export async function stopSupervisor(opts, deps = {}) {
   const isAlive = deps.isAlive ?? isProcessAlive;
@@ -417,46 +450,31 @@ export async function stopSupervisor(opts, deps = {}) {
   if (record === null || !Number.isInteger(record.poolPid)) {
     return { ok: false, reason: "no session-started supervisor" };
   }
-  if (!isAlive(record.poolPid)) {
-    rmSync(path, { force: true });
-    return { ok: true, already: true, poolPid: record.poolPid };
-  }
-  if (platform === "win32") {
-    const outcome = await requestGracefulShutdown({
-      dir: dirname(String(opts.state)),
-      name: "session",
-      pid: record.poolPid,
-      pidStart: record.pidStart ?? null,
-      reason: "supervisor_stop",
-      timeoutMs: deps.waitMs ?? 15_000,
-      killTimeoutMs: deps.killWaitMs ?? 2_000,
-      pollMs: deps.pollMs ?? 200,
-      platform: "win32",
-      isAlive,
-      kill,
-      sleep,
-      now,
-    });
-    if (!outcome.ok) {
-      return { ok: false, reason: outcome.reason ?? `pid ${record.poolPid} did not stop` };
-    }
-    rmSync(path, { force: true });
-    return { ok: true, poolPid: record.poolPid, method: outcome.method };
-  }
-  try {
-    kill(record.poolPid, "SIGTERM");
-  } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
-  }
-  const deadline = now() + (deps.waitMs ?? 15_000);
-  while (now() < deadline && isAlive(record.poolPid)) {
-    await sleep(deps.pollMs ?? 200);
-  }
-  if (isAlive(record.poolPid)) {
-    return { ok: false, reason: `pid ${record.poolPid} did not stop` };
+  const outcome = await requestGracefulShutdown({
+    dir: dirname(String(opts.state)),
+    name: "session",
+    pid: record.poolPid,
+    pidStart: record.pidStart ?? null,
+    reason: "supervisor_stop",
+    timeoutMs: deps.waitMs ?? 15_000,
+    killTimeoutMs: deps.killWaitMs ?? 2_000,
+    pollMs: deps.pollMs ?? 200,
+    platform,
+    isAlive,
+    kill,
+    sleep,
+    now,
+  });
+  if (!outcome.ok) {
+    return { ok: false, reason: outcome.reason ?? `pid ${record.poolPid} did not stop` };
   }
   rmSync(path, { force: true });
-  return { ok: true, poolPid: record.poolPid };
+  return {
+    ok: true,
+    ...(outcome.already ? { already: true } : {}),
+    poolPid: record.poolPid,
+    method: outcome.method,
+  };
 }
 
 function humanReport(report) {

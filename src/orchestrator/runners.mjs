@@ -8,7 +8,8 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   HUMAN_KIND,
@@ -64,6 +65,7 @@ import {
 import { resolveRolePlatform } from "../foundation/role-platforms.mjs";
 import { shouldHoldDeferral } from "./deferrals.mjs";
 import { LANDING_HOLD_CODES } from "./landing-holds.mjs";
+import { NOTIFY_KILL_GRACE_MS } from "./notify-exec.mjs";
 import { workerKey } from "./worker-session.mjs";
 import {
   createLogger,
@@ -2253,6 +2255,8 @@ function readRoleText(path) {
 
 /** A notify command may hang; the pass must not hang with it. */
 const NOTIFY_TIMEOUT_MS = 10_000;
+const NOTIFY_HELPER_OVERHEAD_MS = 5_000;
+const NOTIFY_EXEC_ENTRY = join(dirname(fileURLToPath(import.meta.url)), "notify-exec.mjs");
 
 /**
  * The one alert a cadence emits when no resident pool can dispatch: poll claims
@@ -2298,7 +2302,13 @@ function isDirectNodeScript(command) {
 export function notifyReal(
   opts,
   log,
-  { timeoutMs = NOTIFY_TIMEOUT_MS, spawn = spawnSync, execPath = process.execPath } = {},
+  {
+    timeoutMs = NOTIFY_TIMEOUT_MS,
+    killGraceMs = NOTIFY_KILL_GRACE_MS,
+    spawn = null,
+    execPath = process.execPath,
+    platform = process.platform,
+  } = {},
 ) {
   return (alert) => {
     // A loop started without `--notify` has no delivery path. Say so and return
@@ -2309,19 +2319,58 @@ export function notifyReal(
       return false;
     }
     const command = String(opts.notify).trim();
-    const spawnOpts = {
-      input: JSON.stringify(alert),
-      encoding: "utf8",
-      timeout: timeoutMs,
-      killSignal: "SIGTERM",
-      windowsHide: true,
-    };
-    const run = isDirectNodeScript(command)
-      ? spawn(execPath, [command], spawnOpts)
-      : spawn(command, { ...spawnOpts, shell: true });
+    const direct = isDirectNodeScript(command);
+    const input = JSON.stringify(alert);
+    let run;
+    if (typeof spawn === "function") {
+      const spawnOpts = {
+        input,
+        encoding: "utf8",
+        timeout: timeoutMs,
+        killSignal: "SIGTERM",
+        windowsHide: true,
+      };
+      run = direct
+        ? spawn(execPath, [command], spawnOpts)
+        : spawn(command, { ...spawnOpts, shell: true });
+    } else {
+      const helperEnv = { ...process.env };
+      delete helperEnv.NODE_V8_COVERAGE;
+      const outerTimeoutMs = Math.max(1, timeoutMs) + Math.max(1, killGraceMs) + NOTIFY_HELPER_OVERHEAD_MS;
+      const helper = spawnSync(process.execPath, [NOTIFY_EXEC_ENTRY], {
+        input: JSON.stringify({
+          command: direct ? execPath : command,
+          args: direct ? [command] : null,
+          shell: !direct,
+          input,
+          timeoutMs,
+          killGraceMs,
+          platform,
+        }),
+        encoding: "utf8",
+        timeout: outerTimeoutMs,
+        killSignal: "SIGKILL",
+        windowsHide: true,
+        env: helperEnv,
+      });
+      if (helper.error?.code === "ETIMEDOUT") {
+        log(`notify timed out after ${timeoutMs}ms`);
+        return false;
+      }
+      if (helper.error) {
+        log(`notify failed: ${helper.error.message}`, { level: "warn" });
+        return false;
+      }
+      try {
+        run = JSON.parse(String(helper.stdout ?? ""));
+      } catch {
+        log(`notify failed: helper exited ${helper.status ?? UNKNOWN_VALUE}`, { level: "warn" });
+        return false;
+      }
+    }
     // `spawnSync` reports a timeout as ETIMEDOUT on some platforms and as a
     // SIGTERM kill with no status on others; both mean the same thing here.
-    if (run.error?.code === "ETIMEDOUT" || (run.signal === "SIGTERM" && run.status === null)) {
+    if (run.timedOut === true || run.error?.code === "ETIMEDOUT" || (run.signal === "SIGTERM" && run.status === null)) {
       log(`notify timed out after ${timeoutMs}ms`);
       return false;
     }

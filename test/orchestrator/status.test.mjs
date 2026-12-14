@@ -10,11 +10,13 @@
  */
 
 import assert from "node:assert/strict";
+import { spawn as spawnChild } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 
+import { pidAlive, processStartToken } from "../../src/foundation/daemon-state.mjs";
 import { parseArgs } from "../../src/orchestrator/options.mjs";
 import {
   main,
@@ -585,20 +587,89 @@ describe("session takeover", () => {
     assert.equal(record.controlMode, "external");
   });
 
-  it("reports a pool that never comes up", async () => {
+  it("reports a pool that never comes up and rolls back the spawned child", async () => {
     const dir = tempDir();
     let t = 0;
+    let alive = true;
+    const signals = [];
     const result = await takeOver(optsFor(dir), {
-      isAlive: (pid) => pid === 4242,
+      platform: "linux",
+      isAlive: (pid) => pid === 4242 && alive,
+      kill: (pid, sig) => {
+        signals.push([pid, sig]);
+        if (sig === "SIGKILL") alive = false;
+      },
       now: () => (t += 1_000),
       sleep: async () => {},
       waitMs: 3_000,
+      rollbackWaitMs: 1_000,
+      killWaitMs: 1_000,
       run: noUnits(),
       spawn: () => ({ pid: 4242, unref() {} }),
     });
     assert.equal(result.ok, false);
     assert.match(result.reason, /did not come up/);
     assert.equal(result.poolPid, 4242);
+    assert.deepEqual(signals, [
+      [4242, "SIGTERM"],
+      [4242, "SIGKILL"],
+    ]);
+    assert.equal(exists(join(dir, "supervisor.session.json")), false, "stale takeover record is cleaned up");
+  });
+
+  it("rolls back a real detached child that ignores SIGTERM on takeover timeout without leaving an orphan", async () => {
+    const dir = tempDir();
+    let spawnedPid = null;
+    try {
+      const result = await takeOver(optsFor(dir), {
+        waitMs: 80,
+        rollbackWaitMs: 120,
+        killWaitMs: 500,
+        pollMs: 20,
+        run: noUnits(),
+        spawn: () => {
+          const child = spawnChild(
+            process.execPath,
+            ["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);'],
+            { detached: true, windowsHide: true, stdio: "ignore" },
+          );
+          spawnedPid = child.pid;
+          return child;
+        },
+      });
+      assert.equal(result.ok, false);
+      assert.equal(result.poolPid, spawnedPid);
+      assert.equal(pidAlive(spawnedPid), false, "timed-out takeover child must be terminated");
+      assert.equal(exists(join(dir, "supervisor.session.json")), false);
+    } finally {
+      if (Number.isInteger(spawnedPid) && spawnedPid > 1) {
+        try {
+          process.kill(spawnedPid, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      }
+    }
+  });
+
+  it("does not signal a reused PID during takeover rollback when pidStart mismatches", async () => {
+    assert.notEqual(processStartToken(process.pid), null, "current host reports a real start token");
+    const dir = tempDir();
+    let t = 0;
+    const signals = [];
+    const result = await takeOver(optsFor(dir), {
+      isAlive: (pid) => pid === process.pid,
+      startToken: () => "stale-pid-start-token-mismatch",
+      kill: (pid, sig) => signals.push([pid, sig]),
+      now: () => (t += 1_000),
+      sleep: async () => {},
+      waitMs: 2_000,
+      run: noUnits(),
+      spawn: () => ({ pid: process.pid, unref() {} }),
+    });
+    assert.equal(result.ok, false);
+    assert.deepEqual(signals, [], "mismatched pidStart must not send any signal to a reused PID");
+    assert.equal(exists(join(dir, "supervisor.session.json")), false);
   });
 
   it("stops only the pool it recorded", async () => {
@@ -623,6 +694,63 @@ describe("session takeover", () => {
     });
     assert.equal(result.ok, true);
     assert.deepEqual(signal, [4242, "SIGTERM"]);
+    assert.equal(exists(join(dir, "supervisor.session.json")), false);
+  });
+
+  it("escalates SIGTERM to SIGKILL on POSIX when the recorded pool does not exit", async () => {
+    const dir = tempDir();
+    writeFileSync(
+      join(dir, "supervisor.session.json"),
+      JSON.stringify({ version: 1, poolPid: 4242, pidStart: null, controlMode: "external" }),
+    );
+    let alive = true;
+    const signals = [];
+    let t = 0;
+    const result = await stopSupervisor(optsFor(dir), {
+      platform: "linux",
+      isAlive: () => alive,
+      kill: (pid, sig) => {
+        signals.push([pid, sig]);
+        if (sig === "SIGKILL") alive = false;
+      },
+      now: () => (t += 1_000),
+      sleep: async () => {},
+      waitMs: 2_000,
+      killWaitMs: 2_000,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.method, "force-kill");
+    assert.deepEqual(signals, [
+      [4242, "SIGTERM"],
+      [4242, "SIGKILL"],
+    ]);
+    assert.equal(exists(join(dir, "supervisor.session.json")), false);
+  });
+
+  it("skips signaling on POSIX when the recorded pidStart does not match the live process (PID reuse)", async () => {
+    assert.notEqual(processStartToken(process.pid), null, "current host reports a real start token");
+    const dir = tempDir();
+    writeFileSync(
+      join(dir, "supervisor.session.json"),
+      JSON.stringify({
+        version: 1,
+        poolPid: process.pid,
+        pidStart: "stale-pid-start-token-mismatch",
+        controlMode: "external",
+      }),
+    );
+    const signals = [];
+    const result = await stopSupervisor(optsFor(dir), {
+      platform: "linux",
+      isAlive: () => true,
+      kill: (pid, sig) => signals.push([pid, sig]),
+      waitMs: 50,
+      sleep: async () => {},
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.already, true);
+    assert.equal(result.method, "already-gone");
+    assert.deepEqual(signals, [], "must never signal an unrelated process after PID reuse");
     assert.equal(exists(join(dir, "supervisor.session.json")), false);
   });
 

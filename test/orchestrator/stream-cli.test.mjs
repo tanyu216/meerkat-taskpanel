@@ -10,6 +10,7 @@
  */
 
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -134,6 +135,55 @@ describe("loop/streamCli — the NDJSON contract", () => {
       signal: controller.signal,
     });
     assert.equal(result.reason, "aborted");
+  });
+
+  it("escalates SIGTERM to SIGKILL when maxLineBytes trips on a SIGTERM-ignoring child", async () => {
+    // 1. Deterministic unit check: repeated oversized chunks never reset or duplicate the SIGKILL timer.
+    const signals = [];
+    const stdout = Object.assign(new EventEmitter(), { setEncoding() {} });
+    const stderr = Object.assign(new EventEmitter(), { setEncoding() {} });
+    const child = Object.assign(new EventEmitter(), {
+      stdout,
+      stderr,
+      kill(sig) {
+        signals.push(sig);
+        if (sig === "SIGKILL") {
+          queueMicrotask(() => child.emit("close", null));
+        }
+      },
+    });
+    const unitPromise = streamCli(opts("fake-taskctl.mjs"), "alice", ["events", "tail"], {
+      maxLineBytes: 32,
+      killGraceMs: 30,
+      spawnFn: () => child,
+    });
+    const fallbackClose = setTimeout(() => child.emit("close", null), 1_000);
+    fallbackClose.unref?.();
+    stdout.emit("data", "x".repeat(40));
+    stdout.emit("data", "y".repeat(40));
+    const unitResult = await unitPromise;
+    clearTimeout(fallbackClose);
+    assert.equal(unitResult.reason, "error");
+    assert.equal(unitResult.error.code, "CLI_IO");
+    assert.match(unitResult.error.message, /exceeded 32 bytes/);
+    assert.deepEqual(signals, ["SIGTERM", "SIGKILL"]);
+
+    // 2. Real subprocess check: child ignores SIGTERM and keeps running; SIGKILL ends it promptly.
+    const { file } = fakeCli(`
+      process.on("SIGTERM", () => {});
+      process.stdout.write("a".repeat(128));
+      setTimeout(() => {}, 4_000);
+    `);
+    const started = Date.now();
+    const realResult = await streamCli(opts(file), "alice", ["events", "tail"], {
+      maxLineBytes: 64,
+      killGraceMs: 80,
+    });
+    const elapsed = Date.now() - started;
+    assert.equal(realResult.reason, "error");
+    assert.equal(realResult.error.code, "CLI_IO");
+    assert.match(realResult.error.message, /exceeded 64 bytes/);
+    assert.ok(elapsed < 2_500, `expected SIGKILL escalation well before 4s timer, took ${elapsed}ms`);
   });
 });
 
