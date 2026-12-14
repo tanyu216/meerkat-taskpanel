@@ -29,7 +29,10 @@ verdict (`APPROVE` or `REJECT`).
 - **Development review** — Applies to code, architecture, configuration, bug fixes and technical
   changes. Check conformance to `docs/tech-spec.md` and architectural boundaries, TDD and
   regression proof (tests fail when the change is reverted), contract/migration consistency,
-  code quality and security risks.
+  code quality, and the **mandatory security audit** in `references/security-checklist.md` (walk
+  Tier 1 C1–C6 for every code/config change and Tiers 2–3 OWASP Top 10 2025 / ASVS for touched
+  surfaces, classify every row with an anchor, add surface-specific security checks when needed,
+  and include the completed table in the verdict).
 - **Testing review** — Applies to test plans, test authoring, test execution, regression and
   performance verification. Check full acceptance-to-test traceability, boundary and negative
   cases, real-behaviour testing (no internal-boundary mocks or coverage padding), and
@@ -43,7 +46,10 @@ verdict (`APPROVE` or `REJECT`).
 
 - **APPROVE** only when the ledger is complete, every acceptance item is met (or justified
   not-applicable) with falsifiable evidence, prior findings are resolved, and no blocking
-  correctness or security issue remains.
+  correctness or security issue remains (including the completed `references/security-checklist.md`
+  table on every Development review).
 - **REJECT** whenever evidence is insufficient, an acceptance item is missing or unmet, a check
-  fails, or a blocking defect is found.
+  fails, a blocking defect is found, or a Development review has a missing/incomplete security
+  checklist table, an unwaived high/critical finding, an unresolved ASVS row at the target level,
+  or a committed secret.
 - Stay strictly read-only; never edit deliverables or move either card's status directly.
