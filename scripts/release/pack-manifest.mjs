@@ -133,6 +133,7 @@ export const REQUIRED = Object.freeze([
   "skills/coding-init/assets/hooks/pre-tag",
   "skills/coding-init/evals/evals.json",
   ...ROLE_REQUIRED,
+  "skills/reviewer/references/security-checklist.md",
   ".claude-plugin/plugin.json",
   ".claude-plugin/marketplace.json",
   ".pi/extensions/meerkat-taskpanel.ts",
