@@ -108,11 +108,11 @@ decision surfaced becomes a card for a worker — the card is the delegation, vi
 board.
 
 **Cross-role mid-run steering (BM-12 / ADR 0056).** When a live worker or reviewer turn needs an
-urgent course correction without aborting its claim, the Director may send a bounded supplement via
-`taskctl steer <ref> "<message>" --as-director` and inspect delivery receipts with
-`taskctl supplement list <ref>` / `taskctl supplement get <id>`. Anti-self-steer is absolute:
+urgent course correction without aborting its claim, the Director may send a bounded mid-run
+supplement (as the cross-role Director identity) and inspect delivery receipts through the
+`meerkat-cli` board skill's `steer` and `supplement` commands. Anti-self-steer is absolute:
 neither the Director nor any Worker/Reviewer may steer a run it owns, and if the running platform
-declares `can_supplement=false` (`SUPPLEMENT_UNSUPPORTED`) or hits the per-run cap
+does not support mid-run steering (`SUPPLEMENT_UNSUPPORTED`) or hits the per-run cap
 (`SUPPLEMENT_CAP_REACHED`), record a regular comment or follow-up card instead.
 
 ## Boundaries
