@@ -1,25 +1,33 @@
 /**
  * Four-platform CLI available model discovery & idempotent sync (ADR 0055 §4.1).
  *
- * Probes installed loop CLIs asynchronously with a strict per-platform timeout
- * (`modelProbeTimeoutMs(kind)`: `MODEL_PROBE_TIMEOUT_MS = 5000ms` default,
- * `ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS = 20000ms` for `antigravity`), normalizes
- * and filters every model ID through `isValidModelId` (blocking leading-`-` CLI
- * argument injection), and publishes changes to the board exclusively via
- * `taskctl llm models sync --file -` with SHA-256 content-hash idempotency
- * (`<stateDir>/model-catalog.cache.json`).
+ * Uses a unified four-layer discovery funnel (`cli_probe > config > observed > builtin`):
+ *   - L1 (`cli_probe`): live CLI probing for `codex` (JSON-RPC `model/list`),
+ *     `antigravity` (ACP `session/new` `availableModels`), and `pi` (`--list-models`).
+ *     When L1 succeeds, L1 is authoritative and L2 only enriches missing metadata
+ *     (`is_default`, and for `pi` `display_name`) without injecting extra models or
+ *     duplicate defaults.
+ *   - L2 (`config`):
+ *     - `claude`: merges `process.env > ~/.claude/settings.local.json > ~/.claude/settings.json`,
+ *       dereferences remapped alias defaults (`ANTHROPIC_DEFAULT_*_MODEL` + `*_MODEL_NAME`,
+ *       `ANTHROPIC_MODEL`, `settings.model`, `ANTHROPIC_SMALL_FAST_MODEL`,
+ *       `CLAUDE_CODE_SUBAGENT_MODEL`), and deduplicates by `model_id`.
+ *     - `codex`: parses `<home>/.codex/config.toml` (top-level `model`, `model_provider`,
+ *       `[profiles.<name>].model`, `[model_providers.<name>].base_url`) + `env.CODEX_MODEL`.
+ *     - `pi`: correlates `settings.json` `defaultProvider` / `defaultModel` with `models.json`
+ *       provider definitions and inherits `name` as `display_name`.
+ *   - L3 (`observed`): unified `readObservedKindModels(kind, ...)` over board sessions across
+ *     all four platforms without `claude-` prefix restrictions, validating `isValidModelId`
+ *     and filtering remapped bare aliases.
+ *   - L4 (`builtin`): `claude` official aliases (`opus`, `sonnet`, `haiku`, `opusplan`),
+ *     fully suppressed on custom gateways (`ANTHROPIC_BASE_URL` host !== `api.anthropic.com`)
+ *     and selectively suppressed per remapped tier on official direct connections (`opusplan`
+ *     suppressed when both `opus` and `sonnet` are remapped).
  *
- * Platforms:
- *   - `codex`: JSON-RPC `initialize` → `model/list` (`codex app-server --listen stdio://`),
- *     falling back to `<home>/.codex/config.toml` (`config`).
- *   - `antigravity`: ACP `initialize` → `session/new` (`agy acp --stdio`) reading
- *     `models.availableModels[]` & `currentModelId`, falling back on timeout/offline
- *     to the previous cached snapshot marked `available=false`.
- *   - `pi`: `pi --list-models`, falling back to `<home>/.pi` / `<home>/.agents`
- *     settings/models config (`config`).
- *   - `claude`: `<home>/.claude/settings.json` default model (`config`) merged with
- *     official aliases (`opus`, `sonnet`, `haiku`, `opusplan`; `builtin`) and
- *     board-observed `claude-*` session models (`observed`).
+ * Probes are bounded by `modelProbeTimeoutMs(kind)` (`5000ms` default, `20000ms` for
+ * `antigravity`), sanitize every model ID through `isValidModelId`, never persist secrets
+ * or gateway URLs, and publish idempotently via `taskctl llm models sync --file -` using
+ * SHA-256 content hashes (`<stateDir>/model-catalog.cache.json`).
  *
  * Node builtins only; speaks to the board only through `taskctl` (TS-10).
  */
@@ -169,8 +177,23 @@ function readJsonIfExists(filePath) {
   }
 }
 
+/** Local config files watched by `configMtimeFingerprint` for cooldown invalidation. */
+export function modelCatalogConfigPaths(home) {
+  return [
+    join(home, ".claude", "settings.json"),
+    join(home, ".claude", "settings.local.json"),
+    join(home, ".codex", "config.toml"),
+    join(home, ".pi", "agent", "settings.json"),
+    join(home, ".pi", "settings.json"),
+    join(home, ".pi", "agent", "models.json"),
+    join(home, ".pi", "models.json"),
+    join(home, ".agents", "settings.json"),
+    join(home, ".agents", "pi.json"),
+  ];
+}
+
 /** Best-effort mtime fingerprint for local config files (for cheap freshness checks). */
-function configMtimeFingerprint(paths) {
+export function configMtimeFingerprint(paths) {
   const parts = [];
   for (const filePath of paths) {
     try {
@@ -183,30 +206,192 @@ function configMtimeFingerprint(paths) {
   return createHash("sha256").update(parts.join("|")).digest("hex");
 }
 
-/**
- * Parse top-level `model = "..."` from `<home>/.codex/config.toml`.
- *
- * @param {string|null|undefined} tomlText
- * @returns {string|null}
- */
-export function parseCodexConfigModel(tomlText) {
-  if (typeof tomlText !== "string" || tomlText.trim() === "") return null;
-  let inSection = false;
-  for (const rawLine of tomlText.split(/\r?\n/)) {
-    const line = rawLine.replace(/#.*$/, "").trim();
-    if (line === "") continue;
-    if (line.startsWith("[")) {
-      inSection = true;
-      continue;
-    }
-    if (inSection) continue;
-    const match = /^model\s*=\s*(?:"([^"]+)"|'([^']+)')\s*$/.exec(line);
-    if (match !== null) {
-      const candidate = (match[1] ?? match[2] ?? "").trim();
-      if (isValidModelId(candidate)) return candidate;
+/** Parse hostname from a base URL string without retaining or logging the URL. */
+function extractUrlHostname(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (trimmed === "") return null;
+  try {
+    return new URL(trimmed).hostname.toLowerCase();
+  } catch {
+    try {
+      return new URL(`http://${trimmed}`).hostname.toLowerCase();
+    } catch {
+      return "";
     }
   }
-  return null;
+}
+
+/**
+ * True iff `baseUrl` is non-empty and points to a host other than `api.anthropic.com`.
+ * Used only as a boolean signal; the URL itself is never written to catalogs or caches.
+ *
+ * @param {unknown} baseUrl
+ * @returns {boolean}
+ */
+export function isCustomAnthropicGateway(baseUrl) {
+  const host = extractUrlHostname(baseUrl);
+  if (host === null) return false;
+  return host !== "api.anthropic.com";
+}
+
+/** True iff `baseUrl` is non-empty and points to a non-OpenAI endpoint. */
+function isCustomOpenAiBaseUrl(baseUrl) {
+  const host = extractUrlHostname(baseUrl);
+  if (host === null) return false;
+  return host !== "api.openai.com" && host !== "chatgpt.com";
+}
+
+/** Strip TOML `#` comments outside single/double quotes. */
+function stripTomlComment(rawLine) {
+  let quote = null;
+  let escaped = false;
+  for (let i = 0; i < rawLine.length; i += 1) {
+    const ch = rawLine[i];
+    if (quote !== null) {
+      if (quote === '"' && escaped) {
+        escaped = false;
+      } else if (quote === '"' && ch === "\\") {
+        escaped = true;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "#") {
+      return rawLine.slice(0, i);
+    }
+  }
+  return rawLine;
+}
+
+/** Parse a quoted TOML string value (`"..."` or `'...'`). */
+function parseTomlQuotedValue(rawVal) {
+  const match = /^(?:"([^"]*)"|'([^']*)')$/.exec(rawVal.trim());
+  if (match === null) return null;
+  return (match[1] ?? match[2] ?? "").trim();
+}
+
+/** Extract the `<name>` segment from a TOML section header like `profiles.fast` or `profiles."my-fast"`. */
+function parseTomlSubSection(section, prefix) {
+  if (!section.startsWith(`${prefix}.`)) return null;
+  const rest = section.slice(prefix.length + 1).trim();
+  if (rest === "") return null;
+  const quoted = parseTomlQuotedValue(rest);
+  if (quoted !== null) return quoted;
+  return rest.includes(".") ? null : rest;
+}
+
+/**
+ * Parse `<home>/.codex/config.toml` and optional `env.CODEX_MODEL`.
+ *
+ * Supports top-level `model`, `model_provider`, `profile`, `[profiles.<name>].model`,
+ * `[model_providers.<name>].base_url`, and `env.CODEX_MODEL`. Never exposes raw
+ * `base_url` or secrets in the returned object.
+ *
+ * @param {string|null|undefined} tomlText
+ * @param {NodeJS.ProcessEnv|Record<string, string>|null} [env]
+ * @returns {{
+ *   defaultModel: string|null,
+ *   modelProvider: string|null,
+ *   hasCustomBaseUrl: boolean,
+ *   models: Array<{model_id: string, display_name: string, is_default: boolean, source: string}>,
+ * }}
+ */
+export function parseCodexConfig(tomlText, env = null) {
+  let topModel = null;
+  let modelProvider = null;
+  let activeProfile = null;
+  /** @type {Map<string, {model: string|null, modelProvider: string|null}>} */
+  const profiles = new Map();
+  /** @type {Map<string, boolean>} */
+  const providerCustomBaseUrl = new Map();
+
+  if (typeof tomlText === "string" && tomlText.trim() !== "") {
+    let section = "";
+    for (const rawLine of tomlText.split(/\r?\n/)) {
+      const line = stripTomlComment(rawLine).trim();
+      if (line === "") continue;
+      if (line.startsWith("[")) {
+        const secMatch = /^\[\[?([^\]]+?)\]\]?$/.exec(line);
+        section = secMatch !== null ? secMatch[1].trim() : "__other__";
+        continue;
+      }
+      const kvMatch = /^([A-Za-z0-9_-]+)\s*=\s*(.+)$/.exec(line);
+      if (kvMatch === null) continue;
+      const key = kvMatch[1];
+      const val = parseTomlQuotedValue(kvMatch[2]);
+      if (val === null) continue;
+
+      if (section === "") {
+        if (key === "model" && isValidModelId(val)) topModel = val;
+        else if (key === "model_provider" && val !== "") modelProvider = val;
+        else if (key === "profile" && val !== "") activeProfile = val;
+        continue;
+      }
+
+      const profileName = parseTomlSubSection(section, "profiles");
+      if (profileName !== null) {
+        const entry = profiles.get(profileName) ?? { model: null, modelProvider: null };
+        if (key === "model" && isValidModelId(val)) entry.model = val;
+        else if (key === "model_provider" && val !== "") entry.modelProvider = val;
+        profiles.set(profileName, entry);
+        continue;
+      }
+
+      const providerName = parseTomlSubSection(section, "model_providers");
+      if (providerName !== null && key === "base_url") {
+        providerCustomBaseUrl.set(providerName, isCustomOpenAiBaseUrl(val));
+      }
+    }
+  }
+
+  const rawEnvModel = typeof env?.CODEX_MODEL === "string" ? env.CODEX_MODEL.trim() : "";
+  const envModel = rawEnvModel !== "" && isValidModelId(rawEnvModel) ? rawEnvModel : null;
+  const activeProfileEntry = activeProfile !== null ? profiles.get(activeProfile) ?? null : null;
+  const activeProvider = activeProfileEntry?.modelProvider ?? modelProvider;
+  const hasCustomBaseUrl =
+    activeProvider !== null && providerCustomBaseUrl.get(activeProvider) === true;
+
+  const defaultModel = envModel ?? topModel ?? activeProfileEntry?.model ?? null;
+  const seen = new Set();
+  const models = [];
+  const addModel = (modelId, isDefault) => {
+    if (modelId === null || !isValidModelId(modelId) || seen.has(modelId)) return;
+    seen.add(modelId);
+    models.push({
+      model_id: modelId,
+      display_name: modelId,
+      is_default: isDefault,
+      source: LLM_MODEL_SOURCE.CONFIG,
+    });
+  };
+
+  if (defaultModel !== null) addModel(defaultModel, true);
+  if (topModel !== null) addModel(topModel, false);
+  for (const entry of profiles.values()) {
+    if (entry.model !== null) addModel(entry.model, false);
+  }
+
+  return {
+    defaultModel,
+    modelProvider: activeProvider,
+    hasCustomBaseUrl,
+    models,
+  };
+}
+
+/**
+ * Parse the effective default model from `<home>/.codex/config.toml` (and optional `env.CODEX_MODEL`).
+ *
+ * @param {string|null|undefined} tomlText
+ * @param {NodeJS.ProcessEnv|Record<string, string>|null} [env]
+ * @returns {string|null}
+ */
+export function parseCodexConfigModel(tomlText, env = null) {
+  return parseCodexConfig(tomlText, env).defaultModel;
 }
 
 /**
@@ -318,62 +503,241 @@ export function parsePiListModelsOutput(stdout) {
   return entries;
 }
 
+/** Extract safe `(model_id, display_name)` pairs from a Pi provider/doc `models` array. */
+function extractPiModelList(rawList) {
+  const items = [];
+  if (!Array.isArray(rawList)) return items;
+  for (const item of rawList) {
+    const rawId = typeof item === "string" ? item : item?.id ?? item?.model_id ?? item?.modelId;
+    if (typeof rawId !== "string") continue;
+    const id = rawId.trim();
+    if (!isValidModelId(id)) continue;
+    const rawName =
+      typeof item === "object" && item !== null
+        ? item.name ?? item.display_name ?? item.displayName
+        : null;
+    const displayName = cleanDisplayName(rawName, id);
+    items.push({ model_id: id, display_name: displayName });
+  }
+  return items;
+}
+
 /**
  * Parse fallback Pi model configuration from `<home>/.pi` or `<home>/.agents`.
+ * Correlates `settings.json` `defaultProvider` / `defaultModel` with `models.json`
+ * provider entries to inherit `name` as `display_name`. Never retains API keys or URLs.
  *
  * @param {string} home
  * @returns {Array<{model_id: string, display_name?: string, is_default?: boolean, source: string}>}
  */
 export function readPiConfigModels(home) {
-  const candidates = [
+  const settingsCandidates = [
     join(home, ".pi", "agent", "settings.json"),
     join(home, ".pi", "settings.json"),
-    join(home, ".pi", "agent", "models.json"),
-    join(home, ".pi", "models.json"),
     join(home, ".agents", "settings.json"),
     join(home, ".agents", "pi.json"),
   ];
-  const entries = [];
-  for (const filePath of candidates) {
+  const modelsCandidates = [
+    join(home, ".pi", "agent", "models.json"),
+    join(home, ".pi", "models.json"),
+  ];
+
+  let defaultProvider = null;
+  let defaultModel = null;
+  /** @type {Map<string, Array<{model_id: string, display_name: string}>>} */
+  const providerModels = new Map();
+  /** @type {Array<{model_id: string, display_name: string}>} */
+  const topLevelModels = [];
+
+  const collectDocModels = (doc) => {
+    for (const item of extractPiModelList(doc.models)) {
+      topLevelModels.push(item);
+    }
+    if (doc.providers !== null && typeof doc.providers === "object" && !Array.isArray(doc.providers)) {
+      for (const [providerName, provider] of Object.entries(doc.providers)) {
+        const list = extractPiModelList(provider?.models);
+        if (list.length === 0) continue;
+        const existing = providerModels.get(providerName) ?? [];
+        providerModels.set(providerName, [...existing, ...list]);
+      }
+    }
+  };
+
+  for (const filePath of settingsCandidates) {
     const doc = readJsonIfExists(filePath);
     if (doc === null || typeof doc !== "object") continue;
-    const defModel = doc.defaultModel ?? doc.default_model ?? doc.model;
-    if (typeof defModel === "string" && isValidModelId(defModel.trim())) {
+    if (defaultProvider === null) {
+      const rawProv = doc.defaultProvider ?? doc.default_provider ?? doc.provider;
+      if (typeof rawProv === "string" && rawProv.trim() !== "") {
+        defaultProvider = rawProv.trim();
+      }
+    }
+    if (defaultModel === null) {
+      const rawModel = doc.defaultModel ?? doc.default_model ?? doc.model;
+      if (typeof rawModel === "string" && isValidModelId(rawModel.trim())) {
+        defaultModel = rawModel.trim();
+      }
+    }
+    collectDocModels(doc);
+  }
+
+  for (const filePath of modelsCandidates) {
+    const doc = readJsonIfExists(filePath);
+    if (doc === null || typeof doc !== "object") continue;
+    collectDocModels(doc);
+  }
+
+  const findPiDisplayName = (modelId) => {
+    // 1. Prefer the exact provider named by `defaultProvider`.
+    if (defaultProvider !== null && providerModels.has(defaultProvider)) {
+      const hit = providerModels.get(defaultProvider).find((m) => m.model_id === modelId);
+      if (hit !== undefined && hit.display_name !== hit.model_id) return hit.display_name;
+    }
+    // 2. If `modelId` is `<provider>/<id>`, check that provider directly.
+    const slashIdx = modelId.indexOf("/");
+    if (slashIdx > 0) {
+      const provKey = modelId.slice(0, slashIdx);
+      const shortId = modelId.slice(slashIdx + 1);
+      if (providerModels.has(provKey)) {
+        const hit = providerModels
+          .get(provKey)
+          .find((m) => m.model_id === modelId || m.model_id === shortId);
+        if (hit !== undefined && hit.display_name !== hit.model_id) return hit.display_name;
+      }
+    }
+    // 3. Fallback across all providers and top-level models.
+    for (const list of providerModels.values()) {
+      const hit = list.find((m) => m.model_id === modelId);
+      if (hit !== undefined && hit.display_name !== hit.model_id) return hit.display_name;
+    }
+    const topHit = topLevelModels.find((m) => m.model_id === modelId);
+    if (topHit !== undefined && topHit.display_name !== topHit.model_id) return topHit.display_name;
+    return modelId;
+  };
+
+  const entries = [];
+  if (defaultModel !== null) {
+    entries.push({
+      model_id: defaultModel,
+      display_name: findPiDisplayName(defaultModel),
+      is_default: true,
+      source: LLM_MODEL_SOURCE.CONFIG,
+    });
+  }
+
+  // Emit `defaultProvider`'s models before other providers so its `display_name` takes priority.
+  if (defaultProvider !== null && providerModels.has(defaultProvider)) {
+    for (const item of providerModels.get(defaultProvider)) {
       entries.push({
-        model_id: defModel.trim(),
-        is_default: true,
+        model_id: item.model_id,
+        display_name: item.display_name,
+        is_default: false,
         source: LLM_MODEL_SOURCE.CONFIG,
       });
     }
-    if (Array.isArray(doc.models)) {
-      for (const item of doc.models) {
-        const id = typeof item === "string" ? item : item?.id ?? item?.model_id ?? item?.modelId;
-        if (typeof id === "string" && isValidModelId(id.trim())) {
-          entries.push({
-            model_id: id.trim(),
-            display_name: typeof item === "object" ? item?.name ?? item?.display_name : id.trim(),
-            is_default: false,
-            source: LLM_MODEL_SOURCE.CONFIG,
-          });
-        }
-      }
+  }
+  for (const [providerName, list] of providerModels.entries()) {
+    if (providerName === defaultProvider) continue;
+    for (const item of list) {
+      entries.push({
+        model_id: item.model_id,
+        display_name: item.display_name,
+        is_default: false,
+        source: LLM_MODEL_SOURCE.CONFIG,
+      });
     }
-    if (doc.providers !== null && typeof doc.providers === "object" && !Array.isArray(doc.providers)) {
-      for (const provider of Object.values(doc.providers)) {
-        if (!Array.isArray(provider?.models)) continue;
-        for (const item of provider.models) {
-          const id = typeof item === "string" ? item : item?.id ?? item?.model_id ?? item?.modelId;
-          if (typeof id === "string" && isValidModelId(id.trim())) {
-            entries.push({
-              model_id: id.trim(),
-              display_name: typeof item === "object" ? item?.name ?? item?.display_name : id.trim(),
-              is_default: false,
-              source: LLM_MODEL_SOURCE.CONFIG,
-            });
-          }
-        }
-      }
+  }
+  for (const item of topLevelModels) {
+    entries.push({
+      model_id: item.model_id,
+      display_name: item.display_name,
+      is_default: false,
+      source: LLM_MODEL_SOURCE.CONFIG,
+    });
+  }
+
+  return entries;
+}
+
+/**
+ * Enrich authoritative L1 (`cli_probe`) models with L2 (`config`) metadata without
+ * appending extra models or creating duplicate `is_default: true` entries.
+ */
+function enrichProbedWithConfig(probedModels, configModels, { fillDisplayName = false } = {}) {
+  if (!Array.isArray(probedModels) || probedModels.length === 0) return probedModels;
+  const cfgList = Array.isArray(configModels) ? configModels : [];
+  if (cfgList.length === 0) return probedModels;
+
+  const displayNameById = new Map();
+  let configDefaultId = null;
+  for (const entry of cfgList) {
+    const id = typeof entry?.model_id === "string" ? entry.model_id.trim() : "";
+    if (id === "") continue;
+    if (configDefaultId === null && entry.is_default === true) {
+      configDefaultId = id;
     }
+    if (
+      fillDisplayName &&
+      !displayNameById.has(id) &&
+      typeof entry.display_name === "string" &&
+      entry.display_name.trim() !== "" &&
+      entry.display_name.trim() !== id
+    ) {
+      displayNameById.set(id, entry.display_name.trim());
+    }
+  }
+
+  const hasDefault = probedModels.some((m) => m.is_default === true);
+  let appliedDefault = hasDefault;
+
+  return probedModels.map((entry) => {
+    let next = entry;
+    if (fillDisplayName && next.display_name === next.model_id && displayNameById.has(next.model_id)) {
+      next = { ...next, display_name: displayNameById.get(next.model_id) };
+    }
+    if (!appliedDefault && configDefaultId !== null && next.model_id === configDefaultId) {
+      appliedDefault = true;
+      next = { ...next, is_default: true };
+    }
+    return next;
+  });
+}
+
+/** Normalize a `suppressedAliases` iterable into a lowercase Set. */
+function toLowerAliasSet(suppressedAliases) {
+  if (suppressedAliases === null || suppressedAliases === undefined) return null;
+  const set = new Set();
+  for (const item of suppressedAliases) {
+    if (typeof item === "string" && item.trim() !== "") {
+      set.add(item.trim().toLowerCase());
+    }
+  }
+  return set.size > 0 ? set : null;
+}
+
+/** Resolve L3 (`observed`) model entries for any platform with `isValidModelId` + alias suppression. */
+async function resolveObservedEntries(options, { available, suppressedAliases = null }) {
+  const suppressed = toLowerAliasSet(suppressedAliases);
+  let observed = Array.isArray(options.observedModels) ? options.observedModels : null;
+  if (observed === null && typeof options.readObservedModels === "function") {
+    try {
+      observed = await options.readObservedModels(suppressed);
+    } catch {
+      observed = [];
+    }
+  }
+  const entries = [];
+  for (const rawId of Array.isArray(observed) ? observed : []) {
+    const id = typeof rawId === "string" ? rawId.trim() : "";
+    if (!isValidModelId(id)) continue;
+    if (suppressed !== null && suppressed.has(id.toLowerCase())) continue;
+    entries.push({
+      model_id: id,
+      display_name: id,
+      is_default: false,
+      source: LLM_MODEL_SOURCE.OBSERVED,
+      available,
+    });
   }
   return entries;
 }
@@ -567,8 +931,9 @@ async function runBoundedCommand({ bin, args, env, timeoutMs, spawnFn = spawn })
 }
 
 /**
- * Probe `codex` available models via `codex app-server` JSON-RPC `model/list`,
- * falling back to `<home>/.codex/config.toml` (`source: config`).
+ * Probe `codex` available models via `codex app-server` JSON-RPC `model/list` (L1),
+ * enriching missing `is_default` from `<home>/.codex/config.toml` + `env.CODEX_MODEL`,
+ * and falling back to L2 (`config`) then L3 (`observed`) on failure.
  */
 export async function probeCodexModels(options = {}) {
   const env = options.env ?? process.env;
@@ -577,20 +942,18 @@ export async function probeCodexModels(options = {}) {
   const bin = options.bin ?? KIND_COMMANDS.codex ?? "codex";
   const installed = options.installed ?? isKindAvailable("codex", { env, bins: { codex: bin } });
 
-  const configFallback = (availableFlag, status, error = null) => {
-    const configModel = parseCodexConfigModel(readTextIfExists(join(home, ".codex", "config.toml")));
-    const models =
-      configModel === null
-        ? []
-        : normalizeProbedModels("codex", [
-            {
-              model_id: configModel,
-              display_name: configModel,
-              is_default: true,
-              source: LLM_MODEL_SOURCE.CONFIG,
-              available: availableFlag,
-            },
-          ]);
+  const readConfig = () => parseCodexConfig(readTextIfExists(join(home, ".codex", "config.toml")), env);
+
+  const fallback = async (availableFlag, status, error = null) => {
+    const config = readConfig();
+    let models = normalizeProbedModels(
+      "codex",
+      config.models.map((entry) => ({ ...entry, available: availableFlag })),
+    );
+    if (models.length === 0) {
+      const observed = await resolveObservedEntries(options, { available: availableFlag });
+      models = normalizeProbedModels("codex", observed);
+    }
     return {
       actor_kind: "codex",
       ok: models.length > 0,
@@ -602,7 +965,7 @@ export async function probeCodexModels(options = {}) {
   };
 
   if (!installed) {
-    return configFallback(false, "not_installed");
+    return fallback(false, "not_installed");
   }
 
   const probe = await runBoundedJsonRpc(
@@ -644,29 +1007,22 @@ export async function probeCodexModels(options = {}) {
         available: item?.available !== false,
       };
     });
-    const configModel = parseCodexConfigModel(readTextIfExists(join(home, ".codex", "config.toml")));
-    if (configModel !== null) {
-      mapped.push({
-        model_id: configModel,
-        display_name: configModel,
-        is_default: true,
-        source: LLM_MODEL_SOURCE.CONFIG,
-        available: true,
-      });
-    }
-    const models = normalizeProbedModels("codex", mapped);
-    if (models.length > 0) {
+    const probed = normalizeProbedModels("codex", mapped);
+    if (probed.length > 0) {
+      const config = readConfig();
+      const models = enrichProbedWithConfig(probed, config.models, { fillDisplayName: false });
       return { actor_kind: "codex", ok: true, status: "probed", timedOut: false, models };
     }
   }
 
-  return configFallback(true, probe.timedOut ? "timeout" : "fallback", probe.ok ? null : probe.error);
+  return fallback(true, probe.timedOut ? "timeout" : "fallback", probe.ok ? null : probe.error);
 }
 
 /**
  * Probe `antigravity` available models via `agy acp --stdio` `session/new`
  * (`models.availableModels[]` & `currentModelId`).
- * On offline / not-logged-in / timeout, retains previous snapshot with `available: false`.
+ * On offline / not-logged-in / timeout, retains previous snapshot with `available: false`,
+ * falling back to L3 (`observed`, `available: false`) when no previous snapshot exists.
  */
 export async function probeAntigravityModels(options = {}) {
   const env = options.env ?? process.env;
@@ -676,11 +1032,15 @@ export async function probeAntigravityModels(options = {}) {
     options.installed ?? isKindAvailable("antigravity", { env, bins: { antigravity: bin } });
   const previousModels = Array.isArray(options.previousModels) ? options.previousModels : [];
 
-  const offlineFallback = (status, error = null) => {
-    const models = normalizeProbedModels(
+  const offlineFallback = async (status, error = null) => {
+    let models = normalizeProbedModels(
       "antigravity",
       previousModels.map((entry) => ({ ...entry, available: false })),
     );
+    if (models.length === 0) {
+      const observed = await resolveObservedEntries(options, { available: false });
+      models = normalizeProbedModels("antigravity", observed);
+    }
     return {
       actor_kind: "antigravity",
       ok: false,
@@ -774,8 +1134,9 @@ export async function probeAntigravityModels(options = {}) {
 }
 
 /**
- * Probe `pi` available models via `pi --list-models`, falling back to
- * `<home>/.pi` / `<home>/.agents` local config (`source: config`).
+ * Probe `pi` available models via `pi --list-models` (L1), enriching missing
+ * `display_name` / `is_default` from local config, and falling back to L2 (`config`)
+ * then L3 (`observed`) on failure.
  */
 export async function probePiModels(options = {}) {
   const env = options.env ?? process.env;
@@ -784,11 +1145,15 @@ export async function probePiModels(options = {}) {
   const bin = options.bin ?? KIND_COMMANDS.pi ?? "pi";
   const installed = options.installed ?? isKindAvailable("pi", { env, bins: { pi: bin } });
 
-  const configFallback = (availableFlag, status, error = null) => {
-    const models = normalizeProbedModels(
+  const fallback = async (availableFlag, status, error = null) => {
+    let models = normalizeProbedModels(
       "pi",
       readPiConfigModels(home).map((entry) => ({ ...entry, available: availableFlag })),
     );
+    if (models.length === 0) {
+      const observed = await resolveObservedEntries(options, { available: availableFlag });
+      models = normalizeProbedModels("pi", observed);
+    }
     return {
       actor_kind: "pi",
       ok: models.length > 0,
@@ -800,7 +1165,7 @@ export async function probePiModels(options = {}) {
   };
 
   if (!installed) {
-    return configFallback(false, "not_installed");
+    return fallback(false, "not_installed");
   }
 
   const cmd = await runBoundedCommand({
@@ -816,20 +1181,59 @@ export async function probePiModels(options = {}) {
       ...entry,
       available: true,
     }));
-    const fromConfig = readPiConfigModels(home).map((entry) => ({ ...entry, available: true }));
-    const models = normalizeProbedModels("pi", [...parsed, ...fromConfig]);
-    if (models.length > 0) {
+    const probed = normalizeProbedModels("pi", parsed);
+    if (probed.length > 0) {
+      const fromConfig = readPiConfigModels(home);
+      const models = enrichProbedWithConfig(probed, fromConfig, { fillDisplayName: true });
       return { actor_kind: "pi", ok: true, status: "probed", timedOut: false, models };
     }
   }
 
-  return configFallback(true, cmd.timedOut ? "timeout" : "fallback", cmd.ok ? null : cmd.error);
+  return fallback(true, cmd.timedOut ? "timeout" : "fallback", cmd.ok ? null : cmd.error);
+}
+
+const CLAUDE_DEFAULT_TIER_ORDER = Object.freeze(["OPUS", "SONNET", "HAIKU", "FABLE"]);
+const CLAUDE_DEFAULT_MODEL_KEY_RE = /^ANTHROPIC_DEFAULT_([A-Z0-9_]+)_MODEL$/;
+const CLAUDE_BUILTIN_ALIAS_IDS = Object.freeze(CLAUDE_BUILTIN_MODELS.map((m) => m.model_id.toLowerCase()));
+
+/**
+ * Merge Claude `env` layers in ascending precedence (`settings.json` < `settings.local.json` < `process.env`).
+ * When a higher layer changes `*_MODEL` without providing its companion `*_MODEL_NAME`,
+ * any stale `*_MODEL_NAME` from a lower layer is cleared.
+ */
+function mergeClaudeEnvLayers(layers) {
+  /** @type {Record<string, string>} */
+  const merged = {};
+  for (const layer of layers) {
+    if (layer === null || layer === undefined || typeof layer !== "object" || Array.isArray(layer)) {
+      continue;
+    }
+    const entries = Object.entries(layer);
+    const layerHasKey = new Set(entries.map(([k]) => k));
+    for (const [key, rawVal] of entries) {
+      if (typeof rawVal !== "string") continue;
+      const val = rawVal.trim();
+      const prev = merged[key];
+      if (val === "") {
+        delete merged[key];
+      } else {
+        merged[key] = val;
+      }
+      if (key.endsWith("_MODEL") && prev !== undefined && prev !== val) {
+        const nameKey = `${key}_NAME`;
+        if (!layerHasKey.has(nameKey)) {
+          delete merged[nameKey];
+        }
+      }
+    }
+  }
+  return merged;
 }
 
 /**
- * Probe `claude` models from `<home>/.claude/settings.json` (`config`),
- * official stable aliases (`opus`, `sonnet`, `haiku`, `opusplan`; `builtin`),
- * and observed `claude-*` session models (`observed`).
+ * Probe `claude` models using L2 (`process.env > ~/.claude/settings.local.json > ~/.claude/settings.json`),
+ * L3 (`observed`, without `claude-` prefix restriction and filtering remapped aliases),
+ * and L4 (`builtin`, suppressed on custom gateways or per remapped tier).
  */
 export async function probeClaudeModels(options = {}) {
   const env = options.env ?? process.env;
@@ -837,52 +1241,170 @@ export async function probeClaudeModels(options = {}) {
   const bin = options.bin ?? KIND_COMMANDS.claude ?? "claude";
   const installed = options.installed ?? isKindAvailable("claude", { env, bins: { claude: bin } });
 
-  const entries = [];
-
-  // 1. Local settings.json default model (`config`)
   const settings = readJsonIfExists(join(home, ".claude", "settings.json"));
-  const configuredModel = typeof settings?.model === "string" ? settings.model.trim() : "";
-  if (configuredModel !== "" && isValidModelId(configuredModel)) {
-    entries.push({
-      model_id: configuredModel,
-      display_name: configuredModel,
-      is_default: true,
+  const localSettings = readJsonIfExists(join(home, ".claude", "settings.local.json"));
+  const mergedEnv = mergeClaudeEnvLayers([settings?.env, localSettings?.env, env]);
+
+  const isCustomGateway = isCustomAnthropicGateway(mergedEnv.ANTHROPIC_BASE_URL);
+
+  // Collect all `ANTHROPIC_DEFAULT_<TIER>_MODEL` mappings in deterministic order.
+  const tierEntries = [];
+  for (const [key, val] of Object.entries(mergedEnv)) {
+    const match = CLAUDE_DEFAULT_MODEL_KEY_RE.exec(key);
+    if (match === null) continue;
+    if (!isValidModelId(val)) continue;
+    const tier = match[1];
+    const displayName = cleanDisplayName(mergedEnv[`${key}_NAME`], val);
+    tierEntries.push({ tier, alias: tier.toLowerCase(), modelId: val, displayName });
+  }
+  tierEntries.sort((a, b) => {
+    const ia = CLAUDE_DEFAULT_TIER_ORDER.indexOf(a.tier);
+    const ib = CLAUDE_DEFAULT_TIER_ORDER.indexOf(b.tier);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.tier < b.tier ? -1 : a.tier > b.tier ? 1 : 0;
+  });
+
+  /** @type {Map<string, {modelId: string, displayName: string}>} */
+  const aliasMap = new Map();
+  const remappedAliases = new Set();
+  for (const item of tierEntries) {
+    aliasMap.set(item.alias, { modelId: item.modelId, displayName: item.displayName });
+    remappedAliases.add(item.alias);
+  }
+
+  /** Dereference a bare alias (`opus`/`sonnet`/`haiku`/`fable`/`opusplan`) through `aliasMap`. */
+  const dereference = (rawModel, fallbackName) => {
+    const lower = rawModel.toLowerCase();
+    if (aliasMap.has(lower)) {
+      const mapped = aliasMap.get(lower);
+      return {
+        modelId: mapped.modelId,
+        displayName:
+          mapped.displayName !== mapped.modelId
+            ? mapped.displayName
+            : cleanDisplayName(fallbackName, mapped.modelId),
+      };
+    }
+    if (lower === "opusplan" && aliasMap.has("opus") && aliasMap.has("sonnet")) {
+      const opusMapped = aliasMap.get("opus");
+      const sonnetMapped = aliasMap.get("sonnet");
+      const chosen = opusMapped.modelId === sonnetMapped.modelId
+        ? {
+            modelId: opusMapped.modelId,
+            displayName:
+              opusMapped.displayName !== opusMapped.modelId
+                ? opusMapped.displayName
+                : sonnetMapped.displayName,
+          }
+        : opusMapped;
+      return chosen;
+    }
+    return { modelId: rawModel, displayName: cleanDisplayName(fallbackName, rawModel) };
+  };
+
+  const configEntries = [];
+
+  // Default model slot: `ANTHROPIC_MODEL` > `settings.local.json.model` > `settings.json.model`.
+  const localModel = typeof localSettings?.model === "string" ? localSettings.model.trim() : "";
+  const baseModel = typeof settings?.model === "string" ? settings.model.trim() : "";
+  const settingsModel = localModel !== "" ? localModel : baseModel;
+  const envModel = typeof mergedEnv.ANTHROPIC_MODEL === "string" ? mergedEnv.ANTHROPIC_MODEL : "";
+  const defaultRaw = envModel !== "" ? envModel : settingsModel;
+  let hasDefault = false;
+
+  if (defaultRaw !== "") {
+    const resolved = dereference(defaultRaw, envModel !== "" ? mergedEnv.ANTHROPIC_MODEL_NAME : null);
+    if (isValidModelId(resolved.modelId)) {
+      hasDefault = true;
+      configEntries.push({
+        model_id: resolved.modelId,
+        display_name: resolved.displayName,
+        is_default: true,
+        source: LLM_MODEL_SOURCE.CONFIG,
+        available: installed,
+      });
+    }
+  }
+
+  // Remapped tier models (`ANTHROPIC_DEFAULT_*_MODEL`).
+  for (const item of tierEntries) {
+    configEntries.push({
+      model_id: item.modelId,
+      display_name: item.displayName,
+      is_default: false,
       source: LLM_MODEL_SOURCE.CONFIG,
       available: installed,
     });
   }
 
-  // 2. Observed `claude-*` models from board sessions (`observed`)
-  let observed = Array.isArray(options.observedModels) ? options.observedModels : null;
-  if (observed === null && typeof options.readObservedModels === "function") {
-    try {
-      observed = await options.readObservedModels();
-    } catch {
-      observed = [];
+  // Secondary model env vars (`ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`).
+  for (const envKey of ["ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"]) {
+    const rawVal = mergedEnv[envKey];
+    if (typeof rawVal !== "string" || rawVal === "") continue;
+    const resolved = dereference(rawVal, mergedEnv[`${envKey}_NAME`]);
+    if (!isValidModelId(resolved.modelId)) continue;
+    configEntries.push({
+      model_id: resolved.modelId,
+      display_name: resolved.displayName,
+      is_default: false,
+      source: LLM_MODEL_SOURCE.CONFIG,
+      available: installed,
+    });
+  }
+
+  // When no explicit default was configured on a custom gateway, promote `sonnet` mapping or sole model.
+  if (!hasDefault && isCustomGateway && configEntries.length > 0) {
+    const implicitDefaultId =
+      aliasMap.get("sonnet")?.modelId ??
+      (() => {
+        const uniqueIds = new Set(configEntries.map((e) => e.model_id));
+        return uniqueIds.size === 1 ? [...uniqueIds][0] : null;
+      })();
+    if (implicitDefaultId !== null) {
+      for (const entry of configEntries) {
+        if (entry.model_id === implicitDefaultId) {
+          entry.is_default = true;
+          break;
+        }
+      }
     }
   }
-  for (const rawId of Array.isArray(observed) ? observed : []) {
-    const id = typeof rawId === "string" ? rawId.trim() : "";
-    if (!id.startsWith("claude-") || !isValidModelId(id)) continue;
-    entries.push({
-      model_id: id,
-      display_name: id,
-      is_default: false,
-      source: LLM_MODEL_SOURCE.OBSERVED,
-      available: installed,
-    });
+
+  // Compute suppressed aliases for L3 (`observed`) and L4 (`builtin`).
+  const suppressedAliases = new Set(remappedAliases);
+  if (remappedAliases.has("opus") && remappedAliases.has("sonnet")) {
+    suppressedAliases.add("opusplan");
+  }
+  if (isCustomGateway) {
+    for (const id of CLAUDE_BUILTIN_ALIAS_IDS) suppressedAliases.add(id);
   }
 
-  // 3. Official stable aliases (`builtin`)
-  for (const alias of CLAUDE_BUILTIN_MODELS) {
-    entries.push({
-      ...alias,
-      is_default: false,
-      available: installed,
-    });
+  // L3: Observed session models (no `claude-` prefix limit, filtered against suppressed aliases).
+  const observedEntries = await resolveObservedEntries(options, {
+    available: installed,
+    suppressedAliases,
+  });
+
+  // L4: Official stable aliases (`builtin`) — suppressed on custom gateway or per remapped tier.
+  const builtinEntries = [];
+  if (!isCustomGateway) {
+    for (const alias of CLAUDE_BUILTIN_MODELS) {
+      if (suppressedAliases.has(alias.model_id.toLowerCase())) continue;
+      builtinEntries.push({
+        ...alias,
+        is_default: false,
+        available: installed,
+      });
+    }
   }
 
-  const models = normalizeProbedModels("claude", entries);
+  const models = normalizeProbedModels("claude", [
+    ...configEntries,
+    ...observedEntries,
+    ...builtinEntries,
+  ]);
   return {
     actor_kind: "claude",
     ok: installed,
@@ -920,24 +1442,38 @@ export async function probeKindModels(kind, options = {}) {
 }
 
 /**
- * Read observed `claude-*` models from the board via `taskctl session list`.
- * Best-effort; returns `[]` on any failure.
+ * Read observed runtime models for any loop platform (`claude`, `codex`, `pi`, `antigravity`)
+ * from the board via `taskctl session list --owner-kind <kind> --limit 200`.
+ *
+ * Accepts any model ID passing `isValidModelId` (no vendor prefix restriction) while
+ * excluding bare aliases in `suppressedAliases`. Best-effort; returns `[]` on any failure.
+ *
+ * @param {string} kind
+ * @param {object} opts
+ * @param {typeof runCliAsync} runAsync
+ * @param {number} timeoutMs
+ * @param {Iterable<string>|null} [suppressedAliases]
+ * @returns {Promise<string[]>}
  */
-async function readObservedClaudeModels(opts, runAsync, timeoutMs) {
-  if (opts === undefined || opts === null || opts.dryRun === true) return [];
+export async function readObservedKindModels(kind, opts, runAsync, timeoutMs, suppressedAliases = null) {
+  const actorKind = typeof kind === "string" ? kind.trim() : "";
+  if (actorKind === "" || opts === undefined || opts === null || opts.dryRun === true) return [];
   const res = await runAsync(
     opts,
     BOARD_ACTOR_ID,
-    ["session", "list", "--owner-kind", "claude", "--limit", "200"],
+    ["session", "list", "--owner-kind", actorKind, "--limit", "200"],
     { actorKind: SYSTEM_KIND, timeoutMs },
   );
   if (res?.ok !== true) return [];
   const sessions = Array.isArray(res.data?.sessions) ? res.data.sessions : [];
+  const suppressed = toLowerAliasSet(suppressedAliases);
   const found = new Set();
   const collect = (raw) => {
     if (typeof raw !== "string") return;
     const trimmed = raw.trim();
-    if (trimmed.startsWith("claude-")) found.add(trimmed);
+    if (!isValidModelId(trimmed)) return;
+    if (suppressed !== null && suppressed.has(trimmed.toLowerCase())) return;
+    found.add(trimmed);
   };
   for (const session of sessions) {
     // Wire shape (`sessionToWire`): runtime-observed models live under `session.telemetry`.
@@ -980,6 +1516,7 @@ export function modelCatalogCacheFile(stateDir) {
  *   spawn?: typeof spawn,
  *   runAsync?: typeof runCliAsync,
  *   observedClaudeModels?: string[],
+ *   observedModelsByKind?: Record<string, string[]>,
  *   log?: (line: string, meta?: object) => void,
  * }} [input]
  */
@@ -1006,13 +1543,7 @@ export async function syncModelCatalog(input = {}) {
 
   const minIntervalMs = Number(input.minIntervalMs ?? 0);
   const nowMs = now();
-  const configFingerprint = configMtimeFingerprint([
-    join(home, ".claude", "settings.json"),
-    join(home, ".codex", "config.toml"),
-    join(home, ".pi", "agent", "settings.json"),
-    join(home, ".pi", "settings.json"),
-    join(home, ".agents", "settings.json"),
-  ]);
+  const configFingerprint = configMtimeFingerprint(modelCatalogConfigPaths(home));
 
   if (
     minIntervalMs > 0 &&
@@ -1035,6 +1566,9 @@ export async function syncModelCatalog(input = {}) {
     const bin = input.bins?.[kind];
     const installedOverride = input.installed?.[kind];
     const kindTimeoutMs = resolveKindTimeoutMs(kind);
+    const observedOverride =
+      input.observedModelsByKind?.[kind] ??
+      (kind === "claude" ? input.observedClaudeModels : undefined);
     const probed = await probeKindModels(kind, {
       env,
       home,
@@ -1043,12 +1577,9 @@ export async function syncModelCatalog(input = {}) {
       ...(installedOverride === undefined ? {} : { installed: installedOverride }),
       ...(input.spawn === undefined ? {} : { spawn: input.spawn }),
       previousModels: Array.isArray(prevEntry?.models) ? prevEntry.models : [],
-      ...(kind === "claude"
-        ? {
-            observedModels: input.observedClaudeModels,
-            readObservedModels: () => readObservedClaudeModels(opts, runAsync, kindTimeoutMs),
-          }
-        : {}),
+      ...(observedOverride === undefined ? {} : { observedModels: observedOverride }),
+      readObservedModels: (suppressedAliases) =>
+        readObservedKindModels(kind, opts, runAsync, kindTimeoutMs, suppressedAliases),
     });
     return { kind, probed, prevEntry };
   });
