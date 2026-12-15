@@ -778,3 +778,149 @@ rl.on("line", (line) => {
     assert.equal(resumeCall?.params?.model, "gpt-5.3-codex");
   });
 });
+
+describe("codex session — TP-0800 sessions cleanup, idle server eviction, crash rebuild, and grandchild reaping", () => {
+  function isPidAlive(pid) {
+    if (!Number.isInteger(pid) || pid <= 1) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return err?.code === "EPERM";
+    }
+  }
+
+  it("drops pool.size on session.close() and evicts only the idle app-server per agentEnv", async (t) => {
+    const f = fixture(t);
+    const pool = createCodexPool({
+      opts: { closeStdinGraceMs: 80, closeTermGraceMs: 80, closeKillGraceMs: 1000 },
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "codex" }),
+    });
+    t.after(() => pool.close());
+
+    const rev1 = pool.openSession({ cwd: f.app, role: "reviewer", agentEnv: { TASKCTL_AGENT: "Reviewer" } });
+    const rev2 = pool.openSession({ cwd: f.api, role: "reviewer", agentEnv: { TASKCTL_AGENT: "Reviewer" } });
+    const dev1 = pool.openSession({ cwd: f.app, role: "worker", agentEnv: { TASKCTL_AGENT: "Developer" } });
+    for (const s of [rev1, rev2, dev1]) {
+      assert.equal((await s.send("hello", { timeoutMs: 5000 })).ok, true);
+    }
+
+    const revPid = rev1.pid;
+    const devPid = dev1.pid;
+    assert.equal(rev2.pid, revPid);
+    assert.notEqual(revPid, devPid);
+    assert.equal(pool.size, 3);
+    assert.deepEqual([...pool.pids].sort((a, b) => a - b), [revPid, devPid].sort((a, b) => a - b));
+
+    // Close one of two Reviewer sessions -> Reviewer server stays alive.
+    await rev1.close();
+    assert.equal(pool.size, 2);
+    assert.equal(isPidAlive(revPid), true);
+    assert.equal((await rev2.send("still alive", { timeoutMs: 5000 })).ok, true);
+
+    // Close Developer's only session -> Developer server is evicted while Reviewer server remains alive.
+    await dev1.close();
+    assert.equal(pool.size, 1);
+    assert.deepEqual(pool.pids, [revPid]);
+    assert.equal(isPidAlive(devPid), false, "idle Developer app-server must be evicted and terminated");
+    assert.equal(isPidAlive(revPid), true, "active Reviewer app-server must stay alive");
+
+    // Close last Reviewer session -> Reviewer server is evicted too.
+    await rev2.close();
+    assert.equal(pool.size, 0);
+    assert.deepEqual(pool.pids, []);
+    assert.equal(isPidAlive(revPid), false, "idle Reviewer app-server must be evicted when its last session closes");
+  });
+
+  it("removes crashed app-server from cache so the same agentEnv rebuilds cleanly and reaps grandchildren on POSIX", async (t) => {
+    const f = fixture(t);
+    const crashBin = writeFakeCli(
+      f.dir,
+      "crash-codex.mjs",
+      `import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const rl = createInterface({ input: process.stdin });
+let seq = 1;
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { userAgent: "fake" } });
+  }
+  if (msg.method === "thread/start") {
+    const id = "th-" + (seq++);
+    return send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id, sessionId: id } } });
+  }
+  if (msg.method === "turn/start") {
+    const threadId = msg.params.threadId;
+    const text = String(msg.params?.input?.[0]?.text ?? "");
+    send({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: "turn-1", status: "inProgress" } } });
+    if (text === "CRASH") {
+      process.exit(1);
+    }
+    let delta = "pid:" + process.pid;
+    if (text === "SPAWN_GC") {
+      const gc = spawn(process.execPath, ["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);'], {
+        stdio: "ignore",
+      });
+      delta = String(gc.pid);
+    }
+    send({ jsonrpc: "2.0", method: "item/agentMessage/delta", params: { threadId, turnId: "turn-1", delta } });
+    send({ jsonrpc: "2.0", method: "turn/completed", params: { threadId, turn: { id: "turn-1", status: "completed", error: null } } });
+    return;
+  }
+  if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+});`,
+    );
+
+    const pool = createCodexPool({
+      opts: { closeStdinGraceMs: 80, closeTermGraceMs: 80, closeKillGraceMs: 1000 },
+      bin: crashBin,
+      log: f.log,
+    });
+    t.after(() => pool.close());
+
+    const s1 = pool.openSession({ cwd: f.app, role: "worker", agentEnv: { TASKCTL_AGENT: "Developer" } });
+    const ok1 = await s1.send("hello", { timeoutMs: 5000 });
+    assert.equal(ok1.ok, true);
+    const oldPid = s1.pid;
+
+    // Crash app-server -> dead entry removed from servers Map and sessions cleared.
+    const crashed = await s1.send("CRASH", { timeoutMs: 5000 });
+    assert.equal(crashed.ok, false);
+    assert.equal(pool.size, 0);
+    assert.deepEqual(pool.pids, []);
+
+    // Next openSession with identical agentEnv must spawn a fresh healthy app-server.
+    const s2 = pool.openSession({ cwd: f.app, role: "worker", agentEnv: { TASKCTL_AGENT: "Developer" } });
+    const ok2 = await s2.send("hello", { timeoutMs: 5000 });
+    assert.equal(ok2.ok, true, `rebuilt codex app-server should succeed: ${ok2.error}`);
+    const newPid = s2.pid;
+    assert.notEqual(newPid, oldPid);
+    assert.equal(ok2.result, `pid:${newPid}`);
+
+    // On POSIX, a stubborn grandchild spawned by the app-server must be reaped on idle server eviction.
+    let gcPid = null;
+    if (process.platform !== "win32") {
+      const gcOut = await s2.send("SPAWN_GC", { timeoutMs: 5000 });
+      assert.equal(gcOut.ok, true);
+      gcPid = Number(gcOut.result);
+      assert.equal(isPidAlive(gcPid), true);
+      t.after(() => {
+        try {
+          if (gcPid) process.kill(gcPid, "SIGKILL");
+        } catch {}
+      });
+    }
+
+    await s2.close();
+    assert.equal(pool.size, 0);
+    assert.deepEqual(pool.pids, []);
+    assert.equal(isPidAlive(newPid), false);
+    if (gcPid !== null) {
+      assert.equal(isPidAlive(gcPid), false, "grandchild spawned by codex app-server must not escape to PID 1");
+    }
+  });
+});
