@@ -36,6 +36,7 @@ import {
   EVOLUTION_SLICE_ROUNDS_DEFAULT,
   EVOLUTION_SLICE_ROUNDS_MAX,
   HUMAN_KIND,
+  LOOP_ENV,
   STATUS_IN_PROGRESS,
 } from "./constants.mjs";
 import { DISPATCH_REJECT_REASON } from "./loop-state.mjs";
@@ -174,14 +175,15 @@ export function resolveRecoverWedged(input = {}) {
 }
 
 /**
- * Whether the scheduler wakes the agent's periodic judgment turn.
+ * Whether the scheduler wakes the agent's periodic judgment turn (or event
+ * continue when `key` is `"MEERKAT_TASKPANEL_EVENT_CONTINUE"`).
  *
  * Precedence is the same as `resolveClaimUnassigned`: **flag > environment >
  * installer's per-kind config > default on**. Turning it off leaves the ping clock
  * running (worker liveness) but discovers no new work until a human runs the
  * poll entry.
  *
- * @param {{flag?: unknown, env?: unknown, file?: Record<string, string>|null}} [input]
+ * @param {{flag?: unknown, env?: unknown, file?: Record<string, string>|null, key?: string}} [input]
  * @returns {boolean}
  */
 export function resolveContinueEnabled(input = {}) {
@@ -190,7 +192,8 @@ export function resolveContinueEnabled(input = {}) {
   const fromEnv = parseYesNo(input.env);
   if (fromEnv !== null) return fromEnv;
   const file = input.file ?? null;
-  const fromFile = parseYesNo(file === null ? undefined : file.MEERKAT_TASKPANEL_CONTINUE);
+  const key = typeof input.key === "string" && input.key !== "" ? input.key : LOOP_ENV.CONTINUE;
+  const fromFile = parseYesNo(file === null ? undefined : file[key]);
   if (fromFile !== null) return fromFile;
   return true;
 }

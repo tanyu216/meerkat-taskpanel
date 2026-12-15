@@ -309,7 +309,7 @@ const LOCAL_LITERALS = Object.freeze([
     meaning: "the peer-liveness evidence state, not SUPERVISOR_VERDICT.ABSENT",
   },
   {
-    file: "src/server/config-watch.mjs",
+    file: "src/foundation/config-watch.mjs",
     value: "absent",
     meaning: "the config file's presence state, not SUPERVISOR_VERDICT.ABSENT",
   },

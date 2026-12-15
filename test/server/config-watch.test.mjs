@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
 
-import { createConfigWatcher, watchFileChanges } from "../../src/server/config-watch.mjs";
+import { createConfigWatcher, watchFileChanges } from "../../src/foundation/config-watch.mjs";
 import { loadEnvFile } from "../../src/foundation/env-config.mjs";
 import { createDaemonLogger } from "../../src/server/main.mjs";
 import { createTaskd } from "../../src/server/index.mjs";

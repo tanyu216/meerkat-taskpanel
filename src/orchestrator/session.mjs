@@ -63,6 +63,7 @@ import {
   REVIEWER_SYSTEM_PROMPT_FALLBACK,
   WORKER_SYSTEM_PROMPT_FALLBACK,
 } from "../foundation/scheduling.mjs";
+import { createSupervisorConfigManager } from "./config-reload.mjs";
 import { holdCard } from "./holds.mjs";
 import {
   holdsClaim,
@@ -554,14 +555,16 @@ export function createSessionPool(input = {}) {
   // passes, the pool dispatches.
   const controlMode =
     opts.control === CONTROL_MODE.EXTERNAL ? CONTROL_MODE.EXTERNAL : CONTROL_MODE.INTERNAL;
-  const maxConcurrency = Number(opts.maxConcurrency ?? SESSION_DEFAULTS.maxConcurrency);
-  const projectConcurrency = Number(opts.projectConcurrency ?? SESSION_DEFAULTS.projectConcurrency);
-  const poolMax = Number(opts.sessionPoolMax ?? SESSION_DEFAULTS.poolMax);
-  const projectIdleMs = Number(opts.projectIdleMs ?? SESSION_DEFAULTS.projectIdleMs);
-  const sessionMaxAgeMs = Number(opts.sessionMaxAgeMs ?? SESSION_DEFAULTS.sessionMaxAgeMs);
-  const pollMs = Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs);
-  const turnIdleMs = Number(opts.turnIdleMs ?? SESSION_DEFAULTS.turnIdleMs);
-  const turnToolMs = Number(opts.turnToolMs ?? SESSION_DEFAULTS.turnToolMs);
+  // TP-0819 — live config getters read from the shared `opts` view so hot
+  // reloads take effect immediately without restarting the resident pool.
+  const getMaxConcurrency = () => Number(opts.maxConcurrency ?? SESSION_DEFAULTS.maxConcurrency);
+  const getProjectConcurrency = () => Number(opts.projectConcurrency ?? SESSION_DEFAULTS.projectConcurrency);
+  const getPoolMax = () => Number(opts.sessionPoolMax ?? SESSION_DEFAULTS.poolMax);
+  const getProjectIdleMs = () => Number(opts.projectIdleMs ?? SESSION_DEFAULTS.projectIdleMs);
+  const getSessionMaxAgeMs = () => Number(opts.sessionMaxAgeMs ?? SESSION_DEFAULTS.sessionMaxAgeMs);
+  const getTurnIdleMs = () => Number(opts.turnIdleMs ?? SESSION_DEFAULTS.turnIdleMs);
+  const getTurnToolMs = () => Number(opts.turnToolMs ?? SESSION_DEFAULTS.turnToolMs);
+  const getCpuPausePct = () => Number(opts.cpuPausePct ?? DEFAULT_CPU_PAUSE_PCT);
   const skillModeFor = typeof input.skillModeFor === "function" ? input.skillModeFor : skillLoadMode;
   // TP-0278 — the whole-host CPU gate. One reading per planning pass; the
   // threshold is a percentage of the machine, and an unreadable reading opens
@@ -573,7 +576,6 @@ export function createSessionPool(input = {}) {
       : typeof opts.cpuSampler?.sample === "function"
         ? opts.cpuSampler
         : createCpuSampler({ windowMs: CPU_SAMPLE_WINDOW_MS });
-  const cpuPausePct = Number(opts.cpuPausePct ?? DEFAULT_CPU_PAUSE_PCT);
   // Set while the gate holds; the resume line reports how long it held.
   let cpuPausedSince = null;
 
@@ -1476,7 +1478,7 @@ export function createSessionPool(input = {}) {
               targetDir: options.cwd,
               workspaceCreatedAt: worker.workspace?.created_at ?? null,
               now: now(),
-              maxAgeMs: sessionMaxAgeMs,
+              maxAgeMs: getSessionMaxAgeMs(),
               poisonedSessions,
             });
     // BM-09 — a retry row that declined session inheritance or whose stored id
@@ -1695,6 +1697,7 @@ export function createSessionPool(input = {}) {
     if (!sameKind) {
       log(`session: ${key} role moved from ${storedKind} to ${actorKind} — starting a fresh conversation`);
     }
+    const currentSessionMaxAgeMs = getSessionMaxAgeMs();
     const storedAge =
       !sameKind || stored?.startedAt === undefined
         ? Number.POSITIVE_INFINITY
@@ -1702,7 +1705,7 @@ export function createSessionPool(input = {}) {
     const resumeId =
       options.sessionId !== undefined && options.sessionId !== null && sameKind
         ? options.sessionId
-        : storedAge < sessionMaxAgeMs
+        : storedAge < currentSessionMaxAgeMs
           ? stored?.sessionId ?? null
           : null;
     // TP-0594 — a restricted lane's board surface rides the session environment:
@@ -1736,7 +1739,7 @@ export function createSessionPool(input = {}) {
     };
     sessions.set(key, entry);
     if (
-      (options.sessionId === undefined && storedAge >= sessionMaxAgeMs && stored !== null) ||
+      (options.sessionId === undefined && storedAge >= currentSessionMaxAgeMs && stored !== null) ||
       !sameKind
     ) {
       // A fresh conversation supersedes the expired (or foreign-kind) handle,
@@ -2277,6 +2280,7 @@ export function createSessionPool(input = {}) {
    * @returns {boolean} true when no new turn may start
    */
   function cpuGatePaused(pendingRows) {
+    const cpuPausePct = getCpuPausePct();
     const usage = cpuSampler.sample();
     const usageText = usage === null ? UNKNOWN_VALUE : `${Math.round(usage)}%`;
     const paused = usage !== null && usage >= cpuPausePct;
@@ -2311,8 +2315,8 @@ export function createSessionPool(input = {}) {
     opts,
     stateDir,
     sessions,
-    projectConcurrency,
-    poolMax,
+    projectConcurrency: getProjectConcurrency,
+    poolMax: getPoolMax,
     now,
     log,
     cpuGatePaused,
@@ -2486,6 +2490,7 @@ export function createSessionPool(input = {}) {
     // through its queue row — every turn is one card, so the processing rows
     // are the live sessions. `claimedByProject` keeps `--project-concurrency`
     // honest across a project's worktrees, whose turns overlap.
+    const maxConcurrency = getMaxConcurrency();
     const processingRows = read.value.cards.filter(
       (row) => row.status === QUEUE_STATUS.PROCESSING && !isQuestionRow(row),
     ).length;
@@ -2717,6 +2722,7 @@ export function createSessionPool(input = {}) {
             !isQuestionRow(row) &&
             String(row.project ?? row.project_dir ?? row.target_dir ?? "") === project,
         ).length + (claimedByProject.get(project) ?? 0);
+      const projectConcurrency = getProjectConcurrency();
       const budget = Math.max(0, Math.min(globalBudget, projectConcurrency - projectLive));
       if (budget === 0) {
         log(`session: ${dir} is at its project concurrency cap — leaving ${cards.length} card(s) pending`);
@@ -3058,8 +3064,8 @@ export function createSessionPool(input = {}) {
           // No default wall-clock bound (ADR 0039); semantic watchdog bounds awake
           // idle silence vs tool-in-flight independently (BM-10 / TP-0583).
           const rawResult = await entry.handle.send(`${fallback}${prompt}`, {
-            idleTimeoutMs: turnIdleMs,
-            toolTimeoutMs: turnToolMs,
+            idleTimeoutMs: getTurnIdleMs(),
+            toolTimeoutMs: getTurnToolMs(),
           });
           const observedEvents = Number(entry.turnToolsObserved ?? 0);
           let result = rawResult;
@@ -3792,7 +3798,9 @@ export function createSessionPool(input = {}) {
           log(`session: worker ${entry.key} — its workspace is gone; will start fresh`);
           continue;
         }
-        if (sessionMaxAgeMs > 0 && age > sessionMaxAgeMs) {
+        const currentSessionMaxAgeMs = getSessionMaxAgeMs();
+        const currentProjectIdleMs = getProjectIdleMs();
+        if (currentSessionMaxAgeMs > 0 && age > currentSessionMaxAgeMs) {
           entry.worker.needsReplay = true;
           entry.worker.status = "idle";
           await closeEntry(entry, { dropSession: false });
@@ -3804,7 +3812,7 @@ export function createSessionPool(input = {}) {
           }
           persistState();
           log(`session: worker ${entry.key} reached max-age — will replay on the next dispatch`);
-        } else if (projectIdleMs >= 0 && idle > projectIdleMs) {
+        } else if (currentProjectIdleMs >= 0 && idle > currentProjectIdleMs) {
           entry.worker.status = "idle";
           await closeEntry(entry, { dropSession: false });
           log(`session: worker ${entry.key} idle — closed; resume id kept`);
@@ -3822,10 +3830,12 @@ export function createSessionPool(input = {}) {
         log(`session: lane session ${entry.key} — its directory is gone; closed`);
         continue;
       }
-      if (sessionMaxAgeMs > 0 && age > sessionMaxAgeMs) {
+      const currentSessionMaxAgeMs = getSessionMaxAgeMs();
+      const currentProjectIdleMs = getProjectIdleMs();
+      if (currentSessionMaxAgeMs > 0 && age > currentSessionMaxAgeMs) {
         await closeEntry(entry, { dropSession: true });
         log(`session: lane session ${entry.key} reached max-age — fresh next batch`);
-      } else if (projectIdleMs >= 0 && idle > projectIdleMs) {
+      } else if (currentProjectIdleMs >= 0 && idle > currentProjectIdleMs) {
         await closeEntry(entry, { dropSession: false });
         log(`session: lane session ${entry.key} idle — closed; resume id kept`);
       }
@@ -4813,7 +4823,7 @@ export async function runSession(opts, deps = {}) {
   let ticking = false;
   let inFlightTick = null;
   let firstTickDone = false;
-  const interval = setInterval(() => {
+  const runMainTick = () => {
     // A turn can outlive many poll intervals; a second concurrent tick would
     // re-read the same queues for no gain. A stopping pool accepts no new tick.
     if (stopping || ticking) return;
@@ -4833,14 +4843,14 @@ export async function runSession(opts, deps = {}) {
           deps.onFirstTick?.();
         }
       });
-  }, Math.max(50, Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs)));
+  };
   // Questions have their own clock. The dispatch tick awaits worker turns, and a
   // worker holding for an answer is exactly when the director lane must still be
   // routed; sharing the tick would serialize the answer behind the very turn it
   // is meant to unblock.
   let routingQuestions = false;
   let inFlightQuestions = null;
-  const questionInterval = setInterval(() => {
+  const runQuestionTick = () => {
     if (stopping || routingQuestions) return;
     routingQuestions = true;
     inFlightQuestions = pool
@@ -4850,7 +4860,7 @@ export async function runSession(opts, deps = {}) {
         routingQuestions = false;
         inFlightQuestions = null;
       });
-  }, Math.max(50, Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs)));
+  };
   // The heartbeat is independent of the tick: while a turn is in flight the
   // state file must still say "the pool is here". A failed write (a full disk,
   // an I/O error, a throwing clock) is one record, not a dead pool: the next
@@ -4897,10 +4907,6 @@ export async function runSession(opts, deps = {}) {
         inFlightDrain = null;
       });
   };
-  const interruptInterval = setInterval(
-    interruptTick,
-    Math.max(50, Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs)),
-  );
   // TP-0576 — the redelivery clock, on the interrupt clock's cadence: the
   // common pass is one readdir of an empty directory, and a record that could
   // not be applied (a busy queue lock, an unreadable board) waits one beat,
@@ -4918,11 +4924,49 @@ export async function runSession(opts, deps = {}) {
         inFlightDeliveries = null;
       });
   };
-  const deliveryScanMs =
-    Number.isFinite(deps.deliveryScanMs) && deps.deliveryScanMs > 0
-      ? deps.deliveryScanMs
-      : Math.max(50, Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs));
-  const deliveryInterval = setInterval(deliveryTick, deliveryScanMs);
+  const hasExplicitDeliveryScanMs = Number.isFinite(deps.deliveryScanMs) && deps.deliveryScanMs > 0;
+  let currentPollMs = Math.max(50, Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs));
+  let interval = null;
+  let questionInterval = null;
+  let interruptInterval = null;
+  let deliveryInterval = hasExplicitDeliveryScanMs
+    ? setInterval(deliveryTick, Number(deps.deliveryScanMs))
+    : null;
+  const armPollTimers = (pollMs) => {
+    if (interval !== null) clearInterval(interval);
+    if (questionInterval !== null) clearInterval(questionInterval);
+    if (interruptInterval !== null) clearInterval(interruptInterval);
+    if (!hasExplicitDeliveryScanMs && deliveryInterval !== null) clearInterval(deliveryInterval);
+    interval = null;
+    questionInterval = null;
+    interruptInterval = null;
+    if (!hasExplicitDeliveryScanMs) deliveryInterval = null;
+    if (stopping) return;
+    interval = setInterval(runMainTick, pollMs);
+    questionInterval = setInterval(runQuestionTick, pollMs);
+    interruptInterval = setInterval(interruptTick, pollMs);
+    if (!hasExplicitDeliveryScanMs) {
+      deliveryInterval = setInterval(deliveryTick, pollMs);
+    }
+  };
+  armPollTimers(currentPollMs);
+
+  const configWatch = createSupervisorConfigManager({
+    opts,
+    env: deps.env ?? opts?.rawEnv ?? process.env,
+    processEnv: deps.processEnv,
+    log,
+    intervalMs: deps.configWatchIntervalMs ?? opts?.configWatchIntervalMs,
+    onKindReload: ({ opts: updated }) => {
+      if (stopping) return;
+      const nextPollMs = Math.max(50, Number(updated.sessionPollMs ?? SESSION_DEFAULTS.pollMs));
+      if (nextPollMs !== currentPollMs) {
+        currentPollMs = nextPollMs;
+        armPollTimers(currentPollMs);
+        log(`session: rescheduled poll clocks to ${currentPollMs}ms`);
+      }
+    },
+  });
   // TP-0799 — periodic runtime orphan-child scan clock.
   let inFlightOrphanScan = null;
   const orphanScanCadenceMs =
@@ -5025,10 +5069,11 @@ export async function runSession(opts, deps = {}) {
       // bounded drain the daemon gives a continue. A pass that outlives the
       // bound is abandoned: a restart must not wait out a 30-minute turn.
       stopping = true;
-      clearInterval(interval);
-      clearInterval(questionInterval);
-      clearInterval(interruptInterval);
-      clearInterval(deliveryInterval);
+      configWatch.stop();
+      if (interval !== null) clearInterval(interval);
+      if (questionInterval !== null) clearInterval(questionInterval);
+      if (interruptInterval !== null) clearInterval(interruptInterval);
+      if (deliveryInterval !== null) clearInterval(deliveryInterval);
       clearInterval(orphanScanInterval);
       clearInterval(heartbeat);
       if (modelCatalogInterval !== null) clearInterval(modelCatalogInterval);

@@ -23,24 +23,33 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import {
   CLI_MAX_OUTPUT_BYTES,
   CLI_TIMEOUT_MS,
+  ENV_FILE_ENV,
   EVENT_STREAM_LINE,
+  LOG_KEEP_DEFAULT,
+  LOG_KEEP_ENV,
+  LOG_LEVEL_ENV,
+  LOG_MAX_BYTES_DEFAULT,
+  LOG_MAX_BYTES_ENV,
   UNKNOWN_VALUE,
   URL_ENV,
 } from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
+import { loadEnvFile } from "../foundation/env-config.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 import { renameSyncWithRetry } from "../foundation/fs-atomic.mjs";
 import { STOP_DRAIN_MS, wedgeKillAction } from "../foundation/loop-state.mjs";
+import { resolveEnvFilePath } from "../foundation/runtime-locator.mjs";
 import { probeHealth } from "../foundation/transport/autostart.mjs";
 import { readPointer } from "../foundation/transport/runtime.mjs";
 import {
   createFileSink,
   createLogger as createFoundationLogger,
+  envPositiveInt,
   levelFromEnv,
   stderrSink,
 } from "../foundation/log.mjs";
@@ -619,11 +628,63 @@ export function readPeerLastOk(path) {
  * @param {{log: string, dryRun?: boolean, logLevel?: string, actorKind?: string}} opts
  * @returns {((line: string, meta?: {level?: string, event?: string, [field: string]: unknown}) => void) & {close: () => void}}
  */
-export function createLogger(opts) {
-  const level = opts.logLevel ?? levelFromEnv(process.env).level;
-  const file = opts.dryRun ? null : createFileSink({ path: opts.log });
+/**
+ * Locate the shared `.env` file for a supervisor process, or `null` when bare
+ * options carry no path/repo locator (tests that construct minimal `opts`).
+ *
+ * Precedence mirrors `taskctl`: `--env-file` (`opts.envFile`) >
+ * `MEERKAT_TASKPANEL_ENV_FILE` > `<opts.repo>/.env`.
+ *
+ * @param {object} [opts]
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string|null}
+ */
+export function resolveSharedEnvPath(opts = {}, env = process.env) {
+  if (typeof opts?.envFile === "string" && opts.envFile.trim() !== "") {
+    return resolve(opts.envFile.trim());
+  }
+  const envOverride = env?.[ENV_FILE_ENV];
+  if (typeof envOverride === "string" && envOverride.trim() !== "") {
+    return resolve(envOverride.trim());
+  }
+  if (typeof opts?.repo === "string" && opts.repo.trim() !== "") {
+    return resolveEnvFilePath({ root: opts.repo.trim(), env });
+  }
+  return null;
+}
+
+/**
+ * Best-effort read of the shared `.env` merged under `env` for initial logger
+ * setup. Never throws: logging must not fail a caller on a bad or absent file.
+ *
+ * @param {object} [opts]
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {NodeJS.ProcessEnv}
+ */
+function effectiveSharedEnvForLogger(opts = {}, env = process.env) {
+  const sharedFile = resolveSharedEnvPath(opts, env);
+  if (sharedFile === null) return env ?? {};
+  try {
+    const loaded = loadEnvFile({
+      env: { ...(env ?? {}), [ENV_FILE_ENV]: sharedFile },
+    });
+    return loaded.env;
+  } catch {
+    return env ?? {};
+  }
+}
+
+export function createLogger(opts, env = process.env) {
+  const effectiveEnv = effectiveSharedEnvForLogger(opts, env);
+  const levelInfo =
+    opts.logLevel !== undefined
+      ? { level: opts.logLevel, valid: true, raw: null }
+      : levelFromEnv(effectiveEnv);
+  const maxBytes = envPositiveInt(effectiveEnv[LOG_MAX_BYTES_ENV], LOG_MAX_BYTES_DEFAULT);
+  const keep = envPositiveInt(effectiveEnv[LOG_KEEP_ENV], LOG_KEEP_DEFAULT);
+  const file = opts.dryRun ? null : createFileSink({ path: opts.log, maxBytes, keep });
   const base = createFoundationLogger({
-    level,
+    level: levelInfo.level,
     component: "supervisor",
     // One file holds every actor kind's lines, so each line names its kind.
     // `unknown` keeps the field shaped for a caller that has no parsed opts.
@@ -644,7 +705,23 @@ export function createLogger(opts) {
       message: String(line),
     });
   };
+  log.setLevel = (next) => base.setLevel(next);
+  log.setSinkParams = (params) => file?.setParams?.(params);
+  log.sinkParams = () => file?.params?.() ?? null;
+  Object.defineProperty(log, "level", {
+    get: () => base.level,
+    enumerable: true,
+  });
+  log.sinks = base.sinks;
   log.close = () => base.close();
+  if (!levelInfo.valid) {
+    log(`invalid ${LOG_LEVEL_ENV}=${levelInfo.raw}; using ${levelInfo.level}`, {
+      level: "warn",
+      event: "log_level_invalid",
+      value: levelInfo.raw,
+      fallback: levelInfo.level,
+    });
+  }
   return log;
 }
 
@@ -766,8 +843,10 @@ export function boardProbeUrl({ opts = {}, env = process.env, pointer = readPoin
   if (typeof opts?.url === "string" && opts.url.trim() !== "") return opts.url.trim();
   const configured = env?.[URL_ENV];
   if (typeof configured === "string" && configured.trim() !== "") return configured.trim();
+  const fromShared = opts?.sharedEnv?.[URL_ENV];
+  if (typeof fromShared === "string" && fromShared.trim() !== "") return fromShared.trim();
   try {
-    const found = pointer({ env });
+    const found = pointer({ env: opts?.sharedEnv ?? env });
     return typeof found?.url === "string" && found.url.trim() !== "" ? found.url.trim() : null;
   } catch {
     return null;
