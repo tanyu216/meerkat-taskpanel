@@ -24,7 +24,9 @@ import {
   createPerSessionAdapter,
   extractNpmCmdTarget,
   interruptWithSignal,
+  isProcessGroupAlive,
   prepareSpawn,
+  signalProcessTarget,
   terminateChildProcess,
 } from "../../src/orchestrator/kind-session.mjs";
 import { ERROR_CODE, isDomainError } from "../../src/foundation/errors.mjs";
@@ -1371,5 +1373,915 @@ describe("TP-0799 — close(), spec.closeSession, and pool.close() SIGKILL escal
     await rpcPool.close();
     assert.equal(isPidAlive(rpcPid), false, "JSON-RPC server must still be terminated even when spec.closeSession throws");
     assert.equal(logs.filter((e) => e.meta?.event === "session_close_hook_failed").length >= 2, true);
+  });
+});
+
+describe("TP-0800 — process-group kill, sessions Set cleanup, and JSON-RPC server eviction/rebuild", () => {
+  function isPidAlive(pid) {
+    if (!Number.isInteger(pid) || pid <= 1) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return err?.code === "EPERM";
+    }
+  }
+
+  async function waitUntil(predicate, timeoutMs = 3_000, stepMs = 20) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return true;
+      await new Promise((r) => setTimeout(r, stepMs));
+    }
+    return predicate();
+  }
+
+  it("signalProcessTarget and isProcessGroupAlive target -pid on POSIX, stay child-only on win32, and guard against killing pool itself", () => {
+    // POSIX detached -> signals negative pid (process group).
+    const posixCalls = [];
+    signalProcessTarget({
+      pid: 43210,
+      signal: "SIGKILL",
+      detached: true,
+      platform: "linux",
+      killProcess: (target, sig) => posixCalls.push(["killProcess", target, sig]),
+      killChild: (sig) => posixCalls.push(["killChild", sig]),
+    });
+    assert.deepEqual(posixCalls, [["killProcess", -43210, "SIGKILL"]]);
+
+    // POSIX detached with ESRCH fallback -> falls back to direct child kill.
+    const fallbackCalls = [];
+    signalProcessTarget({
+      pid: 43210,
+      signal: "SIGTERM",
+      detached: true,
+      platform: "darwin",
+      killProcess: (target, sig) => {
+        fallbackCalls.push(["killProcess", target, sig]);
+        const err = new Error("ESRCH");
+        err.code = "ESRCH";
+        throw err;
+      },
+      killChild: (sig) => fallbackCalls.push(["killChild", sig]),
+    });
+    assert.deepEqual(fallbackCalls, [
+      ["killProcess", -43210, "SIGTERM"],
+      ["killChild", "SIGTERM"],
+    ]);
+
+    // Windows -> never sends negative PID; uses child.kill only.
+    const winCalls = [];
+    signalProcessTarget({
+      pid: 43210,
+      signal: "SIGKILL",
+      detached: true,
+      platform: "win32",
+      killProcess: (target, sig) => winCalls.push(["killProcess", target, sig]),
+      killChild: (sig) => winCalls.push(["killChild", sig]),
+    });
+    assert.deepEqual(winCalls, [["killChild", "SIGKILL"]]);
+    assert.equal(
+      isProcessGroupAlive(43210, {
+        detached: true,
+        platform: "win32",
+        killProcess: () => {
+          throw new Error("must not probe -pid on win32");
+        },
+      }),
+      false,
+    );
+
+    // Unsafe PIDs (0, 1, negative, null, process.pid) must NEVER invoke process.kill(-pid).
+    for (const badPid of [0, 1, -10, null, undefined, NaN, process.pid]) {
+      const badCalls = [];
+      signalProcessTarget({
+        pid: badPid,
+        signal: "SIGKILL",
+        detached: true,
+        platform: "linux",
+        killProcess: (target, sig) => badCalls.push(["killProcess", target, sig]),
+        killChild: (sig) => badCalls.push(["killChild", sig]),
+      });
+      assert.equal(
+        badCalls.some(([fn]) => fn === "killProcess"),
+        false,
+        `must never call killProcess for unsafe pid=${String(badPid)}`,
+      );
+      if (badPid === process.pid) {
+        assert.deepEqual(badCalls, [], "must never signal pool's own process.pid");
+      }
+      assert.equal(
+        isProcessGroupAlive(badPid, {
+          detached: true,
+          platform: "linux",
+          killProcess: () => {
+            throw new Error(`must not probe unsafe pid=${String(badPid)}`);
+          },
+        }),
+        false,
+      );
+    }
+
+    // isProcessGroupAlive on POSIX: alive on success or EPERM, dead on ESRCH.
+    assert.equal(
+      isProcessGroupAlive(43210, {
+        detached: true,
+        platform: "linux",
+        killProcess: (target, sig) => {
+          assert.equal(target, -43210);
+          assert.equal(sig, 0);
+        },
+      }),
+      true,
+    );
+    assert.equal(
+      isProcessGroupAlive(43210, {
+        detached: true,
+        platform: "linux",
+        killProcess: () => {
+          const err = new Error("EPERM");
+          err.code = "EPERM";
+          throw err;
+        },
+      }),
+      true,
+    );
+    assert.equal(
+      isProcessGroupAlive(43210, {
+        detached: true,
+        platform: "linux",
+        killProcess: () => {
+          const err = new Error("ESRCH");
+          err.code = "ESRCH";
+          throw err;
+        },
+      }),
+      false,
+    );
+  });
+
+  it("cleans up grandchildren in independent process group on POSIX (both stubborn parent and clean-exit parent)", async (t) => {
+    if (skipOnWindows(t, "POSIX process-group kill semantics")) return;
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "spawn-grandchild.mjs",
+      `
+      import { spawn } from "node:child_process";
+      import readline from "node:readline";
+      const mode = process.env.PARENT_MODE || "stubborn";
+      if (mode === "stubborn") {
+        process.on("SIGTERM", () => {});
+        process.on("SIGINT", () => {});
+      }
+      let gc = null;
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const { prompt } = JSON.parse(line);
+        if (prompt === "spawn") {
+          gc = spawn(process.execPath, ["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);'], {
+            stdio: "ignore",
+          });
+          console.log(JSON.stringify({ type: "done", result: String(gc.pid) }));
+          return;
+        }
+        if (prompt === "crash") {
+          process.exit(1);
+        }
+      });
+      if (mode === "stubborn") setInterval(() => {}, 1000);
+      `,
+    );
+
+    const createGcPool = createPerSessionAdapter({
+      actorKind: "gc-test",
+      defaultBin: "gc-test",
+      args: () => [],
+      send(prompt, ctx) {
+        ctx.writeJson({ prompt });
+      },
+      onLine(msg, ctx) {
+        if (msg.type === "done") ctx.finish({ ok: true, terminal: true, result: msg.result });
+      },
+    });
+
+    // Case 1: Parent ignores SIGTERM, grandchild ignores SIGTERM -> session.close() kills entire process group.
+    {
+      const pool = createGcPool({
+        opts: { closeStdinGraceMs: 40, closeTermGraceMs: 60, closeKillGraceMs: 1000 },
+        env: { ...process.env, PARENT_MODE: "stubborn" },
+        log: () => {},
+        bin,
+      });
+      const session = pool.openSession({ cwd: dir });
+      const res = await session.send("spawn");
+      assert.equal(res.ok, true);
+      const childPid = session.pid;
+      const gcPid = Number(res.result);
+      assert.ok(Number.isInteger(gcPid) && gcPid > 1);
+      t.after(() => {
+        for (const p of [childPid, gcPid]) {
+          try {
+            if (p) process.kill(p, "SIGKILL");
+          } catch {}
+        }
+      });
+      assert.equal(isPidAlive(gcPid), true, "grandchild should be alive before close");
+
+      const closed = await session.close();
+      assert.equal(closed.method, "sigkill");
+      assert.equal(isPidAlive(childPid), false, "child must be dead after close");
+      assert.equal(isPidAlive(gcPid), false, "SIGTERM-ignoring grandchild must be killed via process group, not escape to PID 1");
+    }
+
+    // Case 2: Parent exits cleanly on stdin EOF while grandchild ignores SIGTERM -> close() still kills process group.
+    {
+      const pool = createGcPool({
+        opts: { closeStdinGraceMs: 100, closeTermGraceMs: 60, closeKillGraceMs: 1000 },
+        env: { ...process.env, PARENT_MODE: "clean" },
+        log: () => {},
+        bin,
+      });
+      const session = pool.openSession({ cwd: dir });
+      const res = await session.send("spawn");
+      assert.equal(res.ok, true);
+      const childPid = session.pid;
+      const gcPid = Number(res.result);
+      t.after(() => {
+        for (const p of [childPid, gcPid]) {
+          try {
+            if (p) process.kill(p, "SIGKILL");
+          } catch {}
+        }
+      });
+      assert.equal(isPidAlive(gcPid), true);
+
+      const closed = await session.close();
+      assert.equal(closed.method, "sigkill");
+      assert.equal(isPidAlive(childPid), false);
+      assert.equal(isPidAlive(gcPid), false, "lingering grandchild after parent clean exit must still be reaped");
+    }
+
+    // Case 3: Parent crashes unexpectedly (onExit without close()) -> orphan grandchild in process group is reaped.
+    {
+      const pool = createGcPool({
+        opts: { closeStdinGraceMs: 40, closeTermGraceMs: 60, closeKillGraceMs: 1000 },
+        env: { ...process.env, PARENT_MODE: "clean" },
+        log: () => {},
+        bin,
+      });
+      const session = pool.openSession({ cwd: dir });
+      const res = await session.send("spawn");
+      assert.equal(res.ok, true);
+      const childPid = session.pid;
+      const gcPid = Number(res.result);
+      t.after(() => {
+        for (const p of [childPid, gcPid]) {
+          try {
+            if (p) process.kill(p, "SIGKILL");
+          } catch {}
+        }
+      });
+      const crashRes = await session.send("crash");
+      assert.equal(crashRes.ok, false);
+      const gcDead = await waitUntil(() => !isPidAlive(gcPid), 2_000);
+      assert.equal(gcDead, true, "grandchild must not escape to PID 1 when parent crashes unexpectedly");
+      assert.equal(pool.size, 0, "crashed per-session handle must be removed from sessions Set on onExit");
+    }
+  });
+
+  it("createPerSessionAdapter removes sessions on onExit, onSpawnError, and close() without double-closing on pool.close()", async () => {
+    const dir = makeTempDir();
+    const closeHookCalls = [];
+    const bin = makeFakeCli(
+      dir,
+      "per-session-leak-check.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const { prompt } = JSON.parse(line);
+        if (prompt === "die") process.exit(2);
+        console.log(JSON.stringify({ type: "done", result: "ok" }));
+      });
+      `,
+    );
+
+    const createTrackPool = createPerSessionAdapter({
+      actorKind: "track-per",
+      defaultBin: "track-per",
+      args: () => [],
+      send(prompt, ctx) {
+        ctx.writeJson({ prompt });
+      },
+      onLine(msg, ctx) {
+        if (msg.type === "done") ctx.finish({ ok: true, terminal: true, result: msg.result });
+      },
+      closeSession(ctx) {
+        closeHookCalls.push(ctx.pid);
+        ctx.endStdin();
+      },
+    });
+
+    const pool = createTrackPool({ opts: {}, log: () => {}, bin });
+    const s1 = pool.openSession({ cwd: dir });
+    const s2 = pool.openSession({ cwd: dir });
+    assert.equal(pool.size, 2);
+
+    assert.equal((await s1.send("hi")).ok, true);
+    await s1.close();
+    assert.equal(pool.size, 1, "pool.size must drop after session.close()");
+
+    // s2 exits unexpectedly without session.close() -> onExit must delete it from sessions.
+    const died = await s2.send("die");
+    assert.equal(died.ok, false);
+    assert.equal(pool.size, 0, "pool.size must drop to 0 on child onExit");
+
+    const closeCallsBeforePoolClose = closeHookCalls.length;
+    await pool.close();
+    assert.equal(
+      closeHookCalls.length,
+      closeCallsBeforePoolClose,
+      "pool.close() must not re-invoke close() on already removed historical sessions",
+    );
+
+    // Spawn error -> onSpawnError must delete handle from sessions.
+    const badPool = createTrackPool({ opts: {}, log: () => {}, bin: join(dir, "does-not-exist-bin") });
+    const sBad = badPool.openSession({ cwd: dir });
+    const badRes = await sBad.send("hi");
+    assert.equal(badRes.ok, false);
+    assert.equal(badPool.size, 0, "pool.size must drop to 0 on onSpawnError");
+    await badPool.close();
+  });
+
+  it("createJsonRpcAdapter deletes closed sessions, stops routing notifications to them, evicts idle servers, and rebuilds after crash/spawn error", async (t) => {
+    const dir = makeTempDir();
+    const routedTo = [];
+    const rpcBin = makeFakeCli(
+      dir,
+      "rpc-lifecycle.mjs",
+      `
+      import { spawn } from "node:child_process";
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      let seq = 1;
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { pid: process.pid } }));
+          return;
+        }
+        if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "s-" + (seq++) } }));
+          return;
+        }
+        if (msg.method === "prompt") {
+          const text = msg.params.prompt;
+          if (text === "broadcast") {
+            console.log(JSON.stringify({ jsonrpc: "2.0", method: "ping", params: { note: "all" } }));
+            console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: "pid=" + process.pid } }));
+            return;
+          }
+          if (text === "crash") {
+            process.exit(1);
+          }
+          if (text === "spawn-gc") {
+            const gc = spawn(process.execPath, ["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);'], {
+              stdio: "ignore",
+            });
+            console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: String(gc.pid) } }));
+            return;
+          }
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: "pid=" + process.pid } }));
+        }
+      });
+      `,
+    );
+
+    const createLifecyclePool = createJsonRpcAdapter({
+      actorKind: "rpc-life",
+      defaultBin: "rpc-life",
+      serverArgs: () => [],
+      async handshake({ requestRaw }) {
+        await requestRaw("initialize", {});
+      },
+      routeKey: (_m, params) => params?.sid,
+      async open({ cwd }, ctx) {
+        const res = await ctx.rpc.request("open", { cwd });
+        ctx.setRouteId(res.sid);
+        ctx.learnSessionId(res.sid);
+        return { ok: true };
+      },
+      send(prompt, ctx) {
+        return ctx.rpc
+          .request("prompt", { sid: ctx.sessionId, prompt })
+          .then((res) => ctx.finish({ ok: true, terminal: true, result: res.text }));
+      },
+      onNotification(_method, _params, ctx) {
+        routedTo.push(ctx.sessionId);
+      },
+    });
+
+    // 1. Multi-session sharing, sessions.delete on close, notification routing isolation, and idle server eviction.
+    const pool = createLifecyclePool({
+      opts: { closeStdinGraceMs: 80, closeTermGraceMs: 80, closeKillGraceMs: 1000 },
+      log: () => {},
+      bin: rpcBin,
+    });
+    t.after(() => pool.close());
+
+    const s1 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "alpha" } });
+    const s2 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "alpha" } });
+    assert.equal(pool.size, 2);
+    assert.equal((await s1.send("hi")).ok, true);
+    assert.equal((await s2.send("hi")).ok, true);
+    const serverPid1 = s1.pid;
+    assert.equal(s2.pid, serverPid1);
+    assert.deepEqual(pool.pids, [serverPid1]);
+
+    // Close s1 -> pool.size drops to 1; server stays alive because s2 is still open.
+    await s1.close();
+    assert.equal(pool.size, 1);
+    assert.deepEqual(pool.pids, [serverPid1]);
+    assert.equal(isPidAlive(serverPid1), true);
+
+    // Broadcast notification must NOT be delivered to closed s1.
+    routedTo.length = 0;
+    const bcast = await s2.send("broadcast");
+    assert.equal(bcast.ok, true);
+    assert.deepEqual(routedTo, [s2.sessionId], "closed session must not receive notifications");
+
+    // On POSIX, spawn a stubborn grandchild under the server before closing the last session.
+    let gcPid = null;
+    if (process.platform !== "win32") {
+      const gcRes = await s2.send("spawn-gc");
+      assert.equal(gcRes.ok, true);
+      gcPid = Number(gcRes.result);
+      assert.equal(isPidAlive(gcPid), true);
+      t.after(() => {
+        try {
+          if (gcPid) process.kill(gcPid, "SIGKILL");
+        } catch {}
+      });
+    }
+
+    // Close s2 (last session) -> pool.size drops to 0 and idle server (plus grandchild) is evicted & terminated.
+    await s2.close();
+    assert.equal(pool.size, 0);
+    assert.deepEqual(pool.pids, []);
+    assert.equal(isPidAlive(serverPid1), false, "idle JSON-RPC server must be evicted and terminated when size reaches 0");
+    if (gcPid !== null) {
+      assert.equal(isPidAlive(gcPid), false, "grandchild spawned by evicted JSON-RPC server must also be terminated");
+    }
+
+    // 2. Opening a session again after eviction spawns a fresh healthy server, then crashing it allows immediate rebuild.
+    const s3 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "alpha" } });
+    const r3 = await s3.send("hi");
+    assert.equal(r3.ok, true);
+    const serverPid2 = s3.pid;
+    assert.notEqual(serverPid2, serverPid1);
+
+    const crashed = await s3.send("crash");
+    assert.equal(crashed.ok, false);
+    assert.equal(pool.size, 0, "pool.size must drop to 0 on server crash");
+    assert.deepEqual(pool.pids, [], "dead server must be removed from servers Map on crash");
+
+    const s4 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "alpha" } });
+    const r4 = await s4.send("hi");
+    assert.equal(r4.ok, true, `same agentEnv must rebuild a fresh healthy server after crash: ${r4.error}`);
+    assert.notEqual(s4.pid, serverPid2);
+    await s4.close();
+    assert.equal(pool.size, 0);
+    assert.deepEqual(pool.pids, []);
+
+    // 3. Spawn error removes dead server entry from servers Map.
+    const badPool = createLifecyclePool({ opts: {}, log: () => {}, bin: join(dir, "missing-rpc-bin") });
+    const badSession = badPool.openSession({ cwd: dir });
+    const badOut = await badSession.send("hi");
+    assert.equal(badOut.ok, false);
+    assert.equal(badPool.size, 0);
+    assert.deepEqual(badPool.pids, []);
+    await badPool.close();
+
+    // 4. Configurable bounded serverIdleGraceMs reuses warm server within grace and evicts once expired.
+    const gracePool = createLifecyclePool({
+      opts: { serverIdleGraceMs: 120, closeStdinGraceMs: 80, closeTermGraceMs: 80, closeKillGraceMs: 1000 },
+      log: () => {},
+      bin: rpcBin,
+    });
+    t.after(() => gracePool.close());
+    const g1 = gracePool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "warm" } });
+    assert.equal((await g1.send("hi")).ok, true);
+    const warmPid = g1.pid;
+    await g1.close();
+    assert.equal(gracePool.size, 0);
+    assert.deepEqual(gracePool.pids, [warmPid], "server stays warm during bounded serverIdleGraceMs");
+
+    // Reopen within grace window -> cancels idle timer and reuses warmPid.
+    const g2 = gracePool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "warm" } });
+    assert.equal((await g2.send("hi")).ok, true);
+    assert.equal(g2.pid, warmPid, "reopening within serverIdleGraceMs must reuse the warm server");
+    await g2.close();
+    assert.equal(gracePool.size, 0);
+
+    // Wait past grace window -> server is evicted and terminated.
+    const evicted = await waitUntil(() => gracePool.pids.length === 0 && !isPidAlive(warmPid), 2_000);
+    assert.equal(evicted, true, "server must be evicted after serverIdleGraceMs expires");
+
+    // 5. Eviction failure (SESSION_CLOSE_FAILED) propagates cleanly on session.close() without unhandledRejection.
+    if (process.platform !== "win32") {
+      const stubbornRpcBin = makeFakeCli(
+        dir,
+        "stubborn-evict-rpc.mjs",
+        `
+        import readline from "node:readline";
+        process.on("SIGTERM", () => {});
+        const rl = readline.createInterface({ input: process.stdin });
+        rl.on("line", (line) => {
+          const msg = JSON.parse(line);
+          if (msg.method === "initialize") console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+          else if (msg.method === "open") console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "st-1" } }));
+          else if (msg.method === "prompt") console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: "ok" } }));
+        });
+        setInterval(() => {}, 1000);
+        `,
+      );
+      const unhandled = [];
+      const onUnhandled = (reason) => unhandled.push(reason);
+      process.on("unhandledRejection", onUnhandled);
+      t.after(() => process.off("unhandledRejection", onUnhandled));
+      const failPool = createLifecyclePool({
+        opts: { closeStdinGraceMs: 20, closeTermGraceMs: 20, closeKillGraceMs: 0 },
+        log: () => {},
+        bin: stubbornRpcBin,
+      });
+      const st = failPool.openSession({ cwd: dir });
+      assert.equal((await st.send("hi")).ok, true);
+      const stPid = st.pid;
+      t.after(() => {
+        try {
+          if (stPid) process.kill(stPid, "SIGKILL");
+        } catch {}
+      });
+      await assert.rejects(
+        () => st.close(),
+        (err) => isDomainError(err) && err.code === ERROR_CODE.SESSION_CLOSE_FAILED,
+      );
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(unhandled.length, 0, "idle eviction rejection must not emit unhandledRejection");
+      await failPool.close();
+    }
+  });
+
+  it("createJsonRpcAdapter evicts and terminates live server when initialize handshake fails and on serverFor replacement", async (t) => {
+    const dir = makeTempDir();
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    t.after(() => process.off("unhandledRejection", onUnhandled));
+
+    const counterPath = join(dir, "init-count.txt");
+    const initFailThenOkBin = makeFakeCli(
+      dir,
+      "rpc-init-fail-alive.mjs",
+      `
+      import { existsSync, readFileSync, writeFileSync } from "node:fs";
+      import readline from "node:readline";
+      const counterPath = process.env.INIT_COUNTER_FILE;
+      let count = 0;
+      if (counterPath && existsSync(counterPath)) {
+        count = Number(readFileSync(counterPath, "utf8").trim()) || 0;
+      }
+      count += 1;
+      if (counterPath) writeFileSync(counterPath, String(count));
+      const failInit = process.env.ALWAYS_FAIL_INIT === "1" || count === 1;
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          if (failInit) {
+            console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: "init refused" } }));
+          } else {
+            console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { pid: process.pid } }));
+          }
+          return;
+        }
+        if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "ok-" + process.pid } }));
+          return;
+        }
+        if (msg.method === "prompt") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: "pid=" + process.pid } }));
+        }
+      });
+      // Keep the process alive even after initialize error or stdin EOF until signalled.
+      setInterval(() => {}, 1000);
+      `,
+    );
+
+    const createInitTestPool = createJsonRpcAdapter({
+      actorKind: "rpc-init-fail",
+      defaultBin: "rpc-init-fail",
+      serverArgs: () => [],
+      async handshake({ requestRaw }) {
+        await requestRaw("initialize", {});
+      },
+      routeKey: (_m, params) => params?.sid,
+      async open({ cwd }, ctx) {
+        const res = await ctx.rpc.request("open", { cwd });
+        ctx.setRouteId(res.sid);
+        ctx.learnSessionId(res.sid);
+        return { ok: true };
+      },
+      send(prompt, ctx) {
+        return ctx.rpc
+          .request("prompt", { sid: ctx.sessionId, prompt })
+          .then((res) => ctx.finish({ ok: true, terminal: true, result: res.text }));
+      },
+      onNotification() {},
+    });
+
+    // 1. Default (serverIdleGraceMs = 0): initialize error with live server evicts & kills p1, then rebuilds p2.
+    {
+      const pool = createInitTestPool({
+        opts: { closeStdinGraceMs: 40, closeTermGraceMs: 60, closeKillGraceMs: 1000 },
+        env: { ...process.env, INIT_COUNTER_FILE: counterPath },
+        log: () => {},
+        bin: initFailThenOkBin,
+      });
+      const pidsToReap = [];
+      t.after(async () => {
+        await pool.close().catch(() => {});
+        for (const p of pidsToReap) {
+          try {
+            if (p) process.kill(p, "SIGKILL");
+          } catch {}
+        }
+      });
+
+      const s1 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "a" } });
+      const p1 = s1.pid;
+      pidsToReap.push(p1);
+      const r1 = await s1.send("hi");
+      assert.equal(r1.ok, false);
+      assert.equal(pool.size, 0, "pool.size must drop to 0 after initialize failure");
+      assert.deepEqual(pool.pids, [], "live handshake-failed server must be evicted from pool.pids");
+      assert.equal(isPidAlive(p1), false, "live server whose initialize failed must be terminated immediately");
+
+      const s2 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "a" } });
+      const p2 = s2.pid;
+      pidsToReap.push(p2);
+      assert.notEqual(p2, p1, "reopened session must spawn a fresh server process");
+      const r2 = await s2.send("hi");
+      assert.equal(r2.ok, true, `rebuilt server should succeed: ${r2.error}`);
+      await s2.close();
+      await pool.close();
+      assert.equal(isPidAlive(p1), false);
+      assert.equal(isPidAlive(p2), false);
+      assert.equal(pool.size, 0);
+      assert.deepEqual(pool.pids, []);
+    }
+
+    // 2. Bounded serverIdleGraceMs > 0: init-failed server is unusable and must be evicted immediately without waiting for grace.
+    {
+      const pool = createInitTestPool({
+        opts: { serverIdleGraceMs: 5_000, closeStdinGraceMs: 40, closeTermGraceMs: 60, closeKillGraceMs: 1000 },
+        env: { ...process.env, ALWAYS_FAIL_INIT: "1" },
+        log: () => {},
+        bin: initFailThenOkBin,
+      });
+      const pidsToReap = [];
+      t.after(async () => {
+        await pool.close().catch(() => {});
+        for (const p of pidsToReap) {
+          try {
+            if (p) process.kill(p, "SIGKILL");
+          } catch {}
+        }
+      });
+
+      const s1 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "grace-init-fail" } });
+      const p1 = s1.pid;
+      pidsToReap.push(p1);
+      const r1 = await s1.send("hi");
+      assert.equal(r1.ok, false);
+      assert.equal(pool.size, 0);
+      assert.deepEqual(pool.pids, []);
+      assert.equal(isPidAlive(p1), false, "init-failed server must not linger during serverIdleGraceMs");
+      await pool.close();
+    }
+
+    // 3. serverFor replacing a dead-but-alive (initFailed) server must evict & terminate p1 rather than dropping it.
+    {
+      const createLazyOpenPool = createJsonRpcAdapter({
+        actorKind: "rpc-lazy-open",
+        defaultBin: "rpc-lazy-open",
+        serverArgs: () => [],
+        async handshake({ requestRaw }) {
+          await requestRaw("initialize", {});
+        },
+        routeKey: (_m, params) => params?.sid,
+        async open(_opts, ctx) {
+          // Intentionally does not await handshake during open(); handshake fails while session stays open.
+          ctx.setRouteId("lazy");
+          ctx.learnSessionId("lazy");
+          return { ok: true };
+        },
+        send(prompt, ctx) {
+          return ctx.rpc
+            .request("prompt", { sid: ctx.sessionId, prompt })
+            .then((res) => ctx.finish({ ok: true, terminal: true, result: res.text }));
+        },
+        onNotification() {},
+      });
+
+      const pool = createLazyOpenPool({
+        opts: { closeStdinGraceMs: 40, closeTermGraceMs: 60, closeKillGraceMs: 1000 },
+        env: { ...process.env, ALWAYS_FAIL_INIT: "1" },
+        log: () => {},
+        bin: initFailThenOkBin,
+      });
+      const pidsToReap = [];
+      t.after(async () => {
+        await pool.close().catch(() => {});
+        for (const p of pidsToReap) {
+          try {
+            if (p) process.kill(p, "SIGKILL");
+          } catch {}
+        }
+      });
+
+      const s1 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "lazy" } });
+      const p1 = s1.pid;
+      pidsToReap.push(p1);
+      // Wait for handshake to fail via s1.send() while s1 remains tracked and p1 stays alive.
+      const r1 = await s1.send("hi");
+      assert.equal(r1.ok, false);
+      assert.equal(isPidAlive(p1), true);
+
+      // Opening s2 hits serverFor() with server.dead === true && !server.exited -> must evict p1, not abandon it.
+      const s2 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "lazy" } });
+      const p2 = s2.pid;
+      pidsToReap.push(p2);
+      assert.notEqual(p2, p1);
+      const p1Dead = await waitUntil(() => !isPidAlive(p1), 2_000);
+      assert.equal(p1Dead, true, "serverFor replacement of dead-but-alive server must terminate old server p1");
+
+      await s2.close();
+      await pool.close();
+      assert.equal(isPidAlive(p1), false);
+      assert.equal(isPidAlive(p2), false);
+      assert.equal(pool.size, 0);
+      assert.deepEqual(pool.pids, []);
+    }
+
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(unhandled.length, 0, "initialize failure eviction and replacement must not emit unhandledRejection");
+  });
+
+  it("createJsonRpcAdapter preserves leaked server PID in pool.pids on SESSION_CLOSE_FAILED during open-failure or timer eviction until exit", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
+    const dir = makeTempDir();
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    t.after(() => process.off("unhandledRejection", onUnhandled));
+
+    const stubbornBin = makeFakeCli(
+      dir,
+      "rpc-stubborn-evict-visibility.mjs",
+      `
+      import readline from "node:readline";
+      process.on("SIGTERM", () => {});
+      const failInit = process.env.FAIL_INIT === "1";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          if (failInit) {
+            console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: "init refused" } }));
+          } else {
+            console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+          }
+          return;
+        }
+        if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "st-vis" } }));
+          return;
+        }
+        if (msg.method === "prompt") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: "ok" } }));
+        }
+      });
+      setInterval(() => {}, 1000);
+      `,
+    );
+
+    const createVisPool = createJsonRpcAdapter({
+      actorKind: "rpc-vis",
+      defaultBin: "rpc-vis",
+      serverArgs: () => [],
+      async handshake({ requestRaw }) {
+        await requestRaw("initialize", {});
+      },
+      routeKey: (_m, params) => params?.sid,
+      async open({ cwd }, ctx) {
+        const res = await ctx.rpc.request("open", { cwd });
+        ctx.setRouteId(res.sid);
+        ctx.learnSessionId(res.sid);
+        return { ok: true };
+      },
+      send(prompt, ctx) {
+        return ctx.rpc
+          .request("prompt", { sid: ctx.sessionId, prompt })
+          .then((res) => ctx.finish({ ok: true, terminal: true, result: res.text }));
+      },
+      onNotification() {},
+    });
+
+    // 1. maybeEvictAfterOpenFailure swallows SESSION_CLOSE_FAILED -> leaked server PID stays visible in pool.pids until exit.
+    {
+      const failPool = createVisPool({
+        opts: { closeStdinGraceMs: 20, closeTermGraceMs: 20, closeKillGraceMs: 0 },
+        env: { ...process.env, FAIL_INIT: "1" },
+        log: () => {},
+        bin: stubbornBin,
+      });
+      const s1 = failPool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "open-fail-leak" } });
+      const p1 = s1.pid;
+      t.after(async () => {
+        try {
+          if (p1) process.kill(p1, "SIGKILL");
+        } catch {}
+        await failPool.close().catch(() => {});
+      });
+
+      const res = await s1.send("hi");
+      assert.equal(res.ok, false);
+      assert.equal(failPool.size, 0);
+      // Immediately after SESSION_CLOSE_FAILED (closeKillGraceMs=0), before libuv reaps SIGKILL exit,
+      // s1.exited is still false and p1 must stay visible in failPool.pids for TP-0799 leaked:server tracking.
+      assert.equal(s1.exited, false);
+      assert.deepEqual(
+        failPool.pids,
+        [p1],
+        "leaked server after open-failure SESSION_CLOSE_FAILED must stay visible in pool.pids while !exited",
+      );
+
+      const clearedAfterExit = await waitUntil(() => !isPidAlive(p1) && failPool.pids.length === 0, 2_000);
+      assert.equal(clearedAfterExit, true, "leaked server PID must clear from pool.pids once process actually exits");
+      await failPool.close();
+    }
+
+    // 2. serverIdleGraceMs > 0 background timer eviction hits SESSION_CLOSE_FAILED -> stays visible in pool.pids until exit.
+    {
+      let sawCloseFailed = false;
+      let pidsRightAfterTimerFailure = null;
+      let gracePool = null;
+      gracePool = createVisPool({
+        opts: { serverIdleGraceMs: 40, closeStdinGraceMs: 20, closeTermGraceMs: 20, closeKillGraceMs: 0 },
+        env: { ...process.env, FAIL_INIT: "0" },
+        log: (_line, meta) => {
+          if (meta?.event === "session_close_failed") {
+            sawCloseFailed = true;
+            // Observe after evictServer's rejection handler settles, still before libuv I/O poll reaps SIGCHLD.
+            Promise.resolve()
+              .then(() => Promise.resolve())
+              .then(() => {
+                pidsRightAfterTimerFailure = [...gracePool.pids];
+              });
+          }
+        },
+        bin: stubbornBin,
+      });
+      const g1 = gracePool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "timer-leak" } });
+      assert.equal((await g1.send("hi")).ok, true);
+      const warmPid = g1.pid;
+      t.after(async () => {
+        try {
+          if (warmPid) process.kill(warmPid, "SIGKILL");
+        } catch {}
+        await gracePool.close().catch(() => {});
+      });
+
+      await g1.close();
+      assert.equal(gracePool.size, 0);
+      assert.deepEqual(gracePool.pids, [warmPid]);
+
+      const sawFail = await waitUntil(() => sawCloseFailed && pidsRightAfterTimerFailure !== null, 2_000);
+      assert.equal(sawFail, true, "background idle eviction should log session_close_failed");
+      assert.deepEqual(
+        pidsRightAfterTimerFailure,
+        [warmPid],
+        "leaked server after background timer SESSION_CLOSE_FAILED must stay visible in pool.pids while !exited",
+      );
+
+      const clearedAfterExit = await waitUntil(() => !isPidAlive(warmPid) && gracePool.pids.length === 0, 2_000);
+      assert.equal(clearedAfterExit, true, "leaked server PID must clear from pool.pids once process actually exits");
+      await gracePool.close();
+    }
+
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(unhandled.length, 0, "failed background eviction must not emit unhandledRejection");
   });
 });
