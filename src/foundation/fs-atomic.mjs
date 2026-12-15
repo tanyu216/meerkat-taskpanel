@@ -189,7 +189,12 @@ export function prepareWin32BatchSpawn(command, args = [], options = {}) {
   }
   const comspec = env.ComSpec || env.COMSPEC || "cmd.exe";
   const escapedArgs = args.map((arg) => quoteWin32CmdArg(arg));
-  const inner = [`"${cmdText}"`, ...escapedArgs].join(" ");
+  // Quoting a bare PATH-resolved batch name (`"npm.cmd"`) triggers a Windows
+  // cmd.exe quirk where `%~dp0` inside the batch script expands to `cwd`
+  // instead of the script's own directory. Leave simple bare names unquoted;
+  // paths with directories or spaces stay quoted (their drive/dir fixes `%~dp0`).
+  const quotedCmd = /^[A-Za-z0-9._-]+$/.test(cmdText) ? cmdText : `"${cmdText}"`;
+  const inner = [quotedCmd, ...escapedArgs].join(" ");
   return {
     command: comspec,
     args: ["/d", "/s", "/c", `"${inner}"`],
