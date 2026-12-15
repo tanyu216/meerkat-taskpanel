@@ -338,15 +338,19 @@ export async function main(env = process.env, options = {}) {
   let stopShutdownWatch = () => {};
   let stopOrphanWatch = () => {};
   let unregisterSignals = () => {};
+  let shuttingDown = false;
   const boardClose = taskd.close.bind(taskd);
   taskd.close = async () => {
     unregisterFatal();
     stopShutdownWatch();
     stopOrphanWatch();
-    unregisterSignals();
     try {
       await boardClose();
     } finally {
+      // Keep the idempotent signal handler armed while a graceful shutdown is
+      // already in flight so a second SIGTERM cannot terminate the process
+      // before close/pointer-removal/exit completes.
+      if (!shuttingDown) unregisterSignals();
       lock.release();
     }
   };
@@ -401,12 +405,16 @@ export async function main(env = process.env, options = {}) {
     throw err;
   }
 
-  const shutdown = createShutdown({
+  const runShutdown = createShutdown({
     taskd,
     pointerOptions,
     logger,
     ...(exit === undefined ? {} : { exit }),
   });
+  const shutdown = (signal, code) => {
+    shuttingDown = true;
+    return runShutdown(signal, code);
+  };
 
   // The process-level boundary's last words. Re-entering `shutdown` is what
   // makes the cleanup one path: the board closes, the write lock is released by

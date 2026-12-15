@@ -256,6 +256,7 @@ describe("Windows batch & npm launch helpers", () => {
 
     const winNpm = npmSpawnSpec(["run", "build"], { platform: "win32", env: {} });
     assert.equal(winNpm.command, "cmd.exe");
+    assert.match(winNpm.args[3], /^"npm\.cmd /);
     assert.equal(winNpm.options.windowsVerbatimArguments, true);
     assert.equal(winNpm.options.windowsHide, true);
   });
