@@ -1932,4 +1932,356 @@ describe("TP-0800 — process-group kill, sessions Set cleanup, and JSON-RPC ser
       await failPool.close();
     }
   });
+
+  it("createJsonRpcAdapter evicts and terminates live server when initialize handshake fails and on serverFor replacement", async (t) => {
+    const dir = makeTempDir();
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    t.after(() => process.off("unhandledRejection", onUnhandled));
+
+    const counterPath = join(dir, "init-count.txt");
+    const initFailThenOkBin = makeFakeCli(
+      dir,
+      "rpc-init-fail-alive.mjs",
+      `
+      import { existsSync, readFileSync, writeFileSync } from "node:fs";
+      import readline from "node:readline";
+      const counterPath = process.env.INIT_COUNTER_FILE;
+      let count = 0;
+      if (counterPath && existsSync(counterPath)) {
+        count = Number(readFileSync(counterPath, "utf8").trim()) || 0;
+      }
+      count += 1;
+      if (counterPath) writeFileSync(counterPath, String(count));
+      const failInit = process.env.ALWAYS_FAIL_INIT === "1" || count === 1;
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          if (failInit) {
+            console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: "init refused" } }));
+          } else {
+            console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { pid: process.pid } }));
+          }
+          return;
+        }
+        if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "ok-" + process.pid } }));
+          return;
+        }
+        if (msg.method === "prompt") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: "pid=" + process.pid } }));
+        }
+      });
+      // Keep the process alive even after initialize error or stdin EOF until signalled.
+      setInterval(() => {}, 1000);
+      `,
+    );
+
+    const createInitTestPool = createJsonRpcAdapter({
+      actorKind: "rpc-init-fail",
+      defaultBin: "rpc-init-fail",
+      serverArgs: () => [],
+      async handshake({ requestRaw }) {
+        await requestRaw("initialize", {});
+      },
+      routeKey: (_m, params) => params?.sid,
+      async open({ cwd }, ctx) {
+        const res = await ctx.rpc.request("open", { cwd });
+        ctx.setRouteId(res.sid);
+        ctx.learnSessionId(res.sid);
+        return { ok: true };
+      },
+      send(prompt, ctx) {
+        return ctx.rpc
+          .request("prompt", { sid: ctx.sessionId, prompt })
+          .then((res) => ctx.finish({ ok: true, terminal: true, result: res.text }));
+      },
+      onNotification() {},
+    });
+
+    // 1. Default (serverIdleGraceMs = 0): initialize error with live server evicts & kills p1, then rebuilds p2.
+    {
+      const pool = createInitTestPool({
+        opts: { closeStdinGraceMs: 40, closeTermGraceMs: 60, closeKillGraceMs: 1000 },
+        env: { ...process.env, INIT_COUNTER_FILE: counterPath },
+        log: () => {},
+        bin: initFailThenOkBin,
+      });
+      const pidsToReap = [];
+      t.after(async () => {
+        await pool.close().catch(() => {});
+        for (const p of pidsToReap) {
+          try {
+            if (p) process.kill(p, "SIGKILL");
+          } catch {}
+        }
+      });
+
+      const s1 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "a" } });
+      const p1 = s1.pid;
+      pidsToReap.push(p1);
+      const r1 = await s1.send("hi");
+      assert.equal(r1.ok, false);
+      assert.equal(pool.size, 0, "pool.size must drop to 0 after initialize failure");
+      assert.deepEqual(pool.pids, [], "live handshake-failed server must be evicted from pool.pids");
+      assert.equal(isPidAlive(p1), false, "live server whose initialize failed must be terminated immediately");
+
+      const s2 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "a" } });
+      const p2 = s2.pid;
+      pidsToReap.push(p2);
+      assert.notEqual(p2, p1, "reopened session must spawn a fresh server process");
+      const r2 = await s2.send("hi");
+      assert.equal(r2.ok, true, `rebuilt server should succeed: ${r2.error}`);
+      await s2.close();
+      await pool.close();
+      assert.equal(isPidAlive(p1), false);
+      assert.equal(isPidAlive(p2), false);
+      assert.equal(pool.size, 0);
+      assert.deepEqual(pool.pids, []);
+    }
+
+    // 2. Bounded serverIdleGraceMs > 0: init-failed server is unusable and must be evicted immediately without waiting for grace.
+    {
+      const pool = createInitTestPool({
+        opts: { serverIdleGraceMs: 5_000, closeStdinGraceMs: 40, closeTermGraceMs: 60, closeKillGraceMs: 1000 },
+        env: { ...process.env, ALWAYS_FAIL_INIT: "1" },
+        log: () => {},
+        bin: initFailThenOkBin,
+      });
+      const pidsToReap = [];
+      t.after(async () => {
+        await pool.close().catch(() => {});
+        for (const p of pidsToReap) {
+          try {
+            if (p) process.kill(p, "SIGKILL");
+          } catch {}
+        }
+      });
+
+      const s1 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "grace-init-fail" } });
+      const p1 = s1.pid;
+      pidsToReap.push(p1);
+      const r1 = await s1.send("hi");
+      assert.equal(r1.ok, false);
+      assert.equal(pool.size, 0);
+      assert.deepEqual(pool.pids, []);
+      assert.equal(isPidAlive(p1), false, "init-failed server must not linger during serverIdleGraceMs");
+      await pool.close();
+    }
+
+    // 3. serverFor replacing a dead-but-alive (initFailed) server must evict & terminate p1 rather than dropping it.
+    {
+      const createLazyOpenPool = createJsonRpcAdapter({
+        actorKind: "rpc-lazy-open",
+        defaultBin: "rpc-lazy-open",
+        serverArgs: () => [],
+        async handshake({ requestRaw }) {
+          await requestRaw("initialize", {});
+        },
+        routeKey: (_m, params) => params?.sid,
+        async open(_opts, ctx) {
+          // Intentionally does not await handshake during open(); handshake fails while session stays open.
+          ctx.setRouteId("lazy");
+          ctx.learnSessionId("lazy");
+          return { ok: true };
+        },
+        send(prompt, ctx) {
+          return ctx.rpc
+            .request("prompt", { sid: ctx.sessionId, prompt })
+            .then((res) => ctx.finish({ ok: true, terminal: true, result: res.text }));
+        },
+        onNotification() {},
+      });
+
+      const pool = createLazyOpenPool({
+        opts: { closeStdinGraceMs: 40, closeTermGraceMs: 60, closeKillGraceMs: 1000 },
+        env: { ...process.env, ALWAYS_FAIL_INIT: "1" },
+        log: () => {},
+        bin: initFailThenOkBin,
+      });
+      const pidsToReap = [];
+      t.after(async () => {
+        await pool.close().catch(() => {});
+        for (const p of pidsToReap) {
+          try {
+            if (p) process.kill(p, "SIGKILL");
+          } catch {}
+        }
+      });
+
+      const s1 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "lazy" } });
+      const p1 = s1.pid;
+      pidsToReap.push(p1);
+      // Wait for handshake to fail via s1.send() while s1 remains tracked and p1 stays alive.
+      const r1 = await s1.send("hi");
+      assert.equal(r1.ok, false);
+      assert.equal(isPidAlive(p1), true);
+
+      // Opening s2 hits serverFor() with server.dead === true && !server.exited -> must evict p1, not abandon it.
+      const s2 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "lazy" } });
+      const p2 = s2.pid;
+      pidsToReap.push(p2);
+      assert.notEqual(p2, p1);
+      const p1Dead = await waitUntil(() => !isPidAlive(p1), 2_000);
+      assert.equal(p1Dead, true, "serverFor replacement of dead-but-alive server must terminate old server p1");
+
+      await s2.close();
+      await pool.close();
+      assert.equal(isPidAlive(p1), false);
+      assert.equal(isPidAlive(p2), false);
+      assert.equal(pool.size, 0);
+      assert.deepEqual(pool.pids, []);
+    }
+
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(unhandled.length, 0, "initialize failure eviction and replacement must not emit unhandledRejection");
+  });
+
+  it("createJsonRpcAdapter preserves leaked server PID in pool.pids on SESSION_CLOSE_FAILED during open-failure or timer eviction until exit", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
+    const dir = makeTempDir();
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    t.after(() => process.off("unhandledRejection", onUnhandled));
+
+    const stubbornBin = makeFakeCli(
+      dir,
+      "rpc-stubborn-evict-visibility.mjs",
+      `
+      import readline from "node:readline";
+      process.on("SIGTERM", () => {});
+      const failInit = process.env.FAIL_INIT === "1";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          if (failInit) {
+            console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: "init refused" } }));
+          } else {
+            console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+          }
+          return;
+        }
+        if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "st-vis" } }));
+          return;
+        }
+        if (msg.method === "prompt") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: "ok" } }));
+        }
+      });
+      setInterval(() => {}, 1000);
+      `,
+    );
+
+    const createVisPool = createJsonRpcAdapter({
+      actorKind: "rpc-vis",
+      defaultBin: "rpc-vis",
+      serverArgs: () => [],
+      async handshake({ requestRaw }) {
+        await requestRaw("initialize", {});
+      },
+      routeKey: (_m, params) => params?.sid,
+      async open({ cwd }, ctx) {
+        const res = await ctx.rpc.request("open", { cwd });
+        ctx.setRouteId(res.sid);
+        ctx.learnSessionId(res.sid);
+        return { ok: true };
+      },
+      send(prompt, ctx) {
+        return ctx.rpc
+          .request("prompt", { sid: ctx.sessionId, prompt })
+          .then((res) => ctx.finish({ ok: true, terminal: true, result: res.text }));
+      },
+      onNotification() {},
+    });
+
+    // 1. maybeEvictAfterOpenFailure swallows SESSION_CLOSE_FAILED -> leaked server PID stays visible in pool.pids until exit.
+    {
+      const failPool = createVisPool({
+        opts: { closeStdinGraceMs: 20, closeTermGraceMs: 20, closeKillGraceMs: 0 },
+        env: { ...process.env, FAIL_INIT: "1" },
+        log: () => {},
+        bin: stubbornBin,
+      });
+      const s1 = failPool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "open-fail-leak" } });
+      const p1 = s1.pid;
+      t.after(async () => {
+        try {
+          if (p1) process.kill(p1, "SIGKILL");
+        } catch {}
+        await failPool.close().catch(() => {});
+      });
+
+      const res = await s1.send("hi");
+      assert.equal(res.ok, false);
+      assert.equal(failPool.size, 0);
+      // Immediately after SESSION_CLOSE_FAILED (closeKillGraceMs=0), before libuv reaps SIGKILL exit,
+      // s1.exited is still false and p1 must stay visible in failPool.pids for TP-0799 leaked:server tracking.
+      assert.equal(s1.exited, false);
+      assert.deepEqual(
+        failPool.pids,
+        [p1],
+        "leaked server after open-failure SESSION_CLOSE_FAILED must stay visible in pool.pids while !exited",
+      );
+
+      const clearedAfterExit = await waitUntil(() => !isPidAlive(p1) && failPool.pids.length === 0, 2_000);
+      assert.equal(clearedAfterExit, true, "leaked server PID must clear from pool.pids once process actually exits");
+      await failPool.close();
+    }
+
+    // 2. serverIdleGraceMs > 0 background timer eviction hits SESSION_CLOSE_FAILED -> stays visible in pool.pids until exit.
+    {
+      let sawCloseFailed = false;
+      let pidsRightAfterTimerFailure = null;
+      let gracePool = null;
+      gracePool = createVisPool({
+        opts: { serverIdleGraceMs: 40, closeStdinGraceMs: 20, closeTermGraceMs: 20, closeKillGraceMs: 0 },
+        env: { ...process.env, FAIL_INIT: "0" },
+        log: (_line, meta) => {
+          if (meta?.event === "session_close_failed") {
+            sawCloseFailed = true;
+            // Observe after evictServer's rejection handler settles, still before libuv I/O poll reaps SIGCHLD.
+            Promise.resolve()
+              .then(() => Promise.resolve())
+              .then(() => {
+                pidsRightAfterTimerFailure = [...gracePool.pids];
+              });
+          }
+        },
+        bin: stubbornBin,
+      });
+      const g1 = gracePool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "timer-leak" } });
+      assert.equal((await g1.send("hi")).ok, true);
+      const warmPid = g1.pid;
+      t.after(async () => {
+        try {
+          if (warmPid) process.kill(warmPid, "SIGKILL");
+        } catch {}
+        await gracePool.close().catch(() => {});
+      });
+
+      await g1.close();
+      assert.equal(gracePool.size, 0);
+      assert.deepEqual(gracePool.pids, [warmPid]);
+
+      const sawFail = await waitUntil(() => sawCloseFailed && pidsRightAfterTimerFailure !== null, 2_000);
+      assert.equal(sawFail, true, "background idle eviction should log session_close_failed");
+      assert.deepEqual(
+        pidsRightAfterTimerFailure,
+        [warmPid],
+        "leaked server after background timer SESSION_CLOSE_FAILED must stay visible in pool.pids while !exited",
+      );
+
+      const clearedAfterExit = await waitUntil(() => !isPidAlive(warmPid) && gracePool.pids.length === 0, 2_000);
+      assert.equal(clearedAfterExit, true, "leaked server PID must clear from pool.pids once process actually exits");
+      await gracePool.close();
+    }
+
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(unhandled.length, 0, "failed background eviction must not emit unhandledRejection");
+  });
 });

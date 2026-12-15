@@ -1698,6 +1698,8 @@ export function createJsonRpcAdapter(spec) {
         log(`${spec.actorKind}: ${initError}`);
         throw err;
       });
+    // Suppress unhandledRejection if no session ever awaits `handshake` before teardown.
+    handshake.catch(() => {});
 
     const rpc = {
       async request(method, params) {
@@ -1715,6 +1717,12 @@ export function createJsonRpcAdapter(spec) {
       },
       get exited() {
         return proc.exited;
+      },
+      get closing() {
+        return closing;
+      },
+      get initFailed() {
+        return initError !== null;
       },
       get dead() {
         return closing || proc.exited || initError !== null;
@@ -1736,12 +1744,16 @@ export function createJsonRpcAdapter(spec) {
 
         const maybeEvictAfterOpenFailure = async () => {
           const removed = sessions.delete(item);
-          if (removed && sessions.size === 0 && !closing && !proc.exited) {
-            try {
+          if (proc.exited) return;
+          try {
+            if (closePromise !== null) {
+              await closePromise;
+            } else if (removed && sessions.size === 0 && !closing) {
               await onIdle?.();
-            } catch {
-              // Eviction failure is already logged by terminateChildProcess.
             }
+          } catch {
+            // Eviction failure is already logged by terminateChildProcess;
+            // any still-alive leaked server remains visible in pool.pids.
           }
         };
 
@@ -1809,11 +1821,17 @@ export function createJsonRpcAdapter(spec) {
             }
             let serverEvicted = false;
             let method = "clean";
-            if (wasTracked && sessions.size === 0 && !closing && !proc.exited) {
-              const evictRes = await onIdle?.();
-              if (evictRes?.evicted === true) {
+            if (wasTracked && sessions.size === 0 && !proc.exited) {
+              if (closePromise !== null) {
+                const res = await closePromise;
                 serverEvicted = true;
-                if (typeof evictRes.method === "string") method = evictRes.method;
+                if (typeof res?.method === "string") method = res.method;
+              } else if (!closing) {
+                const evictRes = await onIdle?.();
+                if (evictRes?.evicted === true) {
+                  serverEvicted = true;
+                  if (typeof evictRes.method === "string") method = evictRes.method;
+                }
               }
             }
             return {
@@ -1870,7 +1888,7 @@ export function createJsonRpcAdapter(spec) {
       async close() {
         if (closePromise !== null) return await closePromise;
         closing = true;
-        closePromise = (async () => {
+        const run = (async () => {
           for (const item of [...sessions]) {
             const sid = item.driver.sessionId;
             item.driver.markClosed({ error: "session is closed", resumeFailed: false });
@@ -1893,7 +1911,16 @@ export function createJsonRpcAdapter(spec) {
             opts,
           });
         })();
-        return await closePromise;
+        closePromise = run;
+        try {
+          return await run;
+        } catch (err) {
+          // Keep `closing = true` (unusable for reuse), but allow pool.close() to retry if still alive.
+          if (!proc.exited && closePromise === run) {
+            closePromise = null;
+          }
+          throw err;
+        }
       },
     };
   }
@@ -1902,7 +1929,8 @@ export function createJsonRpcAdapter(spec) {
     const opts = poolInput.opts ?? {};
     const servers = new Map();
     const idleTimers = new Map();
-    const pendingEvictions = new Set();
+    const evictingServers = new Map();
+    const leakedServers = new Set();
     const idleGraceMs = boundedGrace(opts.serverIdleGraceMs, 0);
 
     const clearIdleTimer = (key) => {
@@ -1914,19 +1942,27 @@ export function createJsonRpcAdapter(spec) {
     };
 
     const evictServer = (key, targetServer) => {
-      clearIdleTimer(key);
       if (servers.get(key) === targetServer) {
+        clearIdleTimer(key);
         servers.delete(key);
       }
+      const existing = evictingServers.get(targetServer);
+      if (existing !== undefined) return existing;
       const closeTask = targetServer.close();
-      pendingEvictions.add(closeTask);
-      // Clear from `pendingEvictions` on settle without creating a secondary unhandled rejection.
+      evictingServers.set(targetServer, closeTask);
+      // Track settle without creating a secondary unhandled rejection, preserving live leaked PIDs.
       closeTask.then(
         () => {
-          pendingEvictions.delete(closeTask);
+          evictingServers.delete(targetServer);
+          leakedServers.delete(targetServer);
         },
         () => {
-          pendingEvictions.delete(closeTask);
+          evictingServers.delete(targetServer);
+          if (!targetServer.exited) {
+            leakedServers.add(targetServer);
+          } else {
+            leakedServers.delete(targetServer);
+          }
         },
       );
       return closeTask;
@@ -1938,7 +1974,11 @@ export function createJsonRpcAdapter(spec) {
       let server = servers.get(key);
       if (server !== undefined && server.dead) {
         clearIdleTimer(key);
-        servers.delete(key);
+        if (server.exited) {
+          servers.delete(key);
+        } else {
+          evictServer(key, server).catch(() => {});
+        }
         server = undefined;
       } else if (server !== undefined) {
         clearIdleTimer(key);
@@ -1956,23 +1996,33 @@ export function createJsonRpcAdapter(spec) {
             TP_NODE: process.execPath,
           },
           onDead: () => {
-            clearIdleTimer(key);
             if (servers.get(key) === created) {
+              clearIdleTimer(key);
               servers.delete(key);
             }
+            leakedServers.delete(created);
           },
           onIdle: async () => {
-            if (servers.get(key) !== created || created.size > 0 || created.dead) {
+            if (servers.get(key) !== created || created.size > 0 || created.closing) {
               return { evicted: false };
             }
-            if (idleGraceMs <= 0) {
+            if (created.exited) {
+              clearIdleTimer(key);
+              servers.delete(key);
+              return { evicted: false };
+            }
+            if (idleGraceMs <= 0 || created.initFailed) {
               const res = await evictServer(key, created);
               return { evicted: true, method: res?.method ?? "clean" };
             }
             clearIdleTimer(key);
             const timer = setTimeout(() => {
               idleTimers.delete(key);
-              if (servers.get(key) !== created || created.size > 0 || created.dead) return;
+              if (servers.get(key) !== created || created.size > 0 || created.closing) return;
+              if (created.exited) {
+                servers.delete(key);
+                return;
+              }
               evictServer(key, created).catch(() => {});
             }, idleGraceMs);
             timer.unref?.();
@@ -2005,33 +2055,63 @@ export function createJsonRpcAdapter(spec) {
       async close() {
         for (const timer of idleTimers.values()) clearTimeout(timer);
         idleTimers.clear();
+        for (const server of [...leakedServers]) {
+          if (server.exited) leakedServers.delete(server);
+        }
         const entries = [...servers.entries()];
-        const inFlight = [...pendingEvictions];
+        const inFlight = [...evictingServers.entries()];
+        const leaked = [...leakedServers].filter((server) => !server.exited && !evictingServers.has(server));
         const settled = await Promise.allSettled([
           ...entries.map(([, server]) => server.close()),
-          ...inFlight,
+          ...inFlight.map(([, task]) => task),
+          ...leaked.map((server) => server.close()),
         ]);
         const errors = [];
-        for (let i = 0; i < entries.length; i += 1) {
-          const [key, server] = entries[i];
-          if (settled[i].status === "rejected") {
-            errors.push(settled[i].reason);
-            if (server.exited) servers.delete(key);
+        let idx = 0;
+        for (const [key, server] of entries) {
+          const outcome = settled[idx++];
+          if (outcome.status === "rejected") {
+            errors.push(outcome.reason);
+            if (servers.get(key) === server) servers.delete(key);
+            if (!server.exited) leakedServers.add(server);
+            else leakedServers.delete(server);
           } else {
-            servers.delete(key);
+            if (servers.get(key) === server) servers.delete(key);
+            leakedServers.delete(server);
           }
         }
-        for (let i = entries.length; i < settled.length; i += 1) {
-          if (settled[i].status === "rejected") {
-            errors.push(settled[i].reason);
+        for (const [server] of inFlight) {
+          const outcome = settled[idx++];
+          if (outcome.status === "rejected") {
+            errors.push(outcome.reason);
+            if (!server.exited) leakedServers.add(server);
+            else leakedServers.delete(server);
+          } else {
+            leakedServers.delete(server);
+          }
+        }
+        for (const server of leaked) {
+          const outcome = settled[idx++];
+          if (outcome.status === "rejected") {
+            errors.push(outcome.reason);
+            if (server.exited) leakedServers.delete(server);
+          } else {
+            leakedServers.delete(server);
           }
         }
         if (errors.length > 0) throw errors[0];
       },
       get pids() {
-        return [...servers.values()]
-          .filter((server) => !server.exited && Number.isInteger(server.pid) && server.pid > 1)
-          .map((server) => server.pid);
+        const live = new Set();
+        const collect = (server) => {
+          if (!server.exited && Number.isInteger(server.pid) && server.pid > 1) {
+            live.add(server.pid);
+          }
+        };
+        for (const server of servers.values()) collect(server);
+        for (const server of evictingServers.keys()) collect(server);
+        for (const server of leakedServers) collect(server);
+        return [...live];
       },
       get size() {
         let total = 0;
