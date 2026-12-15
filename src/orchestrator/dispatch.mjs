@@ -122,7 +122,11 @@ function peekSwitch(args, name) {
  * @returns {Promise<{streamed: true, exit: number}>}
  */
 export async function runLoopVerb(ctx, verb, cliName = verb) {
-  const io = { out: ctx.out, err: ctx.err };
+  const io = {
+    out: ctx.out,
+    err: ctx.err,
+    ...(ctx.processEnv === undefined ? {} : { processEnv: ctx.processEnv }),
+  };
   const env = ctx.env ?? process.env;
   let rest = rawRest(ctx);
 

@@ -38,6 +38,23 @@ describe("resolveContinueEnabled", () => {
     assert.equal(resolveContinueEnabled({ flag: "maybe" }), true);
     assert.equal(resolveContinueEnabled({ flag: "maybe", env: "no" }), false);
   });
+
+  it("reads an explicit config file key (MEERKAT_TASKPANEL_EVENT_CONTINUE) independently of CONTINUE", () => {
+    assert.equal(
+      resolveContinueEnabled({
+        file: { MEERKAT_TASKPANEL_CONTINUE: "yes", MEERKAT_TASKPANEL_EVENT_CONTINUE: "no" },
+        key: "MEERKAT_TASKPANEL_EVENT_CONTINUE",
+      }),
+      false,
+    );
+    assert.equal(
+      resolveContinueEnabled({
+        file: { MEERKAT_TASKPANEL_CONTINUE: "no", MEERKAT_TASKPANEL_EVENT_CONTINUE: "yes" },
+        key: "MEERKAT_TASKPANEL_EVENT_CONTINUE",
+      }),
+      true,
+    );
+  });
 });
 
 describe("resolveIntervalSeconds", () => {

@@ -16,6 +16,7 @@ import {
   EVENT_CONTINUE_MIN_MS,
   EVENT_DEBOUNCE_MAX_MS,
   EVENT_DEBOUNCE_MS,
+  LOOP_ENV,
   RUNTIME_GC_ENV,
   SSE_SUBSCRIBE_IDLE_MS,
   SUPPLEMENT_MAX_ATTEMPTS_DEFAULT,
@@ -46,7 +47,7 @@ import {
 import { defaultProjectsJson } from "../foundation/project-dir.mjs";
 
 /** The one retirement message, shared by the flag and the env/config path. */
-const BACKGROUND_RETIRED =
+export const BACKGROUND_RETIRED =
   "background subagents are retired — no adapter reports per-subagent completion; " +
   "remove --subagent-background / MEERKAT_TASKPANEL_SUBAGENT_BACKGROUND";
 
@@ -383,6 +384,239 @@ function defaultOptions(env) {
   };
 }
 
+/** Non-empty trimmed string, or `null` when absent/blank. */
+function nonEmptyString(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+/**
+ * Pure runtime-configuration resolver shared by startup (`parseArgs`) and
+ * live hot reload (`config-reload.mjs`).
+ *
+ * Strictly enforces `flag > env > configFile > default` and recomputes derived
+ * values (such as `projectConcurrency` falling back to `maxConcurrency`).
+ *
+ * @param {{
+ *   rawFlags?: Record<string, unknown>,
+ *   env?: NodeJS.ProcessEnv,
+ *   configFile?: Record<string, string>,
+ * }} [input]
+ */
+export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} } = {}) {
+  const file = configFile && typeof configFile === "object" ? configFile : {};
+  const slaLeader =
+    nonEmptyString(rawFlags.slaLeader) ??
+    nonEmptyString(env.MEERKAT_TASKPANEL_SLA_LEADER) ??
+    nonEmptyString(file.MEERKAT_TASKPANEL_SLA_LEADER) ??
+    null;
+  const slaPeer =
+    nonEmptyString(rawFlags.slaPeer) ??
+    nonEmptyString(env.MEERKAT_TASKPANEL_SLA_PEER) ??
+    nonEmptyString(file.MEERKAT_TASKPANEL_SLA_PEER) ??
+    null;
+  // The install-time kind order: process env wins, then the per-kind config.
+  // `loadRoles` normalizes it to a full permutation; an absent/empty value is
+  // the fixed default. There is deliberately no flag: install writes the order.
+  const kindOrder =
+    nonEmptyString(env.MEERKAT_TASKPANEL_AGENT_KIND_ORDER) ??
+    nonEmptyString(file.MEERKAT_TASKPANEL_AGENT_KIND_ORDER) ??
+    null;
+  const rawRolesDir =
+    nonEmptyString(rawFlags.rolesDir) ??
+    nonEmptyString(env.MEERKAT_TASKPANEL_ROLES_DIR) ??
+    nonEmptyString(file.MEERKAT_TASKPANEL_ROLES_DIR);
+  const rolesDir = rawRolesDir !== null ? resolve(rawRolesDir) : null;
+  // One concurrency cap for the whole fleet of card sessions: worker and review
+  // share it and compete for the slots by demand. Zero is meaningful ("claim
+  // nothing"), so this uses the non-negative resolver.
+  const maxConcurrency = resolveNonNegative(
+    {
+      flag: rawFlags.maxConcurrency,
+      env: env.MEERKAT_TASKPANEL_MAX_CONCURRENCY,
+      file: file.MEERKAT_TASKPANEL_MAX_CONCURRENCY,
+    },
+    DEFAULT_MAX_CONCURRENCY,
+  );
+  // Cadences follow the same precedence as every other policy: flag > env >
+  // the per-kind config the installer wrote > default. Invalid values are ignored,
+  // never allowed to wedge a clock.
+  const pingInterval = resolveIntervalSeconds({
+    flag: rawFlags.pingInterval,
+    env: env.MEERKAT_TASKPANEL_PING_INTERVAL,
+    file: file.MEERKAT_TASKPANEL_PING_INTERVAL,
+    fallback: DEFAULT_PING_SECONDS,
+  });
+  const continueInterval = resolveIntervalSeconds({
+    flag: rawFlags.continueInterval,
+    env: env.MEERKAT_TASKPANEL_CONTINUE_INTERVAL,
+    file: file.MEERKAT_TASKPANEL_CONTINUE_INTERVAL,
+    fallback: DEFAULT_CONTINUE_SECONDS,
+  });
+  const sessionMaxAgeMs =
+    resolveNonNegative(
+      {
+        flag: rawFlags.sessionMaxAge,
+        env: env.MEERKAT_TASKPANEL_SESSION_MAX_AGE,
+        file: file.MEERKAT_TASKPANEL_SESSION_MAX_AGE,
+      },
+      24 * 60 * 60,
+    ) * 1000;
+  const sessionPollMs = Math.max(
+    50,
+    resolveNonNegative(
+      {
+        flag: rawFlags.sessionPollMs,
+        env: env.MEERKAT_TASKPANEL_SESSION_POLL_MS,
+        file: file.MEERKAT_TASKPANEL_SESSION_POLL_MS,
+      },
+      1000,
+    ),
+  );
+  const sessionPoolMax = Math.max(
+    1,
+    resolvePositive(
+      {
+        flag: rawFlags.sessionPoolMax,
+        env: env.MEERKAT_TASKPANEL_SESSION_POOL_MAX,
+        file: file.MEERKAT_TASKPANEL_SESSION_POOL_MAX,
+      },
+      8,
+    ),
+  );
+  const projectConcurrency = Math.max(
+    1,
+    resolvePositive(
+      {
+        flag: rawFlags.projectConcurrency,
+        env: env.MEERKAT_TASKPANEL_PROJECT_CONCURRENCY,
+        file: file.MEERKAT_TASKPANEL_PROJECT_CONCURRENCY,
+      },
+      maxConcurrency,
+    ),
+  );
+  const projectIdleMs = resolveNonNegative(
+    {
+      flag: rawFlags.projectIdleMs,
+      env: env.MEERKAT_TASKPANEL_PROJECT_IDLE_MS,
+      file: file.MEERKAT_TASKPANEL_PROJECT_IDLE_MS,
+    },
+    30 * 60 * 1000,
+  );
+  // The whole-host CPU threshold. An invalid value falls back to the default:
+  // a typo must never pause the board (or disable the brake) silently.
+  const cpuPausePct = resolvePercent(
+    {
+      flag: rawFlags.cpuPausePct,
+      env: env.MEERKAT_TASKPANEL_CPU_PAUSE_PCT,
+      file: file.MEERKAT_TASKPANEL_CPU_PAUSE_PCT,
+    },
+    DEFAULT_CPU_PAUSE_PCT,
+  );
+  // BM-10 semantic turn watchdog budgets: idle silence vs tool-in-flight (ms;
+  // 0 disables that leg). Invalid values fall back to the recorded defaults.
+  const turnIdleMs = resolveStrictNonNegative(
+    {
+      flag: rawFlags.turnIdleMs,
+      env: env[TURN_IDLE_MS_ENV],
+      file: file[TURN_IDLE_MS_ENV],
+    },
+    DEFAULT_TURN_IDLE_MS,
+  );
+  const turnToolMs = resolveStrictNonNegative(
+    {
+      flag: rawFlags.turnToolMs,
+      env: env[TURN_TOOL_MS_ENV],
+      file: file[TURN_TOOL_MS_ENV],
+    },
+    DEFAULT_TURN_TOOL_MS,
+  );
+  // BM-12 run steering retry cap before `retryable` escalates to `failed`.
+  const rawMaxAttempts =
+    rawFlags.supplementMaxAttempts ??
+    nonEmptyString(env[SUPPLEMENT_MAX_ATTEMPTS_ENV]) ??
+    nonEmptyString(file[SUPPLEMENT_MAX_ATTEMPTS_ENV]);
+  const parsedMaxAttempts = Number.parseInt(String(rawMaxAttempts ?? "").trim(), 10);
+  const supplementMaxAttempts =
+    Number.isInteger(parsedMaxAttempts) && parsedMaxAttempts >= 1 && parsedMaxAttempts <= 10
+      ? parsedMaxAttempts
+      : SUPPLEMENT_MAX_ATTEMPTS_DEFAULT;
+  // A git project's cards get their own worktree by default. `shared` is the
+  // explicit old behaviour: every card in the project's checkout.
+  const workspaceMode = String(
+    rawFlags.workspace ??
+      nonEmptyString(env.MEERKAT_TASKPANEL_WORKSPACE) ??
+      nonEmptyString(file.MEERKAT_TASKPANEL_WORKSPACE) ??
+      "worktree",
+  ).trim();
+  if (workspaceMode !== "worktree" && workspaceMode !== "shared") {
+    throw new Error(
+      `--workspace / MEERKAT_TASKPANEL_WORKSPACE must be worktree or shared, got '${workspaceMode}'`,
+    );
+  }
+  // How acceptance lands a lane. `integration` (the default) merges in the
+  // project's own integration worktree and advances the ref, leaving the
+  // human's checkout untouched; `checkout` is the old in-checkout merge.
+  const landing = String(
+    rawFlags.landing ??
+      nonEmptyString(env.MEERKAT_TASKPANEL_LANDING) ??
+      nonEmptyString(file.MEERKAT_TASKPANEL_LANDING) ??
+      "integration",
+  ).trim();
+  if (landing !== "integration" && landing !== "checkout") {
+    throw new Error(
+      `--landing / MEERKAT_TASKPANEL_LANDING must be integration or checkout, got '${landing}'`,
+    );
+  }
+  // TP-0585 — the runtime directory GC's kill switch: `off` stops the sweeper
+  // entirely, every other value (or none) runs it on the patrol pass.
+  const rawRuntimeGc = String(
+    rawFlags.runtimeGc ??
+      nonEmptyString(env[RUNTIME_GC_ENV]) ??
+      nonEmptyString(file[RUNTIME_GC_ENV]) ??
+      "on",
+  )
+    .trim()
+    .toLowerCase();
+  if (rawRuntimeGc !== "on" && rawRuntimeGc !== "off") {
+    throw new Error(`MEERKAT_TASKPANEL_RUNTIME_GC must be on or off, got '${rawRuntimeGc}'`);
+  }
+  const runtimeGc = rawRuntimeGc !== "off";
+  // The flag is a retirement shim: `=no` is inert, anything else threw above.
+  // Environment/config keep flag > env > config without resurrecting the mode.
+  const flagValue = rawFlags.subagentBackground; // undefined, or false from `=no`
+  const envValue = parseYesNo(env.MEERKAT_TASKPANEL_SUBAGENT_BACKGROUND);
+  const configValue = parseYesNo(file.MEERKAT_TASKPANEL_SUBAGENT_BACKGROUND);
+  const background = flagValue === false ? false : envValue ?? configValue ?? false;
+  if (background === true) throw new Error(BACKGROUND_RETIRED);
+  const subagentBackground =
+    flagValue === false || envValue === false || configValue === false ? false : undefined;
+
+  return {
+    slaLeader,
+    slaPeer,
+    kindOrder,
+    rolesDir,
+    maxConcurrency,
+    pingInterval,
+    continueInterval,
+    sessionMaxAgeMs,
+    sessionPollMs,
+    sessionPoolMax,
+    projectConcurrency,
+    projectIdleMs,
+    cpuPausePct,
+    turnIdleMs,
+    turnToolMs,
+    supplementMaxAttempts,
+    workspace: workspaceMode,
+    landing,
+    runtimeGc,
+    ...(subagentBackground === undefined ? {} : { subagentBackground }),
+  };
+}
+
 /** @param {string[]} argv */
 export function parseArgs(argv, env = process.env) {
   const opts = defaultOptions(env);
@@ -419,6 +653,44 @@ export function parseArgs(argv, env = process.env) {
     throw new Error(`unknown actor kind '${opts.actorKind}' (expected ${Object.keys(AGENT_DIRS).join("|")})`);
   }
 
+  // Snapshot the raw CLI flag inputs and startup environment before merging
+  // file/default values so hot reload can re-run `resolveRuntimeConfig` with
+  // exact `flag > env > configFile > default` precedence.
+  const rawFlags = {
+    rolesDir: opts.rolesDir,
+    pingInterval: opts.pingInterval,
+    continueInterval: opts.continueInterval,
+    continue: opts.continue,
+    sessionMaxAge: opts.sessionMaxAge,
+    sessionPollMs: opts.sessionPollMs,
+    sessionPoolMax: opts.sessionPoolMax,
+    projectConcurrency: opts.projectConcurrency,
+    projectIdleMs: opts.projectIdleMs,
+    maxConcurrency: opts.maxConcurrency,
+    cpuPausePct: opts.cpuPausePct,
+    turnIdleMs: opts.turnIdleMs,
+    turnToolMs: opts.turnToolMs,
+    supplementMaxAttempts: opts.supplementMaxAttempts,
+    claimUnassigned: opts.claimUnassigned,
+    recoverStale: opts.recoverStale,
+    recoverWedged: opts.recoverWedged,
+    workflow: opts.workflow,
+    workflowMaxActions: opts.workflowMaxActions,
+    reviewAgingMinutes: opts.reviewAgingMinutes,
+    reworkMaxRounds: opts.reworkMaxRounds,
+    evolutionSliceRounds: opts.evolutionSliceRounds,
+    evolutionMaxRounds: opts.evolutionMaxRounds,
+    eventContinue: opts.eventContinue,
+    slaLeader: opts.slaLeader,
+    slaPeer: opts.slaPeer,
+    workspace: opts.workspace,
+    landing: opts.landing,
+    runtimeGc: opts.runtimeGc,
+    subagentBackground: opts.subagentBackground,
+  };
+  opts.rawFlags = rawFlags;
+  opts.rawEnv = { ...env };
+
   // The per-kind config is read before the state default: it may name the state
   // directory (`MEERKAT_TASKPANEL_STATE_DIR`).
   // `--config` is the explicit override and fills the value first.
@@ -446,172 +718,11 @@ export function parseArgs(argv, env = process.env) {
   opts.slaLedger ??= beside.slaLedger;
   opts.workflowLedger ??= beside.workflowLedger;
   opts.slaLastOk ??= beside.slaLastOk;
-  opts.slaLeader ??= env.MEERKAT_TASKPANEL_SLA_LEADER ?? null;
-  opts.slaPeer ??= env.MEERKAT_TASKPANEL_SLA_PEER ?? null;
   opts.agents = resolveWriterIdentity(opts.agents, env);
-  // The install-time kind order: process env wins, then the per-kind config.
-  // `loadRoles` normalizes it to a full permutation; an absent/empty value is
-  // the fixed default. There is deliberately no flag: install writes the order.
-  opts.kindOrder = env.MEERKAT_TASKPANEL_AGENT_KIND_ORDER ?? opts.configFile.MEERKAT_TASKPANEL_AGENT_KIND_ORDER ?? null;
-  const rolesDir = opts.rolesDir ?? env.MEERKAT_TASKPANEL_ROLES_DIR ?? opts.configFile.MEERKAT_TASKPANEL_ROLES_DIR;
-  opts.rolesDir = typeof rolesDir === "string" && rolesDir.trim() !== "" ? resolve(rolesDir.trim()) : null;
-  // One concurrency cap for the whole fleet of card sessions: worker and review
-  // share it and compete for the slots by demand. Zero is meaningful ("claim
-  // nothing"), so this uses the non-negative resolver.
-  opts.maxConcurrency = resolveNonNegative(
-    {
-      flag: opts.maxConcurrency,
-      env: env.MEERKAT_TASKPANEL_MAX_CONCURRENCY,
-      file: opts.configFile.MEERKAT_TASKPANEL_MAX_CONCURRENCY,
-    },
-    DEFAULT_MAX_CONCURRENCY,
-  );
-  // Cadences follow the same precedence as every other policy: flag > env >
-  // the per-kind config the installer wrote > default. Invalid values are ignored,
-  // never allowed to wedge a clock.
-  opts.pingInterval = resolveIntervalSeconds({
-    flag: opts.pingInterval,
-    env: env.MEERKAT_TASKPANEL_PING_INTERVAL,
-    file: opts.configFile.MEERKAT_TASKPANEL_PING_INTERVAL,
-    fallback: DEFAULT_PING_SECONDS,
-  });
-  opts.continueInterval = resolveIntervalSeconds({
-    flag: opts.continueInterval,
-    env: env.MEERKAT_TASKPANEL_CONTINUE_INTERVAL,
-    file: opts.configFile.MEERKAT_TASKPANEL_CONTINUE_INTERVAL,
-    fallback: DEFAULT_CONTINUE_SECONDS,
-  });
   // The resident pool. State files sit beside --state; `--session-state` names
   // the sessions file itself, for an operator who needs it elsewhere.
   opts.sessionState ??= join(dirname(opts.state), "sessions.state.json");
-  opts.sessionMaxAgeMs =
-    resolveNonNegative(
-      {
-        flag: opts.sessionMaxAge,
-        env: env.MEERKAT_TASKPANEL_SESSION_MAX_AGE,
-        file: opts.configFile.MEERKAT_TASKPANEL_SESSION_MAX_AGE,
-      },
-      24 * 60 * 60,
-    ) * 1000;
-  opts.sessionPollMs = Math.max(
-    50,
-    resolveNonNegative(
-      {
-        flag: opts.sessionPollMs,
-        env: env.MEERKAT_TASKPANEL_SESSION_POLL_MS,
-        file: opts.configFile.MEERKAT_TASKPANEL_SESSION_POLL_MS,
-      },
-      1000,
-    ),
-  );
-  opts.sessionPoolMax = Math.max(
-    1,
-    resolvePositive(
-      {
-        flag: opts.sessionPoolMax,
-        env: env.MEERKAT_TASKPANEL_SESSION_POOL_MAX,
-        file: opts.configFile.MEERKAT_TASKPANEL_SESSION_POOL_MAX,
-      },
-      8,
-    ),
-  );
-  opts.projectConcurrency = Math.max(
-    1,
-    resolvePositive(
-      {
-        flag: opts.projectConcurrency,
-        env: env.MEERKAT_TASKPANEL_PROJECT_CONCURRENCY,
-        file: opts.configFile.MEERKAT_TASKPANEL_PROJECT_CONCURRENCY,
-      },
-      opts.maxConcurrency,
-    ),
-  );
-  opts.projectIdleMs = resolveNonNegative(
-    {
-      flag: opts.projectIdleMs,
-      env: env.MEERKAT_TASKPANEL_PROJECT_IDLE_MS,
-      file: opts.configFile.MEERKAT_TASKPANEL_PROJECT_IDLE_MS,
-    },
-    30 * 60 * 1000,
-  );
-  // The whole-host CPU threshold. An invalid value falls back to the default:
-  // a typo must never pause the board (or disable the brake) silently.
-  opts.cpuPausePct = resolvePercent(
-    {
-      flag: opts.cpuPausePct,
-      env: env.MEERKAT_TASKPANEL_CPU_PAUSE_PCT,
-      file: opts.configFile.MEERKAT_TASKPANEL_CPU_PAUSE_PCT,
-    },
-    DEFAULT_CPU_PAUSE_PCT,
-  );
-  // BM-10 semantic turn watchdog budgets: idle silence vs tool-in-flight (ms;
-  // 0 disables that leg). Invalid values fall back to the recorded defaults.
-  opts.turnIdleMs = resolveStrictNonNegative(
-    {
-      flag: opts.turnIdleMs,
-      env: env[TURN_IDLE_MS_ENV],
-      file: opts.configFile[TURN_IDLE_MS_ENV],
-    },
-    DEFAULT_TURN_IDLE_MS,
-  );
-  opts.turnToolMs = resolveStrictNonNegative(
-    {
-      flag: opts.turnToolMs,
-      env: env[TURN_TOOL_MS_ENV],
-      file: opts.configFile[TURN_TOOL_MS_ENV],
-    },
-    DEFAULT_TURN_TOOL_MS,
-  );
-  // BM-12 run steering retry cap before `retryable` escalates to `failed`.
-  const rawMaxAttempts =
-    opts.supplementMaxAttempts ??
-    env[SUPPLEMENT_MAX_ATTEMPTS_ENV] ??
-    opts.configFile[SUPPLEMENT_MAX_ATTEMPTS_ENV];
-  const parsedMaxAttempts = Number.parseInt(String(rawMaxAttempts ?? "").trim(), 10);
-  opts.supplementMaxAttempts =
-    Number.isInteger(parsedMaxAttempts) && parsedMaxAttempts >= 1 && parsedMaxAttempts <= 10
-      ? parsedMaxAttempts
-      : SUPPLEMENT_MAX_ATTEMPTS_DEFAULT;
-  // A git project's cards get their own worktree by default. `shared` is the
-  // explicit old behaviour: every card in the project's checkout.
-  const workspaceMode = String(
-    opts.workspace ??
-      env.MEERKAT_TASKPANEL_WORKSPACE ??
-      opts.configFile.MEERKAT_TASKPANEL_WORKSPACE ??
-      "worktree",
-  ).trim();
-  if (workspaceMode !== "worktree" && workspaceMode !== "shared") {
-    throw new Error(
-      `--workspace / MEERKAT_TASKPANEL_WORKSPACE must be worktree or shared, got '${workspaceMode}'`,
-    );
-  }
-  opts.workspace = workspaceMode;
-  // How acceptance lands a lane. `integration` (the default) merges in the
-  // project's own integration worktree and advances the ref, leaving the
-  // human's checkout untouched; `checkout` is the old in-checkout merge.
-  const landing = String(
-    opts.landing ??
-      env.MEERKAT_TASKPANEL_LANDING ??
-      opts.configFile.MEERKAT_TASKPANEL_LANDING ??
-      "integration",
-  ).trim();
-  if (landing !== "integration" && landing !== "checkout") {
-    throw new Error(
-      `--landing / MEERKAT_TASKPANEL_LANDING must be integration or checkout, got '${landing}'`,
-    );
-  }
-  opts.landing = landing;
-  // TP-0585 — the runtime directory GC's kill switch: `off` stops the sweeper
-  // entirely, every other value (or none) runs it on the patrol pass.
-  opts.runtimeGc = String(
-    opts.runtimeGc ?? env[RUNTIME_GC_ENV] ?? opts.configFile[RUNTIME_GC_ENV] ?? "on",
-  )
-    .trim()
-    .toLowerCase();
-  if (opts.runtimeGc !== "on" && opts.runtimeGc !== "off") {
-    throw new Error(`MEERKAT_TASKPANEL_RUNTIME_GC must be on or off, got '${opts.runtimeGc}'`);
-  }
-  opts.runtimeGc = opts.runtimeGc !== "off";
+  Object.assign(opts, resolveRuntimeConfig({ rawFlags, env, configFile: opts.configFile }));
   const resident = String(opts.resident ?? "auto").trim().toLowerCase();
   if (resident !== "auto" && resident !== "no") throw new Error("--resident must be auto or no");
   opts.resident = resident;
@@ -623,16 +734,6 @@ export function parseArgs(argv, env = process.env) {
     throw new Error("--control=external requires --session");
   }
   opts.control = control;
-  // The flag is a retirement shim: `=no` is inert, anything else threw above.
-  // Environment/config keep flag > env > config without resurrecting the mode.
-  const flagValue = opts.subagentBackground; // undefined, or false from `=no`
-  const envValue = parseYesNo(env.MEERKAT_TASKPANEL_SUBAGENT_BACKGROUND);
-  const configValue = parseYesNo(opts.configFile.MEERKAT_TASKPANEL_SUBAGENT_BACKGROUND);
-  const background = flagValue === false ? false : envValue ?? configValue ?? false;
-  if (background === true) throw new Error(BACKGROUND_RETIRED);
-  if (flagValue === false || envValue === false || configValue === false) {
-    opts.subagentBackground = false;
-  }
   opts.repo ??= defaultRepo(opts.config);
   opts.cli ??= join(opts.repo, "src", "cli", "index.mjs");
   opts.projectsJson ??= defaultProjectsJson(env);
@@ -843,6 +944,7 @@ export function resolveLoopConfig(opts, env = process.env) {
       flag: opts.eventContinue,
       env: env.MEERKAT_TASKPANEL_EVENT_CONTINUE,
       file: configFile,
+      key: LOOP_ENV.EVENT_CONTINUE,
     }),
   };
 }

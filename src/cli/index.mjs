@@ -296,6 +296,7 @@ export async function run(argv, io) {
         argv: argv.slice(),
         commandIndex: parsed.commandIndex ?? null,
         env: config.env,
+        processEnv: env,
         cwd: io.cwd ?? process.cwd(),
         readFile: io.readFile ?? ((file) => readFileSync(file, "utf8")),
         // `role sync --file -` is stdin, exactly like `comment add --file -`.

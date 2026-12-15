@@ -92,6 +92,19 @@ export function createQuestionLane(deps) {
     parkCard,
   } = deps;
 
+  const readProjectConcurrency =
+    typeof projectConcurrency === "function"
+      ? projectConcurrency
+      : projectConcurrency !== undefined
+        ? () => Number(projectConcurrency)
+        : () => Number(opts?.projectConcurrency ?? SESSION_DEFAULTS.projectConcurrency);
+  const readPoolMax =
+    typeof poolMax === "function"
+      ? poolMax
+      : poolMax !== undefined
+        ? () => Number(poolMax)
+        : () => Number(opts?.sessionPoolMax ?? SESSION_DEFAULTS.poolMax);
+
   /** Answer the question lane: one project-session turn per directory. */
   async function routeQuestions(rows) {
     if (cpuGatePaused(rows.length)) return 0;
@@ -119,13 +132,15 @@ export function createQuestionLane(deps) {
     for (const [dir, cards] of groups) {
       const project = String(cards[0]?.project ?? cards[0]?.project_dir ?? dir);
       const projectLive = processingByProject.get(project) ?? 0;
-      if (projectConcurrency > 0 && projectLive >= projectConcurrency) {
+      const currentProjectConcurrency = readProjectConcurrency();
+      if (currentProjectConcurrency > 0 && projectLive >= currentProjectConcurrency) {
         log(`session: ${project} is at its project cap — leaving ${cards.length} decision row(s) pending`);
         continue;
       }
       const laneSessions = [...sessions.keys()].filter((key) => !isWorkerKey(key)).length;
-      if (!sessions.has(dir) && poolMax > 0 && laneSessions >= poolMax) {
-        log(`session: lane session pool is full (${poolMax}) — leaving ${cards.length} decision row(s) pending`);
+      const currentPoolMax = readPoolMax();
+      if (!sessions.has(dir) && currentPoolMax > 0 && laneSessions >= currentPoolMax) {
+        log(`session: lane session pool is full (${currentPoolMax}) — leaving ${cards.length} decision row(s) pending`);
         continue;
       }
       const roleSet = loadRoles({

@@ -194,13 +194,16 @@ variables. Add `~/.meerkat-taskpanel/bin` to `PATH`, or use `npm install -g`.
 
 ### When a configuration change takes effect
 
-`taskd` watches the install-root `.env` and applies a change within one second, without a
-restart — the running board lands on the values a restart would produce. Whichever writer made
-the change (a hand edit, `install.sh`, `taskctl`, the Access panel), the effect is the same. An
-edit that fails validation refuses the whole reload: the last applied values stay in force,
-`config_reload_failed` is logged, and the board carries on — a typo never lands silently and
-never takes the board down. A deleted `.env` is not an instruction either: it also keeps the
-last applied values.
+`taskd` and long-lived supervisor processes (`pool`, `subscribe`, `run` daemon) share one
+1-second stat-polling watcher (`src/foundation/config-watch.mjs`, `TS-29`) and apply changes
+without a restart — live state lands on the values a restart would produce, keeping
+`flag > env > file > default` precedence. Whichever writer made the change (a hand edit,
+`install.sh`, `taskctl`, the Access panel), the effect is the same. An edit that fails
+validation refuses the whole reload atomically: the last applied values stay in force,
+`config_reload_failed` is logged at `warn`, and the process carries on — a typo never lands
+silently and never takes a daemon down. A deleted config file is not an instruction either: it
+also keeps the last applied values. A file absent at startup is still watched and applies
+automatically once created.
 
 Per key:
 
@@ -208,17 +211,19 @@ Per key:
 | --- | --- |
 | `TASKD_ALLOW_LIST_ENABLED`, `TASKD_ALLOW_CIDRS` | on the running board, within one second — the same path an Access-panel save drives |
 | the board token (`<data dir>/token`) | within one second, like a `token rotate` |
-| `TASKD_LOG_LEVEL` | within one second |
-| `TASKD_LOG_MAX_BYTES`, `TASKD_LOG_KEEP` | within one second; the new bound is judged from the next log write |
+| `TASKD_LOG_LEVEL` | within one second on both `taskd` and running supervisor daemons |
+| `TASKD_LOG_MAX_BYTES`, `TASKD_LOG_KEEP` | within one second on both `taskd` and running supervisor daemons; the new bound is judged from the next log write |
+| `TASKD_URL` | within one second for the running supervisor daemon's ping `/health` probe (and on the next `taskctl` call) |
 | `TASKD_LABEL_GC`, `TASKD_LABEL_TTL_DAYS` | within one second (the GC's next sweep uses the new TTL) |
 | `TASKCTL_HUMAN` | within one second (requests with no actor header record the new name) |
 | `TASKD_SLA_*` | the next pass or request — the SLA table is re-read per call |
-| `TASKD_URL`, `TASKD_TOKEN`, `TASKD_TOKEN_FILE`, `TASKD_NO_AUTOSTART`, `TASKD_RUNTIME_POINTER`, `TASKCTL_AGENT` | the next `taskctl` call — these are client keys; the running board reads none of them |
-| `TASKD_HOST`, `TASKD_PORT`, `TASKD_DATA_DIR`, `TASKD_DB` | **restart required** — a running process cannot re-point itself |
+| `TASKD_TOKEN`, `TASKD_TOKEN_FILE`, `TASKD_NO_AUTOSTART`, `TASKD_RUNTIME_POINTER`, `TASKCTL_AGENT` | the next `taskctl` call — these are client keys; the running board reads none of them |
+| `.env.<actor-kind>` runtime policy (`MAX_CONCURRENCY`, `PROJECT_CONCURRENCY`, `CPU_PAUSE_PCT`, `SESSION_POLL_MS`, `SESSION_POOL_MAX`, `SESSION_MAX_AGE`, `PROJECT_IDLE_MS`, `TURN_IDLE_MS`, `TURN_TOOL_MS`, `SUPPLEMENT_MAX_ATTEMPTS`, `PING_INTERVAL`, `CONTINUE_INTERVAL`, `CONTINUE`, `EVENT_CONTINUE`, `AGENT_KIND_ORDER`, `ROLES_DIR`, `SLA_LEADER`, `SLA_PEER`, workflow/workspace/landing/GC keys) | within one second on running `pool`, `subscribe`, and `run` daemons (and on each deterministic pass). Lowering concurrency never interrupts in-flight turns (only caps new dispatches); `TURN_IDLE_MS`/`TURN_TOOL_MS` apply to newly started turns; `PROJECT_IDLE_MS`/`SESSION_MAX_AGE` apply on the next eviction check |
+| `TASKD_HOST`, `TASKD_PORT`, `TASKD_DATA_DIR`, `TASKD_DB` | **restart required** (`taskd`) — a running process cannot re-point itself |
+| `MEERKAT_TASKPANEL_STATE_DIR`, `MEERKAT_TASKPANEL_REPO` | **restart required** (supervisor) — logs a `config_restart_required` warning without blocking other reloadable keys in the same save |
 
-The per-kind files (`.env.<actor-kind>`) are the loop's policy and are re-read per tick, so
-they have their own short bound. The watcher's schedule is the `config_watch_scheduled` log
-line; every applied change is a `config_reloaded` line naming the keys that moved.
+The watcher's schedule is the `config_watch_scheduled` log line; every applied change is a
+`config_reloaded` line naming the keys that moved.
 
 When the server is installed alongside agent-kind skills (the default, and every npm/npx
 install), the agent shim and per-kind config (`MEERKAT_TASKPANEL_REPO`,

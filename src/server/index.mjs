@@ -70,7 +70,7 @@ import { loadEnvFile } from "../foundation/env-config.mjs";
 import { slaConfigToWire } from "../foundation/wire.mjs";
 import { allowListFrom, readAccessConfig } from "./access-config.mjs";
 import { authorize } from "./auth.mjs";
-import { createConfigWatcher, watchFileChanges } from "./config-watch.mjs";
+import { createConfigWatcher, watchFileChanges } from "../foundation/config-watch.mjs";
 import { createHealthProbe } from "./health.mjs";
 import { shape, str } from "./requests.mjs";
 import { countOpenFds, streamAdmission } from "./resource-bounds.mjs";

@@ -66,6 +66,7 @@ import {
   runWorkflowPass,
 } from "./board.mjs";
 import { briefCards, openCardWatch, registerCardWatch, stopCardWatch } from "./card-watch.mjs";
+import { refreshOptsSnapshot } from "./config-reload.mjs";
 import { holdCard as holdOnBoard, releaseCard as releaseOnBoard } from "./holds.mjs";
 import { sweepRuntimeDirs } from "./runtime-gc.mjs";
 import {
@@ -1034,8 +1035,9 @@ export function claimPatrolCard(opts, log, identifier, plan, options = {}) {
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {Promise<number>} exit code
  */
-export async function runPollOnce(opts, env = process.env) {
-  const log = createLogger(opts);
+export async function runPollOnce(rawOpts, env = process.env) {
+  const opts = refreshOptsSnapshot(rawOpts, env);
+  const log = createLogger(opts, env);
   const { config } = resolveLoopConfig(opts, env);
   const stateDir = dirname(String(opts.state));
   const deferrals = deferralRecorderFor(opts, stateDir, log);
@@ -1634,8 +1636,9 @@ function laneSweepProjects(opts, stateDir, entryFor) {
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {Promise<number>} exit code
  */
-export async function runPatrolOnce(opts, env = process.env) {
-  const log = createLogger(opts);
+export async function runPatrolOnce(rawOpts, env = process.env) {
+  const opts = refreshOptsSnapshot(rawOpts, env);
+  const log = createLogger(opts, env);
   const { config } = resolveLoopConfig(opts, env);
 
   // The two SLA settings a deployment has to get right are stated up front: a
@@ -2167,8 +2170,9 @@ export async function runPatrolOnce(opts, env = process.env) {
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {Promise<number>} exit code
  */
-export async function runWorkflowOnce(opts, env = process.env) {
-  const log = createLogger(opts);
+export async function runWorkflowOnce(rawOpts, env = process.env) {
+  const opts = refreshOptsSnapshot(rawOpts, env);
+  const log = createLogger(opts, env);
   const { config } = resolveLoopConfig(opts, env);
   // "Reviewer is also a worker" is a property of the discovered role, never of
   // the writer identity the unit happens to run as.
@@ -2297,8 +2301,9 @@ export async function runContinue(opts, deps = {}) {
 /**
  * One tick with the real per-kind config and logger.
  */
-export async function runContinueOnce(opts, env = process.env, hooks = {}) {
-  const log = createLogger(opts);
+export async function runContinueOnce(rawOpts, env = process.env, hooks = {}) {
+  const opts = refreshOptsSnapshot(rawOpts, env);
+  const log = createLogger(opts, env);
   const { continueEnabled } = resolveLoopConfig(opts, env);
   return runContinue(opts, {
     log,
