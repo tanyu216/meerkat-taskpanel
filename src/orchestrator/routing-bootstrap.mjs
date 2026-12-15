@@ -313,14 +313,14 @@ export function buildBootstrapPrompts(context, lang = LLM_ROUTING_BOOTSTRAP_LANG
     "You are an isolated, zero-tool LLM routing rule architect for Meerkat TaskPanel.",
     "You have NO tools and must NOT attempt to run commands or read files.",
     "Output ONLY a valid JSON object matching this exact schema (no prose outside JSON):",
-    '{"rules":[{"id":"boot_01","enabled":true,"name":"<short title>","match_roles":[],"match_kinds":[],"condition_prompt":"<natural language traits or empty string for pure Role/Kind rules>","target_actor_kind":"auto|claude|codex|pi|antigravity","target_model":"<exact model_id>"}]}',
+    '{"rules":[{"id":"boot_01","enabled":true,"name":"<short title>","match_roles":[],"match_kinds":[],"match_labels":[],"condition_prompt":"<natural language traits or empty string for pure Role/Kind/Label rules>","target_actor_kind":"auto|claude|codex|pi|antigravity","target_model":"<exact model_id>"}]}',
     "",
     "Strict design & physical feasibility rules:",
     "1. Generate 3 to 8 ordered rules from most specific / highest-complexity at rank #1 to more general rules below. Leave unmatched fallback to the system's built-in Default fallback row (do NOT emit an empty catch-all rule).",
     `2. ${langInstruction}`,
     "3. Every entry in `match_roles` MUST be an exact `agent` name from `roles[]` in the provided context. Never invent roles.",
     '4. Every entry in `match_kinds` MUST be from ["task", "review", "evolution"].',
-    "5. Every rule MUST specify at least one of `match_roles`, `match_kinds`, or non-empty `condition_prompt`.",
+    "5. `match_labels` is an optional array of non-empty label strings (empty `[]` matches any card); every rule MUST specify at least one of `match_roles`, `match_kinds`, `match_labels`, or non-empty `condition_prompt`.",
     "6. `target_actor_kind` MUST be 'auto' or an online platform from `agents.available_kinds`. When `match_roles` is non-empty, `target_actor_kind` MUST be inside the intersection of those roles' `available_carriers` (or 'auto' with a model hosted by a shared available carrier).",
     "7. `target_model` MUST be copied verbatim from `models_by_kind[target_actor_kind]` (or from a feasible carrier when `target_actor_kind` is 'auto'). NEVER invent a model ID and NEVER start a model ID with '-'.",
     "8. Honor existing single-platform role distribution (`single_platform_carrier` / `installed_on`) as an important baseline so existing platform assignments (for example a role currently installed on one specific platform) remain smooth and predictable.",
@@ -521,14 +521,45 @@ export function validateGeneratedBootstrapRules(rawRules, context) {
       continue;
     }
 
+    // Validate optional `match_labels` (non-empty strings, case-insensitively deduped).
+    const rawLabels = raw.match_labels ?? raw.matchLabels ?? [];
+    if (!Array.isArray(rawLabels)) {
+      dropped.push({ index, reason: "match_labels must be an array" });
+      continue;
+    }
+    const matchLabels = [];
+    const seenLabels = new Set();
+    let labelInvalid = null;
+    for (const entry of rawLabels) {
+      if (typeof entry !== "string" || entry.trim() === "") {
+        labelInvalid = "match_labels contains an empty entry";
+        break;
+      }
+      const trimmed = entry.trim();
+      const norm = trimmed.toLowerCase();
+      if (!seenLabels.has(norm)) {
+        seenLabels.add(norm);
+        matchLabels.push(trimmed);
+      }
+    }
+    if (labelInvalid !== null) {
+      dropped.push({ index, reason: labelInvalid });
+      continue;
+    }
+
     const rawPrompt = raw.condition_prompt ?? raw.conditionPrompt ?? "";
     if (typeof rawPrompt !== "string") {
       dropped.push({ index, reason: "condition_prompt must be a string" });
       continue;
     }
     const conditionPrompt = clipText(rawPrompt, LLM_ROUTING_MAX_CONDITION_CHARS);
-    if (conditionPrompt === "" && matchRoles.length === 0 && matchKinds.length === 0) {
-      dropped.push({ index, reason: "empty condition (no roles, kinds, or condition_prompt)" });
+    if (
+      conditionPrompt === "" &&
+      matchRoles.length === 0 &&
+      matchKinds.length === 0 &&
+      matchLabels.length === 0
+    ) {
+      dropped.push({ index, reason: "empty condition (no roles, kinds, labels, or condition_prompt)" });
       continue;
     }
 
@@ -600,6 +631,7 @@ export function validateGeneratedBootstrapRules(rawRules, context) {
       name,
       match_roles: matchRoles,
       match_kinds: matchKinds,
+      match_labels: matchLabels,
       condition_prompt: conditionPrompt,
       target_actor_kind: rawTargetKind,
       target_model: targetModel,

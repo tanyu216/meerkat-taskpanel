@@ -37,6 +37,7 @@ const RULE_BODY = shape(
     name: str(),
     match_roles: arr(str()),
     match_kinds: arr(REQUEST.taskKind),
+    match_labels: arr(str()),
     condition_prompt: str(),
     target_actor_kind: oneOf(LLM_ROUTING_TARGET_KINDS),
     target_model: str(),

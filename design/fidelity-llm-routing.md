@@ -133,7 +133,7 @@
 |---|---|
 | R1 | B28 页签单一真相为 `[data-agents-view]` 的 `data-agents-active-tab="overview \| routing"`；B02 保持 2 值、B03 保持 5 项。 |
 | R2 | 不可用/未上报平台永远渲染 em dash `—` + `title`，绝不以 `0` 兜底。 |
-| R3 | 规则校验镜像 SQLite 约束：Role/Kind 粗筛与自然语言条件至少填一；`target_model` 须匹配 `^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$`（禁止 `-` 开头）。 |
+| R3 | 规则校验镜像 SQLite 约束：Role/Kind/Label 粗筛与自然语言条件四选一至少填一；`target_model` 须匹配 `^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$`（禁止 `-` 开头）。 |
 | R4 | B16 路由溯源徽标与运行时实报模型严格区分，且不得破坏既有四行 `dl` 与 `session-telemetry-prototype.mjs` 断言（closed 行不含 `+`，partial 行不含裸 `0`）。 |
 | R5 | 零新颜色令牌、零颜色字面量；断言只用 `data-*` 钩子与属性，禁 class 锚、禁行号。 |
 | P3-1 | **`TP-0750` 必做（契约迁移）**：Web 编辑器与 B16 溯源落地后，将本文件与 `test/web/blocks.contract.mjs` `B28`/`B16` `manual` 规则中登记的 `data-agents-tabs` / `data-agents-tab` / `data-routing-*` / `data-session-routing` 迁入 `required`/`states`，并保留 `blocks.bundle.test.mjs` 全绿。 |
@@ -151,3 +151,12 @@
   - `failed`：内联展示 `[data-routing-bootstrap-error]`（`role="alert"`，文本插值 `[data-routing-bootstrap-error-detail]` 显示 `last_error`），主按钮文案切为 `routing.bootstrap.retry` 支持一键重试，同时保留 `[data-routing-empty-add]` 手动回退。
 - **令牌守恒**：新增样式仅复用既有 `--color-td-ink` / `--color-td-ink-2` / `--color-td-line` / `--color-td-sunken` / `--color-td-danger` / `--r-sm`，`:root` 令牌零新增、零颜色字面量。
 - **i18n 锁步**：新增 11 个 `routing.bootstrap.*` 键同步落入 `design/prototype/app.js`、`test/web/i18n.catalogue.mjs` 与 `web/src/i18n/catalogue.mjs`（`410 → 421` 键，en/zh 1:1 同序、`%s` 同数）。
+
+---
+
+## 10. 可选标签粗筛胶囊补充契约（`TP-0816`）
+
+- **位置与风格复用**：在每条规则顶栏 `[data-routing-kinds]` 后紧邻新增同风格多选胶囊 `[data-routing-labels]`（`<details class="dropdown td-routing-capsule" data-routing-labels :data-routing-values :data-routing-scoped data-dismiss-on-outside>`），复用 `.td-routing-capsule-btn`、`formatCapsuleSummary`（默认 `All labels` / `全部标签`，多选渲染 `first +N`）、12×12px `svg.td-icon-xs` 箭头与 `.td-details-menu.td-routing-capsule-panel`。
+- **候选来源与空态**：`deriveRoutingLabelOptions` 合并 `board.labels`、已加载任务卡标签与当前草稿规则的 `matchLabels`（大小写不敏感去重、排序）；无可用标签时在下拉内渲染 `[data-routing-labels-empty]`（`routing.rule.noLabels`）。
+- **四选一校验与动态占位**：角色、任务类型、标签三项均为可选项（默认 `[]`）；任选其一（含纯标签规则）即把 `[data-routing-prompt]` 占位切为 `routing.rule.promptOptional`，四项皆空时拒绝保存并提示 `routing.draft.invalidCondition`。
+- **i18n 与契约守恒**：新增 3 个实现侧键（`routing.rule.labelsLabel`、`routing.rule.allLabels`、`routing.rule.noLabels`）落入 `web/src/i18n/extra.mjs`，并同步更新 `routing.rules.subtitle`、`routing.rule.promptOptional`、`routing.rule.promptRequired` 与 `routing.draft.invalidCondition` 的四选一文案（en/zh 锁步）。由 `test/web/llm-routing.test.mjs`、`test/web/ui-primitives.test.mjs` 与 `web/scripts/llm-routing-dom.mjs`（`test/web/blocks.dom.test.mjs`）机检守卫。

@@ -254,6 +254,26 @@ export function toggleRoutingRuleKind(index, kindOrAll) {
   llmRouting.errorKey = null;
 }
 
+/** Toggle a card label inside `matchLabels` (`"all"` clears all selected labels). */
+export function toggleRoutingRuleLabel(index, labelOrAll) {
+  const rule = llmRouting.draftRules[index];
+  if (!rule) return;
+  if (!Array.isArray(rule.matchLabels)) rule.matchLabels = [];
+  if (labelOrAll === "all") {
+    rule.matchLabels = [];
+  } else {
+    const trimmed = typeof labelOrAll === "string" ? labelOrAll.trim() : "";
+    if (trimmed === "") return;
+    const needle = trimmed.toLowerCase();
+    const pos = rule.matchLabels.findIndex((entry) => String(entry ?? "").trim().toLowerCase() === needle);
+    if (pos === -1) rule.matchLabels.push(trimmed);
+    else rule.matchLabels.splice(pos, 1);
+  }
+  const rowErr = ensureRowError(index);
+  if (rowErr) rowErr.promptInvalid = false;
+  llmRouting.errorKey = null;
+}
+
 /** Update a draft rule's natural-language condition prompt. */
 export function setRoutingRulePrompt(index, value) {
   const rule = llmRouting.draftRules[index];

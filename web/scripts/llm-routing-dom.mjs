@@ -70,6 +70,9 @@ try {
       enabled: el.getAttribute("data-routing-rule-enabled"),
       rolesSummary: el.querySelector("[data-routing-roles-summary]")?.textContent?.trim() ?? "",
       kindsSummary: el.querySelector("[data-routing-kinds-summary]")?.textContent?.trim() ?? "",
+      labelsSummary: el.querySelector("[data-routing-labels-summary]")?.textContent?.trim() ?? "",
+      labelsAfterKinds:
+        el.querySelector("[data-routing-kinds]")?.nextElementSibling?.hasAttribute("data-routing-labels") ?? false,
       promptPlaceholder: el.querySelector("[data-routing-prompt]")?.getAttribute("data-i18n-placeholder") ?? "",
       targetKind: el.querySelector("[data-routing-target-kind]")?.getAttribute("data-routing-target-kind-value") ?? "",
       targetModel: el.querySelector("[data-routing-target-model]")?.value ?? "",
@@ -106,19 +109,23 @@ try {
     `A3/R2 antigravity unavailable must render em dash + title, got ${JSON.stringify(agy)}`,
   );
   check(initial.rules.length === 3 && initial.hasDefaultRow && initial.saveDisabled === true && initial.discardHidden === true && initial.dirty === "false", `A4 initial ledger: ${JSON.stringify({ count: initial.rules.length, saveDisabled: initial.saveDisabled, dirty: initial.dirty })}`);
+  check(
+    initial.rules.every((r) => r.labelsSummary === "All labels" && r.labelsAfterKinds === true),
+    `TP-0816 labels capsule must appear after kinds defaulting to 'All labels', got ${JSON.stringify(initial.rules)}`,
+  );
 
   /* 1b. Form alignment: capsule chevrons are 12x12px (not unsized SVG defaults),
      focused fields suppress daisyUI's outer 2px outline in favour of the 3px brand halo,
      and the platform select + model input share the 32px field height. */
   const capsuleChevrons = await page.evaluate(() =>
-    [...document.querySelectorAll("[data-routing-roles] svg.td-icon-xs, [data-routing-kinds] svg.td-icon-xs")].map((el) => {
+    [...document.querySelectorAll("[data-routing-roles] svg.td-icon-xs, [data-routing-kinds] svg.td-icon-xs, [data-routing-labels] svg.td-icon-xs")].map((el) => {
       const r = el.getBoundingClientRect();
       return { w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 };
     }),
   );
   check(
-    capsuleChevrons.length === 6 && capsuleChevrons.every((c) => c.w === 12 && c.h === 12),
-    `B28 capsule chevrons must be 12x12px, got ${JSON.stringify(capsuleChevrons)}`,
+    capsuleChevrons.length === 9 && capsuleChevrons.every((c) => c.w === 12 && c.h === 12),
+    `B28 capsule chevrons must be 12x12px (9 across roles/kinds/labels), got ${JSON.stringify(capsuleChevrons)}`,
   );
 
   for (const [label, sel] of [
@@ -268,6 +275,24 @@ try {
   // Close details cleanly
   await page.keyboard.press("Escape");
 
+  /* 3b. TP-0816: Label multi-select capsule (`bug +1` -> `All labels`) */
+  await page.click('[data-routing-rule="rule_01"] [data-routing-labels] summary');
+  await page.click('[data-routing-rule="rule_01"] [data-routing-label-opt="bug"]');
+  await page.click('[data-routing-rule="rule_01"] [data-routing-label-opt="security"]');
+  const afterLabels = await page.evaluate(() => ({
+    summary: document.querySelector('[data-routing-rule="rule_01"] [data-routing-labels-summary]')?.textContent?.trim(),
+    scoped: document.querySelector('[data-routing-rule="rule_01"] [data-routing-labels]')?.getAttribute("data-routing-scoped"),
+  }));
+  check(afterLabels.summary === "bug +1" && afterLabels.scoped === "true", `TP-0816 multi-label capsule: ${JSON.stringify(afterLabels)}`);
+
+  await page.click('[data-routing-rule="rule_01"] [data-routing-label-opt="all"]');
+  const resetLabels = await page.evaluate(() => ({
+    summary: document.querySelector('[data-routing-rule="rule_01"] [data-routing-labels-summary]')?.textContent?.trim(),
+    scoped: document.querySelector('[data-routing-rule="rule_01"] [data-routing-labels]')?.getAttribute("data-routing-scoped"),
+  }));
+  check(resetLabels.summary === "All labels" && resetLabels.scoped === "false", `TP-0816 reset all labels: ${JSON.stringify(resetLabels)}`);
+  await page.keyboard.press("Escape");
+
   /* 4. Add rule #4, dynamic placeholder, empty-condition & `--evil-flag` validation */
   await page.click("[data-routing-add]");
   const newRuleId = await page.evaluate(() => {
@@ -287,7 +312,14 @@ try {
   }), newRuleId);
   check(condInvalid.promptInvalid === "true" && condInvalid.errorHidden === false, `C5 empty condition blocked: ${JSON.stringify(condInvalid)}`);
 
-  // Pick Kind=evolution → placeholder flips to optional; enter `--evil-flag` → blocked on model
+  // Pick pure Label=security (no Role/Kind) → placeholder flips to optional; then also pick Kind=evolution; enter `--evil-flag` → blocked on model
+  await page.click(`[data-routing-rule="${newRuleId}"] [data-routing-labels] summary`);
+  await page.click(`[data-routing-rule="${newRuleId}"] [data-routing-label-opt="security"]`);
+  await page.keyboard.press("Escape");
+
+  const labelOnlyPlaceholder = await page.getAttribute(`[data-routing-rule="${newRuleId}"] [data-routing-prompt]`, "data-i18n-placeholder");
+  check(labelOnlyPlaceholder === "routing.rule.promptOptional", `TP-0816 pure-label scoped placeholder=${labelOnlyPlaceholder}`);
+
   await page.click(`[data-routing-rule="${newRuleId}"] [data-routing-kinds] summary`);
   await page.click(`[data-routing-rule="${newRuleId}"] [data-routing-kind-opt="evolution"]`);
   await page.keyboard.press("Escape");
@@ -358,13 +390,23 @@ try {
 
   await page.click("[data-routing-save]");
   await page.waitForFunction(() => document.querySelector("[data-routing-draft-state]")?.getAttribute("data-routing-dirty") === "false");
-  const afterSave = await page.evaluate(() => ({
+  const afterSave = await page.evaluate((id) => ({
     dirty: document.querySelector("[data-routing-draft-state]")?.getAttribute("data-routing-dirty"),
     saveDisabled: document.querySelector("[data-routing-save]")?.disabled,
     errorHidden: document.querySelector("[data-routing-error]")?.hasAttribute("hidden"),
     ruleCount: document.querySelectorAll("[data-routing-rule]").length,
-  }));
-  check(afterSave.dirty === "false" && afterSave.saveDisabled === true && afterSave.errorHidden === true && afterSave.ruleCount === 4, `C6 save result: ${JSON.stringify(afterSave)}`);
+    savedLabels: document.querySelector(`[data-routing-rule="${id}"] [data-routing-labels]`)?.getAttribute("data-routing-values") ?? "",
+    savedLabelsSummary: document.querySelector(`[data-routing-rule="${id}"] [data-routing-labels-summary]`)?.textContent?.trim() ?? "",
+  }), newRuleId);
+  check(
+    afterSave.dirty === "false" &&
+      afterSave.saveDisabled === true &&
+      afterSave.errorHidden === true &&
+      afterSave.ruleCount === 4 &&
+      afterSave.savedLabels === "security" &&
+      afterSave.savedLabelsSummary === "security",
+    `C6/TP-0816 save result: ${JSON.stringify(afterSave)}`,
+  );
 
   /* 6. Delete all → empty state → Discard restores all 4 saved rules */
   for (let i = 0; i < 4; i += 1) {
@@ -469,8 +511,17 @@ try {
     tab: document.querySelector('[data-agents-tab="routing"]')?.textContent?.trim(),
     fallbackTag: document.querySelector("[data-routing-default] .td-routing-default-tag")?.textContent?.trim(),
     saveBtn: document.querySelector("[data-routing-save]")?.textContent?.trim(),
+    labelsK: document.querySelector('[data-routing-labels] .td-routing-capsule-k')?.textContent?.trim(),
+    labelsAll: document.querySelector('[data-routing-labels] [data-routing-labels-summary]')?.textContent?.trim(),
   }));
-  check(zhCopy.tab === "路由规则" && zhCopy.fallbackTag === "默认兜底" && zhCopy.saveBtn === "保存路由规则", `C8 zh copy: ${JSON.stringify(zhCopy)}`);
+  check(
+    zhCopy.tab === "路由规则" &&
+      zhCopy.fallbackTag === "默认兜底" &&
+      zhCopy.saveBtn === "保存路由规则" &&
+      zhCopy.labelsK === "标签" &&
+      zhCopy.labelsAll === "全部标签",
+    `C8/TP-0816 zh copy: ${JSON.stringify(zhCopy)}`,
+  );
   // Switch back to en
   await page.click("[data-lang-select]");
   await page.click('[data-lang-option="en"]');

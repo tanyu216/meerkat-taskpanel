@@ -301,9 +301,21 @@ describe("orchestrator/routing-bootstrap — deterministic post-validation & syn
           name: "Complex development",
           match_roles: ["Developer"],
           match_kinds: ["task"],
+          match_labels: [" Security ", "security", "db"],
           condition_prompt: "Architecture or SQLite migrations",
           target_actor_kind: "auto",
           target_model: "claude-opus-4-6",
+        },
+        // Valid 3: Pure match_labels rule
+        {
+          id: "boot_docs",
+          name: "Docs fast path",
+          match_roles: [],
+          match_kinds: [],
+          match_labels: ["docs"],
+          condition_prompt: "",
+          target_actor_kind: "claude",
+          target_model: "claude-sonnet-4-6",
         },
         // Drop 1: Unknown/hallucinated role
         {
@@ -345,11 +357,21 @@ describe("orchestrator/routing-bootstrap — deterministic post-validation & syn
           target_actor_kind: "antigravity",
           target_model: "gemini-2.5-pro",
         },
-        // Drop 6: Empty condition
+        // Drop 6: Empty condition (all four empty)
         {
           match_roles: [],
           match_kinds: [],
+          match_labels: [],
           condition_prompt: "   ",
+          target_actor_kind: "claude",
+          target_model: "claude-sonnet-4-6",
+        },
+        // Drop 7: Invalid match_labels entry
+        {
+          match_roles: [],
+          match_kinds: [],
+          match_labels: ["  "],
+          condition_prompt: "",
           target_actor_kind: "claude",
           target_model: "claude-sonnet-4-6",
         },
@@ -357,11 +379,14 @@ describe("orchestrator/routing-bootstrap — deterministic post-validation & syn
       CONTEXT,
     );
 
-    assert.equal(validRules.length, 2);
+    assert.equal(validRules.length, 3);
     assert.deepEqual(validRules[0].match_roles, ["Reviewer"]);
+    assert.deepEqual(validRules[0].match_labels, []);
     assert.equal(validRules[0].target_actor_kind, "antigravity");
     assert.equal(validRules[1].target_model, "claude-opus-4-6");
-    assert.equal(dropped.length, 6);
+    assert.deepEqual(validRules[1].match_labels, ["Security", "db"]);
+    assert.deepEqual(validRules[2].match_labels, ["docs"]);
+    assert.equal(dropped.length, 7);
   });
 
   it("returns a clear failure on primary-agent timeout or zero surviving rules", async () => {

@@ -280,7 +280,7 @@ export function normalizeKindModelsSync(input) {
  * @param {unknown} input
  * @param {number} rank 0-based sequential rank
  * @param {{idFactory?: () => string}} [options]
- * @returns {{id: string, rank: number, enabled: boolean, name: string, matchRoles: string[], matchKinds: string[], conditionPrompt: string, targetActorKind: string, targetModel: string}}
+ * @returns {{id: string, rank: number, enabled: boolean, name: string, matchRoles: string[], matchKinds: string[], matchLabels: string[], conditionPrompt: string, targetActorKind: string, targetModel: string}}
  */
 export function normalizeRoutingRule(input, rank, options = {}) {
   const prefix = `rules[${rank}]`;
@@ -367,6 +367,29 @@ export function normalizeRoutingRule(input, rank, options = {}) {
     }
   }
 
+  const rawLabels = input.match_labels ?? input.matchLabels;
+  const matchLabels = [];
+  if (rawLabels !== undefined && rawLabels !== null) {
+    if (!Array.isArray(rawLabels)) {
+      invalid(`${prefix}.match_labels`, `${prefix}.match_labels must be an array of non-empty strings`, {
+        received: rawLabels,
+      });
+    }
+    const seenLabels = new Set();
+    for (const [i, item] of rawLabels.entries()) {
+      if (typeof item !== "string" || item.trim() === "") {
+        invalid(`${prefix}.match_labels[${i}]`, `${prefix}.match_labels[${i}] must be a non-empty string`, {
+          received: item,
+        });
+      }
+      const trimmed = item.trim();
+      const norm = trimmed.toLowerCase();
+      if (seenLabels.has(norm)) continue;
+      seenLabels.add(norm);
+      matchLabels.push(trimmed);
+    }
+  }
+
   const rawPrompt = input.condition_prompt ?? input.conditionPrompt;
   let conditionPrompt = "";
   if (rawPrompt !== undefined && rawPrompt !== null) {
@@ -385,10 +408,15 @@ export function normalizeRoutingRule(input, rank, options = {}) {
     }
   }
 
-  if (conditionPrompt.length === 0 && matchRoles.length === 0 && matchKinds.length === 0) {
+  if (
+    conditionPrompt.length === 0 &&
+    matchRoles.length === 0 &&
+    matchKinds.length === 0 &&
+    matchLabels.length === 0
+  ) {
     invalid(
       prefix,
-      `${prefix} must specify at least one of condition_prompt, match_roles, or match_kinds`,
+      `${prefix} must specify at least one of condition_prompt, match_roles, match_kinds, or match_labels`,
       { reason: "empty_condition" },
     );
   }
@@ -418,6 +446,7 @@ export function normalizeRoutingRule(input, rank, options = {}) {
     name,
     matchRoles,
     matchKinds,
+    matchLabels,
     conditionPrompt,
     targetActorKind,
     targetModel,

@@ -844,9 +844,10 @@ export function reassignCard(opts, log, identifier, agent, options = {}) {
 
 /**
  * True iff `card` already carries the full wire fields (`kind`, `description`,
- * `labels`, frozen `acceptance`) required by Gate 3 (`match_kinds`) and Gate 5
- * (ADR 0055 §3.2 Card Digest). `issue candidates` (`candidateOf`) and
- * `issue list` (`view: "summary"`) omit some or all of these fields.
+ * `labels`, frozen `acceptance`) required by Gate 3 (`match_kinds`,
+ * `match_labels`) and Gate 5 (ADR 0055 §3.2 Card Digest). `issue candidates`
+ * (`candidateOf`) and `issue list` (`view: "summary"`) omit some or all of
+ * these fields.
  */
 function cardHydratedForRouting(card) {
   return (
@@ -862,8 +863,9 @@ function cardHydratedForRouting(card) {
 
 /**
  * Hydrate an admitted card via `taskctl issue get <identifier>` before routing
- * when enabled rules exist, so Gate 3 `match_kinds` and Gate 5 Card Digest see
- * real board wire fields (`kind`, `description`, `labels`, `acceptance`).
+ * when enabled rules exist, so Gate 3 `match_kinds` / `match_labels` and
+ * Gate 5 Card Digest see real board wire fields (`kind`, `description`,
+ * `labels`, `acceptance`).
  * Fail-soft: returns the original `card` if `issue get` fails or returns no task.
  */
 function hydrateCardForRouting(opts, card, identifier, log = () => {}) {

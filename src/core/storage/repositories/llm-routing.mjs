@@ -44,6 +44,7 @@ export function routingRuleFromRow(row) {
     name: row.name ?? "",
     matchRoles: decodeStringArray(row.match_roles_json),
     matchKinds: decodeStringArray(row.match_kinds_json),
+    matchLabels: decodeStringArray(row.match_labels_json),
     conditionPrompt: row.condition_prompt ?? "",
     targetActorKind: row.target_actor_kind,
     targetModel: row.target_model,
@@ -136,7 +137,7 @@ export function createLlmRoutingRepository(db) {
      *
      * Must be called inside a transaction.
      *
-     * @param {Array<{id: string, rank: number, enabled: boolean, name: string, matchRoles: string[], matchKinds: string[], conditionPrompt: string, targetActorKind: string, targetModel: string}>} rules
+     * @param {Array<{id: string, rank: number, enabled: boolean, name: string, matchRoles: string[], matchKinds: string[], matchLabels?: string[], conditionPrompt: string, targetActorKind: string, targetModel: string}>} rules
      * @param {{now: string}} options
      */
     replaceRules(rules, { now }) {
@@ -150,9 +151,9 @@ export function createLlmRoutingRepository(db) {
         db.prepare("DELETE FROM llm_routing_rules").run();
         const insert = db.prepare(
           `INSERT INTO llm_routing_rules(
-             id, rank, enabled, name, match_roles_json, match_kinds_json,
+             id, rank, enabled, name, match_roles_json, match_kinds_json, match_labels_json,
              condition_prompt, target_actor_kind, target_model, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         );
         for (const [rank, rule] of rules.entries()) {
           insert.run(
@@ -162,6 +163,7 @@ export function createLlmRoutingRepository(db) {
             rule.name,
             JSON.stringify(rule.matchRoles),
             JSON.stringify(rule.matchKinds),
+            JSON.stringify(rule.matchLabels ?? []),
             rule.conditionPrompt,
             rule.targetActorKind,
             rule.targetModel,

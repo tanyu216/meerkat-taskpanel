@@ -202,6 +202,11 @@ function ruleView(rule) {
     : Array.isArray(rule.match_kinds)
       ? rule.match_kinds
       : [];
+  const matchLabels = Array.isArray(rule.matchLabels)
+    ? rule.matchLabels
+    : Array.isArray(rule.match_labels)
+      ? rule.match_labels
+      : [];
   const conditionPrompt = String(rule.conditionPrompt ?? rule.condition_prompt ?? "").trim();
   const targetActorKind = String(
     rule.targetActorKind ?? rule.target_actor_kind ?? LLM_ROUTING_TARGET_AUTO,
@@ -215,6 +220,7 @@ function ruleView(rule) {
     enabled,
     matchRoles,
     matchKinds,
+    matchLabels,
     conditionPrompt,
     targetActorKind,
     targetModel,
@@ -225,7 +231,7 @@ function ruleView(rule) {
  * Pure 0 ms Gate 1 / Gate 3 pre-filter over ordered routing rules (ADR 0055 §3.2).
  *
  * @param {{
- *   card?: {role?: string|null, kind?: string|null, assigneeKind?: string|null, assignee_kind?: string|null},
+ *   card?: {role?: string|null, kind?: string|null, labels?: readonly unknown[]|null, assigneeKind?: string|null, assignee_kind?: string|null},
  *   installedOn?: readonly string[],
  *   availableKinds?: readonly string[],
  *   rules?: readonly object[],
@@ -236,6 +242,12 @@ export function prefilterRoutingRules(input = {}) {
   const card = input.card ?? {};
   const cardRole = typeof card.role === "string" ? card.role.trim().toLowerCase() : "";
   const cardKind = typeof card.kind === "string" ? card.kind.trim() : "";
+  const cardLabelSet = new Set(
+    (Array.isArray(card.labels) ? card.labels : [])
+      .map((entry) => (typeof entry === "string" ? entry : entry?.name ?? entry?.display_name ?? entry?.id ?? ""))
+      .map((label) => String(label).trim().toLowerCase())
+      .filter(Boolean),
+  );
   const assigneeKind = card.assigneeKind ?? card.assignee_kind ?? null;
   const modelsByKind = input.modelsByKind ?? null;
 
@@ -280,7 +292,7 @@ export function prefilterRoutingRules(input = {}) {
     };
   }
 
-  // Gate 3: Role / Kind / carrier feasibility filter.
+  // Gate 3: Role / Kind / Label / carrier feasibility filter.
   const surviving = [];
   for (const entry of ordered) {
     if (entry.matchRoles.length > 0) {
@@ -291,6 +303,15 @@ export function prefilterRoutingRules(input = {}) {
     }
     if (entry.matchKinds.length > 0) {
       if (cardKind === "" || !entry.matchKinds.includes(cardKind)) continue;
+    }
+    if (entry.matchLabels.length > 0) {
+      const labelMatch =
+        cardLabelSet.size > 0 &&
+        entry.matchLabels.some((label) => {
+          const norm = String(label ?? "").trim().toLowerCase();
+          return norm !== "" && cardLabelSet.has(norm);
+        });
+      if (!labelMatch) continue;
     }
     const actorKind = resolveRuleTargetKind(entry, carriers, modelsByKind);
     if (actorKind === null) continue;

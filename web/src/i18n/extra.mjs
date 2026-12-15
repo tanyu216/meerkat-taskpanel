@@ -445,6 +445,10 @@ export const EXTRA = {
     "waiting.rail.legend.warn": ">12h amber",
     "waiting.rail.legend.stale": ">72h overdue",
     "waiting.rail.live": "%s live",
+    // TP-0816 — optional Label pre-filter capsule in B28.3 Routing rules panel.
+    "routing.rule.labelsLabel": "Labels",
+    "routing.rule.allLabels": "All labels",
+    "routing.rule.noLabels": "No labels on board yet",
   },
   zh: {
     "access.token.placeholder": "保存时将重新生成 access token",
@@ -742,5 +746,9 @@ export const EXTRA = {
     "waiting.rail.legend.warn": ">12h 提醒",
     "waiting.rail.legend.stale": ">72h 逾期",
     "waiting.rail.live": "%s 实时",
+    // TP-0816 — B28.3 路由规则可选标签多选粗筛胶囊。
+    "routing.rule.labelsLabel": "标签",
+    "routing.rule.allLabels": "全部标签",
+    "routing.rule.noLabels": "看板暂无标签",
   },
 };

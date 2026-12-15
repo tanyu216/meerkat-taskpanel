@@ -22,6 +22,7 @@ import {
   buildPlatformCatalogCards,
   createEmptyRoutingRule,
   deriveBootstrapUiState,
+  deriveRoutingLabelOptions,
   deriveRoutingRoleOptions,
   formatCapsuleSummary,
   isValidRoutingModelId,
@@ -64,6 +65,7 @@ describe("web/llm-routing — normalization, dirty equality & wire serialization
         name: "Review codex",
         match_roles: [],
         match_kinds: ["review"],
+        match_labels: [],
         condition_prompt: "",
         target_actor_kind: "codex",
         target_model: "gpt-5.3-codex",
@@ -75,6 +77,7 @@ describe("web/llm-routing — normalization, dirty equality & wire serialization
         name: "",
         match_roles: ["linus"],
         match_kinds: ["task"],
+        match_labels: ["Security", "security", "  bug "],
         condition_prompt: "SQLite triggers",
         target_actor_kind: "auto",
         target_model: "claude-opus-4-6",
@@ -83,12 +86,18 @@ describe("web/llm-routing — normalization, dirty equality & wire serialization
     const saved = wire.map((rule, index) => normalizeWireRule(rule, index));
     const draft = wire.map((rule, index) => normalizeWireRule(rule, index));
 
+    assert.deepEqual(saved[1].matchLabels, ["Security", "bug"]);
     assert.equal(areRoutingDraftsEqual(draft, saved), true);
 
     draft[1].enabled = true;
     assert.equal(areRoutingDraftsEqual(draft, saved), false);
 
     draft[1].enabled = false;
+    assert.equal(areRoutingDraftsEqual(draft, saved), true);
+
+    draft[1].matchLabels = ["Security"];
+    assert.equal(areRoutingDraftsEqual(draft, saved), false);
+    draft[1].matchLabels = ["Security", "bug"];
     assert.equal(areRoutingDraftsEqual(draft, saved), true);
 
     // Reordering marks dirty
@@ -103,6 +112,7 @@ describe("web/llm-routing — normalization, dirty equality & wire serialization
         name: "Review codex",
         match_roles: [],
         match_kinds: ["review"],
+        match_labels: [],
         condition_prompt: "",
         target_actor_kind: "codex",
         target_model: "gpt-5.3-codex",
@@ -113,6 +123,7 @@ describe("web/llm-routing — normalization, dirty equality & wire serialization
         name: "",
         match_roles: ["linus"],
         match_kinds: ["task"],
+        match_labels: ["Security", "bug"],
         condition_prompt: "SQLite triggers",
         target_actor_kind: "auto",
         target_model: "claude-opus-4-6",
@@ -126,6 +137,7 @@ describe("web/llm-routing — normalization, dirty equality & wire serialization
     assert.equal(rule.enabled, true);
     assert.deepEqual(rule.matchRoles, []);
     assert.deepEqual(rule.matchKinds, []);
+    assert.deepEqual(rule.matchLabels, []);
     assert.equal(rule.conditionPrompt, "");
     assert.equal(rule.targetActorKind, "auto");
     assert.equal(rule.targetModel, "");
@@ -150,14 +162,26 @@ describe("web/llm-routing — draft validation", () => {
         enabled: false,
         matchRoles: [],
         matchKinds: [],
+        matchLabels: [],
         conditionPrompt: "Minor UI wording tweaks",
         targetActorKind: "auto",
         targetModel: "gateway/qwen-3-max",
+      },
+      {
+        id: "r3",
+        enabled: true,
+        matchRoles: [],
+        matchKinds: [],
+        matchLabels: ["security"],
+        conditionPrompt: "",
+        targetActorKind: "claude",
+        targetModel: "claude-opus-4-6",
       },
     ]);
     assert.equal(result.valid, true);
     assert.equal(result.firstErrorKey, null);
     assert.deepEqual(result.rowErrors, [
+      { promptInvalid: false, modelInvalid: false },
       { promptInvalid: false, modelInvalid: false },
       { promptInvalid: false, modelInvalid: false },
     ]);
@@ -302,6 +326,13 @@ describe("web/llm-routing — platform-filtered model combobox & capsule helpers
       [{ matchRoles: ["linus", "reviewer-extra"] }],
     );
     assert.deepEqual(roles, ["jobs", "linus", "reviewer-extra"]);
+
+    const labels = deriveRoutingLabelOptions(
+      [{ display_name: "Security", norm: "security" }, { display_name: "bug", norm: "bug" }],
+      [{ labels: ["docs", "BUG", "  "] }, { labels: [{ display_name: "api" }] }],
+      [{ matchLabels: ["security", "custom-tag"] }],
+    );
+    assert.deepEqual(labels, ["api", "bug", "custom-tag", "docs", "Security"]);
   });
 });
 
@@ -370,11 +401,24 @@ describe("web/stores/llm-routing — draft lifecycle, atomic PUT save & SSE sync
     assert.equal(store.llmRouting.rowErrors[1].promptInvalid, true);
     assert.equal(calls.filter((c) => c.method === "PUT").length, 0);
 
+    // Toggle labels on draft rule, verify pure-label validity and save round-trip
+    store.toggleRoutingRuleLabel(1, "security");
+    store.toggleRoutingRuleLabel(1, "bug");
+    assert.deepEqual(store.llmRouting.draftRules[1].matchLabels, ["security", "bug"]);
+    assert.equal(store.llmRouting.rowErrors[1].promptInvalid, false);
+    // Case-insensitive toggle removes existing label; "all" clears all labels
+    store.toggleRoutingRuleLabel(1, "SECURITY");
+    assert.deepEqual(store.llmRouting.draftRules[1].matchLabels, ["bug"]);
+    store.toggleRoutingRuleLabel(1, "all");
+    assert.deepEqual(store.llmRouting.draftRules[1].matchLabels, []);
+    store.toggleRoutingRuleLabel(1, "security");
+
     // Populate valid prompt + custom gateway model, move up, and save atomically
     store.setRoutingRulePrompt(1, "Architecture review");
     store.setRoutingRuleTargetModel(1, "gateway/qwen-3-max");
     store.moveRoutingRule(1, -1);
     assert.equal(store.llmRouting.draftRules[0].targetModel, "gateway/qwen-3-max");
+    assert.deepEqual(store.llmRouting.draftRules[0].matchLabels, ["security"]);
 
     const okRes = await store.saveLlmRouting();
     assert.equal(okRes.ok, true);
@@ -382,6 +426,7 @@ describe("web/stores/llm-routing — draft lifecycle, atomic PUT save & SSE sync
     assert.equal(store.llmRouting.errorKey, null);
     assert.equal(calls.filter((c) => c.method === "PUT").length, 1);
     assert.equal(store.llmRouting.savedRules.length, 2);
+    assert.deepEqual(store.llmRouting.savedRules[0].matchLabels, ["security"]);
 
     // SSE llm_routing.updated while clean → silently syncs new server snapshot into draft
     serverSnapshot = {
