@@ -59,8 +59,24 @@ export const LLM_ROUTING_LIMITS = Object.freeze({
 
 /** Per-platform CLI model discovery hard timeout (ADR 0055 §4.1). */
 export const MODEL_PROBE_TIMEOUT_MS = 5_000;
+/** Hard timeout for `antigravity` ACP model discovery (boots `agy acp --stdio` + language server). */
+export const ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS = 20_000;
 /** Batched primary-agent semantic routing fail-soft hard timeout (ADR 0055 D2 / §3.2). */
 export const SEMANTIC_ROUTER_TIMEOUT_MS = 20_000;
+
+/**
+ * Resolve the default CLI model-discovery hard timeout (ms) for `kind`.
+ * `antigravity` receives `ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS` (20 s); all other
+ * platforms stay at `MODEL_PROBE_TIMEOUT_MS` (5 s).
+ *
+ * @param {unknown} kind
+ * @returns {number}
+ */
+export function modelProbeTimeoutMs(kind) {
+  return String(kind ?? "").trim() === "antigravity"
+    ? ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS
+    : MODEL_PROBE_TIMEOUT_MS;
+}
 /** Bounded LRU capacity for `<stateDir>/llm-routes.cache.json` (ADR 0055 §3.2). */
 export const ROUTE_CACHE_MAX_ENTRIES = 512;
 /** Maximum characters of card description included in a semantic-router Card Digest. */

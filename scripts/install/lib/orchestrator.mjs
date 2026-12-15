@@ -385,6 +385,35 @@ export function resolveAgentCliDir(kind, options = {}) {
   return hit ? dirname(hit) : "";
 }
 
+/**
+ * Resolve deduplicated CLI binary directories for all installed `LOOP_ACTOR_KINDS`
+ * on `PATH`, placing `primaryKind`'s directory first when installed.
+ *
+ * @param {string} primaryKind
+ * @param {{env?: NodeJS.ProcessEnv, platform?: string, kinds?: readonly string[]}} [options]
+ * @returns {string[]}
+ */
+export function resolveLoopCliDirs(primaryKind, options = {}) {
+  const kinds = Array.isArray(options.kinds) ? options.kinds : LOOP_ACTOR_KINDS;
+  const ordered = [];
+  if (typeof primaryKind === "string" && primaryKind !== "") {
+    ordered.push(primaryKind);
+  }
+  for (const kind of kinds) {
+    if (!ordered.includes(kind)) ordered.push(kind);
+  }
+  const dirs = [];
+  const seen = new Set();
+  for (const kind of ordered) {
+    const dir = resolveAgentCliDir(kind, options);
+    if (dir !== "" && !seen.has(dir)) {
+      seen.add(dir);
+      dirs.push(dir);
+    }
+  }
+  return dirs;
+}
+
 /** Whether `candidate` lies inside `root` (with platform case-folding). */
 function isPathInside(candidate, root, platform = process.platform) {
   const normRoot = normalizePathForCompare(resolve(root), platform);
@@ -696,16 +725,17 @@ function buildTpVars({
   const nodeDir = dirname(nodeBin);
   const cliDir = resolveAgentCliDir(actorKind, { env, platform });
   const cliOnPath = cliDir !== "";
+  const cliDirs = resolveLoopCliDirs(actorKind, { env, platform });
   const unitPathLaunchd = unitPath(nodeDir, {
     shimDir,
-    cliDir: cliOnPath ? cliDir : undefined,
+    cliDirs,
     scheduler: "launchd",
     platform,
     env,
   });
   const unitPathCron = unitPath(nodeDir, {
     shimDir,
-    cliDir: cliOnPath ? cliDir : undefined,
+    cliDirs,
     scheduler: "cron",
     platform,
     env,

@@ -9,16 +9,24 @@
  */
 
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import {
+  ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS as FOUNDATION_ANTIGRAVITY_TIMEOUT_MS,
+  MODEL_PROBE_TIMEOUT_MS as FOUNDATION_MODEL_PROBE_TIMEOUT_MS,
+  modelProbeTimeoutMs as foundationModelProbeTimeoutMs,
+} from "../../src/foundation/llm-routing.mjs";
 import { writeFakeCli } from "../helpers/cross-platform.mjs";
 
 import {
+  ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS,
   MODEL_PROBE_TIMEOUT_MS,
   modelCatalogHash,
+  modelProbeTimeoutMs,
   parseCodexConfigModel,
   parsePiListModelsOutput,
   probeAntigravityModels,
@@ -97,6 +105,7 @@ rl.on("line", (line) => {
     return;
   }
   if (msg.method === "session/close") {
+    if (mode === "hang_close") return;
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");
   }
 });
@@ -255,6 +264,21 @@ describe("model-catalog — four-platform CLI probes", () => {
       assert.equal(timed.timedOut, true);
       assert.equal(timed.status, "timeout");
       assert.equal(timed.models.every((m) => m.available === false), true);
+
+      // 4. Slow / hanging session/close must NOT block returning session/new models
+      const slowClose = await probeAntigravityModels({
+        bin: agyBin,
+        installed: true,
+        timeoutMs: 2_000,
+        env: { ...process.env, FAKE_AGY_MODE: "hang_close" },
+      });
+      assert.equal(slowClose.ok, true);
+      assert.equal(slowClose.status, "probed");
+      assert.equal(slowClose.timedOut, false);
+      assert.deepEqual(
+        slowClose.models.map((m) => m.model_id),
+        ["gemini-3-flash", "gemini-3-pro"],
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -499,6 +523,183 @@ describe("model-catalog — syncModelCatalog content-hash idempotency", () => {
         "claude-opus-4-6",
         "claude-sonnet-4-6",
       ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+function createSilentChild() {
+  const child = new EventEmitter();
+  child.stdin = new EventEmitter();
+  child.stdin.write = () => true;
+  child.stdin.end = () => {};
+  child.stdout = new EventEmitter();
+  child.stdout.setEncoding = () => {};
+  child.stderr = new EventEmitter();
+  child.stderr.setEncoding = () => {};
+  child.kill = () => true;
+  return child;
+}
+
+describe("model-catalog — per-platform probe timeouts & failure warn logging (TP-0812)", () => {
+  it("keeps MODEL_PROBE_TIMEOUT_MS at 5000ms and resolves 20000ms for antigravity only", () => {
+    assert.equal(FOUNDATION_MODEL_PROBE_TIMEOUT_MS, 5_000);
+    assert.equal(MODEL_PROBE_TIMEOUT_MS, 5_000);
+    assert.equal(FOUNDATION_ANTIGRAVITY_TIMEOUT_MS, 20_000);
+    assert.equal(ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS, 20_000);
+
+    for (const fn of [foundationModelProbeTimeoutMs, modelProbeTimeoutMs]) {
+      assert.equal(fn("antigravity"), 20_000);
+      assert.equal(fn("claude"), 5_000);
+      assert.equal(fn("codex"), 5_000);
+      assert.equal(fn("pi"), 5_000);
+      assert.equal(fn(""), 5_000);
+      assert.equal(fn(undefined), 5_000);
+    }
+  });
+
+  it("defaults probeAntigravityModels to 20000ms while codex and pi stay at 5000ms", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const silentSpawn = () => createSilentChild();
+
+    let agySettled = false;
+    let codexSettled = false;
+    let piSettled = false;
+
+    const agyPromise = probeAntigravityModels({ installed: true, spawn: silentSpawn }).then((r) => {
+      agySettled = true;
+      return r;
+    });
+    const codexPromise = probeCodexModels({ installed: true, home: "/nonexistent-home", spawn: silentSpawn }).then((r) => {
+      codexSettled = true;
+      return r;
+    });
+    const piPromise = probePiModels({ installed: true, home: "/nonexistent-home", spawn: silentSpawn }).then((r) => {
+      piSettled = true;
+      return r;
+    });
+
+    t.mock.timers.tick(5_000);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const [codexRes, piRes] = await Promise.all([codexPromise, piPromise]);
+    assert.equal(codexSettled, true);
+    assert.equal(piSettled, true);
+    assert.equal(codexRes.status, "timeout");
+    assert.match(codexRes.error, /5000ms/);
+    assert.equal(piRes.status, "timeout");
+    assert.match(piRes.error, /5000ms/);
+
+    // Antigravity must still be running well past 5s (up to 20s).
+    assert.equal(agySettled, false);
+    t.mock.timers.tick(14_999);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(agySettled, false);
+
+    t.mock.timers.tick(1);
+    const agyRes = await agyPromise;
+    assert.equal(agySettled, true);
+    assert.equal(agyRes.status, "timeout");
+    assert.match(agyRes.error, /20000ms/);
+  });
+
+  it("uses per-platform default timeouts in syncModelCatalog when timeoutMs is omitted", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const silentSpawn = () => createSilentChild();
+    const warnings = [];
+    const runAsync = async () => ({ ok: true, data: { changed: true } });
+
+    let done = false;
+    const syncPromise = syncModelCatalog({
+      opts: { dryRun: true },
+      home: "/nonexistent-home",
+      kinds: ["codex", "antigravity"],
+      installed: { codex: true, antigravity: true },
+      spawn: silentSpawn,
+      runAsync,
+      log: (msg, meta) => warnings.push({ msg, level: meta?.level }),
+    }).then((r) => {
+      done = true;
+      return r;
+    });
+
+    t.mock.timers.tick(5_000);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(done, false, "antigravity must not time out at 5s when timeoutMs is omitted");
+
+    t.mock.timers.tick(15_000);
+    const res = await syncPromise;
+    assert.equal(res.results.codex.status, "timeout");
+    assert.match(res.results.codex.error, /5000ms/);
+    assert.equal(res.results.antigravity.status, "timeout");
+    assert.match(res.results.antigravity.error, /20000ms/);
+    assert.equal(warnings.filter((w) => w.level === "warn").length, 2);
+  });
+
+  it("emits warn logs on timeout and offline probes (including unchanged reruns) and stays silent for not_installed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mc-warn-"));
+    const stateDir = join(dir, "state");
+    mkdirSync(stateDir, { recursive: true });
+    mkdirSync(join(dir, ".codex"), { recursive: true });
+    writeFileSync(join(dir, ".codex", "config.toml"), 'model = "o4-mini"\n', "utf8");
+    const agyBin = writeFakeBin(dir, "agy", FAKE_AGY);
+    const codexBin = writeFakeBin(dir, "codex", FAKE_CODEX);
+
+    const runAsync = async () => ({ ok: true, data: { changed: true } });
+    const logs = [];
+    const log = (msg, meta) => logs.push({ msg, level: meta?.level });
+
+    try {
+      // 1. Offline antigravity + probed codex + not_installed pi & claude
+      const first = await syncModelCatalog({
+        stateDir,
+        home: dir,
+        bins: { antigravity: agyBin, codex: codexBin },
+        installed: { claude: false, codex: true, pi: false, antigravity: true },
+        timeoutMs: 10_000,
+        env: { ...process.env, FAKE_AGY_MODE: "offline" },
+        runAsync,
+        log,
+      });
+      assert.equal(first.ok, true);
+      assert.equal(first.results.antigravity.status, "offline");
+      assert.equal(first.results.codex.status, "probed");
+      assert.equal(first.results.pi.status, "not_installed");
+      assert.equal(first.results.claude.status, "not_installed");
+
+      const firstWarns = logs.filter((entry) => entry.level === "warn");
+      assert.equal(firstWarns.length, 1, `expected exactly 1 warn log, got: ${JSON.stringify(firstWarns)}`);
+      assert.ok(firstWarns[0].msg.includes("antigravity") && firstWarns[0].msg.includes("offline"));
+      assert.ok(!firstWarns.some((w) => w.msg.includes("not_installed") || w.msg.includes("claude") || w.msg.includes("pi") || w.msg.includes("codex")));
+
+      // 2. Repeated timeout on antigravity (hash unchanged -> skipped="unchanged") + timed-out codex (config fallback ok=true) + not_installed pi
+      logs.length = 0;
+      const second = await syncModelCatalog({
+        stateDir,
+        home: dir,
+        kinds: ["antigravity", "codex", "pi"],
+        bins: { antigravity: agyBin, codex: codexBin },
+        installed: { antigravity: true, codex: true, pi: false },
+        timeoutMs: 250,
+        env: { ...process.env, FAKE_AGY_MODE: "hang", FAKE_CODEX_MODE: "hang" },
+        runAsync,
+        log,
+      });
+      assert.equal(second.results.antigravity.status, "timeout");
+      assert.equal(second.results.antigravity.skipped, "unchanged");
+      assert.equal(second.results.codex.status, "timeout");
+      assert.equal(second.results.codex.ok, true);
+      assert.equal(second.results.pi.status, "not_installed");
+
+      const secondWarns = logs.filter((entry) => entry.level === "warn");
+      assert.equal(secondWarns.length, 2, `expected 2 warn logs, got: ${JSON.stringify(secondWarns)}`);
+      assert.ok(secondWarns.some((w) => w.msg.includes("antigravity") && w.msg.includes("timeout")));
+      assert.ok(secondWarns.some((w) => w.msg.includes("codex") && w.msg.includes("timeout")));
+      assert.ok(!secondWarns.some((w) => w.msg.includes("not_installed") || w.msg.includes("pi")));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
