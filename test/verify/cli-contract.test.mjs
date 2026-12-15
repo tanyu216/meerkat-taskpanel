@@ -187,6 +187,7 @@ describe("cli-contract — the committed snapshot describes this tree", () => {
       "poll",
       "pool",
       "run",
+      "steer",
       "subscribe",
       "tick",
       "workflow",

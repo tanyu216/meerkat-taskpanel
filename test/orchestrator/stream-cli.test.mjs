@@ -158,11 +158,14 @@ describe("loop/streamCli — the NDJSON contract", () => {
       spawnFn: () => child,
     });
     const fallbackClose = setTimeout(() => child.emit("close", null), 1_000);
-    fallbackClose.unref?.();
-    stdout.emit("data", "x".repeat(40));
-    stdout.emit("data", "y".repeat(40));
-    const unitResult = await unitPromise;
-    clearTimeout(fallbackClose);
+    let unitResult;
+    try {
+      stdout.emit("data", "x".repeat(40));
+      stdout.emit("data", "y".repeat(40));
+      unitResult = await unitPromise;
+    } finally {
+      clearTimeout(fallbackClose);
+    }
     assert.equal(unitResult.reason, "error");
     assert.equal(unitResult.error.code, "CLI_IO");
     assert.match(unitResult.error.message, /exceeded 32 bytes/);

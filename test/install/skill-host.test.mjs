@@ -41,7 +41,7 @@ const SIMPLE = {
 
 const HOSTED = ["meerkat-cli", "meerkat-chat"];
 
-const doubaoBase = (home) => join(home, "Library", "Application Support", "Doubao");
+const doubaoBase = (home) => doubaoCandidateDirs({ home })[0];
 const doubaoWorkspace = (home, profile = "Default") =>
   join(doubaoBase(home), profile, ".doubao", "agent_mode", "workspace");
 const doubaoUserSkills = (home, profile = "Default") => join(doubaoWorkspace(home, profile), ".user_skills");
@@ -187,7 +187,7 @@ describe("install.sh: personal-assistant skill hosts", () => {
     assert.equal(run.status, 1, run.stdout);
     assert.match(run.stderr, /Doubao client not found/);
     assert.match(run.stderr, /skill-bundle\.mjs --out/, "the failure names the import-bundle command");
-    assert.equal(existsSync(join(home, "Library")), false, "nothing is created when the client is absent");
+    assert.equal(existsSync(doubaoBase(home)), false, "nothing is created when the client is absent");
   });
 
   it("does not touch .skills/ or an existing .user_skills/ entry", () => {

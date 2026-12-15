@@ -952,7 +952,15 @@ describe("the loop consumes the local event hub", () => {
             });
             await new Promise((resolve) => {
               if (signal.aborted) return resolve();
-              signal.addEventListener("abort", resolve, { once: true });
+              const keepalive = setTimeout(resolve, 2_000);
+              signal.addEventListener(
+                "abort",
+                () => {
+                  clearTimeout(keepalive);
+                  resolve();
+                },
+                { once: true },
+              );
             });
             return { reason: "aborted" };
           },

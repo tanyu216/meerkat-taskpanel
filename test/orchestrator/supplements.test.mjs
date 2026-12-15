@@ -424,7 +424,13 @@ describe("orchestrator/session-drains — drainSupplements lifecycle", () => {
     const recRes = await drains.reconcileSupplements();
     assert.equal(recRes.enqueued, 1);
 
-    const drained = await drains.drainSupplements();
+    const keepalive = setTimeout(() => {}, 2_000);
+    let drained;
+    try {
+      drained = await drains.drainSupplements();
+    } finally {
+      clearTimeout(keepalive);
+    }
     assert.equal(drained.failed, 3);
 
     const byId = new Map(receipts.map((r) => [r.id, r]));
