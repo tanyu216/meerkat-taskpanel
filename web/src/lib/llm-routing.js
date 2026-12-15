@@ -66,6 +66,22 @@ function cleanStringList(list) {
   return out;
 }
 
+/** Deduplicate and trim a list of labels case-insensitively, preserving first-appearance spelling. */
+function cleanLabelList(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    const trimmed = typeof item === "string" ? item.trim() : "";
+    if (trimmed === "") continue;
+    const norm = trimmed.toLowerCase();
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(trimmed);
+  }
+  return out;
+}
+
 /**
  * Normalize a wire rule (`GET|PUT /api/v1/llm-routing`) into an editable draft row.
  *
@@ -82,6 +98,7 @@ export function normalizeWireRule(rule, index = 0) {
     name: typeof rule?.name === "string" ? rule.name : "",
     matchRoles: cleanStringList(rule?.match_roles),
     matchKinds: cleanStringList(rule?.match_kinds).filter((kind) => ROUTING_KIND_OPTIONS.includes(kind)),
+    matchLabels: cleanLabelList(rule?.match_labels),
     conditionPrompt: typeof rule?.condition_prompt === "string" ? rule.condition_prompt : "",
     targetActorKind,
     targetModel: typeof rule?.target_model === "string" ? rule.target_model : "",
@@ -101,6 +118,7 @@ export function cloneDraftRules(rules) {
     name: String(rule.name ?? ""),
     matchRoles: [...(Array.isArray(rule.matchRoles) ? rule.matchRoles : [])],
     matchKinds: [...(Array.isArray(rule.matchKinds) ? rule.matchKinds : [])],
+    matchLabels: [...(Array.isArray(rule.matchLabels) ? rule.matchLabels : [])],
     conditionPrompt: String(rule.conditionPrompt ?? ""),
     targetActorKind: String(rule.targetActorKind ?? LLM_ROUTING_TARGET_AUTO),
     targetModel: String(rule.targetModel ?? ""),
@@ -119,6 +137,7 @@ export function createEmptyRoutingRule(id) {
     name: "",
     matchRoles: [],
     matchKinds: [],
+    matchLabels: [],
     conditionPrompt: "",
     targetActorKind: LLM_ROUTING_TARGET_AUTO,
     targetModel: "",
@@ -141,6 +160,7 @@ export function serializeRulesForSave(rules) {
       name: typeof rule?.name === "string" ? rule.name.trim() : "",
       match_roles: cleanStringList(rule?.matchRoles),
       match_kinds: cleanStringList(rule?.matchKinds).filter((kind) => ROUTING_KIND_OPTIONS.includes(kind)),
+      match_labels: cleanLabelList(rule?.matchLabels),
       condition_prompt: typeof rule?.conditionPrompt === "string" ? rule.conditionPrompt.trim() : "",
       target_actor_kind: targetActorKind,
       target_model: typeof rule?.targetModel === "string" ? rule.targetModel.trim() : "",
@@ -182,6 +202,9 @@ export function areRoutingDraftsEqual(a, b) {
     const xKinds = Array.isArray(x?.matchKinds) ? x.matchKinds : [];
     const yKinds = Array.isArray(y?.matchKinds) ? y.matchKinds : [];
     if (xKinds.length !== yKinds.length || xKinds.some((v, idx) => v !== yKinds[idx])) return false;
+    const xLabels = Array.isArray(x?.matchLabels) ? x.matchLabels : [];
+    const yLabels = Array.isArray(y?.matchLabels) ? y.matchLabels : [];
+    if (xLabels.length !== yLabels.length || xLabels.some((v, idx) => v !== yLabels[idx])) return false;
   }
   return true;
 }
@@ -189,7 +212,7 @@ export function areRoutingDraftsEqual(a, b) {
 /**
  * Validate every draft rule before `PUT /api/v1/llm-routing`.
  * Mirrors SQLite `CHECK` constraints (`design/fidelity-llm-routing.md` R3):
- *   * at least one Role, Kind, or non-empty natural-language `conditionPrompt`;
+ *   * at least one Role, Kind, Label, or non-empty natural-language `conditionPrompt`;
  *   * `conditionPrompt` within `maxConditionChars`;
  *   * `targetModel` satisfies `isValidRoutingModelId` (no leading `-`).
  *
@@ -205,10 +228,13 @@ export function validateRoutingDraft(rules, limits = {}) {
   const rowErrors = list.map((rule) => {
     const roles = Array.isArray(rule?.matchRoles) ? rule.matchRoles : [];
     const kinds = Array.isArray(rule?.matchKinds) ? rule.matchKinds : [];
+    const labels = cleanLabelList(rule?.matchLabels);
     const prompt = typeof rule?.conditionPrompt === "string" ? rule.conditionPrompt.trim() : "";
     const model = typeof rule?.targetModel === "string" ? rule.targetModel.trim() : "";
 
-    const condOk = (prompt.length > 0 || roles.length > 0 || kinds.length > 0) && prompt.length <= maxConditionChars;
+    const condOk =
+      (prompt.length > 0 || roles.length > 0 || kinds.length > 0 || labels.length > 0) &&
+      prompt.length <= maxConditionChars;
     if (!condOk && valid) {
       valid = false;
       firstErrorKey = "routing.draft.invalidCondition";
@@ -374,6 +400,41 @@ export function deriveRoutingRoleOptions(roster, draftRules = []) {
     for (const role of Array.isArray(rule?.matchRoles) ? rule.matchRoles : []) push(role);
   }
   return out;
+}
+
+/**
+ * Derive deduplicated, sorted label options for the Label pre-filter capsule:
+ * merges `board.labels`, task card labels, and any labels referenced in existing
+ * draft rules (case-insensitively deduplicated, preserving first-seen display name).
+ *
+ * @param {readonly (string|{display_name?: string, name?: string})[]} [boardLabels]
+ * @param {readonly {labels?: readonly (string|{display_name?: string, name?: string})[]}[]} [tasks]
+ * @param {readonly {matchLabels?: readonly string[]}[]} [draftRules]
+ * @returns {string[]}
+ */
+export function deriveRoutingLabelOptions(boardLabels = [], tasks = [], draftRules = []) {
+  const byNorm = new Map();
+  const push = (raw) => {
+    const label =
+      typeof raw === "string"
+        ? raw.trim()
+        : typeof raw?.display_name === "string"
+          ? raw.display_name.trim()
+          : typeof raw?.name === "string"
+            ? raw.name.trim()
+            : "";
+    if (label === "") return;
+    const norm = label.toLowerCase();
+    if (!byNorm.has(norm)) byNorm.set(norm, label);
+  };
+  for (const entry of Array.isArray(boardLabels) ? boardLabels : []) push(entry);
+  for (const task of Array.isArray(tasks) ? tasks : []) {
+    for (const label of Array.isArray(task?.labels) ? task.labels : []) push(label);
+  }
+  for (const rule of Array.isArray(draftRules) ? draftRules : []) {
+    for (const label of Array.isArray(rule?.matchLabels) ? rule.matchLabels : []) push(label);
+  }
+  return [...byNorm.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
 }
 
 /** Elapsed pending threshold (ms) after which B28 displays the supervisor slow hint. */

@@ -41,6 +41,10 @@ const MIGRATION_0018 = readFileSync(
   resolve(ROOT, "src/core/storage/migrations/0018_llm_routing_bootstrap.sql"),
   "utf8",
 );
+const MIGRATION_0020 = readFileSync(
+  resolve(ROOT, "src/core/storage/migrations/0020_llm_routing_match_labels.sql"),
+  "utf8",
+);
 
 /** Extract `WHEN '<lit>' THEN 1` literals inside a `CHECK (CASE <col> ... END)` block. */
 function caseLiterals(sql, column) {
@@ -50,11 +54,12 @@ function caseLiterals(sql, column) {
   return [...match[1].matchAll(/WHEN\s+'([^']+)'\s+THEN\s+1/gi)].map((m) => m[1]);
 }
 
-describe("contract/llm-routing — 0017 SQL↔JS parity", () => {
+describe("contract/llm-routing — 0017 / 0020 SQL↔JS parity", () => {
   it("matches actor_kind, source, and target_actor_kind literals in both directions", () => {
     assert.deepEqual(caseLiterals(MIGRATION_0017, "actor_kind"), [...LLM_MODEL_ACTOR_KINDS]);
     assert.deepEqual(caseLiterals(MIGRATION_0017, "source"), [...LLM_MODEL_SOURCES]);
     assert.deepEqual(caseLiterals(MIGRATION_0017, "target_actor_kind"), [...LLM_ROUTING_TARGET_KINDS]);
+    assert.deepEqual(caseLiterals(MIGRATION_0020, "target_actor_kind"), [...LLM_ROUTING_TARGET_KINDS]);
   });
 });
 
@@ -105,29 +110,39 @@ describe("contract/llm-routing — SQLite CHECK and trigger enforcement (raw SQL
     });
   });
 
-  it("blocks rules whose condition_prompt, match_roles_json, and match_kinds_json are all empty", async () => {
+  it("blocks rules whose condition_prompt, match_roles_json, match_kinds_json, and match_labels_json are all empty", async () => {
     await withBoard(({ db }) => {
       const insertRule = db.prepare(
-        `INSERT INTO llm_routing_rules(id, rank, enabled, name, match_roles_json, match_kinds_json, condition_prompt, target_actor_kind, target_model, created_at, updated_at)
-         VALUES (?, ?, 1, 'empty', ?, ?, ?, 'auto', 'claude-opus-4-6', ?, ?)`,
+        `INSERT INTO llm_routing_rules(id, rank, enabled, name, match_roles_json, match_kinds_json, match_labels_json, condition_prompt, target_actor_kind, target_model, created_at, updated_at)
+         VALUES (?, ?, 1, 'empty', ?, ?, ?, ?, 'auto', 'claude-opus-4-6', ?, ?)`,
       );
-      for (const [roles, kinds, prompt] of [
-        ["[]", "[]", ""],
-        ["[]", "[]", "   \t\n  "],
-        ["[ ]", "[]", ""],
+      for (const [roles, kinds, labels, prompt] of [
+        ["[]", "[]", "[]", ""],
+        ["[]", "[]", "[]", "   \t\n  "],
+        ["[ ]", "[]", "[ ]", ""],
       ]) {
         assert.throws(
-          () => insertRule.run(`empty-${Math.random()}`, 0, roles, kinds, prompt, TS, TS),
+          () => insertRule.run(`empty-${Math.random()}`, 0, roles, kinds, labels, prompt, TS, TS),
           (err) => mapSqliteError(err).code === ERROR_CODE.VALIDATION_FAILED,
-          `rejected all-empty condition (${roles}, ${kinds}, ${JSON.stringify(prompt)})`,
+          `rejected all-empty condition (${roles}, ${kinds}, ${labels}, ${JSON.stringify(prompt)})`,
         );
       }
 
-      // Each single non-empty condition alone is allowed
-      insertRule.run("r-role", 0, '["Linus"]', "[]", "", TS, TS);
-      insertRule.run("r-kind", 1, "[]", '["review"]', "", TS, TS);
-      insertRule.run("r-prompt", 2, "[]", "[]", "high complexity", TS, TS);
-      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM llm_routing_rules").get().n, 3);
+      // Malformed / non-array match_labels_json is rejected
+      for (const badLabels of ["not-json", "{}", '"bug"', "123"]) {
+        assert.throws(
+          () => insertRule.run(`bad-labels-${Math.random()}`, 0, "[]", "[]", badLabels, "cond", TS, TS),
+          (err) => mapSqliteError(err).code === ERROR_CODE.VALIDATION_FAILED,
+          `rejected non-array match_labels_json ${badLabels}`,
+        );
+      }
+
+      // Each single non-empty condition alone is allowed (including pure match_labels)
+      insertRule.run("r-role", 0, '["Linus"]', "[]", "[]", "", TS, TS);
+      insertRule.run("r-kind", 1, "[]", '["review"]', "[]", "", TS, TS);
+      insertRule.run("r-label", 2, "[]", "[]", '["security"]', "", TS, TS);
+      insertRule.run("r-prompt", 3, "[]", "[]", "[]", "high complexity", TS, TS);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM llm_routing_rules").get().n, 4);
     });
   });
 

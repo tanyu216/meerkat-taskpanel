@@ -87,6 +87,7 @@ describe("contract/sql-parity — migration files", () => {
       "0017_llm_routing.sql",
       "0018_llm_routing_bootstrap.sql",
       "0019_run_supplements.sql",
+      "0020_llm_routing_match_labels.sql",
     ]);
     const baseline = files.find((f) => f.file === "0001_init.sql");
     assert.deepEqual(addedColumns(baseline.sql), [], "the baseline declares every column in its CREATE TABLE");

@@ -562,6 +562,7 @@ export function llmRoutingRuleToWire(rule) {
     name: rule.name ?? "",
     match_roles: Array.isArray(rule.matchRoles) ? rule.matchRoles : [],
     match_kinds: Array.isArray(rule.matchKinds) ? rule.matchKinds : [],
+    match_labels: Array.isArray(rule.matchLabels) ? rule.matchLabels : [],
     condition_prompt: rule.conditionPrompt ?? "",
     target_actor_kind: rule.targetActorKind,
     target_model: rule.targetModel,

@@ -55,7 +55,7 @@ const TINY = {
 describe("storage/migrations — the shipped set", () => {
   it("reads the shipped migrations in version order with stable checksums", () => {
     const migrations = listMigrations();
-    assert.deepEqual(migrations.map((m) => m.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019"]);
+    assert.deepEqual(migrations.map((m) => m.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020"]);
     assert.deepEqual(migrations.map((m) => m.name), [
       "init",
       "card_acceptance_model",
@@ -76,6 +76,7 @@ describe("storage/migrations — the shipped set", () => {
       "llm_routing",
       "llm_routing_bootstrap",
       "run_supplements",
+      "llm_routing_match_labels",
     ]);
     for (const migration of migrations) {
       assert.match(migration.checksum, /^[0-9a-f]{64}$/);
@@ -89,17 +90,17 @@ describe("storage/migrations — the shipped set", () => {
     const board = await createTempBoard({ migrate: false });
     try {
       const first = applyMigrations(board.db);
-      assert.deepEqual(first.applied.map((a) => a.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019"]);
+      assert.deepEqual(first.applied.map((a) => a.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020"]);
       assert.deepEqual(first.skipped, []);
       for (const entry of first.applied) assert.equal(typeof entry.ms, "number");
 
       const second = applyMigrations(board.db);
       assert.deepEqual(second.applied, [], "re-apply must be a no-op");
-      assert.deepEqual(second.skipped, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019"]);
+      assert.deepEqual(second.skipped, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020"]);
 
       const rows = board.db.prepare("SELECT version, checksum FROM schema_migrations ORDER BY version").all();
       assert.equal(rows.length, listMigrations().length, "one bookkeeping row per shipped file");
-      assert.deepEqual([...appliedMigrations(board.db).keys()], ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019"]);
+      assert.deepEqual([...appliedMigrations(board.db).keys()], ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020"]);
     } finally {
       board.close();
     }
@@ -1406,7 +1407,7 @@ describe("storage/migrations — the 0018 LLM routing bootstrap upgrade (TP-0751
         .run(TS, TS);
 
       const upgraded = applyMigrations(board.db, { dir: defaultMigrationsDir() });
-      assert.deepEqual(upgraded.applied.map((m) => m.version), ["0018", "0019"]);
+      assert.deepEqual(upgraded.applied.map((m) => m.version), ["0018", "0019", "0020"]);
 
       assert.equal(board.db.prepare("SELECT COUNT(*) AS n FROM llm_routing_rules").get().n, 1);
       assert.equal(board.db.prepare("SELECT COUNT(*) AS n FROM agent_kind_models").get().n, 1);
@@ -1431,7 +1432,7 @@ describe("storage/migrations — the 0019 run_supplements upgrade (TP-0804)", ()
     try {
       applyMigrations(board.db, { dir });
       const upgraded = applyMigrations(board.db, { dir: defaultMigrationsDir() });
-      assert.deepEqual(upgraded.applied.map((m) => m.version), ["0019"]);
+      assert.deepEqual(upgraded.applied.map((m) => m.version), ["0019", "0020"]);
       assert.equal(board.db.prepare("SELECT COUNT(*) AS n FROM run_supplements").get().n, 0);
       const triggers = board.db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'run_supplements' ORDER BY name")
@@ -1445,6 +1446,84 @@ describe("storage/migrations — the 0019 run_supplements upgrade (TP-0804)", ()
         "tr_supplements_require_running",
         "tr_supplements_run_cap",
       ]);
+      assert.equal(board.db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+      assert.deepEqual(board.db.prepare("PRAGMA foreign_key_check").all(), []);
+    } finally {
+      board.close();
+    }
+  });
+});
+
+describe("storage/migrations — the 0020 llm_routing_match_labels upgrade (TP-0816)", () => {
+  const shipped = listMigrations();
+  const through0019 = shipped.filter((m) => m.version <= "0019");
+  const fileName = (m) => `${m.version}_${m.name}.sql`;
+
+  it("adds match_labels_json, preserves existing routing rules, allows pure match_labels rules, and rejects all-four-empty rules", async () => {
+    const dir = stageMigrations(Object.fromEntries(through0019.map((m) => [fileName(m), m.sql])));
+    const board = await createTempBoard({ migrate: false });
+    try {
+      applyMigrations(board.db, { dir });
+      board.db
+        .prepare(
+          `INSERT INTO llm_routing_rules(id, rank, enabled, name, match_roles_json, match_kinds_json, condition_prompt, target_actor_kind, target_model, created_at, updated_at)
+           VALUES ('r-pre20', 0, 1, 'Pre20', '["Developer"]', '["task"]', 'complex work', 'claude', 'claude-opus-4-6', ?, ?)`,
+        )
+        .run(TS, TS);
+
+      const upgraded = applyMigrations(board.db, { dir: defaultMigrationsDir() });
+      assert.deepEqual(upgraded.applied.map((m) => m.version), ["0020"]);
+
+      const preserved = board.db.prepare("SELECT * FROM llm_routing_rules WHERE id = 'r-pre20'").get();
+      assert.equal(preserved.name, "Pre20");
+      assert.equal(preserved.match_roles_json, '["Developer"]');
+      assert.equal(preserved.match_kinds_json, '["task"]');
+      assert.equal(preserved.match_labels_json, "[]");
+      assert.equal(preserved.condition_prompt, "complex work");
+
+      // Pure match_labels rule succeeds
+      board.db
+        .prepare(
+          `INSERT INTO llm_routing_rules(id, rank, enabled, name, match_roles_json, match_kinds_json, match_labels_json, condition_prompt, target_actor_kind, target_model, created_at, updated_at)
+           VALUES ('r-label-only', 1, 1, 'Security', '[]', '[]', '["security"]', '', 'codex', 'o3', ?, ?)`,
+        )
+        .run(TS, TS);
+      assert.equal(board.db.prepare("SELECT COUNT(*) AS n FROM llm_routing_rules").get().n, 2);
+
+      // All-four-empty rule is refused
+      assert.throws(
+        () =>
+          board.db
+            .prepare(
+              `INSERT INTO llm_routing_rules(id, rank, enabled, name, match_roles_json, match_kinds_json, match_labels_json, condition_prompt, target_actor_kind, target_model, created_at, updated_at)
+               VALUES ('r-all-empty', 2, 1, 'Empty', '[]', '[]', '[]', '   ', 'auto', 'o3', ?, ?)`,
+            )
+            .run(TS, TS),
+        /CHECK constraint failed/i,
+      );
+
+      // Index and limit trigger are rebuilt
+      const index = board.db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'ix_llm_routing_rules_enabled_rank'")
+        .get();
+      assert.equal(index?.name, "ix_llm_routing_rules_enabled_rank");
+      const trigger = board.db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'tr_llm_routing_rules_limit'")
+        .get();
+      assert.equal(trigger?.name, "tr_llm_routing_rules_limit");
+
+      // 0018 bootstrap non-empty guard trigger still references rebuilt llm_routing_rules
+      assert.throws(
+        () =>
+          board.db
+            .prepare(
+              `INSERT INTO llm_routing_bootstraps(id, status, lang, created_by, created_kind, created_at)
+               VALUES ('boot-blocked', 'pending', 'en', 'Terry', 'human', ?)`,
+            )
+            .run(TS),
+        /ROUTING_RULES_NOT_EMPTY/,
+      );
+
       assert.equal(board.db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
       assert.deepEqual(board.db.prepare("PRAGMA foreign_key_check").all(), []);
     } finally {

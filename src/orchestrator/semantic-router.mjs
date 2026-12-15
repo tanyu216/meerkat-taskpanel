@@ -4,10 +4,10 @@
  * Minimizes token and latency cost through five ordered gates:
  *   - Gate 1: Zero enabled rules → 0 LLM fast path to default `(carriers[0], null)`.
  *   - Gate 2: Invoked only for local, unblocked cards already admitted by `poll`/`patrol`.
- *   - Gate 3: Pure 0 ms `Role`/`Kind`/carrier pre-filter (`prefilterRoutingRules`),
+ *   - Gate 3: Pure 0 ms `Role`/`Kind`/`Label`/carrier pre-filter (`prefilterRoutingRules`),
  *             0-candidate short-circuit, pure-tag direct hit, and ceiling truncation.
  *   - Gate 4: Bounded 512-entry LRU cache (`<stateDir>/llm-routes.cache.json`) keyed by
- *             `sha256(card_id, card_version, role, kind, assignee_kind, carriers, rules_digest)`.
+ *             `sha256(card_id, card_version, role, kind, labels, assignee_kind, carriers, rules_digest)`.
  *   - Gate 5: All cache-missed ready cards in one tick batched into a single zero-tool,
  *             isolated, read-only primary-agent (`primaryKind` default model) turn
  *             returning closed-set JSON `{"decisions":[{"card","rule_id","reason"}]}`.
@@ -180,6 +180,16 @@ export function routeCacheKey({
     card?.version !== undefined && card?.version !== null
       ? String(card.version)
       : String(card?.updated_at ?? "0");
+  const labels = Array.isArray(card?.labels)
+    ? [
+        ...new Set(
+          card.labels
+            .map((entry) => (typeof entry === "string" ? entry : entry?.name ?? entry?.display_name ?? entry?.id ?? ""))
+            .map((s) => String(s).trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      ].sort()
+    : [];
   const rulesDigest = computeRulesDigest(candidates, fallbackRule);
   return createHash("sha256")
     .update(
@@ -188,6 +198,7 @@ export function routeCacheKey({
         card_version: cardVersion,
         role: String(role ?? "").trim().toLowerCase(),
         kind: String(card?.kind ?? "").trim(),
+        labels,
         assignee_kind: String(card?.assignee_kind ?? card?.assigneeKind ?? "").trim(),
         carriers: [...carriers],
         rules_digest: rulesDigest,
@@ -988,6 +999,7 @@ export async function routeCardsBatch(input = {}) {
       card: {
         role,
         kind: card.kind ?? null,
+        labels: Array.isArray(card.labels) ? card.labels : [],
         assigneeKind: entry.assigneeKind ?? card.assignee_kind ?? card.assigneeKind ?? null,
       },
       installedOn: entry.installedOn,

@@ -52,6 +52,12 @@ const workloadSource = computed(() => {
   return board.tasks;
 });
 
+const routingTasks = computed(() => [
+  ...(board.tasks ?? []),
+  ...(board.activeTasks ?? []),
+  ...(board.inboxTasks ?? []),
+]);
+
 const pulse = computed(() =>
   buildAgentsPulse(roster.value, agents.entries, workloadSource.value, {
     window: agents.window,
@@ -539,7 +545,7 @@ function onClearRole() {
     </div>
 
     <div class="td-agents-panel td-routing-panel" data-agents-panel="routing" :hidden="activeTab !== 'routing'">
-      <RoutingRulesPanel :roster="roster" />
+      <RoutingRulesPanel :roster="roster" :board-labels="board.labels" :tasks="routingTasks" />
     </div>
   </section>
 </template>

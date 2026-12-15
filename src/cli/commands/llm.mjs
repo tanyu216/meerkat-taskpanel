@@ -193,13 +193,14 @@ export const COMMANDS = [
           rules.length === 0
             ? "no routing rules"
             : table(
-                ["rank", "id", "enabled", "roles", "kinds", "target", "condition"],
+                ["rank", "id", "enabled", "roles", "kinds", "labels", "target", "condition"],
                 rules.map((r) => [
                   `#${r.rank + 1}`,
                   r.id,
                   r.enabled ? "yes" : "no",
                   r.match_roles.length === 0 ? "*" : r.match_roles.join(","),
                   r.match_kinds.length === 0 ? "*" : r.match_kinds.join(","),
+                  (r.match_labels ?? []).length === 0 ? "*" : r.match_labels.join(","),
                   `${r.target_actor_kind}:${r.target_model}`,
                   r.condition_prompt || "-",
                 ]),
@@ -222,7 +223,7 @@ export const COMMANDS = [
         rules = parsed.rules;
       } else {
         throw usageError("llm rules set: payload must be a JSON array or {\"rules\": [...]}", {
-          fix: 'example: {"rules":[{"match_kinds":["review"],"target_actor_kind":"codex","target_model":"o3"}]}',
+          fix: 'example: {"rules":[{"match_kinds":["review"],"match_labels":["security"],"target_actor_kind":"codex","target_model":"o3"}]}',
         });
       }
 
@@ -347,6 +348,7 @@ export const COMMANDS = [
           kind: task.kind,
           project: task.project_id,
           version: task.version,
+          labels: Array.isArray(task.labels) ? task.labels : [],
           role: roleName,
           assignee_kind: assigneeKind,
         },
@@ -672,12 +674,13 @@ export const COMMANDS = [
 
       if (dryRun) {
         const human = table(
-          ["rank", "id", "roles", "kinds", "target", "condition"],
+          ["rank", "id", "roles", "kinds", "labels", "target", "condition"],
           generated.rules.map((r, i) => [
             `#${i + 1}`,
             r.id,
             r.match_roles.length === 0 ? "*" : r.match_roles.join(","),
             r.match_kinds.length === 0 ? "*" : r.match_kinds.join(","),
+            (r.match_labels ?? []).length === 0 ? "*" : r.match_labels.join(","),
             `${r.target_actor_kind}:${r.target_model}`,
             r.condition_prompt || "-",
           ]),

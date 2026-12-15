@@ -47,24 +47,27 @@ primary-agent semantic matching:
    - Every model identifier and rule target is constrained in SQLite and domain validation to length
      `1..128`, pattern `^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$`, and `NOT LIKE '-%'`, blocking CLI
      flag injection at the storage boundary.
-2. **Optional `Role` / `Kind` pre-filters plus natural-language `condition_prompt`:**
+2. **Optional `Role` / `Kind` / `Label` pre-filters plus natural-language `condition_prompt` (`0017_llm_routing.sql`, `0020_llm_routing_match_labels.sql`):**
    - Each ordered rule (`rank` `0..N-1`, capped at 64 rules) carries optional `match_roles_json`
-     (`[]` = any role), optional `match_kinds_json` (`[]` = any claimable/routable card kind), an
-     optional natural-language `condition_prompt` (`<= 1000` chars), `target_actor_kind` (`'auto'`
-     or a concrete loop `actor_kind`), and `target_model`.
-   - Database `CHECK` and domain validation enforce that at least one condition is non-empty
-     (`length(trim(condition_prompt)) > 0 OR match_roles_json != '[]' OR match_kinds_json != '[]'`).
+     (`[]` = any role), optional `match_kinds_json` (`[]` = any claimable/routable card kind),
+     optional `match_labels_json` (`[]` = any label; case-insensitive + trimmed OR match across
+     selected labels, AND across fields, never matching a card with no labels), an optional
+     natural-language `condition_prompt` (`<= 1000` chars), `target_actor_kind` (`'auto'` or a
+     concrete loop `actor_kind`), and `target_model`.
+   - Database `CHECK` (`0020_llm_routing_match_labels.sql`) and domain validation enforce that at
+     least one of the four conditions is non-empty
+     (`length(trim(condition_prompt)) > 0 OR match_roles_json != '[]' OR match_kinds_json != '[]' OR match_labels_json != '[]'`).
 3. **Five-gate dispatch resolution and closed-set primary-agent semantic matching:**
    - **Gate 1 (Zero-rule fast path):** When zero enabled rules exist, dispatch uses
      `effectiveKindOrder` and the CLI's default model with zero LLM overhead.
    - **Gate 2 (Post-admission only):** Routing runs only for local, unblocked cards that have passed
      project concurrency admission — never for blocked or queued `todo` backlog cards.
-   - **Gate 3 (`Role` / `Kind` + carrier 0 ms pre-filter & short-circuit):** Pure code intersects
+   - **Gate 3 (`Role` / `Kind` / `Label` + carrier 0 ms pre-filter & short-circuit):** Pure code intersects
      `role.installedOn` with `availableKinds` (and concrete `card.assignee_kind` when pinned, ADR
-     0041/0052) to form feasible `Carriers`, drops rules whose `Role`, `Kind`, or target platform
+     0041/0052) to form feasible `Carriers`, drops rules whose `Role`, `Kind`, `Label`, or target platform
      cannot be satisfied, returns default immediately when zero rules remain, and **matches
      immediately with zero LLM calls** when the highest-ranked surviving rule has an empty
-     `condition_prompt`.
+     `condition_prompt` (including pure-label rules).
    - **Gate 4 (Content-digest cache):** Surviving semantic evaluations memoize in
      `<config root>/loop/llm-routes.cache.json` (bounded LRU, 512 entries) keyed by
      `sha256(card_id, card_version, surviving_rules_digest)`.
@@ -110,9 +113,10 @@ primary-agent semantic matching:
 
 ## Consequences
 
-- Append-only migration `0017_llm_routing.sql` adds `agent_kind_models`, `llm_routing_rules`, and
-  three provenance columns on `agent_sessions` (`requested_model`, `routing_rule_id`,
-  `routing_reason`).
+- Append-only migrations `0017_llm_routing.sql` and `0020_llm_routing_match_labels.sql` add
+  `agent_kind_models`, `llm_routing_rules` (including optional `match_labels_json` and the four-way
+  non-empty condition `CHECK`), and three provenance columns on `agent_sessions`
+  (`requested_model`, `routing_rule_id`, `routing_reason`).
 - API and CLI contract snapshots (`api.snapshot.json`, `cli.snapshot.json`, and
   `skills/meerkat-cli/references/cli.md`) expand with `/api/v1/llm-routing` and `taskctl llm`.
 - `GET /api/v1/llm-routing` and `PUT /api/v1/llm-routing` use standard board bearer-token

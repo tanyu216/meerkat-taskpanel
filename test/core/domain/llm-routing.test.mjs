@@ -176,8 +176,15 @@ describe("domain/llm-routing — model catalog and rule normalizers", () => {
           id: "r-complex",
           enabled: false,
           match_roles: ["Linus", "linus", "Turing"],
+          match_labels: [" Security ", "security", "bug"],
           condition_prompt: "  SQLite trigger or concurrency lock  ",
           target_model: "claude-opus-4-6",
+        },
+        {
+          id: "r-label-only",
+          match_labels: ["docs"],
+          target_actor_kind: "claude",
+          target_model: "claude-sonnet-4-6",
         },
       ],
       { idFactory: () => `gen-${++seq}` },
@@ -191,6 +198,7 @@ describe("domain/llm-routing — model catalog and rule normalizers", () => {
         name: "Review cross-check",
         matchRoles: [],
         matchKinds: ["review"],
+        matchLabels: [],
         conditionPrompt: "",
         targetActorKind: "codex",
         targetModel: "o3",
@@ -202,17 +210,37 @@ describe("domain/llm-routing — model catalog and rule normalizers", () => {
         name: "",
         matchRoles: ["Linus", "Turing"],
         matchKinds: [],
+        matchLabels: ["Security", "bug"],
         conditionPrompt: "SQLite trigger or concurrency lock",
         targetActorKind: LLM_ROUTING_TARGET_AUTO,
         targetModel: "claude-opus-4-6",
       },
+      {
+        id: "r-label-only",
+        rank: 2,
+        enabled: true,
+        name: "",
+        matchRoles: [],
+        matchKinds: [],
+        matchLabels: ["docs"],
+        conditionPrompt: "",
+        targetActorKind: "claude",
+        targetModel: "claude-sonnet-4-6",
+      },
     ]);
 
-    // Empty condition rejected
+    // Empty condition rejected (all 4 empty)
     expectValidation(
-      () => normalizeRoutingRule({ target_model: "opus", condition_prompt: "   ", match_roles: [], match_kinds: [] }, 0),
-      /at least one/,
+      () =>
+        normalizeRoutingRule(
+          { target_model: "opus", condition_prompt: "   ", match_roles: [], match_kinds: [], match_labels: [] },
+          0,
+        ),
+      /match_labels/,
     );
+    // Invalid match_labels rejected
+    expectValidation(() => normalizeRoutingRule({ match_labels: "bug", target_model: "opus" }, 0));
+    expectValidation(() => normalizeRoutingRule({ match_labels: ["  "], target_model: "opus" }, 0));
     // > 64 rules rejected
     const sixtyFive = Array.from({ length: LLM_ROUTING_MAX_RULES + 1 }, (_, i) => ({
       id: `r-${i}`,
@@ -394,6 +422,81 @@ describe("domain/llm-routing — Gate 1 & Gate 3 pure 0 ms pre-filter", () => {
     assert.deepEqual(res.resolvedTarget, { actorKind: "codex", model: "o3" });
     assert.deepEqual(res.candidates, []);
     assert.equal(res.truncatedCount, 1);
+  });
+
+  it("filters by match_labels (OR within labels, case-insensitive + trim, cross-field AND, empty card labels miss) and supports 0 ms pure-label direct hit", () => {
+    const rules = [
+      {
+        id: "r-sec-combo",
+        rank: 0,
+        enabled: true,
+        matchRoles: ["Developer"],
+        matchKinds: ["task"],
+        matchLabels: ["Security", "auth"],
+        conditionPrompt: "",
+        targetActorKind: "claude",
+        targetModel: "claude-opus-4-6",
+      },
+      {
+        id: "r-docs-only",
+        rank: 1,
+        enabled: true,
+        matchRoles: [],
+        matchKinds: [],
+        matchLabels: ["docs", "copy"],
+        conditionPrompt: "",
+        targetActorKind: "codex",
+        targetModel: "gpt-5.3-codex",
+      },
+    ];
+
+    // Cross-field AND + OR within labels + case-insensitive & trim match
+    const comboHit = prefilterRoutingRules({
+      card: { role: "developer", kind: "task", labels: ["  AUTH  ", "frontend"] },
+      installedOn: ["claude", "codex"],
+      availableKinds: ["claude", "codex"],
+      rules,
+      modelsByKind: CATALOG,
+    });
+    assert.equal(comboHit.outcome, "direct_match");
+    assert.equal(comboHit.reason, "pure_tag_direct_match");
+    assert.equal(comboHit.matchedRule.id, "r-sec-combo");
+    assert.deepEqual(comboHit.resolvedTarget, { actorKind: "claude", model: "claude-opus-4-6" });
+
+    // Wrong role fails cross-field AND for r-sec-combo, no docs label -> misses all rules
+    const wrongRole = prefilterRoutingRules({
+      card: { role: "Tester", kind: "task", labels: ["security"] },
+      installedOn: ["claude", "codex"],
+      availableKinds: ["claude", "codex"],
+      rules,
+      modelsByKind: CATALOG,
+    });
+    assert.equal(wrongRole.outcome, "default");
+    assert.equal(wrongRole.reason, "no_matching_rules");
+
+    // Pure-label rule hits in 0 ms regardless of role/kind (supports object-shaped labels too)
+    const pureLabelHit = prefilterRoutingRules({
+      card: { role: "Writer", kind: "evolution", labels: [{ display_name: "Docs" }] },
+      installedOn: ["claude", "codex"],
+      availableKinds: ["claude", "codex"],
+      rules,
+      modelsByKind: CATALOG,
+    });
+    assert.equal(pureLabelHit.outcome, "direct_match");
+    assert.equal(pureLabelHit.reason, "pure_tag_direct_match");
+    assert.equal(pureLabelHit.matchedRule.id, "r-docs-only");
+    assert.deepEqual(pureLabelHit.resolvedTarget, { actorKind: "codex", model: "gpt-5.3-codex" });
+
+    // Card with empty/missing labels never matches non-empty matchLabels
+    const noLabels = prefilterRoutingRules({
+      card: { role: "Developer", kind: "task", labels: [] },
+      installedOn: ["claude", "codex"],
+      availableKinds: ["claude", "codex"],
+      rules,
+      modelsByKind: CATALOG,
+    });
+    assert.equal(noLabels.outcome, "default");
+    assert.equal(noLabels.reason, "no_matching_rules");
   });
 
   it("truncates unreachable rules below the first pure-tag ceiling rule (Ceiling Truncation)", () => {

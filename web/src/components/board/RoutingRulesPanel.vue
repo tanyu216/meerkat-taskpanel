@@ -27,6 +27,7 @@ import {
   buildModelComboboxOptions,
   buildPlatformCatalogCards,
   deriveBootstrapUiState,
+  deriveRoutingLabelOptions,
   deriveRoutingRoleOptions,
   formatCapsuleSummary,
 } from "../../lib/llm-routing.js";
@@ -44,6 +45,7 @@ import {
   setRoutingRuleTargetModel,
   toggleRoutingRuleEnabled,
   toggleRoutingRuleKind,
+  toggleRoutingRuleLabel,
   toggleRoutingRuleRole,
   triggerLlmRoutingBootstrap,
 } from "../../stores/llm-routing.js";
@@ -53,6 +55,14 @@ import UiSelect from "../ui/UiSelect.vue";
 
 const props = defineProps({
   roster: {
+    type: Array,
+    default: () => [],
+  },
+  boardLabels: {
+    type: Array,
+    default: () => [],
+  },
+  tasks: {
     type: Array,
     default: () => [],
   },
@@ -79,6 +89,9 @@ const maxRules = computed(() => llmRouting.limits.max_rules);
 const dirty = computed(() => isRoutingDirty());
 const platformCards = computed(() => buildPlatformCatalogCards(llmRouting.modelsByKind));
 const roleOptions = computed(() => deriveRoutingRoleOptions(props.roster, llmRouting.draftRules));
+const labelOptions = computed(() =>
+  deriveRoutingLabelOptions(props.boardLabels, props.tasks, llmRouting.draftRules),
+);
 const targetPlatformOptions = computed(() => [
   { value: LLM_ROUTING_TARGET_AUTO, label: t("routing.rule.platformAuto"), i18nKey: "routing.rule.platformAuto" },
   ...LLM_MODEL_ACTOR_KINDS.map((platform) => ({ value: platform, label: platform })),
@@ -153,8 +166,18 @@ function rowError(index) {
 }
 
 function promptPlaceholderKey(rule) {
-  const scoped = rule.matchRoles.length > 0 || rule.matchKinds.length > 0;
+  const scoped =
+    rule.matchRoles.length > 0 ||
+    rule.matchKinds.length > 0 ||
+    (Array.isArray(rule.matchLabels) && rule.matchLabels.length > 0);
   return scoped ? "routing.rule.promptOptional" : "routing.rule.promptRequired";
+}
+
+function hasRuleLabel(rule, label) {
+  const needle = String(label ?? "").trim().toLowerCase();
+  return (Array.isArray(rule.matchLabels) ? rule.matchLabels : []).some(
+    (entry) => String(entry ?? "").trim().toLowerCase() === needle,
+  );
 }
 
 function modelOptionsFor(rule) {
@@ -403,6 +426,52 @@ onBeforeUnmount(() => {
                     @click="toggleRoutingRuleKind(idx, kind)"
                   >{{ kind }}</button>
                 </li>
+              </ul>
+            </details>
+
+            <details
+              class="dropdown td-routing-capsule"
+              data-routing-labels
+              :data-routing-values="(rule.matchLabels ?? []).join(',')"
+              :data-routing-scoped="String((rule.matchLabels ?? []).length > 0)"
+              data-dismiss-on-outside
+            >
+              <summary class="td-routing-capsule-btn">
+                <span class="td-routing-capsule-k" data-i18n="routing.rule.labelsLabel">{{ $t("routing.rule.labelsLabel") }}</span>
+                <span class="td-routing-capsule-v td-mono" data-routing-labels-summary>{{ formatCapsuleSummary(rule.matchLabels ?? [], $t("routing.rule.allLabels")) }}</span>
+                <svg class="td-icon td-icon-xs" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6.5 8 10.5 12 6.5" /></svg>
+              </summary>
+              <ul
+                class="dropdown-content menu td-details-menu td-routing-capsule-panel"
+                role="group"
+                data-i18n-aria-label="routing.rule.labelsLabel"
+                :aria-label="$t('routing.rule.labelsLabel')"
+              >
+                <li>
+                  <button
+                    type="button"
+                    class="td-routing-opt"
+                    data-routing-label-opt="all"
+                    :aria-pressed="String((rule.matchLabels ?? []).length === 0)"
+                    data-i18n="routing.rule.allLabels"
+                    @click="toggleRoutingRuleLabel(idx, 'all')"
+                  >{{ $t("routing.rule.allLabels") }}</button>
+                </li>
+                <li v-for="label in labelOptions" :key="label">
+                  <button
+                    type="button"
+                    class="td-routing-opt td-mono"
+                    :data-routing-label-opt="label"
+                    :aria-pressed="String(hasRuleLabel(rule, label))"
+                    @click="toggleRoutingRuleLabel(idx, label)"
+                  >{{ label }}</button>
+                </li>
+                <li
+                  v-if="labelOptions.length === 0"
+                  class="td-routing-capsule-empty"
+                  data-routing-labels-empty
+                  data-i18n="routing.rule.noLabels"
+                >{{ $t("routing.rule.noLabels") }}</li>
               </ul>
             </details>
 

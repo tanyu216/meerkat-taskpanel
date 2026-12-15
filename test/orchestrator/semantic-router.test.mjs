@@ -121,6 +121,73 @@ describe("semantic-router — five-gate short-circuits, LRU cache, batching & Fa
     assert.equal(pureHit.requestedModel, "o3");
     assert.equal(pureHit.routingRuleId, "r-review");
     assert.equal(llmCalls, 0);
+
+    // Gate 3: pure match_labels & Role/Kind/Label AND + Label OR (case-insensitive, trim, empty labels miss) with 0 LLM calls
+    const labelRules = [
+      {
+        id: "r-sec-combo",
+        rank: 0,
+        enabled: true,
+        name: "Dev security task",
+        match_roles: ["Developer"],
+        match_kinds: ["task"],
+        match_labels: ["security", "auth"],
+        condition_prompt: "",
+        target_actor_kind: "claude",
+        target_model: "claude-opus-4-6",
+      },
+      {
+        id: "r-docs-only",
+        rank: 1,
+        enabled: true,
+        name: "Docs fast path",
+        match_roles: [],
+        match_kinds: [],
+        match_labels: ["docs", "copy"],
+        condition_prompt: "",
+        target_actor_kind: "codex",
+        target_model: "o3",
+      },
+    ];
+
+    const comboHit = await routeCard({
+      card: { id: "id-3", identifier: "TP-3", kind: "task", version: 1, title: "Fix auth", labels: ["  AUTH  ", "backend"] },
+      role: "developer",
+      installedOn: ["claude", "codex"],
+      availableKinds: ["claude", "codex"],
+      rules: labelRules,
+      invokeRouter,
+    });
+    assert.equal(comboHit.gate, ROUTING_GATE.GATE3_PURE_TAG);
+    assert.equal(comboHit.actorKind, "claude");
+    assert.equal(comboHit.requestedModel, "claude-opus-4-6");
+    assert.equal(comboHit.routingRuleId, "r-sec-combo");
+
+    const pureLabelHit = await routeCard({
+      card: { id: "id-4", identifier: "TP-4", kind: "evolution", version: 1, title: "Docs cleanup", labels: ["Docs"] },
+      role: "Writer",
+      installedOn: ["claude", "codex"],
+      availableKinds: ["claude", "codex"],
+      rules: labelRules,
+      invokeRouter,
+    });
+    assert.equal(pureLabelHit.gate, ROUTING_GATE.GATE3_PURE_TAG);
+    assert.equal(pureLabelHit.actorKind, "codex");
+    assert.equal(pureLabelHit.requestedModel, "o3");
+    assert.equal(pureLabelHit.routingRuleId, "r-docs-only");
+
+    // Card without labels does not match non-empty match_labels
+    const emptyLabelMiss = await routeCard({
+      card: { id: "id-5", identifier: "TP-5", kind: "task", version: 1, title: "Unlabeled", labels: [] },
+      role: "Developer",
+      installedOn: ["claude", "codex"],
+      availableKinds: ["claude", "codex"],
+      rules: labelRules,
+      invokeRouter,
+    });
+    assert.equal(emptyLabelMiss.gate, ROUTING_GATE.GATE3_NO_MATCH);
+    assert.equal(emptyLabelMiss.requestedModel, null);
+    assert.equal(llmCalls, 0);
   });
 
   it("Gate 4 & Gate 5: batches multiple ready cards in one LLM call, respects ceiling fallback, and memoizes in bounded LRU cache", async () => {

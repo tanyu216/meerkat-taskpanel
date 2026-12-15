@@ -779,6 +779,12 @@
                     },
                     "type": "array"
                   },
+                  "match_labels": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "match_roles": {
                     "items": {
                       "type": "string"
@@ -875,6 +881,12 @@
                         "review",
                         "task"
                       ],
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "match_labels": {
+                    "items": {
                       "type": "string"
                     },
                     "type": "array"
@@ -2829,6 +2841,7 @@
         "enabled": "boolean",
         "id": "string",
         "match_kinds": "array",
+        "match_labels": "array",
         "match_roles": "array",
         "name": "string",
         "rank": "number",

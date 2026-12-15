@@ -238,6 +238,11 @@
   background-color: var(--brand-accent-soft);
   font-weight: var(--weight-medium);
 }
+.td-routing-capsule-panel .td-routing-capsule-empty {
+  padding: 4px 8px;
+  font-size: var(--text-11);
+  color: var(--brand-text-3);
+}
 
 .td-routing-rule-actions {
   display: inline-flex;

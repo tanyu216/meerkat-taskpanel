@@ -86,6 +86,7 @@ describe("cli/llm — models list|sync and rules list|set", () => {
             {
               id: "r-linus",
               match_roles: ["Linus"],
+              match_labels: ["security", "bug"],
               condition_prompt: "SQLite migration or locking",
               target_actor_kind: "claude",
               target_model: "claude-opus-4-6",
@@ -98,12 +99,14 @@ describe("cli/llm — models list|sync and rules list|set", () => {
       const saved = dataOf(run(["llm", "rules", "set", "--file", rulesFile, "--json"]));
       assert.equal(saved.rules.length, 2);
       assert.equal(saved.rules[0].rank, 0);
+      assert.deepEqual(saved.rules[0].match_labels, []);
       assert.equal(saved.rules[1].rank, 1);
+      assert.deepEqual(saved.rules[1].match_labels, ["security", "bug"]);
 
       const human = run(["llm", "rules", "list"]);
       assert.equal(human.status, 0);
-      assert.match(human.stdout, /#1\s+r-review\s+yes\s+\*\s+review\s+codex:o3/);
-      assert.match(human.stdout, /#2\s+r-linus\s+yes\s+Linus\s+\*\s+claude:claude-opus-4-6/);
+      assert.match(human.stdout, /#1\s+r-review\s+yes\s+\*\s+review\s+\*\s+codex:o3/);
+      assert.match(human.stdout, /#2\s+r-linus\s+yes\s+Linus\s+\*\s+security,bug\s+claude:claude-opus-4-6/);
 
       // Stdin array shorthand replaces rules atomically
       const replaced = dataOf(
@@ -368,7 +371,7 @@ describe("cli/llm — models list|sync and rules list|set", () => {
       );
       const rulesHuman = run(["llm", "rules", "list"]);
       assert.equal(rulesHuman.status, 0);
-      assert.match(rulesHuman.stdout, /#1\s+r-disabled\s+no\s+\*\s+task\s+codex:o3\s+-/);
+      assert.match(rulesHuman.stdout, /#1\s+r-disabled\s+no\s+\*\s+task\s+\*\s+codex:o3\s+-/);
 
       // 3. `llm match` default primaryKind (agent actor vs human fallback), --state-dir, cache enabled,
       // empty PATH fallback, unassigned card, reviewer-only roles dir (carriers=none), and semantic fallback rule

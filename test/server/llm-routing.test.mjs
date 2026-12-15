@@ -175,18 +175,28 @@ describe("server/llm-routing — GET / PUT / POST and SSE broadcast", () => {
             enabled: true,
             name: "Complex engineering",
             match_roles: ["Linus"],
+            match_labels: ["Security", "security", "  perf "],
             condition_prompt: "SQLite trigger or concurrency bug",
             target_actor_kind: "claude",
             target_model: "claude-opus-4-6",
+          },
+          {
+            id: "r-label-only",
+            enabled: true,
+            name: "Docs only",
+            match_labels: ["docs"],
+            target_actor_kind: "auto",
+            target_model: "claude-sonnet-4-6",
           },
         ],
       });
       assert.equal(saved.status, 200);
       assert.deepEqual(
-        saved.json.data.rules.map((r) => [r.id, r.rank, r.target_actor_kind, r.target_model]),
+        saved.json.data.rules.map((r) => [r.id, r.rank, r.match_labels, r.target_actor_kind, r.target_model]),
         [
-          ["r-review", 0, "codex", "o3"],
-          ["r-complex", 1, "claude", "claude-opus-4-6"],
+          ["r-review", 0, [], "codex", "o3"],
+          ["r-complex", 1, ["Security", "perf"], "claude", "claude-opus-4-6"],
+          ["r-label-only", 2, ["docs"], "auto", "claude-sonnet-4-6"],
         ],
       );
 
@@ -194,7 +204,7 @@ describe("server/llm-routing — GET / PUT / POST and SSE broadcast", () => {
         (event) => event.event === ACTIVITY_EVENT.LLM_ROUTING_UPDATED && event.changes?.scope === "rules",
       );
       assert.equal(frame.task_id, null);
-      assert.equal(frame.changes.count, 2);
+      assert.equal(frame.changes.count, 3);
 
       // Bad rule (hyphen model / empty condition) is refused with 400 and leaves stored rules intact
       const badModel = await api("PUT", "/api/v1/llm-routing", {
@@ -204,13 +214,20 @@ describe("server/llm-routing — GET / PUT / POST and SSE broadcast", () => {
       assert.equal(badModel.json.error.code, ERROR_CODE.VALIDATION_FAILED);
 
       const emptyCond = await api("PUT", "/api/v1/llm-routing", {
-        rules: [{ condition_prompt: "   ", match_roles: [], match_kinds: [], target_model: "opus" }],
+        rules: [{ condition_prompt: "   ", match_roles: [], match_kinds: [], match_labels: [], target_model: "opus" }],
       });
       assert.equal(emptyCond.status, 400);
       assert.equal(emptyCond.json.error.code, ERROR_CODE.VALIDATION_FAILED);
 
+      const badLabels = await api("PUT", "/api/v1/llm-routing", {
+        rules: [{ match_labels: ["  "], target_model: "opus" }],
+      });
+      assert.equal(badLabels.status, 400);
+      assert.equal(badLabels.json.error.code, ERROR_CODE.VALIDATION_FAILED);
+
       const stillThere = await api("GET", "/api/v1/llm-routing");
-      assert.equal(stillThere.json.data.rules.length, 2);
+      assert.equal(stillThere.json.data.rules.length, 3);
+      assert.deepEqual(stillThere.json.data.rules[2].match_labels, ["docs"]);
     } finally {
       stream.close();
     }
