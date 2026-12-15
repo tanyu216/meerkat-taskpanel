@@ -1196,15 +1196,37 @@ resolves `(actor_kind, requested_model)` before the atomic claim so `tasks.claim
 opened worker session match even when a rule targets a secondary platform:
 
 - **Asynchronous CLI model catalog sync (`src/orchestrator/model-catalog.mjs`)** — the resident
-  pool probes installed loop CLIs asynchronously in the background (`codex` JSON-RPC
-  `model/list` + `~/.codex/config.toml` fallback, `antigravity` ACP `availableModels` + previous
-  snapshot `available=0` fallback, `pi --list-models` + local config fallback, `claude`
-  `settings.json` + official aliases + board-observed `claude-*` models). Each probe is bounded
-  by `modelProbeTimeoutMs(kind)` — `20 s` (`ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS`) for
-  `antigravity` (ACP server startup) and `5 s` (`MODEL_PROBE_TIMEOUT_MS`) for the other
-  platforms — logs a `warn` on probe failures other than `not_installed`, and publishes changes
-  idempotently by SHA-256 content hash (`<stateDir>/model-catalog.cache.json`) via
-  `taskctl llm models sync --file -`, never blocking `poll`.
+  pool probes installed loop CLIs asynchronously in the background using a unified four-layer
+  discovery funnel (`cli_probe > config > observed > builtin`):
+  - **L1 (`cli_probe`)**: `codex` JSON-RPC `model/list`, `antigravity` ACP `availableModels`, and
+    `pi --list-models` are authoritative when live probing succeeds; L2 only fills missing metadata
+    (`is_default` for `codex`/`pi`, plus `display_name` for `pi`) without injecting extra models or
+    duplicate `is_default` flags. `claude` has no native list RPC and starts at L2.
+  - **L2 (`config`)**: `claude` merges `process.env > ~/.claude/settings.local.json > ~/.claude/settings.json`
+    (`ANTHROPIC_MODEL`, `settings.model`, `ANTHROPIC_DEFAULT_*_MODEL` + `*_MODEL_NAME`,
+    `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`), dereferences remapped alias
+    defaults to the real underlying `model_id`, and deduplicates by `model_id`; `codex` reads
+    `~/.codex/config.toml` (`model`, `model_provider`, `[profiles.<name>].model`,
+    `[model_providers.<name>].base_url`) + `env.CODEX_MODEL` on L1 fallback; `pi` correlates
+    `settings.json` `defaultProvider` / `defaultModel` with `models.json` provider definitions to
+    inherit `name` as `display_name` on L1 fallback.
+  - **L3 (`observed`)**: unified `readObservedKindModels(kind, ...)` over board sessions serves all
+    four platforms (always merged for `claude`; fallback when L1+L2 or previous snapshot are empty
+    for `codex`, `pi`, and `antigravity`), accepting any `isValidModelId`-valid ID (no `claude-`
+    prefix restriction) while filtering out bare aliases already remapped in config.
+  - **L4 (`builtin`)**: `claude` official aliases (`opus`, `sonnet`, `haiku`, `opusplan`) are
+    fully suppressed whenever a custom gateway (`ANTHROPIC_BASE_URL` host ≠ `api.anthropic.com`)
+    is configured; on official direct connections only aliases covered by `ANTHROPIC_DEFAULT_*_MODEL`
+    are suppressed (`opusplan` is also suppressed when both `opus` and `sonnet` are covered).
+  Each probe is bounded by `modelProbeTimeoutMs(kind)` — `20 s`
+  (`ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS`) for `antigravity` (ACP server startup) and `5 s`
+  (`MODEL_PROBE_TIMEOUT_MS`) for the other platforms — logs a `warn` on probe failures other than
+  `not_installed`, tracks local config freshness across `~/.claude/settings.json`,
+  `~/.claude/settings.local.json`, `~/.codex/config.toml`, `~/.pi/**/settings.json`, and
+  `~/.pi/**/models.json` (`configMtimeFingerprint`), never writes secrets or gateway URLs into the
+  catalog or cache, and publishes changes idempotently by SHA-256 content hash
+  (`<stateDir>/model-catalog.cache.json`) via `taskctl llm models sync --file -`, never blocking
+  `poll`.
 - **Five-gate semantic router (`src/orchestrator/semantic-router.mjs`)** — runs lazily inside
   `poll` / `patrol` only for cards that have already passed local-project filtering, role
   authorization, and project/concurrency admission (**Gate 2**):
