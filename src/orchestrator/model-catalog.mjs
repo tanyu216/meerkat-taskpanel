@@ -2,10 +2,12 @@
  * Four-platform CLI available model discovery & idempotent sync (ADR 0055 §4.1).
  *
  * Probes installed loop CLIs asynchronously with a strict per-platform timeout
- * (`MODEL_PROBE_TIMEOUT_MS = 5000ms`), normalizes and filters every model ID
- * through `isValidModelId` (blocking leading-`-` CLI argument injection), and
- * publishes changes to the board exclusively via `taskctl llm models sync --file -`
- * with SHA-256 content-hash idempotency (`<stateDir>/model-catalog.cache.json`).
+ * (`modelProbeTimeoutMs(kind)`: `MODEL_PROBE_TIMEOUT_MS = 5000ms` default,
+ * `ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS = 20000ms` for `antigravity`), normalizes
+ * and filters every model ID through `isValidModelId` (blocking leading-`-` CLI
+ * argument injection), and publishes changes to the board exclusively via
+ * `taskctl llm models sync --file -` with SHA-256 content-hash idempotency
+ * (`<stateDir>/model-catalog.cache.json`).
  *
  * Platforms:
  *   - `codex`: JSON-RPC `initialize` → `model/list` (`codex app-server --listen stdio://`),
@@ -37,10 +39,12 @@ import {
 } from "../foundation/board-vocabulary.mjs";
 import { BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import {
+  ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS,
   CLAUDE_BUILTIN_MODELS,
   LLM_ROUTING_MAX_DISPLAY_NAME_CHARS,
   MODEL_PROBE_TIMEOUT_MS,
   isValidModelId,
+  modelProbeTimeoutMs,
 } from "../foundation/llm-routing.mjs";
 import { STATE_FILES } from "../foundation/loop-state.mjs";
 
@@ -49,7 +53,7 @@ import { readJsonFile, writeJsonFile } from "./loop-store.mjs";
 import { isKindAvailable } from "./platforms.mjs";
 import { runCliAsync } from "./runtime.mjs";
 
-export { MODEL_PROBE_TIMEOUT_MS };
+export { ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS, MODEL_PROBE_TIMEOUT_MS, modelProbeTimeoutMs };
 
 const CLIENT_INFO = Object.freeze({ name: "meerkat-taskpanel-loop", version: "1.0.0" });
 const ACP_PROTOCOL_VERSION = 1;
@@ -666,7 +670,7 @@ export async function probeCodexModels(options = {}) {
  */
 export async function probeAntigravityModels(options = {}) {
   const env = options.env ?? process.env;
-  const timeoutMs = Number(options.timeoutMs ?? MODEL_PROBE_TIMEOUT_MS);
+  const timeoutMs = Number(options.timeoutMs ?? ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS);
   const bin = options.bin ?? KIND_COMMANDS.antigravity ?? "agy";
   const installed =
     options.installed ?? isKindAvailable("antigravity", { env, bins: { antigravity: bin } });
@@ -711,7 +715,7 @@ export async function probeAntigravityModels(options = {}) {
       });
       const sid = created?.sessionId ?? created?.session_id ?? null;
       if (typeof sid === "string" && sid !== "") {
-        await rpc.request("session/close", { sessionId: sid }).catch(() => {});
+        void rpc.request("session/close", { sessionId: sid }).catch(() => {});
       }
       return created;
     },
@@ -983,7 +987,11 @@ export async function syncModelCatalog(input = {}) {
   const opts = input.opts ?? {};
   const env = input.env ?? process.env;
   const home = input.home ?? (typeof opts.home === "string" && opts.home !== "" ? opts.home : env.HOME ?? homedir());
-  const timeoutMs = Number(input.timeoutMs ?? MODEL_PROBE_TIMEOUT_MS);
+  const explicitTimeoutMs =
+    input.timeoutMs !== undefined && input.timeoutMs !== null ? Number(input.timeoutMs) : null;
+  const resolveKindTimeoutMs = (kind) =>
+    explicitTimeoutMs !== null ? explicitTimeoutMs : modelProbeTimeoutMs(kind);
+  const cliTimeoutMs = explicitTimeoutMs ?? MODEL_PROBE_TIMEOUT_MS;
   const kinds = Array.isArray(input.kinds) ? input.kinds : LLM_MODEL_ACTOR_KINDS;
   const runAsync = typeof input.runAsync === "function" ? input.runAsync : runCliAsync;
   const log = typeof input.log === "function" ? input.log : () => {};
@@ -1026,10 +1034,11 @@ export async function syncModelCatalog(input = {}) {
     const prevEntry = cache.kinds[kind] ?? null;
     const bin = input.bins?.[kind];
     const installedOverride = input.installed?.[kind];
+    const kindTimeoutMs = resolveKindTimeoutMs(kind);
     const probed = await probeKindModels(kind, {
       env,
       home,
-      timeoutMs,
+      timeoutMs: kindTimeoutMs,
       ...(bin === undefined ? {} : { bin }),
       ...(installedOverride === undefined ? {} : { installed: installedOverride }),
       ...(input.spawn === undefined ? {} : { spawn: input.spawn }),
@@ -1037,7 +1046,7 @@ export async function syncModelCatalog(input = {}) {
       ...(kind === "claude"
         ? {
             observedModels: input.observedClaudeModels,
-            readObservedModels: () => readObservedClaudeModels(opts, runAsync, timeoutMs),
+            readObservedModels: () => readObservedClaudeModels(opts, runAsync, kindTimeoutMs),
           }
         : {}),
     });
@@ -1054,9 +1063,17 @@ export async function syncModelCatalog(input = {}) {
   for (const item of settled) {
     if (item.status !== "fulfilled") {
       failed += 1;
+      const errMsg = item.reason instanceof Error ? item.reason.message : String(item.reason ?? UNKNOWN_VALUE);
+      log(`model catalog: probe failed (${errMsg})`, { level: "warn" });
       continue;
     }
     const { kind, probed, prevEntry } = item.value;
+    if (probed.status !== "probed" && probed.status !== "not_installed") {
+      const detail = probed.error ? `: ${probed.error}` : "";
+      log(`model catalog: probe failed for ${kind} (status=${probed.status}${detail})`, {
+        level: "warn",
+      });
+    }
     const hash = modelCatalogHash(kind, probed.models);
 
     if (prevEntry?.hash === hash) {
@@ -1088,7 +1105,7 @@ export async function syncModelCatalog(input = {}) {
       opts,
       BOARD_ACTOR_ID,
       ["llm", "models", "sync", "--kind", kind, "--file", "-"],
-      { input: payload, actorKind: SYSTEM_KIND, timeoutMs },
+      { input: payload, actorKind: SYSTEM_KIND, timeoutMs: cliTimeoutMs },
     );
 
     if (cliResult?.ok === true) {

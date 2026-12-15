@@ -317,7 +317,7 @@ workflow suites; this table records the classification and its reason.
 | deferral ladder | alert 3 / hold 5 / dispatch-hold 3 | constitution | `orchestrator/deferrals.mjs` |
 | boot failures + backoff ladder | 3 then 5s/15s/60s/300s | constitution | `orchestrator/boot-health.mjs` |
 | `taskctl` child bound | `CLI_TIMEOUT_MS` 60 s, `CLI_MAX_OUTPUT_BYTES` 32 MiB | constitution | "no configuration key" is the recorded decision on each constant |
-| CLI model probe / semantic router / route cache | `MODEL_PROBE_TIMEOUT_MS` 5 s, `SEMANTIC_ROUTER_TIMEOUT_MS` 20 s, `ROUTE_CACHE_MAX_ENTRIES` 512 | constitution | `foundation/llm-routing.mjs`, `orchestrator/model-catalog.mjs`, `orchestrator/semantic-router.mjs` (ADR 0055) |
+| CLI model probe / semantic router / route cache | `MODEL_PROBE_TIMEOUT_MS` 5 s (`ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS` 20 s via `modelProbeTimeoutMs`), `SEMANTIC_ROUTER_TIMEOUT_MS` 20 s, `ROUTE_CACHE_MAX_ENTRIES` 512 | constitution | `foundation/llm-routing.mjs`, `orchestrator/model-catalog.mjs`, `orchestrator/semantic-router.mjs` (ADR 0055) |
 | transcript prompt bounds | 12 turns / 8 000 chars | constitution | `orchestrator/worker-session.mjs` |
 | pool budgets (start, kill grace, stale, reattach, drain) | 5 min / 60 s / 90 s / 120 s / 10 s | constitution | `foundation/loop-state.mjs`; the time contract above owns the clock table |
 | claim windows | fresh 10 min / same-holder 30 min / takeover 6 h | constitution | `foundation/constants.mjs` |
@@ -1200,9 +1200,11 @@ opened worker session match even when a rule targets a secondary platform:
   `model/list` + `~/.codex/config.toml` fallback, `antigravity` ACP `availableModels` + previous
   snapshot `available=0` fallback, `pi --list-models` + local config fallback, `claude`
   `settings.json` + official aliases + board-observed `claude-*` models). Each probe is bounded
-  by a `5 s` hard timeout (`MODEL_PROBE_TIMEOUT_MS`) and publishes changes idempotently by
-  SHA-256 content hash (`<stateDir>/model-catalog.cache.json`) via `taskctl llm models sync
-  --file -`, never blocking `poll`.
+  by `modelProbeTimeoutMs(kind)` — `20 s` (`ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS`) for
+  `antigravity` (ACP server startup) and `5 s` (`MODEL_PROBE_TIMEOUT_MS`) for the other
+  platforms — logs a `warn` on probe failures other than `not_installed`, and publishes changes
+  idempotently by SHA-256 content hash (`<stateDir>/model-catalog.cache.json`) via
+  `taskctl llm models sync --file -`, never blocking `poll`.
 - **Five-gate semantic router (`src/orchestrator/semantic-router.mjs`)** — runs lazily inside
   `poll` / `patrol` only for cards that have already passed local-project filtering, role
   authorization, and project/concurrency admission (**Gate 2**):
