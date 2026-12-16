@@ -79,7 +79,10 @@ export function buildNpmSpawnSpec(args, { platform = process.platform, env = pro
   if (platform === "win32") {
     const comspec = env.ComSpec || env.COMSPEC || "cmd.exe";
     const escapedArgs = args.map((arg) => quoteWin32CmdArg(arg));
-    const inner = ['"npm.cmd"', ...escapedArgs].join(" ");
+    // Leave bare `npm.cmd` unquoted: quoting a PATH-resolved batch name causes
+    // Windows `cmd.exe` to resolve `%~dp0` inside `npm.cmd` to the working
+    // directory instead of Node's bin directory (mirrors prepareWin32BatchSpawn).
+    const inner = ["npm.cmd", ...escapedArgs].join(" ");
     return {
       command: comspec,
       args: ["/d", "/s", "/c", `"${inner}"`],

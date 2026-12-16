@@ -50,7 +50,8 @@ describe("verify/published-smoke — semver validation & Windows cmd.exe hardeni
     assert.deepEqual(win.args.slice(0, 3), ["/d", "/s", "/c"]);
     assert.equal(win.options.windowsVerbatimArguments, true);
     assert.equal(win.options.windowsHide, true);
-    assert.ok(win.args[3].includes('"npm.cmd"'));
+    assert.ok(win.args[3].startsWith('"npm.cmd '));
+    assert.ok(!win.args[3].includes('"npm.cmd"'), "bare npm.cmd must stay unquoted so %~dp0 resolves on Windows");
     assert.ok(win.args[3].includes("meerkat-taskpanel@1.2.3"));
 
     // Metacharacters are double-caret escaped; NUL/CR/LF throw.
