@@ -35,6 +35,9 @@ import { createInstallHarness } from "./helpers/install-harness.mjs";
 import { mergeSettings } from "../../scripts/install/lib/apply.mjs";
 import { runInstaller } from "../../scripts/install/lib/orchestrator.mjs";
 import { VERSION } from "../../src/foundation/constants.mjs";
+import { prepareWin32BatchSpawn } from "../../src/foundation/fs-atomic.mjs";
+
+const SHIM_NAME = IS_WINDOWS ? "taskctl.cmd" : "taskctl";
 
 const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarness({ prefix: "meerkat-taskpanel-kindbundle-" });
 
@@ -190,7 +193,7 @@ describe("agent bundle: claude", () => {
     const start = settings.hooks.SessionStart;
     assert.equal(start.length, 1);
     assert.equal(start[0].hooks[0].type, "command");
-    assert.match(start[0].hooks[0].command, /^node ".+\.claude\/hooks\/meerkat-taskpanel-session-start\.mjs"$/);
+    assert.match(start[0].hooks[0].command, /^node ".+\.claude[/\\]hooks[/\\]meerkat-taskpanel-session-start\.mjs"$/);
 
     // 3. hook script (Node ESM, rendered, restates the eight rules)
     const hook = join(home, ".claude", "hooks", "meerkat-taskpanel-session-start.mjs");
@@ -207,22 +210,31 @@ describe("agent bundle: claude", () => {
     assert.ok(!hookText.includes("{{"), "template tokens must be rendered");
 
     // 4. shim (executable, injects --agent)
-    const shim = join(home, ".claude", "bin", "taskctl");
+    const shim = join(home, ".claude", "bin", SHIM_NAME);
     assert.ok(isExecutable(shim), "shim must be executable");
     const shimText = readFileSync(shim, "utf8");
-    assert.ok(shimText.includes('agent="${TASKCTL_AGENT:-alice}"'), shimText);
-    assert.ok(shimText.includes('--agent "$agent"'), shimText);
-    // The shim's `--agent` is a *default*, not a lock: `"$@"` comes last, so a
-    // team role (`--agent jobs` / `linus` / `turing`) overrides it.
-    const execLine = shimText.split("\n").find((line) => line.startsWith("exec "));
-    assert.ok(execLine, "the shim must end in an exec line");
-    assert.match(execLine, /--agent "\$agent".*"\$@"$/, "the caller's flags must come last");
-    // ...and the *kind*, or every write from this shim reads as a human's.
-    assert.ok(shimText.includes('kind="${TASKCTL_ACTOR_KIND:-claude}"'), shimText);
-    assert.ok(shimText.includes('--actor-kind "$kind"'), shimText);
-    // ...and the human, so `--as-human` on this agent kind signs with the person's
-    // name and not the agent's.
-    assert.ok(shimText.includes('human="${TASKCTL_HUMAN:-'), shimText);
+    if (IS_WINDOWS) {
+      assert.ok(shimText.includes("TASKCTL_AGENT=alice"), shimText);
+      assert.ok(shimText.includes('--agent "%TASKCTL_AGENT%"'), shimText);
+      assert.ok(shimText.includes("TASKCTL_ACTOR_KIND=claude"), shimText);
+      assert.ok(shimText.includes('--actor-kind "%TASKCTL_ACTOR_KIND%"'), shimText);
+      assert.ok(shimText.includes("TASKCTL_HUMAN="), shimText);
+      assert.ok(shimText.includes("%*"), shimText);
+    } else {
+      assert.ok(shimText.includes('agent="${TASKCTL_AGENT:-alice}"'), shimText);
+      assert.ok(shimText.includes('--agent "$agent"'), shimText);
+      // The shim's `--agent` is a *default*, not a lock: `"$@"` comes last, so a
+      // team role (`--agent jobs` / `linus` / `turing`) overrides it.
+      const execLine = shimText.split("\n").find((line) => line.startsWith("exec "));
+      assert.ok(execLine, "the shim must end in an exec line");
+      assert.match(execLine, /--agent "\$agent".*"\$@"$/, "the caller's flags must come last");
+      // ...and the *kind*, or every write from this shim reads as a human's.
+      assert.ok(shimText.includes('kind="${TASKCTL_ACTOR_KIND:-claude}"'), shimText);
+      assert.ok(shimText.includes('--actor-kind "$kind"'), shimText);
+      // ...and the human, so `--as-human` on this agent kind signs with the person's
+      // name and not the agent's.
+      assert.ok(shimText.includes('human="${TASKCTL_HUMAN:-'), shimText);
+    }
     assert.ok(!shimText.includes("{{"), "template tokens must be rendered");
 
     // 5. slash commands
@@ -271,7 +283,8 @@ describe("agent bundle: claude", () => {
     const settings = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
     assert.equal(settings.env.TASKCTL_AGENT, "bob");
     assert.equal(settings.hooks.SessionStart.length, 1);
-    assert.ok(readFileSync(join(home, ".claude", "bin", "taskctl"), "utf8").includes("TASKCTL_AGENT:-bob"));
+    const bobShim = readFileSync(join(home, ".claude", "bin", SHIM_NAME), "utf8");
+    assert.ok(bobShim.includes(IS_WINDOWS ? "TASKCTL_AGENT=bob" : "TASKCTL_AGENT:-bob"), bobShim);
   });
 
   it("defaults the agent name to Worker when --agent-name is omitted", () => {
@@ -288,10 +301,15 @@ describe("agent bundle: claude", () => {
     const run = runInstall(["--target", "claude", "--agent-name", "alice"], agentEnv(home));
     assert.equal(run.status, 0, run.stderr);
 
-    const shim = join(home, ".claude", "bin", "taskctl");
+    const shim = join(home, ".claude", "bin", SHIM_NAME);
     const env = { ...process.env };
     delete env.TASKCTL_AGENT;
-    const version = spawnSync(shim, ["--version"], { encoding: "utf8", env });
+    const version = IS_WINDOWS
+      ? (() => {
+          const spec = prepareWin32BatchSpawn(shim, ["--version"], { env });
+          return spawnSync(spec.command, spec.args, { encoding: "utf8", env, ...spec.options });
+        })()
+      : spawnSync(shim, ["--version"], { encoding: "utf8", env });
     assert.equal(version.status, 0, version.stderr);
     assert.equal(version.stdout.trim(), VERSION);
   });
@@ -406,16 +424,17 @@ describe("agent bundle: codex", () => {
     assert.ok(existsSync(join(home, ".codex", "skills", "meerkat-cli", "SKILL.md")), "skill missing");
 
     // 2. shim
-    const shim = join(home, ".codex", "bin", "taskctl");
+    const shim = join(home, ".codex", "bin", SHIM_NAME);
     assert.ok(isExecutable(shim), "shim must be executable");
-    assert.ok(readFileSync(shim, "utf8").includes("TASKCTL_AGENT:-alice"));
+    const codexShim = readFileSync(shim, "utf8");
+    assert.ok(codexShim.includes(IS_WINDOWS ? "TASKCTL_AGENT=alice" : "TASKCTL_AGENT:-alice"), codexShim);
 
     // 3. AGENTS.md — claim-first snippet appended with the identity rendered
     const agents = readFileSync(join(home, ".codex", "AGENTS.md"), "utf8");
     assert.match(agents, /<!-- meerkat-taskpanel:begin -->/);
     assert.match(agents, /You are agent \*\*alice\*\*/);
     assert.ok(agents.includes(`taskctl issue candidates --assignee alice`));
-    assert.ok(agents.includes(join(home, ".codex", "bin", "taskctl")), "shim path must be rendered into AGENTS.md");
+    assert.ok(agents.includes(join(home, ".codex", "bin", SHIM_NAME)), "shim path must be rendered into AGENTS.md");
     assert.match(agents, /do not re-claim/, "a dispatched worker is already claimed");
     assert.match(agents, /acceptance_mode.*names the closer/);
     assert.ok(!agents.includes("{{"), "template tokens must be rendered");
@@ -437,7 +456,7 @@ describe("agent bundle: codex", () => {
     assert.equal(existsSync(join(home, ".codex", "meerkat-taskpanel-claim.sh")), false);
     assert.ok(existsSync(join(home, ".codex", "skills", "meerkat-cli", "SKILL.md")));
     assert.ok(existsSync(join(home, ".codex", "AGENTS.md")));
-    assert.ok(existsSync(join(home, ".codex", "bin", "taskctl")));
+    assert.ok(existsSync(join(home, ".codex", "bin", SHIM_NAME)));
   });
 
   it("preserves pre-existing AGENTS.md content when appending the snippet", () => {

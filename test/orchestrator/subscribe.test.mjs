@@ -491,7 +491,7 @@ describe("loop/subscribe — runtime state", () => {
       log: () => {},
       now: () => clock.t,
       stateDir: "/state",
-      subscribeStatePath: "/state/subscribe.state.json",
+      subscribeStatePath: join("/state", "subscribe.state.json"),
       writeSubscribeState: (path, state) => writes.push({ path, state }),
       streamEvents: async ({ onOpen, onEvent }) => {
         clock.t = 1_000;

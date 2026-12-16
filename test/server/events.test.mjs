@@ -19,6 +19,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, describe, it } from "node:test";
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 
 import { createTaskd } from "../../src/server/index.mjs";
 import { formatEvent, isNoiseActivity, revisionFromRequest } from "../../src/server/sse.mjs";
@@ -45,7 +46,7 @@ before(async () => {
 
 after(async () => {
   if (taskd) await taskd.close();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 /**
@@ -64,15 +65,21 @@ async function subscribe(path = "/api/v1/events", headers = {}, origin = base) {
   const frames = [];
   const raw = [];
 
+  let pending = null;
+
   const next = async (predicate, timeoutMs = 4_000) => {
     const deadline = Date.now() + timeoutMs;
     while (!frames.some(predicate)) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw new Error(`timed out waiting for an event; saw ${JSON.stringify(frames)}`);
-      const { value, done } = await Promise.race([
-        reader.read(),
-        new Promise((resolve) => setTimeout(() => resolve({ value: undefined, done: false, idle: true }), Math.min(remaining, 100))),
+      pending ??= reader.read();
+      const chunk = await Promise.race([
+        pending,
+        new Promise((resolve) => setTimeout(() => resolve(null), Math.min(remaining, 100))),
       ]);
+      if (chunk === null) continue;
+      pending = null;
+      const { value, done } = chunk;
       if (done) break;
       if (value === undefined) continue;
       const text = decoder.decode(value, { stream: true });
@@ -97,7 +104,10 @@ async function subscribe(path = "/api/v1/events", headers = {}, origin = base) {
     frames,
     raw,
     next,
-    close: () => controller.abort(),
+    close: () => {
+      pending?.catch(() => {});
+      controller.abort();
+    },
   };
 }
 

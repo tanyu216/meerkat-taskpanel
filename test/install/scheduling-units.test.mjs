@@ -22,7 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 import { loadRoles } from "../../src/foundation/roles.mjs";
-import { IS_POSIX, prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
+import { IS_POSIX, IS_WINDOWS, mergeEnv, prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 import { buildNotificationSpec, dispatchNotification } from "../../scripts/install/templates/notify.mjs";
 
@@ -39,7 +39,7 @@ function makeFakeCli(binDir, name) {
 }
 
 function installEnv(home, bin) {
-  return { ...process.env, MEERKAT_TASKPANEL_TARGET_HOME: home, PATH: prependPath(bin) };
+  return mergeEnv(process.env, { MEERKAT_TASKPANEL_TARGET_HOME: home, PATH: prependPath(bin) });
 }
 
 // The taskd keepalive guard is skipped: it loads a real OS unit on install, and these
@@ -81,7 +81,7 @@ describe("install.sh: scheduling units", () => {
     makeFakeCli(bin, "claude");
     const run = runInstall(
       ["--target", "claude", "--prefix", home, "--dry-run"],
-      { ...process.env, PATH: prependPath(bin) },
+      mergeEnv(process.env, { PATH: prependPath(bin) }),
     );
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /scheduling[\\/]launchd[\\/]com\.meerkat-taskpanel\.ping\.plist/);
@@ -290,7 +290,7 @@ describe("install.sh: scheduling units", () => {
     const notifier = readFileSync(notifierPath, "utf8");
     assert.ok(!notifier.includes("{{"), "the notifier must be fully rendered");
     assert.ok(
-      notifier.includes(join(configDir, "logs", "alerts.log")),
+      notifier.includes(JSON.stringify(join(configDir, "logs", "alerts.log"))),
       "the notifier appends to the config root's alerts.log",
     );
     if (IS_POSIX) {
@@ -592,7 +592,7 @@ describe("install.sh: the team skills' distribution", () => {
         `${kind}: no execution body may be copied into the agent directory`,
       );
       assert.ok(
-        existsSync(join(home, agentDir, "bin", "taskctl")),
+        existsSync(join(home, agentDir, "bin", IS_WINDOWS ? "taskctl.cmd" : "taskctl")),
         `${kind}: the taskctl shim must land`,
       );
 
@@ -851,7 +851,7 @@ describe("install.sh: the team skills' distribution", () => {
     makeFakeCli(bin, "claude");
     const run = runInstall(
       ["--target", "claude", "--prefix", home, "--dry-run"],
-      { ...process.env, PATH: prependPath(bin) },
+      mergeEnv(process.env, { PATH: prependPath(bin) }),
     );
     assert.equal(run.status, 0, run.stderr);
     assert.ok(

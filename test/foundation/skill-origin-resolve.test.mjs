@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import { skillFingerprint } from "../../src/foundation/roles.mjs";
+import { rmSyncWithRetry } from "../../src/foundation/fs-atomic.mjs";
 import {
   resolveGitOrigin,
   resolveSkillOrigin,
@@ -24,7 +25,7 @@ import {
 
 const tempDirs = [];
 after(async () => {
-  for (const dir of tempDirs) await rm(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncWithRetry(dir);
 });
 
 async function makeTempDir(prefix = "meerkat-skill-origin-resolve-") {
@@ -37,10 +38,14 @@ async function makeTempDir(prefix = "meerkat-skill-origin-resolve-") {
 async function makeUpstream(body = "# some-skill\n") {
   const root = await makeTempDir();
   const git = (args) =>
-    spawnSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=test", ...args], {
-      cwd: root,
-      encoding: "utf8",
-    });
+    spawnSync(
+      "git",
+      ["-c", "core.autocrlf=false", "-c", "user.email=test@example.com", "-c", "user.name=test", ...args],
+      {
+        cwd: root,
+        encoding: "utf8",
+      },
+    );
   await mkdir(join(root, "skills", "some-skill"), { recursive: true });
   await writeFile(join(root, "skills", "some-skill", "SKILL.md"), body);
   await writeFile(join(root, "skills", "some-skill", "reference.md"), "details\n");
@@ -70,7 +75,7 @@ gitDescribe("skill-origin-resolve — git", () => {
     assert.equal(resolved.ok, true, resolved.reason);
     assert.equal(resolved.hash, skillFingerprint(join(upstream, "skills", "some-skill")));
     assert.equal(existsSync(join(resolved.dir, "SKILL.md")), true);
-    await rm(resolved.root, { recursive: true, force: true });
+    rmSyncWithRetry(resolved.root);
   });
 
   it("a changed upstream hashes differently — drift is visible", async () => {
@@ -79,7 +84,7 @@ gitDescribe("skill-origin-resolve — git", () => {
     const before = resolveGitOrigin(origin(upstream), { tempRoot: work });
     await writeFile(join(upstream, "skills", "some-skill", "SKILL.md"), "# changed\n");
     // The clone resolves commits, so the drift must be committed to be visible.
-    const git = (args) => spawnSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=test", ...args], { cwd: upstream, encoding: "utf8" });
+    const git = (args) => spawnSync("git", ["-c", "core.autocrlf=false", "-c", "user.email=test@example.com", "-c", "user.name=test", ...args], { cwd: upstream, encoding: "utf8" });
     assert.equal(git(["commit", "-q", "-am", "drift"]).status, 0);
     const after = resolveGitOrigin(origin(upstream), { tempRoot: work });
     assert.equal(before.ok, true);
@@ -89,7 +94,7 @@ gitDescribe("skill-origin-resolve — git", () => {
 
   it("--ref resolves the named branch's content", async () => {
     const upstream = await makeUpstream();
-    const git = (args) => spawnSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=test", ...args], { cwd: upstream, encoding: "utf8" });
+    const git = (args) => spawnSync("git", ["-c", "core.autocrlf=false", "-c", "user.email=test@example.com", "-c", "user.name=test", ...args], { cwd: upstream, encoding: "utf8" });
     assert.equal(git(["checkout", "-q", "next"]).status, 0);
     await writeFile(join(upstream, "skills", "some-skill", "SKILL.md"), "# on next\n");
     assert.equal(git(["commit", "-q", "-am", "next work"]).status, 0);
@@ -99,7 +104,7 @@ gitDescribe("skill-origin-resolve — git", () => {
     const resolved = resolveGitOrigin(origin(upstream, { ref: "next" }), { tempRoot: work });
     assert.equal(resolved.ok, true, resolved.reason);
     assert.equal(await readFile(join(resolved.dir, "SKILL.md"), "utf8"), "# on next\n");
-    await rm(resolved.root, { recursive: true, force: true });
+    rmSyncWithRetry(resolved.root);
   });
 
   it("an unresolvable url refuses — source dead, no content anywhere", async () => {
@@ -136,7 +141,7 @@ gitDescribe("skill-origin-resolve — git", () => {
     assert.equal(await readFile(join(target, "SKILL.md"), "utf8"), "# copied\n");
     assert.equal(await readFile(join(target, "reference.md"), "utf8"), "details\n");
     assert.equal(existsSync(join(target, ".git")), false, "the resolver's clone metadata does not ride along");
-    await rm(resolved.root, { recursive: true, force: true });
+    rmSyncWithRetry(resolved.root);
     assert.equal(existsSync(resolved.root), false);
     assert.equal((await stat(target)).isDirectory(), true, "the skill dir survives the cleanup");
   });

@@ -18,7 +18,9 @@ import {
   fakeCliName,
   joinPathEntries,
   joinPathEnv,
+  mergeEnv,
   prependPath,
+  rmSyncSafe,
   splitPathEnv,
   stopChildGracefully,
   writeFakeCli,
@@ -101,5 +103,23 @@ describe("cross-platform test helper", () => {
     assert.equal(child.exitCode, null);
     await stopChildGracefully(child, { timeoutMs: 2_000 });
     assert.ok(child.exitCode !== null || child.signalCode !== null);
+  });
+
+  it("deduplicates case-colliding env keys on win32 and removes temp trees safely", () => {
+    const merged = mergeEnv(
+      { Path: "C:\\Windows", LocalAppData: "C:\\Old", KEEP: "1" },
+      { PATH: "C:\\Custom", LOCALAPPDATA: undefined },
+      { platform: "win32" },
+    );
+    assert.equal(merged.PATH, "C:\\Custom");
+    assert.equal(Object.hasOwn(merged, "Path"), false);
+    assert.equal(Object.hasOwn(merged, "LocalAppData"), false);
+    assert.equal(Object.hasOwn(merged, "LOCALAPPDATA"), false);
+    assert.equal(merged.KEEP, "1");
+
+    const dir = mkdtempSync(join(tmpdir(), "tp-xplat-rmsafe-"));
+    writeFileSync(join(dir, "a.txt"), "x", "utf8");
+    rmSyncSafe(dir);
+    assert.equal(existsSync(dir), false);
   });
 });

@@ -321,7 +321,7 @@ describe("taskd guard: rendering", () => {
     assert.equal(paths.serverEntry, join(tree, "src", "server", "main.mjs"));
     assert.equal(paths.logFile, join(dataDir, "logs", "taskd.log"));
     assert.equal(paths.pinDataDir, true);
-    assert.match(unitVars(paths).ENV_SYSTEMD, new RegExp(`TASKD_DATA_DIR=${escapeRegExp(dataDir)}`));
+    assert.equal(unitBoard(unitVars(paths).ENV_SYSTEMD), resolve(dataDir));
 
     // The default guard is still unpinned and names this checkout.
     const plain = guardPaths({ prefix, env: {} });
@@ -339,9 +339,9 @@ describe("taskd guard: rendering", () => {
     // The PATH the plist exports is `node`'s own directory followed by launchd's
     // documented default — so the job can find its interpreter *and* a child that
     // looks `node` up by name still gets the same one.
-    assert.equal(unitPath(paths.nodeDir), `${paths.nodeDir}:/usr/bin:/bin:/usr/sbin:/sbin`);
-    const first = unitPath(paths.nodeDir).split(":")[0];
-    assert.equal(first, dirname(paths.node));
+    const launchdPath = unitPath(paths.nodeDir, { scheduler: "launchd" });
+    assert.equal(launchdPath, `${paths.nodeDir}:/usr/bin:/bin:/usr/sbin:/sbin`);
+    assert.ok(launchdPath.startsWith(`${dirname(paths.node)}:`));
   });
 
   it("carries TASKD_DATA_DIR / TASKD_RUNTIME_POINTER only when the operator set them", () => {
@@ -373,7 +373,7 @@ describe("taskd guard: rendering", () => {
     assert.equal(systemdEnvBlock([["TASKD_DATA_DIR", "/tmp/board data"]]), 'Environment=TASKD_DATA_DIR="/tmp/board data"');
   });
 
-  it("substitutes every placeholder, and creates the log directory launchd will not", async () => {
+  it("substitutes every placeholder, and creates the log directory launchd will not", { skip: IS_WINDOWS }, async () => {
     const install = await readyInstall();
 
     const first = install.run();
@@ -394,7 +394,7 @@ describe("taskd guard: rendering", () => {
     assert.ok(statSync(join(install.dataDir, "logs")).isDirectory(), "the log directory must exist");
   });
 
-  it("the rendered plist runs the absolute interpreter, with an absolute PATH that has node", async () => {
+  it("the rendered plist runs the absolute interpreter, with an absolute PATH that has node", { skip: IS_WINDOWS }, async () => {
     const install = await readyInstall();
     assert.equal(install.run().status, 0);
 
@@ -419,7 +419,7 @@ describe("taskd guard: rendering", () => {
     assert.match(text, new RegExp(`<key>TASKD_DATA_DIR</key>\\s*<string>${escapeRegExp(paths.dataDir)}</string>`));
   });
 
-  it("the rendered systemd unit runs the absolute interpreter and carries the environment", async () => {
+  it("the rendered systemd unit runs the absolute interpreter and carries the environment", { skip: IS_WINDOWS }, async () => {
     const install = await readyInstall();
     assert.equal(install.run().status, 0);
 
@@ -432,7 +432,7 @@ describe("taskd guard: rendering", () => {
     assert.doesNotMatch(text, /TASKD_NO_AUTOSTART|TASKD_PORT/);
   });
 
-  it("is idempotent: a re-install rewrites nothing, and does not load a second time", async () => {
+  it("is idempotent: a re-install rewrites nothing, and does not load a second time", { skip: IS_WINDOWS }, async () => {
     const install = await readyInstall();
 
     const first = install.run();
@@ -449,7 +449,7 @@ describe("taskd guard: rendering", () => {
     assert.equal(countLoads(install.bin), loadsBefore, "the guard is not loaded a second time");
   });
 
-  it("--force is the only way to refresh a unit that drifted, and a stale unit is never loaded", async () => {
+  it("--force is the only way to refresh a unit that drifted, and a stale unit is never loaded", { skip: IS_WINDOWS }, async () => {
     const install = await readyInstall();
     assert.equal(install.run().status, 0);
     const loadsAfterInstall = countLoads(install.bin);

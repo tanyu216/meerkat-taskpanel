@@ -22,8 +22,11 @@ import {
   resolveLoopState,
 } from "../../src/foundation/state-dir.mjs";
 
-const CONFIG_ROOT = "/srv/board";
-const HOME = "/home/op";
+const CONFIG_ROOT = resolve("/srv/board");
+const HOME = resolve("/home/op");
+const NAMED = resolve("/named");
+const FROM_ENV = resolve("/from/env");
+const FROM_CONFIG = resolve("/from/config");
 const LEGACY = join(HOME, ".claude", "meerkat-taskpanel");
 const DEFAULT = join(CONFIG_ROOT, "loop");
 
@@ -73,27 +76,27 @@ describe("state-dir — hasLoopState", () => {
 
 describe("state-dir — resolveLoopState precedence", () => {
   it("explicit --state wins over everything and never falls back", () => {
-    const stateFile = join("/named", "custom.state.json");
+    const stateFile = join(NAMED, "custom.state.json");
     const got = resolveLoopState({
       stateFile,
       home: HOME,
       actorKind: "claude",
-      env: { [STATE_DIR_ENV]: "/from/env" },
-      config: { [STATE_DIR_ENV]: "/from/config" },
+      env: { [STATE_DIR_ENV]: FROM_ENV },
+      config: { [STATE_DIR_ENV]: FROM_CONFIG },
       exists: existsIn(LEGACY),
     });
-    assert.deepEqual(got, { dir: "/named", source: "explicit", legacyDir: null });
+    assert.deepEqual(got, { dir: NAMED, source: "explicit", legacyDir: null });
   });
 
   it("process env beats the per-kind config", () => {
     const got = resolveLoopState({
       home: HOME,
       actorKind: "claude",
-      env: { [STATE_DIR_ENV]: "/from/env" },
-      config: { [STATE_DIR_ENV]: "/from/config" },
+      env: { [STATE_DIR_ENV]: FROM_ENV },
+      config: { [STATE_DIR_ENV]: FROM_CONFIG },
       exists: existsIn(LEGACY),
     });
-    assert.deepEqual(got, { dir: "/from/env", source: "env", legacyDir: null });
+    assert.deepEqual(got, { dir: FROM_ENV, source: "env", legacyDir: null });
   });
 
   it("the per-kind config is used when the env is absent", () => {
@@ -101,10 +104,10 @@ describe("state-dir — resolveLoopState precedence", () => {
       home: HOME,
       actorKind: "claude",
       env: {},
-      config: { [STATE_DIR_ENV]: "/from/config" },
+      config: { [STATE_DIR_ENV]: FROM_CONFIG },
       exists: existsIn(LEGACY),
     });
-    assert.deepEqual(got, { dir: "/from/config", source: "config", legacyDir: null });
+    assert.deepEqual(got, { dir: FROM_CONFIG, source: "config", legacyDir: null });
   });
 
   it("defaults to <config root>/loop when nothing names it", () => {

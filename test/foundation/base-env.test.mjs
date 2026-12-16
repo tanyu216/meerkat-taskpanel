@@ -39,8 +39,9 @@ describe("scrub-env — a shell's board configuration does not leak", () => {
 
   it("keeps PATH and HOME, which every child needs", () => {
     const env = baseEnv({ EXTRA: "kept" });
-    assert.ok(Object.hasOwn(env, "PATH"));
-    assert.ok(Object.hasOwn(env, "HOME"));
+    const keys = Object.keys(env).map((k) => k.toUpperCase());
+    assert.ok(keys.includes("PATH"));
+    assert.ok(keys.includes("HOME") || keys.includes("USERPROFILE"));
     assert.equal(env.EXTRA, "kept", "explicit overrides win");
   });
 

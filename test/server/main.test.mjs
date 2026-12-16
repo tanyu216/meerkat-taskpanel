@@ -37,13 +37,14 @@ import {
   WRITER_LOCK_FILENAME,
 } from "../../src/foundation/constants.mjs";
 import { logFilePath } from "../../src/foundation/runtime-locator.mjs";
+import { rmSyncSafe, stopChildGracefully } from "../helpers/cross-platform.mjs";
 
 /** The real executable a service manager runs — the entry the boundary belongs to. */
 const MAIN_ENTRY = fileURLToPath(new URL("../../src/server/main.mjs", import.meta.url));
 
 const tempDirs = [];
 after(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 const tempDir = () => {
   const dir = mkdtempSync(join(tmpdir(), "meerkat-taskpanel-main-"));
@@ -324,9 +325,9 @@ function runCrashedTaskd(failure) {
     stderr += chunk;
   });
   const exited = new Promise((resolve) => {
-    child.on("exit", (code, signal) => resolve({ code, signal }));
+    child.on("close", (code, signal) => resolve({ code, signal }));
   });
-  return { dir, pointerPath, exited, stderr: () => stderr };
+  return { child, dir, pointerPath, exited, stderr: () => stderr };
 }
 
 describe("server/main — the process-level crash boundary", () => {
@@ -338,7 +339,15 @@ describe("server/main — the process-level crash boundary", () => {
   for (const [name, failure, reason] of cases) {
     it(`${name}: one process_crash, bounded cleanup, exit 1`, async () => {
       const run = runCrashedTaskd(failure);
-      const outcome = await run.exited;
+      let outcome;
+      try {
+        outcome = await Promise.race([
+          run.exited,
+          new Promise((_, reject) => setTimeout(() => reject(new Error("crashed taskd did not exit in 10s")), 10_000)),
+        ]);
+      } finally {
+        await stopChildGracefully(run.child, { shutdownDir: run.dir, shutdownName: "taskd" });
+      }
       const stderr = run.stderr();
 
       assert.equal(outcome.signal, null, "the boundary exits the process; no signal ended it");

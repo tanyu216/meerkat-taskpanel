@@ -423,6 +423,7 @@ describe("shutdown-control — cross-platform graceful shutdown channel", () => 
       pollMs: 25,
       escalate: false,
       isAlive: () => alive,
+      startToken: () => "tok-6262",
       kill: (pid, sig) => signals.push([pid, sig]),
       now: () => clock,
       wait: (ms) => {

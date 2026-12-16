@@ -34,7 +34,14 @@ const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarn
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const UID = process.getuid?.() ?? 0;
-const PLATFORM_DEFAULT = process.platform === "darwin" ? "launchd" : process.platform === "linux" ? "systemd" : "cron";
+const PLATFORM_DEFAULT =
+  process.platform === "darwin"
+    ? "launchd"
+    : process.platform === "linux"
+      ? "systemd"
+      : process.platform === "win32"
+        ? "schtasks"
+        : "cron";
 
 after(cleanup);
 
@@ -325,7 +332,7 @@ describe("install.sh: the supervisor flag surface", () => {
     assert.match(scheduler.stderr, /invalid --scheduler: upstart/);
   });
 
-  it("a plain install enables the supervisor — the default", () => {
+  it("a plain install enables the supervisor — the default", { skip: IS_WINDOWS }, () => {
     const home = makeTempDir();
     const manager = fakeManager();
     const run = runInstall(
@@ -358,7 +365,7 @@ describe("install.sh: the supervisor flag surface", () => {
 
   // The runtime tree was replaced under a running supervisor: the pool keeps the
   // old code until its process is re-run. A restart, never a load.
-  it("restarts a loaded supervisor when the runtime tree changed", () => {
+  it("restarts a loaded supervisor when the runtime tree changed", { skip: IS_WINDOWS }, () => {
     const home = makeTempDir();
     const manager = fakeManager();
     // Pinned: the case seeds launchd's job state and asserts `launchctl kickstart`.
@@ -371,7 +378,7 @@ describe("install.sh: the supervisor flag surface", () => {
     // A live supervisor: all four unit kinds are loaded by the first install, and the
     // restart targets the long-lived pair. The enable that follows the restart is
     // idempotent, so it bootstraps nothing and `loads()` below stays empty.
-    const uid = process.getuid();
+    const uid = process.getuid?.() ?? 0;
     const jobs = ["session", "subscribe"].map(
       (unit) => `gui/${uid}/com.meerkat-taskpanel.alice.claude.${unit}`,
     );
@@ -393,7 +400,7 @@ describe("install.sh: the supervisor flag surface", () => {
     assert.doesNotMatch(changed.stdout, /nothing is loaded for you/, "the units are loaded — restarting them says so");
   });
 
-  it("says nothing to restart when the tree changed but no unit is loaded", () => {
+  it("says nothing to restart when the tree changed but no unit is loaded", { skip: IS_WINDOWS }, () => {
     const home = makeTempDir();
     const manager = fakeManager();
     // Pinned for the same reason as the case above: the verdict is launchd's.
@@ -419,7 +426,7 @@ describe("install.sh: the supervisor flag surface", () => {
     );
   });
 
-  it("the three aliases are the three actions of the one entry point", () => {
+  it("the three aliases are the three actions of the one entry point", { skip: IS_WINDOWS }, () => {
     const cases = [
       ["--enable-supervisor", /supervisor: enabled/],
       ["--disable-supervisor", /supervisor: (already )?disabled/],
@@ -434,7 +441,7 @@ describe("install.sh: the supervisor flag surface", () => {
     }
   });
 
-  it("honours MEERKAT_TASKPANEL_SUPERVISOR when no flag is given", () => {
+  it("honours MEERKAT_TASKPANEL_SUPERVISOR when no flag is given", { skip: IS_WINDOWS }, () => {
     const home = makeTempDir();
     const manager = fakeManager();
     const run = runInstall(

@@ -134,10 +134,13 @@ describe("tarball-install & published-smoke — cross-platform flags", () => {
 });
 
 describe("cross-platform-tests — discovery", () => {
-  it("discovers core cross-platform suites and excludes Linux-only coverage sweeps", () => {
+  it("discovers core cross-platform suites and excludes Linux-only coverage sweeps", async () => {
     const files = discoverCrossPlatformTests(ROOT);
     assert.ok(files.includes("test/foundation/worktree-guard.test.mjs"));
     assert.ok(files.includes("test/orchestrator/skill-catalog.test.mjs"));
+    assert.ok(files.includes("test/orchestrator/claude-session.test.mjs"));
+    assert.ok(files.includes("test/orchestrator/session-pool.test.mjs"));
+    assert.ok(files.includes("test/server/shutdown.test.mjs"));
     assert.ok(files.includes("test/install/install.test.mjs"));
     assert.ok(files.includes("test/verify/coverage.test.mjs"));
     assert.ok(files.includes("test/verify/tarball-install.test.mjs"));
@@ -145,5 +148,7 @@ describe("cross-platform-tests — discovery", () => {
       assert.ok(!files.includes(excluded), `expected ${excluded} to be excluded`);
     }
     assert.ok(files.every((file) => !file.includes("\\")), "paths are POSIX-normalized");
+    const runnerSrc = await readFile(join(ROOT, "scripts", "verify", "cross-platform-tests.mjs"), "utf8");
+    assert.doesNotMatch(runnerSrc, /WIN32_POSIX_BACKLOG/, "temporary win32 backlog exclusions must be removed");
   });
 });

@@ -24,6 +24,7 @@ import {
   wizardText,
   wizardYesNo,
 } from "../../scripts/install/lib/wizard.mjs";
+import { launcherFileName } from "../../scripts/install/lib/server-install.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
 const harness = createInstallHarness({ prefix: "meerkat-taskpanel-wizard-" });
@@ -480,7 +481,7 @@ describe("install.sh --interactive end to end", () => {
     );
     assert.equal(run.status, 0, run.stderr);
     assert.equal(existsSync(join(home, ".claude")), false);
-    assert.ok(existsSync(join(home, ".meerkat-taskpanel", "bin", "taskctl")));
+    assert.ok(existsSync(join(home, ".meerkat-taskpanel", "bin", launcherFileName("taskctl"))));
     const env = readFileSync(join(home, ".meerkat-taskpanel", ".env"), "utf8");
     assert.match(env, /^TASKCTL_HUMAN=alice$/m);
   });
@@ -494,7 +495,7 @@ describe("install.sh --interactive end to end", () => {
     );
     assert.equal(run.status, 0, run.stderr);
     assert.ok(existsSync(join(home, ".claude", "skills", "meerkat-cli", "SKILL.md")));
-    assert.ok(existsSync(join(home, ".meerkat-taskpanel", "bin", "taskctl")));
+    assert.ok(existsSync(join(home, ".meerkat-taskpanel", "bin", launcherFileName("taskctl"))));
   });
 
   it("choosing server-only skips the agent questions", () => {
@@ -506,7 +507,7 @@ describe("install.sh --interactive end to end", () => {
     );
     assert.equal(run.status, 0, run.stderr);
     assert.equal(existsSync(join(home, ".claude")), false);
-    assert.ok(existsSync(join(home, ".meerkat-taskpanel", "bin", "taskctl")));
+    assert.ok(existsSync(join(home, ".meerkat-taskpanel", "bin", launcherFileName("taskctl"))));
     assert.match(
       readFileSync(join(home, ".meerkat-taskpanel", ".env"), "utf8"),
       /^TASKCTL_HUMAN=alice$/m,

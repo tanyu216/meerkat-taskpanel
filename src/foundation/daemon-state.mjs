@@ -154,7 +154,7 @@ export function processStartToken(pid, options = {}) {
     if (cached !== undefined && now - cached.at <= START_TOKEN_CACHE_MS) return cached.token;
   }
   const token = readStartToken(pid, options);
-  if (useCache) startTokens.set(pid, { token, at: now });
+  if (useCache && token !== null) startTokens.set(pid, { token, at: now });
   return token;
 }
 
@@ -204,7 +204,7 @@ export function readStartToken(pid, options = {}) {
         ],
         {
           encoding: "utf8",
-          timeout: 2_000,
+          timeout: 5_000,
           stdio: ["ignore", "pipe", "ignore"],
           windowsHide: true,
         },

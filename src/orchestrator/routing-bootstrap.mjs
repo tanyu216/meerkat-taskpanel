@@ -149,7 +149,7 @@ export async function collectBootstrapContext(input = {}) {
       ? input.home
       : typeof opts.home === "string" && opts.home !== ""
         ? opts.home
-        : env.HOME ?? homedir();
+        : env.HOME || env.USERPROFILE || homedir();
   const rolesDir = input.rolesDir ?? opts.rolesDir ?? null;
   const dryRun = input.dryRun === true || opts.dryRun === true;
   const hasOptsCli = typeof opts.cli === "string" && opts.cli !== "";

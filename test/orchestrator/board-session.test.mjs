@@ -14,6 +14,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
+
 import {
   BOARD_SESSION_META_KIND,
   closeAnalyticsMeta,
@@ -577,7 +579,7 @@ describe("board session writer — settle analytics (TP-0611)", () => {
 describe("board session row — written from the pool's runtime events (TP-0480)", () => {
   function fixture(t) {
     const dir = mkdtempSync(join(tmpdir(), "tp-board-session-pool-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    t.after(() => rmSyncSafe(dir));
     const app = join(dir, "app");
     mkdirSync(app, { recursive: true });
     return { dir, app };
@@ -806,7 +808,7 @@ describe("board session row — written from the pool's runtime events (TP-0480)
 describe("board session row — the workspace branch (TP-0500)", () => {
   function fixture(t) {
     const dir = mkdtempSync(join(tmpdir(), "tp-board-workspace-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    t.after(() => rmSyncSafe(dir));
     const app = join(dir, "app");
     mkdirSync(app, { recursive: true });
     return { dir, app };

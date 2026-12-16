@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateRawSync } from "node:zlib";
 import test, { after, describe, it } from "node:test";
@@ -74,7 +74,7 @@ function filesUnder(dir, base = dir, found = new Map()) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) filesUnder(path, base, found);
-    else if (entry.isFile()) found.set(relative(base, path), readFileSync(path));
+    else if (entry.isFile()) found.set(relative(base, path).split(sep).join("/"), readFileSync(path));
   }
   return found;
 }

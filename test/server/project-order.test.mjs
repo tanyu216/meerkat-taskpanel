@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, describe, it } from "node:test";
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 
 import { PROJECT_ORDER_WEIGHTS } from "../../src/foundation/constants.mjs";
 import { normalise, orderDebugEntry, rankProjects } from "../../src/foundation/project-order.mjs";
@@ -56,7 +57,7 @@ before(async () => {
 
 after(async () => {
   if (taskd) await taskd.close();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 function createTask(commands, input) {

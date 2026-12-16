@@ -35,13 +35,19 @@
 
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+
+import { normalizePathForCompare } from "./fs-atomic.mjs";
 
 /** The lock file inside a guarded directory. */
 export const DIR_LOCK_FILE = ".gc_lock";
 
 function lockPath(dir) {
   return join(String(dir), DIR_LOCK_FILE);
+}
+
+function lockKey(path) {
+  return normalizePathForCompare(resolve(path));
 }
 
 /**
@@ -66,10 +72,11 @@ function openHolder(path) {
  */
 export function acquireDirLock(dir) {
   const path = lockPath(dir);
-  const held = heldLocks.get(path);
+  const key = lockKey(path);
+  const held = heldLocks.get(key);
   if (held !== undefined) {
     held.depth += 1;
-    return { acquired: true, reentrant: true, release: () => releaseDirLock(path) };
+    return { acquired: true, reentrant: true, release: () => releaseDirLock(key) };
   }
   let db;
   try {
@@ -88,8 +95,8 @@ export function acquireDirLock(dir) {
       reason: err?.errcode === SQLITE_BUSY ? "held" : "unreadable",
     };
   }
-  heldLocks.set(path, { db, depth: 1 });
-  return { acquired: true, release: () => releaseDirLock(path) };
+  heldLocks.set(key, { db, depth: 1 });
+  return { acquired: true, release: () => releaseDirLock(key) };
 }
 
 /** `SQLITE_BUSY` as `node:sqlite` reports it: `errcode` 5 on an `ERR_SQLITE_ERROR`. */
@@ -128,7 +135,7 @@ export function probeDirLock(dir) {
   const path = lockPath(dir);
   // This process's own holder is a held dir for every other reader — the
   // sweeper in the loop process must see exactly that.
-  if (heldLocks.has(path)) return "held";
+  if (heldLocks.has(lockKey(path))) return "held";
   if (!existsSync(path)) return "free";
   let db = null;
   try {

@@ -36,10 +36,21 @@ mkdirSync(EMPTY_KIND_CONFIG_DIR, { recursive: true });
  * @returns {Record<string, string|undefined>}
  */
 export function baseEnv(overrides = {}) {
-  return {
+  const env = {
     ...scrubEnv(process.env),
     MEERKAT_TASKPANEL_ENV_FILE: EMPTY_ENV_FILE,
     MEERKAT_TASKPANEL_CONFIG_DIR: EMPTY_KIND_CONFIG_DIR,
+  };
+  if (process.platform === "win32") {
+    const overrideUpper = new Set(Object.keys(overrides).map((k) => k.toUpperCase()));
+    for (const key of Object.keys(env)) {
+      if (overrideUpper.has(key.toUpperCase()) && !Object.hasOwn(overrides, key)) {
+        delete env[key];
+      }
+    }
+  }
+  return {
+    ...env,
     ...overrides,
   };
 }

@@ -62,8 +62,13 @@ function writePointerAt(path, pointer) {
  */
 function slotChildEnv(home, extra = {}) {
   const env = baseEnv();
-  delete env.XDG_STATE_HOME;
+  for (const key of Object.keys(env)) {
+    if (/^(?:XDG_STATE_HOME|LOCALAPPDATA|HOME|USERPROFILE)$/i.test(key)) {
+      delete env[key];
+    }
+  }
   env.HOME = home;
+  env.USERPROFILE = home;
   env.TASKD_RUNTIME_POINTER = "";
   return { ...env, ...extra };
 }

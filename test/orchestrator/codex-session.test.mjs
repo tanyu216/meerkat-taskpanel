@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { writeFakeCli } from "../helpers/cross-platform.mjs";
+import { rmSyncSafe, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -153,7 +153,7 @@ rl.on("line", (line) => {
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "tp-codex-session-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSyncSafe(dir));
   const app = join(dir, "app");
   const api = join(dir, "api");
   mkdirSync(app, { recursive: true });
@@ -212,7 +212,7 @@ describe("codex session params", () => {
 
   it("carries the role skill as developer instructions, with its directory", (t) => {
     const dir = mkdtempSync(join(tmpdir(), "tp-codex-skill-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    t.after(() => rmSyncSafe(dir));
     const skill = join(dir, "SKILL.md");
     writeFileSync(skill, "---\nname: jobs\n---\n\nYou are Jobs.\n", "utf8");
     const instructions = skillDeveloperInstructions(skill);
@@ -240,7 +240,7 @@ describe("codex session params", () => {
 
   it("appends the card system prompt after the role skill, and alone when there is no skill", (t) => {
     const dir = mkdtempSync(join(tmpdir(), "tp-codex-skill-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    t.after(() => rmSyncSafe(dir));
     const skill = join(dir, "SKILL.md");
     writeFileSync(skill, "---\nname: jobs\n---\n\nYou are Jobs.\n", "utf8");
     const instructions = skillDeveloperInstructions(skill, "CARD CONTEXT");

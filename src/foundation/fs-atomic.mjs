@@ -14,8 +14,8 @@
  *     `DEP0190` while neutralizing `cmd.exe` metacharacters).
  */
 
-import { renameSync } from "node:fs";
-import { posix, win32 } from "node:path";
+import { chmodSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { join, posix, win32 } from "node:path";
 
 /** Error codes Windows raises when a rename target is transiently locked. */
 export const WINDOWS_RETRYABLE_RENAME_CODES = Object.freeze(["EPERM", "EACCES", "EBUSY"]);
@@ -71,6 +71,65 @@ export function renameSyncWithRetry(from, to, options = {}) {
       if (!retryable || attempt >= delays.length) throw err;
       sleep(delays[attempt]);
     }
+  }
+}
+
+function clearReadOnlyTree(target) {
+  try {
+    chmodSync(target, 0o700);
+  } catch {
+    /* ignore */
+  }
+  let entries;
+  try {
+    entries = readdirSync(target, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const child = join(target, entry.name);
+    if (entry.isDirectory()) {
+      clearReadOnlyTree(child);
+    } else {
+      try {
+        chmodSync(child, 0o600);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+/**
+ * Remove a file or directory tree with transient-lock retries on Windows
+ * (including read-only `.git/objects` packfiles that raise `EPERM` on `win32`).
+ *
+ * @param {string} target
+ * @param {{
+ *   recursive?: boolean,
+ *   force?: boolean,
+ *   maxRetries?: number,
+ *   retryDelay?: number,
+ *   platform?: string,
+ *   rm?: typeof rmSync,
+ * }} [options]
+ */
+export function rmSyncWithRetry(target, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const rm = typeof options.rm === "function" ? options.rm : rmSync;
+  const rmOpts = {
+    recursive: options.recursive ?? true,
+    force: options.force ?? true,
+    ...(platform === "win32"
+      ? { maxRetries: options.maxRetries ?? 6, retryDelay: options.retryDelay ?? 50 }
+      : {}),
+  };
+  try {
+    rm(target, rmOpts);
+  } catch (err) {
+    if (platform !== "win32" || !WINDOWS_RETRYABLE_RENAME_CODES.includes(err?.code)) throw err;
+    clearReadOnlyTree(target);
+    rm(target, rmOpts);
   }
 }
 

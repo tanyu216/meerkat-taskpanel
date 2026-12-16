@@ -17,6 +17,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 
 import { createTaskd } from "../../src/server/index.mjs";
 import { loadEnvFile } from "../../src/foundation/env-config.mjs";
@@ -58,7 +59,7 @@ async function start(options = {}) {
 
 after(async () => {
   for (const taskd of servers) await taskd.close();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 async function call(taskd, method, path, body, extraHeaders = {}) {

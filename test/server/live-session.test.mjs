@@ -19,6 +19,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, describe, it } from "node:test";
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 
 import { createTaskd } from "../../src/server/index.mjs";
 
@@ -45,7 +46,7 @@ before(async () => {
 
 after(async () => {
   if (taskd) await taskd.close();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 async function call(method, path, body) {
@@ -194,7 +195,14 @@ async function subscribe() {
     return frames.find(predicate);
   };
 
-  return { next, frames, close: () => controller.abort() };
+  return {
+    next,
+    frames,
+    close: () => {
+      pending?.catch(() => {});
+      controller.abort();
+    },
+  };
 }
 
 describe("server/live-session — the board's own dead-row reaper", () => {

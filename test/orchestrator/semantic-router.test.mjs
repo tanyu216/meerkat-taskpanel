@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { writeFakeCli } from "../helpers/cross-platform.mjs";
+import { rmSyncSafe, writeFakeCli } from "../helpers/cross-platform.mjs";
 
 import {
   CLAUDE_ZERO_TOOLS_DENY,
@@ -334,7 +334,7 @@ describe("semantic-router — five-gate short-circuits, LRU cache, batching & Fa
       const persisted = readRouteCache(stateDir);
       assert.equal(persisted.entries.length, 2, "LRU cache must never exceed maxCacheEntries");
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
     }
   });
 
@@ -375,7 +375,7 @@ describe("semantic-router — five-gate short-circuits, LRU cache, batching & Fa
       assert.equal(readRouteCache(stateDir).entries.length, 0);
       assert.ok(warnings.length >= 4);
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
     }
   });
 
@@ -416,7 +416,7 @@ describe("semantic-router — five-gate short-circuits, LRU cache, batching & Fa
       assert.equal(badJson.requestedModel, null);
       assert.equal(readRouteCache(stateDir).entries.length, 0);
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
     }
   });
 });
@@ -481,7 +481,7 @@ describe("semantic-router — zero-tool isolated CLI invocation across platforms
       assert.equal(timed.ok, false);
       assert.equal(timed.timedOut, true);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -576,7 +576,7 @@ describe("semantic-router — zero-tool isolated CLI invocation across platforms
       assert.equal(agyLog.argv.includes("--dangerously-skip-permissions"), false);
       assert.deepEqual(agyLog.permReply, { outcome: { outcome: "cancelled" } });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 

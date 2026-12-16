@@ -213,7 +213,7 @@ function safeRelative(rel, extensions = [".md"]) {
  */
 export function isPathInsideRoot(realRoot, realTarget, options = {}) {
   const platform = options.platform ?? process.platform;
-  const pathSep = options.sep ?? (platform === "win32" ? "\\" : sep);
+  const pathSep = options.sep ?? (platform === "win32" ? "\\" : "/");
   const targetKey = normalizePathForCompare(realTarget, platform);
   const rootKey = normalizePathForCompare(realRoot, platform);
   const prefix = rootKey.endsWith(pathSep) ? rootKey : rootKey + pathSep;

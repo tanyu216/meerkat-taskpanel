@@ -55,7 +55,7 @@ import {
   VERSION,
 } from "../../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
-import { renameSyncWithRetry } from "../../../foundation/fs-atomic.mjs";
+import { pathsEqual, renameSyncWithRetry } from "../../../foundation/fs-atomic.mjs";
 import { redactText } from "../../../foundation/redact.mjs";
 import { resolveRuntimePointerPath } from "../paths.mjs";
 import { isProcessAlive } from "../writer-lock.mjs";
@@ -186,7 +186,7 @@ function hasText(value) {
 
 /** Two data dirs that name the same directory, `..`/trailing-slash aside. */
 function sameDataDir(a, b) {
-  return hasText(a) && hasText(b) && resolve(a) === resolve(b);
+  return hasText(a) && hasText(b) && pathsEqual(resolve(a), resolve(b));
 }
 
 /**

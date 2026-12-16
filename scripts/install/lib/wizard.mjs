@@ -169,7 +169,7 @@ export function wizardInt(prompt, defaultValue, minimum, io = {}) {
 export function wizardText(prompt, defaultValue, kind = "plain", io = {}) {
   const readLine = io.readLine ?? createLineReader();
   const writeErr = io.writeErr ?? defaultWriteErr;
-  const home = io.home ?? process.env.HOME ?? homedir();
+  const home = io.home || process.env.HOME || process.env.USERPROFILE || homedir();
   const display = defaultValue !== "" ? `${prompt} [${defaultValue}]` : prompt;
 
   const raw = readAnswer(`${display} `, readLine, writeErr);
@@ -353,7 +353,7 @@ export function runWizard(state, io = {}) {
   const readLine = io.readLine ?? createLineReader();
   const writeErr = io.writeErr ?? defaultWriteErr;
   const env = io.env ?? process.env;
-  const home = io.home ?? env.HOME ?? homedir();
+  const home = io.home || env.HOME || env.USERPROFILE || homedir();
   const sharedIo = { readLine, writeErr, home };
 
   const defaultPrefix = state.prefixHome || env.MEERKAT_TASKPANEL_TARGET_HOME || home;
@@ -411,7 +411,7 @@ export function runWizard(state, io = {}) {
   const hasLoop = hasAgent;
   const hasServer = targetList.includes("server");
 
-  const defaultHuman = state.humanName || (typeof io.defaultHumanName === "function" ? io.defaultHumanName(prefixHome) : "") || env.USER || env.LOGNAME || state.agentName || "Worker";
+  const defaultHuman = state.humanName || (typeof io.defaultHumanName === "function" ? io.defaultHumanName(prefixHome) : "") || env.USER || env.LOGNAME || env.USERNAME || state.agentName || "Worker";
   const humanRes = wizardText(
     "Your name on the board (the human these writes are attributed to)",
     defaultHuman,

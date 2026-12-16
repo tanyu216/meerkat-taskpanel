@@ -51,7 +51,7 @@ function harness(previous = {}) {
   const sleeps = [];
   let state = previous;
   const boot = beginBootHealth({
-    path: "/state/supervisor.health.json",
+    path: join("/state", "supervisor.health.json"),
     log: (line, fields) => logs.push({ line, fields }),
     now: () => NOW,
     pid: 4242,

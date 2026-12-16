@@ -11,9 +11,11 @@
 
 import { spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const MODULE = join(resolve(dirname(fileURLToPath(import.meta.url)), "../.."), "src/foundation/dir-lock.mjs");
+const MODULE = pathToFileURL(
+  join(resolve(dirname(fileURLToPath(import.meta.url)), "../.."), "src/foundation/dir-lock.mjs"),
+).href;
 
 /**
  * @param {string} dir the directory whose lock the child should hold

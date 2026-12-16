@@ -25,7 +25,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
-import { skipOnWindows } from "../helpers/cross-platform.mjs";
+import { mergeEnv, rmSyncSafe, skipOnWindows } from "../helpers/cross-platform.mjs";
 
 import { repoRoot } from "../../src/foundation/runtime-locator.mjs";
 
@@ -2991,7 +2991,7 @@ describe("parseArgs — the host CPU pause threshold", () => {
         "the environment outranks the per-kind config",
       );
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -3069,7 +3069,7 @@ describe("parseArgs — BM-10 semantic turn watchdog budgets", () => {
       assert.equal(envWins.turnIdleMs, 90_000);
       assert.equal(envWins.turnToolMs, 300_000);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
 
     for (const bad of ["-1", "NaN", "12.5", "100ms", "abc", ""]) {
@@ -3096,7 +3096,7 @@ describe("the SLA ledger file", () => {
     return dir;
   }
   after(() => {
-    for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+    for (const dir of tempDirs) rmSyncSafe(dir);
   });
 
   it("round-trips through a file", () => {
@@ -3266,7 +3266,7 @@ describe("defaultRepo — the board a supervisor drives", () => {
     return dir;
   }
   after(() => {
-    for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+    for (const dir of tempDirs) rmSyncSafe(dir);
   });
 
   const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -3323,7 +3323,7 @@ describe("wake-cwd — the directory a woken worker runs in", () => {
     return dir;
   }
   after(() => {
-    for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+    for (const dir of tempDirs) rmSyncSafe(dir);
   });
 
   /** A map file (in a fresh temp dir) holding the given entries. */
@@ -3451,7 +3451,7 @@ describe("the scheduler's two clocks", () => {
       assert.equal(opts.continueInterval, 240);
       assert.equal(opts.pingInterval, 90);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -3557,7 +3557,7 @@ describe("the ping is the pool's single kill authority", () => {
         "--log",
         logPath,
       ];
-      const env = { ...process.env, HOME: dir };
+      const env = mergeEnv(process.env, { HOME: dir, USERPROFILE: dir });
       const io = { out: () => {}, err: () => {} };
 
       assert.equal(await supervisorMain(argv, env, io), 0);
@@ -3581,7 +3581,7 @@ describe("the ping is the pool's single kill authority", () => {
       } catch {
         /* already gone */
       }
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 });
@@ -3596,7 +3596,7 @@ describe("the resident session pool surface", () => {
   // supply the defaults this block asserts (and the retired keys it expects to reject).
   const configDir = mkdtempSync(join(tmpdir(), "tp-session-pool-config-"));
   const ENV = { HOME: "/home/alice", MEERKAT_TASKPANEL_CONFIG_DIR: configDir };
-  after(() => rmSync(configDir, { recursive: true, force: true }));
+  after(() => rmSyncSafe(configDir));
 
   it("selects session mode, and refuses a one-shot selector beside it", () => {
     const opts = parseArgs(["--actor-kind", "claude", "--session"], ENV);
@@ -3680,7 +3680,7 @@ describe("the resident session pool surface", () => {
       );
       assert.equal(overriding.projectConcurrency, 3);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -3785,7 +3785,7 @@ describe("the concurrency cap", () => {
       });
       assert.equal(envWins.maxConcurrency, 5);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
 
     const flagged = parseArgs(["--actor-kind", "claude", "--max-concurrency", "2"], {
@@ -3818,7 +3818,7 @@ describe("the concurrency cap", () => {
       const explicit = parseArgs(["--actor-kind", "claude", "--config", join(dir, "explicit.env")], env);
       assert.equal(explicit.maxConcurrency, 9);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -3832,7 +3832,7 @@ describe("the concurrency cap", () => {
       });
       assert.equal(opts.maxConcurrency, DEFAULT_MAX_CONCURRENCY);
     } finally {
-      rmSync(home, { recursive: true, force: true });
+      rmSyncSafe(home);
     }
   });
 
@@ -3845,7 +3845,7 @@ describe("the concurrency cap", () => {
       const explicit = parseArgs(["--actor-kind", "claude", "--config", join(dir, "explicit.env")], env);
       assert.equal(explicit.config, join(dir, "explicit.env"));
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -3978,7 +3978,7 @@ describe("parseArgs — the writer identity and roles root", () => {
       assert.deepEqual(agentsFor({ USER: "user", LOGNAME: "logname" }), ["user"]);
       assert.deepEqual(agentsFor({ TASKCTL_AGENT: "task", USER: "user" }), ["task"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -4050,7 +4050,7 @@ describe("daemon shutdown — the in-flight continue is drained, never abandoned
       assert.ok(elapsed >= 50, `it waits for the drain bound, not less (${elapsed}ms)`);
       assert.ok(elapsed < 3000, `the drain is bounded (${elapsed}ms)`);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -4078,7 +4078,7 @@ describe("daemon shutdown — the in-flight continue is drained, never abandoned
       assert.equal(exited, 0);
       assert.ok(Date.now() - begin < 1000, "an empty drain does not wait out the bound");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 });

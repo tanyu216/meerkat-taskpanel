@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
-import { writeFakeCli } from "../helpers/cross-platform.mjs";
+import { rmSyncSafe, writeFakeCli } from "../helpers/cross-platform.mjs";
 
 import {
   RESUME_VERDICT,
@@ -50,7 +50,7 @@ function makeFakeCli(dir, name, body) {
 }
 
 after(() => {
-  for (const dir of temps) rmSync(dir, { recursive: true, force: true });
+  for (const dir of temps) rmSyncSafe(dir);
 });
 
 describe("composeRoleSystemPrompt", () => {

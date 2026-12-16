@@ -34,6 +34,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import { IS_WINDOWS, rmSyncSafe } from "../helpers/cross-platform.mjs";
+
 import {
   BOARD_CARD_ID,
   MECHANISM,
@@ -1836,14 +1838,14 @@ describe("notifyReal (the transport)", () => {
       const notify = notifyReal(
         { notify: script },
         (line) => lines.push(line),
-        { timeoutMs: 250, killGraceMs: 120 },
+        { timeoutMs: IS_WINDOWS ? 1_000 : 250, killGraceMs: 120 },
       );
       const delivered = notify({ kind: "test_timeout" });
       const elapsed = Date.now() - started;
       spawnedPid = Number(readFileSync(pidFile, "utf8").trim());
       assert.equal(delivered, false);
       assert.ok(lines.some((line) => line.includes("notify timed out")), lines.join("\n"));
-      assert.ok(elapsed < 2_500, `expected SIGKILL escalation well before child's 4s timer, took ${elapsed}ms`);
+      assert.ok(elapsed < 3_500, `expected SIGKILL escalation well before child's 4s timer, took ${elapsed}ms`);
       assert.equal(pidAlive(spawnedPid), false, "SIGTERM-ignoring notify process must be killed by SIGKILL");
     } finally {
       if (Number.isInteger(spawnedPid) && spawnedPid > 1) {
@@ -1853,7 +1855,7 @@ describe("notifyReal (the transport)", () => {
           // Already gone.
         }
       }
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -1902,7 +1904,7 @@ describe("notifyReal (the transport)", () => {
           // Already gone.
         }
       }
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 

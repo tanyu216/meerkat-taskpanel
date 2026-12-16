@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { writeFakeCli } from "../helpers/cross-platform.mjs";
+import { rmSyncSafe, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -429,7 +429,7 @@ describe("antigravity adapter — pure helpers", () => {
       assert.equal(skillSystemPrompt(null, null), null);
       assert.equal(skillSystemPrompt("/nonexistent/SKILL.md", "Only card"), "Only card");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -550,7 +550,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.equal(closed.sessionId, "agy-1");
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -573,7 +573,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.deepEqual(calls, ["session/resume", "session/load"]);
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -591,7 +591,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.equal(res.resumeFailed, true);
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -609,7 +609,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.equal(cancelled.sessionId, "agy-1");
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -628,7 +628,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.notEqual(s1.pid, s3.pid);
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -642,7 +642,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.match(res.error, /refusal/);
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -676,7 +676,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.match(res.error, /session not found/);
     } finally {
       await poolFail.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -709,7 +709,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.match(res.error, /auth required/);
     } finally {
       await poolInitFail.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -746,7 +746,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
     } finally {
       await pool.close();
       assert.equal(pool.size, 0);
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -774,7 +774,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.deepEqual(reply, {});
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -804,7 +804,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.equal(usageEvents[2].costUsd, 0.065);
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 });
@@ -825,7 +825,7 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.equal(res.ok, true);
       await pool.close();
     } finally {
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -856,7 +856,7 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.notEqual(directorEnv.pid, workerEnv.pid);
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -909,7 +909,7 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.equal(hangRes.timeoutKind, "idle");
     } finally {
       await pool.close();
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -981,7 +981,7 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.equal(staleUsage.length, 0, "stale turn 1 usage must not be emitted into turn 2");
     } finally {
       await pool.close();
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -1062,7 +1062,7 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.equal(vMis.reason, CAPABILITY_REASON.RESUME_SESSION_ID_MISMATCH);
     } finally {
       await Promise.all([poolOk.close(), poolMissing.close(), poolFail.close(), poolMismatch.close()]);
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -1095,7 +1095,7 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.equal(afterSecond.length, 1, "must not call session/set_model when currentModelId already matches");
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 });
@@ -1140,13 +1140,13 @@ describe("antigravity adapter — TP-0800 sessions cleanup, idle server eviction
       assert.equal(isPidAlive(serverPid), false, "idle ACP server must be evicted and terminated when last session closes");
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
   it("removes crashed ACP server from cache so the same agentEnv rebuilds cleanly and reaps grandchildren on POSIX", async (t) => {
     const dir = mkdtempSync(join(tmpdir(), "tp-agy-tp0800-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    t.after(() => rmSyncSafe(dir));
     const bin = writeFakeCli(
       dir,
       "agy-tp0800",

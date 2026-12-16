@@ -28,7 +28,7 @@ import {
 } from "../../src/server/access-config.mjs";
 import { createTaskd } from "../../src/server/index.mjs";
 import { loadEnvFile } from "../../src/foundation/env-config.mjs";
-import { assertPosixMode } from "../helpers/cross-platform.mjs";
+import {assertPosixMode, rmSyncSafe } from "../helpers/cross-platform.mjs";
 import { ALLOW_CIDRS_ENV } from "../../src/foundation/constants.mjs";
 
 const tempDirs = [];
@@ -63,7 +63,7 @@ async function start(options = {}) {
 
 after(async () => {
   for (const taskd of servers) await taskd.close();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 async function call(taskd, method, path, body) {

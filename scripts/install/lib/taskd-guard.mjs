@@ -97,7 +97,7 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve, win32 } from "node:path";
+import { dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { render, writeFileIdempotent } from "./apply.mjs";
@@ -112,6 +112,8 @@ import {
   WRITER_LOCK_FILENAME,
 } from "../../../src/foundation/constants.mjs";
 import { liveLockHolder, readJsonFile } from "../../../src/foundation/daemon-state.mjs";
+import { isEntryPoint } from "../../../src/foundation/entry-guard.mjs";
+import { pathsEqual } from "../../../src/foundation/fs-atomic.mjs";
 import { resolveDataDir, resolveRuntimePointerPath } from "../../../src/foundation/runtime-locator.mjs";
 import { probeHealth, readPointer } from "../../../src/foundation/transport/runtime.mjs";
 import { stopTaskd } from "../../../src/server/main.mjs";
@@ -340,7 +342,7 @@ export function unitVars(paths) {
     SERVER_ENTRY_XML: xmlEscape(paths.serverEntry),
     WORKING_DIR_XML: xmlEscape(paths.root),
     LOG: paths.logFile,
-    PATH: unitPath(paths.nodeDir),
+    PATH: unitPath(paths.nodeDir, { scheduler: "launchd" }),
     ENV_PLIST: plistEnvBlock(injected),
     ENV_SYSTEMD: systemdEnvBlock(injected),
     ARGS_SCHTASKS: schtasksArgsBlock(injected),
@@ -415,7 +417,7 @@ export function unitBoard(text) {
 /** Two `unitBoard` answers name the same board. Absolute both ways: one side is a render. */
 function sameBoard(a, b, platform = process.platform) {
   if (a === null || b === null) return a === b;
-  const norm = (value) => (platform === "win32" ? win32.resolve(value).toLowerCase() : resolve(value));
+  const norm = (value) => (platform === "win32" ? win32.resolve(value).toLowerCase() : posix.resolve(value));
   return norm(a) === norm(b);
 }
 
@@ -1081,7 +1083,7 @@ export function isOurBoard(pointer, options = {}) {
 
   const { dataDir = null, pid = null } = options;
   if (pid !== null && pointer.pid !== undefined && pointer.pid !== pid) return false;
-  if (dataDir !== null && pointer.dataDir !== undefined && resolve(pointer.dataDir) !== resolve(dataDir)) return false;
+  if (dataDir !== null && pointer.dataDir !== undefined && !pathsEqual(resolve(pointer.dataDir), resolve(dataDir))) return false;
   return true;
 }
 
@@ -1473,6 +1475,6 @@ function canonicalPath(path) {
 // readiness probe is a `fetch`, and undici keeps its sockets pooled, which would
 // otherwise hold the loop open for a few seconds after a report that is already
 // complete and printed.
-if (process.argv[1] && canonicalPath(process.argv[1]) === canonicalPath(fileURLToPath(import.meta.url))) {
+if (isEntryPoint(import.meta.url)) {
   main().then((code) => process.exit(code));
 }

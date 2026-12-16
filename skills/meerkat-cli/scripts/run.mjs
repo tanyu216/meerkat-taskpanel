@@ -61,9 +61,15 @@ function isFile(path) {
   }
 }
 
+const IS_WINDOWS = process.platform === "win32";
+const WIN32_CMD_META_RE = /[()%!^"<>&|]/g;
+const WIN32_FORBIDDEN_ARG_RE = /[\0\r\n]/;
+const WIN32_FORBIDDEN_CMD_RE = /[\0\r\n"%]/;
+
 /** True when `path` is an existing *executable* regular file — what `spawn` needs. */
 function isExecutableFile(path) {
   if (!isFile(path)) return false;
+  if (IS_WINDOWS) return true;
   try {
     accessSync(path, fsConstants.X_OK);
     return true;
@@ -72,9 +78,18 @@ function isExecutableFile(path) {
   }
 }
 
-/** A non-empty, trimmed string from the environment, or `""`. */
+/** A non-empty, trimmed string from the environment, or `""` (case-insensitive fallback on win32). */
 function envValue(env, key) {
-  const value = env[key];
+  let value = env[key];
+  if (value === undefined && IS_WINDOWS) {
+    const upper = key.toUpperCase();
+    for (const [k, v] of Object.entries(env)) {
+      if (k.toUpperCase() === upper) {
+        value = v;
+        break;
+      }
+    }
+  }
   return typeof value === "string" ? value.trim() : "";
 }
 
@@ -105,13 +120,29 @@ function checkoutRoots(env) {
  * @param {string} name
  * @returns {string|null}
  */
+function win32CandidateNames(env, name) {
+  if (/\.[a-z0-9]+$/i.test(name)) return [name];
+  const rawExts = envValue(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD";
+  const exts = rawExts
+    .split(";")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  for (const preferred of [".cmd", ".bat", ".exe"]) {
+    if (!exts.includes(preferred)) exts.push(preferred);
+  }
+  return [...exts.map((ext) => `${name}${ext}`), name];
+}
+
 function findOnPath(env, name) {
   const path = envValue(env, "PATH");
   if (!path) return null;
+  const names = IS_WINDOWS ? win32CandidateNames(env, name) : [name];
   for (const dir of path.split(delimiter)) {
     if (!dir) continue;
-    const candidate = join(dir, name);
-    if (isExecutableFile(candidate)) return candidate;
+    for (const candidateName of names) {
+      const candidate = join(dir, candidateName);
+      if (isExecutableFile(candidate)) return candidate;
+    }
   }
   return null;
 }
@@ -120,9 +151,9 @@ function findOnPath(env, name) {
  * The `taskctl` shim **beside this skill**, or `null`.
  *
  * The skill lives at `<agent-dir>/skills/meerkat-cli/`, and the shim at
- * `<agent-dir>/bin/taskctl` — the same `here/../../..` walk that lands on the agent directory.
- * It is the one `taskctl` that carries the caller's identity, so the ladder prefers it
- * over a bare `PATH` CLI.
+ * `<agent-dir>/bin/taskctl` (or `taskctl.cmd` on Windows) — the same `here/../../..` walk
+ * that lands on the agent directory. It is the one `taskctl` that carries the caller's
+ * identity, so the ladder prefers it over a bare `PATH` CLI.
  *
  * `null` when there is no such file, or it is not executable: a shim `spawn` cannot
  * execute would be a rung that shadows the ones below it and then fails, which is the
@@ -131,8 +162,13 @@ function findOnPath(env, name) {
  * @returns {string|null}
  */
 function shimBesideSkill() {
-  const candidate = join(resolve(here, "..", "..", ".."), "bin", CLI_NAME);
-  return isExecutableFile(candidate) ? candidate : null;
+  const binDir = join(resolve(here, "..", "..", ".."), "bin");
+  const candidates = IS_WINDOWS ? [`${CLI_NAME}.cmd`, CLI_NAME] : [CLI_NAME];
+  for (const name of candidates) {
+    const candidate = join(binDir, name);
+    if (isExecutableFile(candidate)) return candidate;
+  }
+  return null;
 }
 
 /**
@@ -191,9 +227,33 @@ if (target.kind === "missing") {
   process.exit(1);
 }
 
-const child = spawn(target.command, [...target.args, ...process.argv.slice(2)], {
-  stdio: "inherit",
-});
+function quoteWin32Arg(arg) {
+  const text = String(arg);
+  if (WIN32_FORBIDDEN_ARG_RE.test(text)) {
+    throw new TypeError("Windows batch arguments cannot contain NUL, CR, or LF characters");
+  }
+  const quoted = `"${text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1")}"`;
+  return quoted.replace(WIN32_CMD_META_RE, "^$&").replace(WIN32_CMD_META_RE, "^$&");
+}
+
+function spawnTarget(command, args) {
+  if (IS_WINDOWS && /\.(cmd|bat)$/i.test(command)) {
+    if (WIN32_FORBIDDEN_CMD_RE.test(command)) {
+      throw new TypeError("Windows batch command path cannot contain quotes, percent signs, or control characters");
+    }
+    const comspec = envValue(process.env, "ComSpec") || "cmd.exe";
+    const escapedArgs = args.map((arg) => quoteWin32Arg(arg));
+    const inner = [`"${command}"`, ...escapedArgs].join(" ");
+    return spawn(comspec, ["/d", "/s", "/c", `"${inner}"`], {
+      stdio: "inherit",
+      windowsVerbatimArguments: true,
+      windowsHide: true,
+    });
+  }
+  return spawn(command, args, { stdio: "inherit" });
+}
+
+const child = spawnTarget(target.command, [...target.args, ...process.argv.slice(2)]);
 
 child.on("error", (err) => {
   // Reached only when the rung that resolved has since gone (a race) or cannot be
