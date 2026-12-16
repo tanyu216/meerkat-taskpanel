@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 import { pidAlive, processStartToken } from "../../src/foundation/daemon-state.mjs";
 import { parseArgs } from "../../src/orchestrator/options.mjs";
 import {
@@ -33,7 +34,7 @@ function tempDir() {
   return dir;
 }
 after(() => {
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs) rmSyncSafe(dir);
 });
 
 const NOW = Date.parse("2026-01-01T00:00:00.000Z");
@@ -681,6 +682,7 @@ describe("session takeover", () => {
     let alive = true;
     let signal = null;
     const result = await stopSupervisor(optsFor(dir), {
+      platform: "linux",
       isAlive: () => alive,
       kill: (pid, sig) => {
         signal = [pid, sig];
@@ -813,12 +815,12 @@ describe("the loop's default paths", () => {
     const codex = parseArgs(argv(dir, "codex"), env);
 
     assert.equal(claude.log, codex.log);
-    assert.match(claude.log, /\/logs\/supervisor\.log$/);
+    assert.match(claude.log, /[/\\]logs[/\\]supervisor\.log$/);
     // One supervisor, one queue, one lock per board installation; session records
     // inside carry the actor kind.
     assert.equal(dirname(claude.state), dirname(codex.state));
     assert.equal(dirname(claude.state), join(dir, "loop"));
-    assert.match(claude.state, /\/loop\/supervisor\.state\.json$/);
+    assert.match(claude.state, /[/\\]loop[/\\]supervisor\.state\.json$/);
   });
 
   it("still lets --log override the one file", () => {

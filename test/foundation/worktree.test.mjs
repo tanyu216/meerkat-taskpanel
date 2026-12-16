@@ -15,6 +15,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
+
 import {
   WORKTREE_CODES,
   createSessionWorktree,
@@ -45,7 +47,7 @@ function tempDir(prefix = "worktree-foundation-") {
   return dir;
 }
 after(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 const run = (cmd, argv) => {
@@ -68,11 +70,12 @@ function makeRepo({ ignoreWorktrees = true } = {}) {
   git("init", "-q", "-b", "dev");
   git("config", "user.email", "test@example.com");
   git("config", "user.name", "Test");
+  git("config", "core.autocrlf", "false");
   writeFileSync(join(dir, ".gitignore"), ignoreWorktrees ? ".worktrees/\n" : "");
   writeFileSync(join(dir, "README.md"), "base\n");
   git("add", ".gitignore", "README.md");
   git("commit", "-q", "-m", "base");
-  return { dir: realpathSync(dir), git };
+  return { dir: (realpathSync.native ?? realpathSync)(dir), git };
 }
 
 function create(dir, slug, extra = {}) {
@@ -378,7 +381,7 @@ gitDescribe("create/leave/sweep — real git", () => {
     writeFileSync(join(dirty, "README.md"), "dirty\n");
 
     const prunable = lane("lane-gone", "lane/TP-4");
-    rmSync(prunable, { recursive: true, force: true });
+    rmSyncSafe(prunable);
 
     const result = sweepSessionWorktrees({ cwd: dir, run, stat: () => ({ mtimeMs: 0 }) });
     assert.equal(result.ok, true);

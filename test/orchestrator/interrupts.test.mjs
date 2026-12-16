@@ -82,7 +82,7 @@ describe("orchestrator/interrupts — the request file", () => {
     const dir = dirFor(t);
     const written = requestInterrupt(dir, { card: "REV-0007", from: "in_review", to: "canceled", requestedAt: AT });
     assert.equal(written.ok, true);
-    assert.match(written.file, /card:REV-0007\.json$/);
+    assert.match(written.file, /card_REV-0007\.json$/);
     const index = readInterruptRequestIndex(dir);
     assert.equal(index.byCard.get("REV-0007")?.length, 1);
     assert.equal(index.byTask.size, 0);

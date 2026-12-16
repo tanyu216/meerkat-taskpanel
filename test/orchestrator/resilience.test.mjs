@@ -43,7 +43,7 @@ import { after, test } from "node:test";
 import { acquireWriterLock, readRuntimePointer } from "../../src/core/index.mjs";
 import { agentPaths } from "../../src/foundation/agent-paths.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
-import { stopChildGracefully } from "../helpers/cross-platform.mjs";
+import { rmSyncSafe, stopChildGracefully } from "../helpers/cross-platform.mjs";
 import { SESSION_LOCK_FILE } from "../../src/foundation/loop-state.mjs";
 import {
   DIRECTOR_SKILL_NAME,
@@ -102,7 +102,7 @@ function stop(child) {
 
 after(async () => {
   for (const child of children) await stop(child);
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 /** A real, living process whose only job is to hold a pid. */
@@ -649,12 +649,13 @@ function spawnCapturing(command, args, env) {
     spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] }),
   );
   let stderr = "";
+  child.stdout?.resume();
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => {
     stderr += chunk;
   });
   const exited = new Promise((resolveExit) => {
-    child.once("exit", (code, signal) => resolveExit({ code, signal }));
+    child.once("close", (code, signal) => resolveExit({ code, signal }));
   });
   return { child, exited, stderr: () => stderr };
 }

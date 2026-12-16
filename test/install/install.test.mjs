@@ -24,7 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, describe, it } from "node:test";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
-import { writeFakeCli } from "../helpers/cross-platform.mjs";
+import { IS_WINDOWS, mergeEnv, writeFakeCli } from "../helpers/cross-platform.mjs";
 import {
   LOOP_ACTOR_KINDS,
   SKILL_HOST_TARGETS,
@@ -32,7 +32,8 @@ import {
   isSkillHostTarget,
   kindCommands,
 } from "../../src/foundation/actor-kinds.mjs";
-import { resolveAgentCliDir } from "../../scripts/install/lib/orchestrator.mjs";
+import { resolveAgentCliDir, shimFileName } from "../../scripts/install/lib/orchestrator.mjs";
+import { launcherFileName } from "../../scripts/install/lib/server-install.mjs";
 
 const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarness({
   prefix: "meerkat-taskpanel-install-",
@@ -128,8 +129,8 @@ describe("install.sh: targets", () => {
     const tree = join(home, ".meerkat-taskpanel");
     assert.ok(existsSync(join(tree, "src", "server", "main.mjs")));
     assert.ok(existsSync(join(tree, "src", "core", "storage", "migrations", "0001_init.sql")));
-    assert.ok(existsSync(join(tree, "bin", "taskd")));
-    assert.ok(existsSync(join(tree, "bin", "taskctl")));
+    assert.ok(existsSync(join(tree, "bin", launcherFileName("taskd"))));
+    assert.ok(existsSync(join(tree, "bin", launcherFileName("taskctl"))));
     assert.ok(existsSync(join(tree, ".env")));
     assert.ok(existsSync(join(tree, ".data")));
     assert.match(run.stdout, new RegExp(`OK   server — ${tree.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
@@ -173,7 +174,7 @@ describe("install.sh: targets", () => {
     assert.ok(serverAt !== -1 && claudeAt !== -1);
     assert.ok(serverAt < claudeAt, "the server must be materialized before the agent kind");
 
-    const shim = readFileSync(join(home, ".claude", "bin", "taskctl"), "utf8");
+    const shim = readFileSync(join(home, ".claude", "bin", shimFileName()), "utf8");
     assert.ok(shim.includes(join(tree, "src", "cli", "index.mjs")), "the shim drives the installed tree");
     const config = readFileSync(join(kindConfigDirFor(home), ".env.claude"), "utf8");
     assert.match(config, new RegExp(`MEERKAT_TASKPANEL_REPO=${tree.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
@@ -267,7 +268,7 @@ describe("install.sh: targets", () => {
     assert.ok(existsSync(join(home, ".gemini", "config", "skills", "director", "SKILL.md")));
     assert.ok(existsSync(join(home, ".gemini", "config", "skills", "developer", "SKILL.md")));
     assert.ok(existsSync(join(home, ".gemini", "config", "skills", "worker", "SKILL.md")));
-    assert.ok(existsSync(join(home, ".gemini", "config", "bin", "taskctl")));
+    assert.ok(existsSync(join(home, ".gemini", "config", "bin", shimFileName())));
     assert.ok(existsSync(join(home, ".gemini", "config", "scheduling", "cron", "meerkat-taskpanel.cron")));
   });
 });
@@ -280,7 +281,7 @@ describe("kind-cli: absent CLIs are skipped, never failed", () => {
     const run = spawnSync(NODE, [join(ROOT, "scripts/verify/kind-cli.mjs")], {
       cwd: ROOT,
       encoding: "utf8",
-      env: { ...process.env, PATH: empty },
+      env: mergeEnv(process.env, { PATH: empty }),
     });
 
     assert.equal(run.status, 0, run.stderr);
@@ -300,7 +301,7 @@ describe("kind-cli: absent CLIs are skipped, never failed", () => {
     const run = spawnSync(NODE, [join(ROOT, "scripts/verify/kind-cli.mjs")], {
       cwd: ROOT,
       encoding: "utf8",
-      env: { ...process.env, PATH: notADir },
+      env: mergeEnv(process.env, { PATH: notADir }),
     });
 
     assert.equal(run.status, 0, run.stderr);

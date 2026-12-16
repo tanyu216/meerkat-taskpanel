@@ -24,6 +24,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
+
 import { ROLE_CATALOG_SCHEMA } from "../../src/foundation/role-catalog.mjs";
 import { roleCatalogPayload, syncRoleCatalog } from "../../src/orchestrator/role-sync.mjs";
 
@@ -37,7 +39,7 @@ function tempDir(prefix) {
   return dir;
 }
 after(() => {
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs) rmSyncSafe(dir);
 });
 
 const roleSet = {

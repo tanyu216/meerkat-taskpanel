@@ -32,7 +32,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
-import { chmodPosix, prependPath, skipOnWindows, writeFakeCli } from "../helpers/cross-platform.mjs";
+import { chmodPosix, mergeEnv, prependPath, rmSyncSafe, skipOnWindows, writeFakeCli } from "../helpers/cross-platform.mjs";
 
 import { readOpenQuestions, readPendingIntake } from "../../src/orchestrator/board.mjs";
 import { TASK_GC_META_FILE } from "../../src/foundation/card-brief.mjs";
@@ -94,7 +94,7 @@ function tempDir(prefix) {
 }
 
 after(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 /** A taskctl stand-in that records its argv and answers every read with empty data. */
@@ -159,7 +159,7 @@ function runEntry(entry, args, env = {}, subcommand = null) {
     ],
     {
       encoding: "utf8",
-      env: { ...process.env, ...env },
+      env: mergeEnv(process.env, env),
     },
   );
 }
@@ -167,7 +167,7 @@ function runEntry(entry, args, env = {}, subcommand = null) {
 function runSupervisor(args, env = {}) {
   return spawnSync(process.execPath, [join(ROOT, "src", "orchestrator", "supervisor.mjs"), ...args], {
     encoding: "utf8",
-    env: { ...process.env, ...env },
+    env: mergeEnv(process.env, env),
   });
 }
 
@@ -785,7 +785,7 @@ describe("ping and continue entries", () => {
     writeFileSync(state, JSON.stringify({ version: 1, running: {} }));
     // A dead board: connection refused is immediate, so the 1 s probe bound is
     // not what this test spends time on.
-    const env = { ...process.env, HOME: dir, TASKD_URL: "http://127.0.0.1:1" };
+    const env = mergeEnv(process.env, { HOME: dir, USERPROFILE: dir, TASKD_URL: "http://127.0.0.1:1" });
     const argv = [
       join(ROOT, "src", "orchestrator", "supervisor.mjs"),
       "--actor-kind", "claude", "--agent", "alice", "--ping-only", "--once",

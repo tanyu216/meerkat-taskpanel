@@ -37,7 +37,7 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve, win32 } from "node:path";
+import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { LOOP_ACTOR_KINDS } from "../../../src/foundation/actor-kinds.mjs";
@@ -481,7 +481,7 @@ export function realLoginHome(options = {}) {
  */
 export function installRootVerdict({ installRoot, realHome, allowNonLogin = false, platform = process.platform }) {
   if (allowNonLogin) return { allowed: true, reason: "" };
-  const resolveForPlatform = platform === "win32" ? win32.resolve : resolve;
+  const resolveForPlatform = platform === "win32" ? win32.resolve : posix.resolve;
   const root =
     typeof installRoot === "string" && installRoot.trim() !== "" ? resolveForPlatform(installRoot.trim()) : null;
   if (root === null) {
@@ -817,7 +817,7 @@ export function launchdMechanism({ paths, uid, run }) {
   // next reboot (the outage this fixes), so every enabled unit is registered there too,
   // named by Label (one supervisor per machine; the file name must not collide across
   // kinds). `disable` removes what it registered.
-  const launchAgentsDir = join(homedir(), "Library", "LaunchAgents");
+  const launchAgentsDir = join(paths?.home ?? homedir(), "Library", "LaunchAgents");
   const loginPlist = (unit) => join(launchAgentsDir, `${unit.label}.plist`);
 
   /**

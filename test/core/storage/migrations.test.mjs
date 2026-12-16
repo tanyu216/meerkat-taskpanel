@@ -475,7 +475,7 @@ describe("storage/migrations — failure modes", () => {
   });
 
   it("ships a default migrations dir that exists", () => {
-    assert.match(defaultMigrationsDir(), /src\/core\/storage\/migrations$/);
+    assert.match(defaultMigrationsDir(), /src[/\\]core[/\\]storage[/\\]migrations$/);
     assert.ok(listMigrations().length >= 1, `suspiciously few migrations: ${listMigrations().length}`);
   });
 });
@@ -560,6 +560,7 @@ describe("storage/migrations — the `-- @foreign-keys: off` request (a table re
 
   it("recognises the request, and only as a line of its own", () => {
     assert.equal(wantsForeignKeysOff("-- @foreign-keys: off\nSELECT 1;"), true);
+    assert.equal(wantsForeignKeysOff("-- @foreign-keys: off\r\nSELECT 1;"), true, "CRLF line endings are normalised");
     assert.equal(wantsForeignKeysOff("  -- @foreign-keys: off\nSELECT 1;"), true, "leading indent is fine");
     assert.equal(wantsForeignKeysOff("-- @foreign-keys: on\nSELECT 1;"), false);
     assert.equal(wantsForeignKeysOff("-- a note about -- @foreign-keys: off\nSELECT 1;"), false, "only a line of its own counts");

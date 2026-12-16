@@ -28,12 +28,13 @@ import {
 import { probeHealth, repoRoot, serverEntry, spawnTaskd, waitForPointer } from "../../src/foundation/transport/autostart.mjs";
 import { ensureBoard, readPointer } from "../../src/foundation/transport/runtime.mjs";
 import { ERROR_CODES, isDomainError } from "../../src/foundation/errors.mjs";
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 import { baseEnv, cleanupTempDirs, makeTempDir, startTaskd } from "./helpers/cli-harness.mjs";
 
 const tempDirs = [];
 after(() => {
   cleanupTempDirs();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 const tempDir = () => {
   const dir = mkdtempSync(join(tmpdir(), "meerkat-taskpanel-client-"));
@@ -577,13 +578,14 @@ describe("shared/transport/autostart — the spawn path", () => {
           pointerPath: join(dir, "runtime.json"),
           waitMs: 80,
           isAlive: () => false,
+          startToken: () => null,
           // A "process" that starts and does nothing.
           spawnFn: () => ({ pid: 4242, unref() {} }),
         }),
       (err) => {
         assert.equal(err.code, "CLI_IO");
         assert.match(err.message, /never answered \/health/);
-        assert.match(err.details.logFile, /logs\/taskd\.log$/);
+        assert.match(err.details.logFile, /logs[/\\]taskd\.log$/);
         assert.match(err.hint.fix, /read /);
         return true;
       },

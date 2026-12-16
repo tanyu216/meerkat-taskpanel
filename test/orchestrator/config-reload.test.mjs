@@ -13,10 +13,12 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 
 import {
   LOG_KEEP_ENV,
@@ -62,8 +64,18 @@ after(() => {
       /* best-effort cleanup */
     }
   }
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
+
+let bumpTick = 0;
+
+/** Write file and advance mtime so rapid same-length overwrites register on NTFS. */
+function writeAndBump(file, text) {
+  writeFileSync(file, text);
+  bumpTick += 2;
+  const future = new Date(Date.now() + bumpTick * 1000);
+  utimesSync(file, future, future);
+}
 
 async function waitFor(check, { timeoutMs = 2500, stepMs = 15 } = {}) {
   const deadline = Date.now() + timeoutMs;
@@ -209,25 +221,25 @@ describe("orchestrator/config-reload — TS-29 atomic validation & dual-file man
     track(() => manager.stop());
 
     // 1. Unknown key in our namespace -> declined atomically
-    writeFileSync(cfg, "MEERKAT_TASKPANEL_MAX_CONCURRENCY=2\nMEERKAT_TASKPANEL_TYPO_KEY=1\n");
+    writeAndBump(cfg, "MEERKAT_TASKPANEL_MAX_CONCURRENCY=2\nMEERKAT_TASKPANEL_TYPO_KEY=1\n");
     await waitFor(() => records.some((r) => r.event === "config_reload_failed" && r.code === "CONFIG_FILE_INVALID"));
     assert.equal(opts.maxConcurrency, 5, "previous value stays on unknown key");
 
     // 2. Duplicate key -> declined
     const fails1 = records.filter((r) => r.event === "config_reload_failed").length;
-    writeFileSync(cfg, "MEERKAT_TASKPANEL_MAX_CONCURRENCY=2\nMEERKAT_TASKPANEL_MAX_CONCURRENCY=3\n");
+    writeAndBump(cfg, "MEERKAT_TASKPANEL_MAX_CONCURRENCY=2\nMEERKAT_TASKPANEL_MAX_CONCURRENCY=3\n");
     await waitFor(() => records.filter((r) => r.event === "config_reload_failed").length > fails1);
     assert.equal(opts.maxConcurrency, 5);
 
     // 3. Syntax error -> declined
     const fails2 = records.filter((r) => r.event === "config_reload_failed").length;
-    writeFileSync(cfg, "broken line without equals\n");
+    writeAndBump(cfg, "broken line without equals\n");
     await waitFor(() => records.filter((r) => r.event === "config_reload_failed").length > fails2);
     assert.equal(opts.maxConcurrency, 5);
 
     // 4. Invalid value -> declined
     const fails3 = records.filter((r) => r.event === "config_reload_failed").length;
-    writeFileSync(cfg, "MEERKAT_TASKPANEL_MAX_CONCURRENCY=3\nMEERKAT_TASKPANEL_CPU_PAUSE_PCT=150\n");
+    writeAndBump(cfg, "MEERKAT_TASKPANEL_MAX_CONCURRENCY=3\nMEERKAT_TASKPANEL_CPU_PAUSE_PCT=150\n");
     await waitFor(() => records.filter((r) => r.event === "config_reload_failed").length > fails3);
     assert.equal(opts.maxConcurrency, 5);
     assert.equal(opts.cpuPausePct, 90);
@@ -239,7 +251,7 @@ describe("orchestrator/config-reload — TS-29 atomic validation & dual-file man
     assert.equal(opts.maxConcurrency, 5);
 
     // 6. Valid edit recovers and ignores external keys
-    writeFileSync(cfg, "EXTERNAL_KEY=ignored\nMEERKAT_TASKPANEL_MAX_CONCURRENCY=3\n");
+    writeAndBump(cfg, "EXTERNAL_KEY=ignored\nMEERKAT_TASKPANEL_MAX_CONCURRENCY=3\n");
     await waitFor(() => opts.maxConcurrency === 3);
     assert.equal(opts.projectConcurrency, 3, "derived projectConcurrency follows maxConcurrency");
     assert.ok(
@@ -290,7 +302,7 @@ describe("orchestrator/config-reload — TS-29 atomic validation & dual-file man
     });
     track(() => manager.stop());
 
-    writeFileSync(
+    writeAndBump(
       cfg,
       `MEERKAT_TASKPANEL_STATE_DIR=${join(dir, "s2")}\nMEERKAT_TASKPANEL_REPO=${join(dir, "other")}\nMEERKAT_TASKPANEL_MAX_CONCURRENCY=2\n`,
     );
@@ -322,7 +334,7 @@ describe("orchestrator/config-reload — TS-29 atomic validation & dual-file man
     });
     track(() => manager.stop());
 
-    writeFileSync(
+    writeAndBump(
       cfg,
       "MEERKAT_TASKPANEL_MAX_CONCURRENCY=9\nMEERKAT_TASKPANEL_PING_INTERVAL=10\nMEERKAT_TASKPANEL_CPU_PAUSE_PCT=70\n",
     );
@@ -362,7 +374,7 @@ describe("orchestrator/config-reload — TS-29 atomic validation & dual-file man
 
     assert.equal(boardProbeUrl({ opts, env: manager.sharedEnv(), pointer: () => null }), "http://127.0.0.1:9527");
 
-    writeFileSync(
+    writeAndBump(
       sharedEnvFile,
       [
         `${LOG_LEVEL_ENV}=debug`,
@@ -378,7 +390,7 @@ describe("orchestrator/config-reload — TS-29 atomic validation & dual-file man
     await waitFor(() => readFileSync(logPath, "utf8").includes("event=config_reloaded"));
 
     // Invalid shared .env declines atomically and preserves previous values
-    writeFileSync(sharedEnvFile, "TASKD_UNKNOWN_BOGUS=1\n");
+    writeAndBump(sharedEnvFile, "TASKD_UNKNOWN_BOGUS=1\n");
     await waitFor(() => readFileSync(logPath, "utf8").includes("event=config_reload_failed"));
     assert.equal(log.level, "debug");
     assert.deepEqual(log.sinkParams(), { maxBytes: 2048, keep: 2 });
@@ -460,7 +472,7 @@ describe("orchestrator/config-reload — pool, question-lane, subscribe, daemon,
     assert.equal(fakePool.sendCalls.length, 0, "no turn started while CPU gate holds");
 
     // Raise CPU pause threshold to 90%, raise maxConcurrency to 3, shorten pollMs to 50, change turn timeouts
-    writeFileSync(
+    writeAndBump(
       cfg,
       [
         "MEERKAT_TASKPANEL_MAX_CONCURRENCY=3",
@@ -599,7 +611,7 @@ describe("orchestrator/config-reload — pool, question-lane, subscribe, daemon,
     await waitFor(() => emitEvent !== null && loadSubscribeState(subscribeStateFile)?.dispatchEnabled === true);
 
     // Disable event continue in file -> state file updates immediately & event is ignored
-    writeFileSync(cfg, "MEERKAT_TASKPANEL_CONTINUE=yes\nMEERKAT_TASKPANEL_EVENT_CONTINUE=no\nMEERKAT_TASKPANEL_MAX_CONCURRENCY=3\n");
+    writeAndBump(cfg, "MEERKAT_TASKPANEL_CONTINUE=yes\nMEERKAT_TASKPANEL_EVENT_CONTINUE=no\nMEERKAT_TASKPANEL_MAX_CONCURRENCY=3\n");
     await waitFor(() => loadSubscribeState(subscribeStateFile)?.dispatchEnabled === false);
 
     emitEvent({
@@ -610,7 +622,7 @@ describe("orchestrator/config-reload — pool, question-lane, subscribe, daemon,
     assert.equal(continueCalls.length, 0, "dispatch suppressed while event-continue=no");
 
     // Re-enable event continue -> state file updates & next event dispatches with live opts
-    writeFileSync(cfg, "MEERKAT_TASKPANEL_CONTINUE=yes\nMEERKAT_TASKPANEL_EVENT_CONTINUE=yes\nMEERKAT_TASKPANEL_MAX_CONCURRENCY=3\n");
+    writeAndBump(cfg, "MEERKAT_TASKPANEL_CONTINUE=yes\nMEERKAT_TASKPANEL_EVENT_CONTINUE=yes\nMEERKAT_TASKPANEL_MAX_CONCURRENCY=3\n");
     await waitFor(() => loadSubscribeState(subscribeStateFile)?.dispatchEnabled === true);
 
     emitEvent({
@@ -672,8 +684,8 @@ describe("orchestrator/config-reload — pool, question-lane, subscribe, daemon,
     assert.equal(observedPingUrls[0], "http://127.0.0.1:9527");
 
     // Update shared .env TASKD_URL and shorten pingInterval & enable continueInterval=1
-    writeFileSync(sharedEnvFile, `${URL_ENV}=http://127.0.0.1:19999\n`);
-    writeFileSync(
+    writeAndBump(sharedEnvFile, `${URL_ENV}=http://127.0.0.1:19999\n`);
+    writeAndBump(
       cfg,
       [
         "MEERKAT_TASKPANEL_PING_INTERVAL=1",
@@ -735,6 +747,7 @@ describe("orchestrator/config-reload — pool, question-lane, subscribe, daemon,
       ["--actor-kind", "claude", "--session", "--home", home, "--config", cfg, "--state", stateFile],
       { HOME: home },
     );
+    opts.cpuSampler = { sample: () => 0 };
 
     const gates = [];
     let interrupted = 0;
@@ -802,7 +815,11 @@ describe("orchestrator/config-reload — pool, question-lane, subscribe, daemon,
 
     // Finish the 2nd turn: now 0 running < cap 1, so 3rd dispatches
     gates[1]();
-    await waitFor(() => readCards(stateDir).value.cards.find((c) => c.id === "c-2")?.status === QUEUE_STATUS.DONE);
+    await waitFor(
+      () =>
+        readCards(stateDir).value.cards.find((c) => c.id === "c-2")?.status === QUEUE_STATUS.DONE &&
+        pool.status().workers.running === 0,
+    );
     await pool.tick({ dispatchOnly: true });
     await waitFor(() => gates.length === 3);
     gates[2]();

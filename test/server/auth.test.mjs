@@ -16,6 +16,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, describe, it } from "node:test";
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 
 import { isLoopbackAddress, isLoopbackRequest, presentedToken, authorize } from "../../src/server/auth.mjs";
 import { createTaskd } from "../../src/server/index.mjs";
@@ -33,7 +34,7 @@ before(async () => {
 
 after(async () => {
   if (taskd) await taskd.close();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 /** A request as the server would see one from `address`. */

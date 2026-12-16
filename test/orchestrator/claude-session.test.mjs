@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { prependPath, splitPathEnv, writeFakeCli } from "../helpers/cross-platform.mjs";
+import { mergeEnv, prependPath, rmSyncSafe, splitPathEnv, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -190,7 +190,7 @@ rl.on("line", (line) => {
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "tp-claude-session-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSyncSafe(dir));
   const project = join(dir, "project");
   mkdirSync(project, { recursive: true });
   const bin = writeFakeCli(dir, "fake-claude.mjs", FAKE);
@@ -223,8 +223,9 @@ describe("claude session environment", () => {
       opts: {},
       log: f.log,
       bin: f.bin,
-      env: { ...process.env, TASKCTL_ACTOR_KIND: "codex", PATH: prependPath("/role/bin") },
+      env: mergeEnv(process.env, { TASKCTL_ACTOR_KIND: "codex", PATH: prependPath("/role/bin") }),
     });
+    t.after(() => pool.close());
     const handle = pool.openSession({ cwd: f.project, role: "worker" });
     await handle.send("hello");
     await handle.close();
@@ -244,6 +245,7 @@ describe("claude session environment", () => {
       bin: f.bin,
       env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "claude" }),
     });
+    t.after(() => pool.close());
     const handle = pool.openSession({
       cwd: f.project,
       role: "reviewer",
@@ -266,6 +268,7 @@ describe("claude session environment", () => {
       // the kind); the session env must not invent one.
       env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "claude" }),
     });
+    t.after(() => pool.close());
     const handle = pool.openSession({ cwd: f.project, role: "worker" });
     await handle.send("hello");
     await handle.close();
@@ -550,6 +553,7 @@ describe("claude session telemetry — the model", () => {
       bin: f.bin,
       onEvent: (event) => events.push(event),
     });
+    t.after(() => pool.close());
     const handle = pool.openSession({ cwd: f.project, role: "worker" });
     await handle.send("hello");
     await handle.close();

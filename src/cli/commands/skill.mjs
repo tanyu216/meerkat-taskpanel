@@ -24,13 +24,12 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
-  renameSync,
-  rmSync,
   statSync,
 } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
+import { renameSyncWithRetry, rmSyncWithRetry } from "../../foundation/fs-atomic.mjs";
 import { skillFingerprint } from "../../foundation/roles.mjs";
 import {
   SKILL_ORIGIN_WRITE_SCHEMA,
@@ -210,7 +209,13 @@ function runSkillVerify(ctx) {
       });
     },
   );
-  for (const root of roots) rmSync(root, { recursive: true, force: true });
+  for (const root of roots) {
+    try {
+      rmSyncWithRetry(root);
+    } catch {
+      /* temp clone cleanup is best-effort */
+    }
+  }
 
   const human = rows.length === 0
     ? `no recorded skills in ${file}`
@@ -257,19 +262,27 @@ function runSkillRefresh(ctx) {
   const stamp = new Date();
   const staging = `${entry.dir}.refresh-${process.pid}`;
   try {
-    rmSync(staging, { recursive: true, force: true });
+    rmSyncWithRetry(staging);
     cpSync(resolved.dir, staging, { recursive: true });
-    rmSync(join(staging, ".git"), { recursive: true, force: true });
-    rmSync(entry.dir, { recursive: true, force: true });
-    renameSync(staging, entry.dir);
+    rmSyncWithRetry(join(staging, ".git"));
+    rmSyncWithRetry(entry.dir);
+    renameSyncWithRetry(staging, entry.dir);
   } catch (err) {
-    rmSync(staging, { recursive: true, force: true });
+    try {
+      rmSyncWithRetry(staging);
+    } catch {
+      /* best-effort cleanup */
+    }
     throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `skill refresh: cannot replace ${entry.dir} (${err?.code ?? err?.message ?? "unknown error"})`,
       hint: { fix: "check the skill dir's permissions" },
     });
   } finally {
-    rmSync(resolved.root, { recursive: true, force: true });
+    try {
+      rmSyncWithRetry(resolved.root);
+    } catch {
+      /* best-effort cleanup */
+    }
   }
 
   const ledger = applySkillRefresh({ ledger: prior, name: entry.name, hash: resolved.hash, now: stamp });

@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { writeFakeCli } from "../helpers/cross-platform.mjs";
+import { rmSyncSafe, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -165,7 +165,7 @@ rl.on("line", (line) => {
 
 function fixture(t, source = FAKE) {
   const dir = mkdtempSync(join(tmpdir(), "tp-pi-session-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSyncSafe(dir));
   const project = join(dir, "project");
   mkdirSync(project, { recursive: true });
   const bin = writeFakeCli(dir, "fake-pi.mjs", source);
@@ -217,7 +217,7 @@ describe("pi session args", () => {
 
   it("appends the role skill file and its directory to the system prompt", (t) => {
     const dir = mkdtempSync(join(tmpdir(), "tp-pi-skill-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    t.after(() => rmSyncSafe(dir));
     const skill = join(dir, "SKILL.md");
     writeFileSync(skill, "---\nname: jobs\n---\n\nYou are Jobs.\n", "utf8");
     const args = sessionArgs({ opts: {}, role: "worker", skillPath: skill });
@@ -234,7 +234,7 @@ describe("pi session args", () => {
 
   it("appends the card system prompt as one more system prompt", (t) => {
     const dir = mkdtempSync(join(tmpdir(), "tp-pi-skill-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    t.after(() => rmSyncSafe(dir));
     const skill = join(dir, "SKILL.md");
     writeFileSync(skill, "# Jobs\n", "utf8");
     const args = sessionArgs({ opts: {}, role: "worker", skillPath: skill, systemPrompt: "CARD CONTEXT" });

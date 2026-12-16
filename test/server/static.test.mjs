@@ -11,8 +11,9 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test, { after, before, describe, it } from "node:test";
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 
 import { createTaskd } from "../../src/server/index.mjs";
 import { contentTypeFor, safeResolve } from "../../src/server/static.mjs";
@@ -38,7 +39,7 @@ before(async () => {
 
 after(async () => {
   if (taskd) await taskd.close();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 describe("server/static — pure path and type rules", () => {
@@ -51,7 +52,7 @@ describe("server/static — pure path and type rules", () => {
   });
 
   it("resolves inside the root and refuses escapes", () => {
-    const root = "/srv/web";
+    const root = resolve("/srv/web");
     assert.equal(safeResolve(root, "/"), join(root, "index.html"));
     assert.equal(safeResolve(root, "/assets/app.js"), join(root, "assets/app.js"));
     assert.equal(safeResolve(root, "/../secret.txt"), null);

@@ -937,7 +937,7 @@ async function runBoundedCommand({ bin, args, env, timeoutMs, spawnFn = spawn })
  */
 export async function probeCodexModels(options = {}) {
   const env = options.env ?? process.env;
-  const home = options.home ?? env.HOME ?? homedir();
+  const home = options.home ?? (env.HOME || env.USERPROFILE || homedir());
   const timeoutMs = Number(options.timeoutMs ?? MODEL_PROBE_TIMEOUT_MS);
   const bin = options.bin ?? KIND_COMMANDS.codex ?? "codex";
   const installed = options.installed ?? isKindAvailable("codex", { env, bins: { codex: bin } });
@@ -1140,7 +1140,7 @@ export async function probeAntigravityModels(options = {}) {
  */
 export async function probePiModels(options = {}) {
   const env = options.env ?? process.env;
-  const home = options.home ?? env.HOME ?? homedir();
+  const home = options.home ?? (env.HOME || env.USERPROFILE || homedir());
   const timeoutMs = Number(options.timeoutMs ?? MODEL_PROBE_TIMEOUT_MS);
   const bin = options.bin ?? KIND_COMMANDS.pi ?? "pi";
   const installed = options.installed ?? isKindAvailable("pi", { env, bins: { pi: bin } });
@@ -1237,7 +1237,7 @@ function mergeClaudeEnvLayers(layers) {
  */
 export async function probeClaudeModels(options = {}) {
   const env = options.env ?? process.env;
-  const home = options.home ?? env.HOME ?? homedir();
+  const home = options.home ?? (env.HOME || env.USERPROFILE || homedir());
   const bin = options.bin ?? KIND_COMMANDS.claude ?? "claude";
   const installed = options.installed ?? isKindAvailable("claude", { env, bins: { claude: bin } });
 
@@ -1523,7 +1523,7 @@ export function modelCatalogCacheFile(stateDir) {
 export async function syncModelCatalog(input = {}) {
   const opts = input.opts ?? {};
   const env = input.env ?? process.env;
-  const home = input.home ?? (typeof opts.home === "string" && opts.home !== "" ? opts.home : env.HOME ?? homedir());
+  const home = input.home ?? (typeof opts.home === "string" && opts.home !== "" ? opts.home : (env.HOME || env.USERPROFILE || homedir()));
   const explicitTimeoutMs =
     input.timeoutMs !== undefined && input.timeoutMs !== null ? Number(input.timeoutMs) : null;
   const resolveKindTimeoutMs = (kind) =>

@@ -104,7 +104,7 @@ function requestFile(request) {
   const taskId = typeof request?.taskId === "string" ? request.taskId : "";
   if (taskId !== "") return `${encodeURIComponent(taskId)}.json`;
   const card = typeof request?.card === "string" ? request.card : "";
-  if (card !== "") return `card:${encodeURIComponent(card)}.json`;
+  if (card !== "") return `card_${encodeURIComponent(card)}.json`;
   return null;
 }
 

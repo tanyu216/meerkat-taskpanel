@@ -139,12 +139,24 @@ function runBare(dir, args, env) {
  * have installed (typically `~/.local/bin`, which is deliberately not on this list) cannot
  * answer for it.
  */
-const PATH_WITH_FAKE = joinPathEnv(
-  fakeBin,
-  dirname(NODE),
-  IS_WINDOWS ? (process.env.SystemRoot ? join(process.env.SystemRoot, "System32") : undefined) : "/bin",
-  IS_WINDOWS ? undefined : "/usr/bin",
-);
+function pathWithFake() {
+  return joinPathEnv(
+    fakeBin,
+    dirname(NODE),
+    IS_WINDOWS ? (process.env.SystemRoot ? join(process.env.SystemRoot, "System32") : undefined) : "/bin",
+    IS_WINDOWS ? undefined : "/usr/bin",
+  );
+}
+
+/** Minimal env that still lets Windows spawn `.cmd` shims (`ComSpec`, `SystemRoot`, `PATHEXT`). */
+function winSafeEnv(extra = {}) {
+  if (!IS_WINDOWS) return { ...extra };
+  const base = {};
+  for (const key of ["ComSpec", "COMSPEC", "SystemRoot", "SYSTEMROOT", "PATHEXT"]) {
+    if (process.env[key] !== undefined) base[key] = process.env[key];
+  }
+  return { ...base, ...extra };
+}
 
 /** A wrapper failure never looks like this — that is half of what this file asserts. */
 const CRASH = /MODULE_NOT_FOUND|Cannot find module|ERR_MODULE_NOT_FOUND|\n\s+at /;
@@ -164,7 +176,7 @@ const CRASH = /MODULE_NOT_FOUND|Cannot find module|ERR_MODULE_NOT_FOUND|\n\s+at 
  * want nothing reachable, and the leg that wants a `PATH` CLI to answer, run a **bare
  * copy** instead: see `bareCopy`.
  */
-const NO_CLI = { PATH: "" };
+const SHIM_NAME = IS_WINDOWS ? "taskctl.cmd" : "taskctl";
 
 /**
  * A copy of one installed skill with **no `bin/` beside it** — the state a skill is in when
@@ -215,14 +227,19 @@ describe("the installed skill is a copy, not a link", () => {
     // without one records its writes with no kind — which the board reads as a person's.
     // `docs/ops/install.md` promises it for every agent kind, not only the two bundle agent kinds.
     for (const { kind, dir } of KINDS) {
-      const shim = join(home, dir, "bin", "taskctl");
+      const shim = join(home, dir, "bin", SHIM_NAME);
       assert.ok(existsSync(shim), `${kind}: the shim must be installed at ${shim}`);
       assert.equal(lstatSync(shim).isSymbolicLink(), false, `${kind}: the shim must be a real file`);
       const text = readFileSync(shim, "utf8");
       assert.match(text, /--actor-kind/, `${kind}: the shim must inject the kind`);
       // ...and this agent kind's own name at each place the shim defaults it: the flag on the
       // command line, and the variable it exports for anything else the session runs.
-      assert.ok(text.includes(`--actor-kind "${kind}"`) || text.includes(`:-${kind}}`), `${kind}: the shim must name this agent kind`);
+      assert.ok(
+        text.includes(`--actor-kind "${kind}"`) ||
+          text.includes(`:-${kind}}`) ||
+          text.includes(`TASKCTL_ACTOR_KIND=${kind}`),
+        `${kind}: the shim must name this agent kind`,
+      );
     }
   });
 
@@ -236,7 +253,7 @@ describe("the installed skill is a copy, not a link", () => {
 for (const { kind, dir } of KINDS) {
   describe(`${kind} (${dir}) — the wrapper, installed on its own`, () => {
     it("with no CLI reachable, refuses controllably — no module-not-found crash", () => {
-      const run = runBare(dir, ["--version"], NO_CLI);
+      const run = runBare(dir, ["--version"], winSafeEnv({ PATH: "" }));
 
       assert.equal(run.stdout, "", "a refusal must not write to stdout");
       assert.notEqual(run.status, 0, "an unreachable CLI is a failure, not a silent success");
@@ -245,7 +262,7 @@ for (const { kind, dir } of KINDS) {
     });
 
     it("with no CLI reachable, names where it looked and what to do", () => {
-      const run = runBare(dir, ["--version"], NO_CLI);
+      const run = runBare(dir, ["--version"], winSafeEnv({ PATH: "" }));
 
       assert.match(run.stderr, /cannot find the board CLI/, run.stderr);
       // The remedy must be executable advice and cover both ways in: a CLI on PATH, or a
@@ -266,12 +283,12 @@ for (const { kind, dir } of KINDS) {
 
     it("uses a taskctl on PATH, and propagates its exit code", () => {
       const args = ["issue", "list", "--json", "--limit", "1"];
-      const ok = runBare(dir, args, { PATH: fakeBin });
+      const ok = runBare(dir, args, winSafeEnv({ PATH: fakeBin }));
       assert.equal(ok.status, 0, `stderr: ${ok.stderr}`);
       assert.match(ok.stdout, /FAKE_TASKCTL argv=issue list --json --limit 1/, "the fake must receive the caller's argv");
 
       // A non-zero exit from the CLI is the CLI's answer, not the wrapper's to reinterpret.
-      const failed = runBare(dir, args, { PATH: fakeBin, FAKE_TASKCTL_EXIT: "7" });
+      const failed = runBare(dir, args, winSafeEnv({ PATH: fakeBin, FAKE_TASKCTL_EXIT: "7" }));
       assert.equal(failed.status, 7, "the CLI's exit code must be propagated verbatim");
     });
 
@@ -279,14 +296,14 @@ for (const { kind, dir } of KINDS) {
       // Both are reachable and they disagree: the shim is the `taskctl` that pins the
       // caller's identity, and the one on PATH is a stranger's. The fake would exit 7, so a
       // zero exit with the real version is the shim answering.
-      const run = runWrapper(dir, ["--version"], { PATH: PATH_WITH_FAKE, FAKE_TASKCTL_EXIT: "7" });
+      const run = runWrapper(dir, ["--version"], winSafeEnv({ PATH: pathWithFake(), FAKE_TASKCTL_EXIT: "7" }));
       assert.equal(run.status, 0, `stderr: ${run.stderr}`);
       assert.equal(run.stdout.trim(), VERSION, "the installed shim runs this checkout's CLI");
       assert.doesNotMatch(run.stdout, /FAKE_TASKCTL/, "the PATH CLI must not be consulted");
     });
 
     it("runs the CLI of a checkout named by MEERKAT_TASKPANEL_ROOT", () => {
-      const run = runWrapper(dir, ["--version"], { PATH: "", MEERKAT_TASKPANEL_ROOT: ROOT });
+      const run = runWrapper(dir, ["--version"], winSafeEnv({ PATH: "", MEERKAT_TASKPANEL_ROOT: ROOT }));
       assert.equal(run.status, 0, `stderr: ${run.stderr}`);
       assert.equal(run.stdout.trim(), VERSION);
     });
@@ -294,7 +311,7 @@ for (const { kind, dir } of KINDS) {
     it("runs the CLI of a checkout named by MEERKAT_TASKPANEL_REPO", () => {
       // The key install.sh records in the agent config, and the one the loop resolves
       // its runtime tree through — same vocabulary, deliberately.
-      const run = runWrapper(dir, ["--version"], { PATH: "", MEERKAT_TASKPANEL_REPO: ROOT });
+      const run = runWrapper(dir, ["--version"], winSafeEnv({ PATH: "", MEERKAT_TASKPANEL_REPO: ROOT }));
       assert.equal(run.status, 0, `stderr: ${run.stderr}`);
       assert.equal(run.stdout.trim(), VERSION);
     });
@@ -310,7 +327,7 @@ describe("the resolution ladder is checked, not assumed", () => {
   it("still runs the checkout's own CLI — the in-checkout entry point is unchanged", () => {
     // No PATH at all: this passes on the relative rung alone, which is how the skill has
     // always worked from inside a checkout.
-    const run = spawnSync(NODE, [checkoutWrapper, "--version"], { encoding: "utf8", env: NO_CLI });
+    const run = spawnSync(NODE, [checkoutWrapper, "--version"], { encoding: "utf8", env: winSafeEnv({ PATH: "" }) });
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout.trim(), VERSION);
   });
@@ -322,11 +339,11 @@ describe("the resolution ladder is checked, not assumed", () => {
     // the PATH CLI. Both are asserted, because "falls through" must not depend on which
     // rung happens to be alive.
     const stale = makeTempDir();
-    const installed = runWrapper(dir, ["--version"], { PATH: PATH_WITH_FAKE, MEERKAT_TASKPANEL_ROOT: stale });
+    const installed = runWrapper(dir, ["--version"], winSafeEnv({ PATH: pathWithFake(), MEERKAT_TASKPANEL_ROOT: stale }));
     assert.equal(installed.status, 0, installed.stderr);
     assert.equal(installed.stdout.trim(), VERSION, "the stale root must fall through to the shim");
 
-    const bare = runBare(dir, ["--version"], { PATH: fakeBin, MEERKAT_TASKPANEL_ROOT: stale });
+    const bare = runBare(dir, ["--version"], winSafeEnv({ PATH: fakeBin, MEERKAT_TASKPANEL_ROOT: stale }));
     assert.equal(bare.status, 0, bare.stderr);
     assert.match(bare.stdout, /FAKE_TASKCTL/, "and, with no shim, all the way to PATH");
   });
@@ -335,11 +352,11 @@ describe("the resolution ladder is checked, not assumed", () => {
     // Three rungs are reachable and they disagree — the named checkout, the installed shim
     // (which runs the same checkout, so it agrees) and the fake on PATH (which would exit
     // 7). The explicit root wins, and nothing below it is consulted.
-    const run = runWrapper(dir, ["--version"], {
-      PATH: PATH_WITH_FAKE,
+    const run = runWrapper(dir, ["--version"], winSafeEnv({
+      PATH: pathWithFake(),
       FAKE_TASKCTL_EXIT: "7",
       MEERKAT_TASKPANEL_ROOT: ROOT,
-    });
+    }));
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout.trim(), VERSION);
     assert.doesNotMatch(run.stdout, /FAKE_TASKCTL/);

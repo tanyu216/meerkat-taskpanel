@@ -16,8 +16,6 @@
  * Node builtins + `errors.mjs` only; no I/O.
  */
 
-import { join } from "node:path";
-
 import { DomainError, ERROR_CODE } from "./errors.mjs";
 
 const freeze = Object.freeze;
@@ -33,7 +31,7 @@ export const ACTOR_KIND_CATALOG = freeze({
     interactiveResumePrefix: "claude --resume",
     inlineSkill: true,
     skillOpener: false,
-    projectSkillDirs: freeze([join(".claude", "skills")]),
+    projectSkillDirs: freeze([".claude/skills"]),
     readOnlyDeny: freeze({
       tools: "Edit,Write,NotebookEdit",
       nativeFrontmatterKey: "disallowedTools",
@@ -66,7 +64,7 @@ export const ACTOR_KIND_CATALOG = freeze({
     interactiveResumePrefix: "pi --session-id",
     inlineSkill: true,
     skillOpener: false,
-    projectSkillDirs: freeze([join(".pi", "skills"), join(".agents", "skills")]),
+    projectSkillDirs: freeze([".pi/skills", ".agents/skills"]),
     readOnlyDeny: freeze({
       tools: "edit,write",
       nativeFrontmatterKey: "excludeTools",
@@ -84,7 +82,7 @@ export const ACTOR_KIND_CATALOG = freeze({
     interactiveResumePrefix: "agy --resume",
     inlineSkill: true,
     skillOpener: false,
-    projectSkillDirs: freeze([join(".gemini", "skills")]),
+    projectSkillDirs: freeze([".gemini/skills"]),
     readOnlyDeny: null,
     nativeAgent: null,
     wakeArgs: (prompt, resumeSid) =>

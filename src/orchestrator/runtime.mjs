@@ -198,7 +198,17 @@ export function cliInvocation(opts, agent, args, { actorKind = null } = {}) {
   // `cliEnv` is the caller's own additions (never a CLI flag): the doctor uses it
   // to forbid autostart, so an inspection cannot start a board as a side effect.
   // The token is applied last — a caller may not shadow it by accident.
-  const env = { ...process.env, ...(opts.cliEnv ?? {}) };
+  const env = { ...process.env };
+  const cliEnv = opts.cliEnv ?? {};
+  if (process.platform === "win32") {
+    const overrideUpper = new Set(Object.keys(cliEnv).map((k) => k.toUpperCase()));
+    for (const key of Object.keys(env)) {
+      if (overrideUpper.has(key.toUpperCase()) && !Object.hasOwn(cliEnv, key)) {
+        delete env[key];
+      }
+    }
+  }
+  Object.assign(env, cliEnv);
   if (opts.token) env.TASKD_TOKEN = opts.token;
   return { argv, env };
 }

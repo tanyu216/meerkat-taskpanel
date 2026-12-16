@@ -20,7 +20,7 @@ import {
   MODEL_PROBE_TIMEOUT_MS as FOUNDATION_MODEL_PROBE_TIMEOUT_MS,
   modelProbeTimeoutMs as foundationModelProbeTimeoutMs,
 } from "../../src/foundation/llm-routing.mjs";
-import { writeFakeCli } from "../helpers/cross-platform.mjs";
+import { rmSyncSafe, writeFakeCli } from "../helpers/cross-platform.mjs";
 
 import {
   ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS,
@@ -230,7 +230,7 @@ describe("model-catalog — four-platform CLI probes", () => {
         [["o4-mini", "config", false]],
       );
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -296,7 +296,7 @@ describe("model-catalog — four-platform CLI probes", () => {
         ["gemini-3-flash", "gemini-3-pro"],
       );
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -345,7 +345,7 @@ describe("model-catalog — four-platform CLI probes", () => {
         [["claude-opus-4-6", false]],
       );
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -384,7 +384,7 @@ describe("model-catalog — four-platform CLI probes", () => {
       assert.equal(offline.status, "not_installed");
       assert.equal(offline.models.every((m) => m.available === false), true);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 });
@@ -464,7 +464,7 @@ describe("model-catalog — syncModelCatalog content-hash idempotency", () => {
       assert.equal(agyPayload.models.length, 2);
       assert.equal(agyPayload.models.every((m) => m.available === false), true);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -542,7 +542,7 @@ describe("model-catalog — syncModelCatalog content-hash idempotency", () => {
         "gpt-5.3-codex",
       ]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 });
@@ -719,7 +719,7 @@ describe("model-catalog — per-platform probe timeouts & failure warn logging (
       assert.ok(secondWarns.some((w) => w.msg.includes("codex") && w.msg.includes("timeout")));
       assert.ok(!secondWarns.some((w) => w.msg.includes("not_installed") || w.msg.includes("pi")));
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 });
@@ -839,7 +839,7 @@ describe("model-catalog — unified four-platform discovery & alias suppression 
       assert.ok(!cacheRaw.includes("secret-gateway"));
       assert.ok(!cacheRaw.includes("sk-ant-secret"));
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -905,7 +905,7 @@ describe("model-catalog — unified four-platform discovery & alias suppression 
         ],
       );
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -986,7 +986,7 @@ describe("model-catalog — unified four-platform discovery & alias suppression 
         ],
       );
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -1095,7 +1095,7 @@ describe("model-catalog — unified four-platform discovery & alias suppression 
         [["deepseek-r1", "observed", true]],
       );
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -1198,7 +1198,7 @@ describe("model-catalog — unified four-platform discovery & alias suppression 
         [["qwen3-coder", "observed", true]],
       );
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -1258,7 +1258,7 @@ describe("model-catalog — unified four-platform discovery & alias suppression 
         [["gemini-3-pro", "observed", false]],
       );
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -1350,7 +1350,7 @@ describe("model-catalog — unified four-platform discovery & alias suppression 
         ["deepseek-v4.1-flash-1017"],
       );
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 });

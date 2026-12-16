@@ -47,6 +47,7 @@ import {
 import { liveLockHolder, stopProcessCommand } from "../daemon-state.mjs";
 import { parseEnvBool } from "../env-file.mjs";
 import { DomainError, ERROR_CODE } from "../errors.mjs";
+import { pathsEqual } from "../fs-atomic.mjs";
 import {
   logFilePath,
   resolveDataDir,
@@ -88,7 +89,7 @@ function namedPointerPath({ env, path, platform, home }) {
 /** Does this pointer name a board whose data directory is not `dataDir`? */
 function namesAnotherBoard(pointer, dataDir) {
   const named = pointer.dataDir;
-  return hasText(named) && resolve(named) !== resolve(dataDir);
+  return hasText(named) && !pathsEqual(resolve(named), resolve(dataDir));
 }
 
 /**
@@ -234,7 +235,7 @@ async function answeredSlotPointer({ env, pointerPath, preferred, platform, home
   // answered no. Either way there is nothing to add.
   if (pointerPath !== undefined) return null;
   const slotPath = resolveRuntimePointerPath({ env, platform, home });
-  if (preferred !== null && preferred.path === slotPath) return null;
+  if (preferred !== null && pathsEqual(resolve(preferred.path), resolve(slotPath))) return null;
 
   const slot = readPointer({ env, path: slotPath });
   return slot !== null && (await answers(slot)) ? slot : null;

@@ -209,6 +209,7 @@ export async function requestGracefulShutdown(options) {
     platform = process.platform,
     isAlive = pidAlive,
     isGone = null,
+    startToken = undefined,
     kill = (targetPid, signal) => process.kill(targetPid, signal),
     sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
     now = Date.now,
@@ -220,7 +221,7 @@ export async function requestGracefulShutdown(options) {
 
   const checkGone = () => (typeof isGone === "function" ? isGone() : !isAlive(pid));
 
-  if (!pidMatches(pid, pidStart, { isAlive })) {
+  if (!pidMatches(pid, pidStart, { isAlive, ...(typeof startToken === "function" ? { startToken } : {}) })) {
     return { ok: true, already: true, method: "already-gone" };
   }
 
@@ -323,6 +324,7 @@ export function requestGracefulShutdownSync(options) {
     platform = process.platform,
     isAlive = pidAlive,
     isGone = null,
+    startToken = undefined,
     kill = (targetPid, signal) => process.kill(targetPid, signal),
     wait = sleepSync,
     now = Date.now,
@@ -334,7 +336,7 @@ export function requestGracefulShutdownSync(options) {
 
   const checkGone = () => (typeof isGone === "function" ? isGone() : !isAlive(pid));
 
-  if (!pidMatches(pid, pidStart, { isAlive })) {
+  if (!pidMatches(pid, pidStart, { isAlive, ...(typeof startToken === "function" ? { startToken } : {}) })) {
     return { ok: true, already: true, method: "already-gone" };
   }
 

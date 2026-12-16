@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
-import { prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
+import { IS_WINDOWS, mergeEnv, prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
 const { makeTempDir, runInstall, cleanup } = createInstallHarness({ prefix: "meerkat-taskpanel-polish-" });
@@ -43,12 +43,11 @@ function makeFakeCli(binDir, name) {
 }
 
 function fakeCliEnv(home, bin, log) {
-  return {
-    ...process.env,
+  return mergeEnv(process.env, {
     MEERKAT_TASKPANEL_TARGET_HOME: home,
     FAKE_LOG: log,
     PATH: prependPath(bin),
-  };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -167,7 +166,7 @@ describe("kindbundle polish: SessionStart fallback (D4a)", () => {
     assert.ok(existsSync(hook));
     const text = readFileSync(hook, "utf8");
 
-    const shim = join(home, ".claude", "bin", "taskctl");
+    const shim = join(home, ".claude", "bin", IS_WINDOWS ? "taskctl.cmd" : "taskctl");
     // The fallback must point at the shim by absolute path...
     assert.ok(text.includes("${SHIM} issue candidates --assignee ${name}"), text);
     assert.ok(text.includes(JSON.stringify(shim)), "the absolute shim path must be rendered into the hook");

@@ -26,6 +26,7 @@ import {
   prepareWin32BatchSpawn,
   quoteWin32CmdArg,
   renameSyncWithRetry,
+  rmSyncWithRetry,
   sleepSync,
 } from "../../src/foundation/fs-atomic.mjs";
 
@@ -143,6 +144,49 @@ describe("renameSyncWithRetry", () => {
     const start = Date.now();
     sleepSync(5);
     assert.ok(Date.now() - start >= 0);
+  });
+});
+
+describe("rmSyncWithRetry", () => {
+  it("removes a directory tree on the host filesystem", () => {
+    const dir = makeTempDir();
+    writeFileSync(join(dir, "file.txt"), "hello\n", "utf8");
+    rmSyncWithRetry(dir);
+    assert.throws(() => readFileSync(join(dir, "file.txt"), "utf8"));
+  });
+
+  it("clears read-only attributes and retries on win32 EPERM, and rethrows non-retryable errors", () => {
+    const dir = makeTempDir();
+    writeFileSync(join(dir, "locked.txt"), "data\n", "utf8");
+    let calls = 0;
+    rmSyncWithRetry(dir, {
+      platform: "win32",
+      rm: (target, opts) => {
+        calls += 1;
+        assert.equal(opts.maxRetries, 6);
+        assert.equal(opts.retryDelay, 50);
+        if (calls === 1) {
+          const err = new Error("read-only file");
+          err.code = "EPERM";
+          throw err;
+        }
+        rmSync(target, { recursive: true, force: true });
+      },
+    });
+    assert.equal(calls, 2);
+
+    assert.throws(
+      () =>
+        rmSyncWithRetry(join(dir, "nope"), {
+          platform: "win32",
+          rm: () => {
+            const err = new Error("other");
+            err.code = "EINVAL";
+            throw err;
+          },
+        }),
+      (err) => err.code === "EINVAL",
+    );
   });
 });
 

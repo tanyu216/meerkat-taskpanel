@@ -33,13 +33,13 @@ import test, { after, describe, it } from "node:test";
 import { SSE_SHUTDOWN_EVENT, WRITER_LOCK_FILENAME } from "../../src/foundation/constants.mjs";
 import { SHUTDOWN_GRACE_MS, closeServer, createTaskd } from "../../src/server/index.mjs";
 import { parseServerArgs, stopTaskd } from "../../src/server/main.mjs";
-import { skipOnWindows } from "../helpers/cross-platform.mjs";
+import { rmSyncSafe, skipOnWindows, stopChildGracefully } from "../helpers/cross-platform.mjs";
 import { formatShutdown } from "../../src/server/sse.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const tempDirs = [];
 after(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 const tempDir = () => {
   const dir = mkdtempSync(join(tmpdir(), "meerkat-taskpanel-stop-"));
@@ -80,17 +80,26 @@ async function withTimeout(promise, ms) {
 /** Read an SSE body until `predicate` holds, the stream ends, or the clock runs out. */
 async function readUntil(reader, decoder, predicate, timeoutMs) {
   let buffer = "";
+  let pending = null;
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const { value, done } = await Promise.race([
-      reader.read(),
-      new Promise((resolve) => setTimeout(() => resolve({ value: undefined, done: false }), 25)),
-    ]);
-    if (done) return { text: buffer, ended: true };
-    if (value !== undefined) buffer += decoder.decode(value, { stream: true });
-    if (predicate(buffer)) return { text: buffer, ended: false };
+  try {
+    while (Date.now() < deadline) {
+      pending ??= reader.read();
+      const chunk = await Promise.race([
+        pending,
+        new Promise((resolve) => setTimeout(() => resolve(null), 25)),
+      ]);
+      if (chunk === null) continue;
+      pending = null;
+      const { value, done } = chunk;
+      if (done) return { text: buffer, ended: true };
+      if (value !== undefined) buffer += decoder.decode(value, { stream: true });
+      if (predicate(buffer)) return { text: buffer, ended: false };
+    }
+    return { text: buffer, ended: false };
+  } finally {
+    pending?.catch(() => {});
   }
-  return { text: buffer, ended: false };
 }
 
 /** A `createTaskd` board with a client genuinely subscribed to `/api/v1/events`. */
@@ -213,7 +222,7 @@ describe("server/shutdown — the real daemon, signalled for real", () => {
     let stderr = "";
     child.stdout.on("data", (chunk) => { stdout += chunk; });
     child.stderr.on("data", (chunk) => { stderr += chunk; });
-    const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
+    const exited = new Promise((resolve) => child.on("close", (code, signal) => resolve({ code, signal })));
     return { child, exited, output: () => ({ stdout, stderr }) };
   }
 
@@ -256,7 +265,7 @@ describe("server/shutdown — the real daemon, signalled for real", () => {
       assert.equal(completes.length, 1, "the board is closed and the exit is reported once");
       assert.equal(existsSync(join(dir, "runtime.json")), false, "the pointer was removed");
     } finally {
-      if (daemon.child.exitCode === null && daemon.child.signalCode === null) daemon.child.kill("SIGKILL");
+      await stopChildGracefully(daemon.child, { shutdownDir: dir, shutdownName: "taskd" });
     }
   });
 
@@ -280,7 +289,7 @@ describe("server/shutdown — the real daemon, signalled for real", () => {
     let stderr = "";
     child.stdout.on("data", (chunk) => { stdout += chunk; });
     child.stderr.on("data", (chunk) => { stderr += chunk; });
-    const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
+    const exited = new Promise((resolve) => child.on("close", (code, signal) => resolve({ code, signal })));
 
     try {
       // The address is a structured field on stderr now (`event=startup url=…`);
@@ -320,7 +329,7 @@ describe("server/shutdown — the real daemon, signalled for real", () => {
       assert.equal(existsSync(join(dir, "runtime.json")), false, "the pointer was removed on the way out");
       void reader;
     } finally {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await stopChildGracefully(child, { shutdownDir: dir, shutdownName: "taskd" });
     }
   });
 
@@ -354,7 +363,7 @@ describe("server/shutdown — the real daemon, signalled for real", () => {
       assert.equal(existsSync(join(dir, WRITER_LOCK_FILENAME)), false, "writer lock released");
       assert.equal(existsSync(join(dir, "taskd.shutdown")), false, "control file cleaned up");
     } finally {
-      if (daemon.child.exitCode === null && daemon.child.signalCode === null) daemon.child.kill("SIGKILL");
+      await stopChildGracefully(daemon.child, { shutdownDir: dir, shutdownName: "taskd" });
     }
   });
 

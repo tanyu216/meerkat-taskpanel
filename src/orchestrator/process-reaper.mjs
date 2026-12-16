@@ -216,7 +216,7 @@ export function readProcessInfo(pid, options = {}) {
         ],
         {
           encoding: "utf8",
-          timeout: 2_000,
+          timeout: 5_000,
           stdio: ["ignore", "pipe", "ignore"],
           windowsHide: true,
         },
@@ -334,7 +334,7 @@ export function listChildProcesses(parentPid, options = {}) {
         ],
         {
           encoding: "utf8",
-          timeout: 2_500,
+          timeout: 5_000,
           stdio: ["ignore", "pipe", "ignore"],
           windowsHide: true,
         },

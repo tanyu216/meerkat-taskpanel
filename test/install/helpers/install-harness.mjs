@@ -126,7 +126,7 @@ export function createInstallHarness({
     });
 
   const cleanup = () => {
-    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   };
 
   return { makeTempDir, kindConfigDirFor, runInstall, runInstallWithInput, cleanup };

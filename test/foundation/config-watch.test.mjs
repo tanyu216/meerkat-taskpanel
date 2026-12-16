@@ -8,10 +8,12 @@
  */
 
 import assert from "node:assert/strict";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 
 import { createConfigWatcher, watchFileChanges } from "../../src/foundation/config-watch.mjs";
 import { parseEnvConfig } from "../../src/foundation/env-config.mjs";
@@ -32,7 +34,7 @@ function track(watcher) {
 
 after(() => {
   for (const watcher of watchers) watcher.stop?.();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 async function waitFor(check, { timeoutMs = 2000, stepMs = 10 } = {}) {
@@ -44,9 +46,12 @@ async function waitFor(check, { timeoutMs = 2000, stepMs = 10 } = {}) {
   }
 }
 
+let touchTick = 0;
+
 function touch(file) {
-  const fd = openSync(file, "a");
-  closeSync(fd);
+  touchTick += 2;
+  const future = new Date(Date.now() + touchTick * 1000);
+  utimesSync(file, future, future);
 }
 
 describe("foundation/config-watch — watchFileChanges & createConfigWatcher", () => {

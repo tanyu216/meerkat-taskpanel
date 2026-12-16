@@ -37,7 +37,7 @@ export function cleanupTempDirs() {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     try {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     } catch {
       /* best effort — a leftover temp dir must not fail a test run */
     }

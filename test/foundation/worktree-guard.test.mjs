@@ -14,6 +14,8 @@ import { describe, it } from "node:test";
 import { decideGuard, normalizeAction, denyReason } from "../../src/foundation/worktree-guard.mjs";
 
 const ROOT = resolve("/repo");
+const TMP_A = resolve("/tmp/a");
+const TMP_B = resolve("/tmp/b");
 
 /** A git runner answering the two probes the guard makes. */
 function git({ linked = false, root = ROOT } = {}) {
@@ -151,7 +153,7 @@ describe("decideGuard", () => {
       "ls -la",
       "git status",
       "taskctl worktree create a",
-      "cp /tmp/a /tmp/b",
+      `cp ${TMP_A} ${TMP_B}`,
     ]) {
       const result = decideGuard({
         runtime: "claude",
@@ -346,7 +348,7 @@ describe("decideGuard with a scope file", () => {
       });
 
     assert.equal(decide("echo x > a.py", `${ROOT}/strategies`).decision, "allow");
-    assert.equal(decide(`cp /tmp/a ${ROOT}/strategies/a`).decision, "allow");
+    assert.equal(decide(`cp ${TMP_A} ${ROOT}/strategies/a`).decision, "allow");
     assert.equal(decide("echo x > a.py").decision, "deny");
     assert.equal(
       decide(`echo x > ${ROOT}/quantstrat/data/a.py`, `${ROOT}/strategies`).decision,

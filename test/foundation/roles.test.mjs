@@ -115,7 +115,7 @@ describe("loadRoles — discovery", () => {
       assert.equal(role.id, "turing");
       assert.equal(role.platform, "codex");
       assert.deepEqual(role.installedOn, ["codex"]);
-      assert.match(role.workflow, /\.codex\/skills\/turing\/SKILL\.md$/);
+      assert.match(role.workflow, /\.codex[/\\]skills[/\\]turing[/\\]SKILL\.md$/);
     } finally {
       f.cleanup();
     }
@@ -201,8 +201,8 @@ describe("loadRoles — discovery", () => {
       writeRole(f, "codex", "jobs");
       const result = loadRoles({ home: f.home, primaryKind: "claude" });
       const role = result.roles[0];
-      assert.match(roleVariant(role, "claude").workflow, /\.claude\/skills\/jobs\/SKILL\.md$/);
-      assert.match(roleVariant(role, "codex").workflow, /\.codex\/skills\/jobs\/SKILL\.md$/);
+      assert.match(roleVariant(role, "claude").workflow, /\.claude[/\\]skills[/\\]jobs[/\\]SKILL\.md$/);
+      assert.match(roleVariant(role, "codex").workflow, /\.codex[/\\]skills[/\\]jobs[/\\]SKILL\.md$/);
       // An unknown kind falls back to the role's own (primary) files.
       assert.equal(roleVariant(role, "pi").workflow, role.workflow);
     } finally {
@@ -395,7 +395,7 @@ describe("loadRoles — reviewer handoff", () => {
       writeHandoff(dir);
       const result = loadRoles({ home: f.home, primaryKind: "claude" });
       assert.equal(result.roles.length, 1);
-      assert.match(result.roles[0].reviewerHandoff, /\/references\/reviewer-handoff\.md$/);
+      assert.match(result.roles[0].reviewerHandoff, /[/\\]references[/\\]reviewer-handoff\.md$/);
       assert.equal(warning(result), undefined);
     } finally {
       f.cleanup();
@@ -429,7 +429,7 @@ describe("loadRoles — reviewer handoff", () => {
       });
       writeHandoff(dir);
       const result = loadRoles({ home: f.home, primaryKind: "claude" });
-      assert.match(result.roles[0].reviewerHandoff, /\/references\/reviewer-handoff\.md$/);
+      assert.match(result.roles[0].reviewerHandoff, /[/\\]references[/\\]reviewer-handoff\.md$/);
       assert.match(
         warning(result) ?? "",
         /reviewer_prompt is not read; rename it to reviewer_handoff/,

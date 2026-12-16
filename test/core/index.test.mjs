@@ -166,7 +166,7 @@ describe("core/index — the surface", () => {
 
   it("has no stray modules beyond the planned set", () => {
     const found = listModuleFiles(join(ROOT, "src/core"))
-      .map((file) => file.slice(join(ROOT, "src/core").length + 1))
+      .map((file) => file.slice(join(ROOT, "src/core").length + 1).replaceAll("\\", "/"))
       .sort();
     const unplanned = found.filter((rel) => !PLANNED.includes(rel));
     assert.deepEqual(unplanned, [], "a module exists that nobody planned or documented");

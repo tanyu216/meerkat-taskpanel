@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "nod
 import { resolve } from "node:path";
 
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
+import { pathsEqual } from "../../foundation/fs-atomic.mjs";
 import {
   WORKTREE_CODES,
   createSessionWorktree,
@@ -158,7 +159,11 @@ function runStatus(ctx) {
       branch: tree.branch,
       loop_owned: tree.loop_owned,
       detached: tree.detached,
-      current: resolve(tree.path) === resolve(ctx.cwd) || isUnder(ctx.cwd, tree.path),
+      current:
+        pathsEqual(resolve(tree.path), resolve(ctx.cwd)) ||
+        isUnder(ctx.cwd, tree.path) ||
+        pathsEqual(resolve(tree.path), resolve(rootResult.current)) ||
+        isUnder(rootResult.current, tree.path),
       dirty: dirty === null ? null : dirty.length > 0,
       merged: merged.ok === true ? merged.merged : null,
     };
@@ -336,7 +341,7 @@ async function runGuard(ctx) {
     run: runGit,
     exists: existsSync,
     readFile: readText,
-    realpath: realpathSync,
+    realpath: realpathSync.native ?? realpathSync,
   });
 
   const human =

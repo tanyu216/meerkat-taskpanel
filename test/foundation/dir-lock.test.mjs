@@ -19,11 +19,12 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
+import { rmSyncSafe, stopChildGracefully } from "../helpers/cross-platform.mjs";
 import { spawnDirLockHolder as spawnHolder } from "../helpers/dir-lock-holder.mjs";
 import {
   DIR_LOCK_FILE,
@@ -39,7 +40,7 @@ function makeTempDir(prefix = "meerkat-taskpanel-dir-lock-") {
 }
 
 after(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 describe("DIR_LOCK_FILE", () => {
@@ -74,7 +75,7 @@ describe("probeDirLock", () => {
     try {
       assert.equal(probeDirLock(dir), "held");
     } finally {
-      child.kill("SIGKILL");
+      await stopChildGracefully(child, { signal: "SIGKILL" });
     }
   });
 
@@ -103,15 +104,14 @@ describe("acquireDirLock", () => {
       assert.equal(lock.acquired, false);
       assert.equal(lock.reason, "held");
     } finally {
-      child.kill("SIGKILL");
+      await stopChildGracefully(child, { signal: "SIGKILL" });
     }
   });
 
   it("takes the lock once the foreign holder has been killed", async () => {
     const dir = makeTempDir();
     const child = await spawnHolder(dir);
-    child.kill("SIGKILL");
-    await new Promise((r) => setTimeout(r, 300));
+    await stopChildGracefully(child, { signal: "SIGKILL" });
     const lock = acquireDirLock(dir);
     assert.equal(lock.acquired, true);
     lock.release();

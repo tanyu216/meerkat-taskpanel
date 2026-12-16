@@ -256,9 +256,20 @@ export function sanitizeFilename(filename) {
 
 function pipe(stream, res) {
   return new Promise((resolvePromise, reject) => {
-    stream.on("error", reject);
-    res.on("finish", resolvePromise);
-    res.on("error", reject);
+    let settled = false;
+    const done = (err) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolvePromise();
+    };
+    stream.on("error", done);
+    res.on("finish", () => done());
+    res.on("close", () => {
+      if (!res.writableEnded) stream.destroy();
+      done();
+    });
+    res.on("error", done);
     stream.pipe(res);
   });
 }

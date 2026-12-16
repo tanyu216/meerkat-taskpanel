@@ -24,7 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 
 import { baseEnv } from "../helpers/base-env.mjs";
-import { skipOnWindows, stopChildGracefully, writeFakeCli } from "../helpers/cross-platform.mjs";
+import { rmSyncSafe, skipOnWindows, stopChildGracefully, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { DomainError, ERROR_CODE } from "../../src/foundation/errors.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
 import { probeDirLock } from "../../src/foundation/dir-lock.mjs";
@@ -65,7 +65,7 @@ import {
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "tp-session-pool-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSyncSafe(dir));
   const app = join(dir, "app");
   const api = join(dir, "api");
   mkdirSync(app, { recursive: true });
@@ -3120,7 +3120,7 @@ describe("session pool", () => {
     const child = spawn(process.execPath, args, { stdio: "ignore" });
     t.after(async () => {
       await reap(child);
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     });
 
     const sessionState = join(dir, "sessions.state.json");
@@ -3174,7 +3174,7 @@ describe("session pool", () => {
     });
     t.after(async () => {
       await reap(child);
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     });
     return {
       child,
@@ -9302,7 +9302,7 @@ describe("session cross-platform path & PATH helpers", () => {
 describe("TP-0799 — closeEntry ledger fidelity, runtime orphan scan, and hardened startup reap", () => {
   async function spawnFakeAgent(t, { cwd, ignoreSigterm = false, extraArgs = [] } = {}) {
     const scriptDir = mkdtempSync(join(tmpdir(), "tp-fake-agent-"));
-    t.after(() => rmSync(scriptDir, { recursive: true, force: true }));
+    t.after(() => rmSyncSafe(scriptDir));
     const script = join(scriptDir, "fake-claude.mjs");
     const body = ignoreSigterm
       ? "process.on('SIGTERM', () => {}); process.stdout.write('ready\\n'); setInterval(() => {}, 1000);"

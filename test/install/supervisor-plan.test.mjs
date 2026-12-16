@@ -313,24 +313,32 @@ describe("supervisor: the login-home guard", () => {
   });
 
   it("allows exactly the login home — and fails closed when either side is unknown", () => {
-    assert.deepEqual(installRootVerdict({ installRoot: "/Users/alice", realHome: "/Users/alice" }), {
-      allowed: true,
-      reason: "",
-    });
+    assert.deepEqual(
+      installRootVerdict({ installRoot: "/Users/alice", realHome: "/Users/alice", platform: "darwin" }),
+      {
+        allowed: true,
+        reason: "",
+      },
+    );
     assert.equal(
-      installRootVerdict({ installRoot: "/Users/alice/", realHome: "/Users/alice" }).allowed,
+      installRootVerdict({ installRoot: "/Users/alice/", realHome: "/Users/alice", platform: "darwin" }).allowed,
       true,
       "a trailing separator is the same directory",
     );
 
-    const refused = installRootVerdict({ installRoot: "/tmp/meerkat", realHome: "/Users/alice" });
+    const refused = installRootVerdict({ installRoot: "/tmp/meerkat", realHome: "/Users/alice", platform: "darwin" });
     assert.equal(refused.allowed, false);
     assert.match(refused.reason, /\/tmp\/meerkat is not the login user's home \/Users\/alice/);
 
-    const explicit = installRootVerdict({ installRoot: "/tmp/meerkat", realHome: "/Users/alice", allowNonLogin: true });
+    const explicit = installRootVerdict({
+      installRoot: "/tmp/meerkat",
+      realHome: "/Users/alice",
+      allowNonLogin: true,
+      platform: "darwin",
+    });
     assert.equal(explicit.allowed, true, "the documented explicit switch is the only way past the guard");
 
-    const unresolved = installRootVerdict({ installRoot: "/tmp/meerkat", realHome: null });
+    const unresolved = installRootVerdict({ installRoot: "/tmp/meerkat", realHome: null, platform: "darwin" });
     assert.equal(unresolved.allowed, false, "an unanswerable account database refuses, never guesses");
     assert.match(unresolved.reason, /could not be resolved/);
   });
@@ -873,8 +881,12 @@ describe("supervisor: the cron marker block is the idempotency key", () => {
     // would be advertising a line the unit no longer carries.
     const built = cronContentLines(paths);
     assert.equal(built.length, 3);
-    assert.match(built[0], /^PATH=\S+$/);
-    assert.match(built[1], /^\* \* \* \* \* \/home\/op\/\.claude\/bin\/taskctl run --ping-once --actor-kind claude --agent alice /);
+    assert.match(built[0], /^PATH=.+$/);
+    const cliEscaped = paths.cli.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    assert.match(
+      built[1],
+      new RegExp(`^\\* \\* \\* \\* \\* ${cliEscaped} run --ping-once --actor-kind claude --agent alice `),
+    );
     assert.match(built[2], /^\*\/10 \* \* \* \* .* run --continue-once /);
     assert.match(built[1], />\/dev\/null 2>&1$/);
 
@@ -895,8 +907,8 @@ describe("supervisor: the cron marker block is the idempotency key", () => {
     exported.cronFile = join(makeTempDir(), "meerkat-taskpanel.cron");
     assert.deepEqual(cronContentLines(exported), [
       "PATH=/opt/cli/bin:/opt/node/bin:/usr/bin:/bin",
-      "* * * * * /opt/node/bin/node /opt/repo/src/cli/index.mjs run --ping-once --actor-kind claude --agent alice --log /home/op/.meerkat-taskpanel/logs/supervisor.log --state-dir /home/op/.meerkat-taskpanel/loop >/dev/null 2>&1",
-      "*/10 * * * * /opt/node/bin/node /opt/repo/src/cli/index.mjs run --continue-once --actor-kind claude --agent alice --log /home/op/.meerkat-taskpanel/logs/supervisor.log --state-dir /home/op/.meerkat-taskpanel/loop >/dev/null 2>&1",
+      `* * * * * /opt/node/bin/node /opt/repo/src/cli/index.mjs run --ping-once --actor-kind claude --agent alice --log ${exported.log} --state-dir ${exported.stateDir} >/dev/null 2>&1`,
+      `*/10 * * * * /opt/node/bin/node /opt/repo/src/cli/index.mjs run --continue-once --actor-kind claude --agent alice --log ${exported.log} --state-dir ${exported.stateDir} >/dev/null 2>&1`,
     ]);
 
     // Once the installer has written the unit, that file is the source: the enable path

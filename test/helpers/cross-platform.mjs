@@ -21,6 +21,7 @@ import { chmodSync, existsSync, mkdirSync, statSync, symlinkSync, writeFileSync 
 import { delimiter, join } from "node:path";
 
 import { requestGracefulShutdown } from "../../src/foundation/shutdown-control.mjs";
+import { rmSyncWithRetry } from "../../src/foundation/fs-atomic.mjs";
 
 export const IS_WINDOWS = process.platform === "win32";
 export const IS_POSIX = !IS_WINDOWS;
@@ -72,6 +73,48 @@ export function splitPathEnv(value, options = {}) {
   if (typeof value !== "string" || value.length === 0) return [];
   const sep = options.delimiter ?? delimiter;
   return value.split(sep).filter(Boolean);
+}
+
+/**
+ * Merge `overrides` into `base`, removing case-colliding keys on `win32`
+ * (e.g. `Path` when overriding `PATH`, `LocalAppData` when overriding `LOCALAPPDATA`)
+ * so spawned Windows children do not receive duplicate keys in their env block.
+ *
+ * @param {Record<string, string|undefined>} base
+ * @param {Record<string, string|undefined>} [overrides]
+ * @param {{platform?: string}} [options]
+ * @returns {Record<string, string|undefined>}
+ */
+export function mergeEnv(base, overrides = {}, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const out = { ...base };
+  if (platform === "win32") {
+    const overrideUpper = new Set(Object.keys(overrides).map((k) => k.toUpperCase()));
+    for (const key of Object.keys(out)) {
+      if (overrideUpper.has(key.toUpperCase()) && !Object.hasOwn(overrides, key)) {
+        delete out[key];
+      }
+    }
+  }
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value === undefined) delete out[key];
+    else out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * Best-effort recursive removal with retries and read-only cleanup on Windows.
+ *
+ * @param {string} target
+ * @param {{maxRetries?: number, retryDelay?: number}} [options]
+ */
+export function rmSyncSafe(target, options = {}) {
+  try {
+    rmSyncWithRetry(target, options);
+  } catch {
+    /* best-effort test cleanup */
+  }
 }
 
 /**

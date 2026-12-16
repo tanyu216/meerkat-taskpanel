@@ -23,11 +23,15 @@ import test, { after, describe, it } from "node:test";
 
 import { SKILL_ORIGIN_SCHEMA } from "../../src/foundation/skill-origin.mjs";
 import { skillFingerprint } from "../../src/foundation/roles.mjs";
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 import { cleanupTempDirs, dataOf, runCli } from "./helpers/cli-harness.mjs";
 
-after(cleanupTempDirs);
-
 const dirs = [];
+after(() => {
+  cleanupTempDirs();
+  for (const dir of dirs) rmSyncSafe(dir);
+});
+
 function makeDir(prefix = "tp-skill-cli-") {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   dirs.push(dir);
@@ -35,10 +39,14 @@ function makeDir(prefix = "tp-skill-cli-") {
 }
 
 const git = (cwd, args) =>
-  spawnSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=test", ...args], {
-    cwd,
-    encoding: "utf8",
-  });
+  spawnSync(
+    "git",
+    ["-c", "core.autocrlf=false", "-c", "user.email=test@example.com", "-c", "user.name=test", ...args],
+    {
+      cwd,
+      encoding: "utf8",
+    },
+  );
 
 const hasGit = spawnSync("git", ["--version"], { encoding: "utf8" }).status === 0;
 const gitDescribe = hasGit ? describe : describe.skip;
@@ -176,7 +184,7 @@ gitDescribe("cli/skill — verify", () => {
     const upstream = makeUpstream("gone");
     const local = installSkill("gone");
     assert.equal(record(config, local.skillDir, upstream.root, ["--path", upstream.path]).status, 0);
-    rmSync(local.skillDir, { recursive: true, force: true });
+    rmSyncSafe(local.skillDir);
 
     const rows = dataOf(run(config, ["skill", "verify", "--json"])).skills;
     assert.equal(rows[0].state, "missing");
@@ -229,7 +237,7 @@ gitDescribe("cli/skill — refresh", () => {
     const upstream = makeUpstream("vanished");
     const local = installSkill("vanished");
     assert.equal(record(config, local.skillDir, upstream.root, ["--path", upstream.path]).status, 0);
-    rmSync(local.skillDir, { recursive: true, force: true });
+    rmSyncSafe(local.skillDir);
     const missing = run(config, ["skill", "refresh", "vanished"]);
     assert.notEqual(missing.status, 0);
     assert.match(missing.stderr, /missing_dir|no longer|SKILL\.md/);

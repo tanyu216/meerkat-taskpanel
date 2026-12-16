@@ -126,10 +126,13 @@ describe("unit-path: the recipe", () => {
     assert.equal(unitPath("/opt/node/bin", { cliDir: "", scheduler: "cron" }), "/opt/node/bin:/usr/bin:/bin");
   });
 
-  it("the taskd guard's call — one argument — is byte-for-byte what it always rendered", () => {
+  it("the taskd guard's call — launchd scheduler — is byte-for-byte what it always rendered", () => {
     // The guard's `{{PATH}}` is deliberately unchanged by the shared recipe: a service
     // that never derives another executable prepends node's directory and nothing else.
-    assert.equal(unitPath("/opt/node/bin"), "/opt/node/bin:/usr/bin:/bin:/usr/sbin:/sbin");
+    assert.equal(
+      unitPath("/opt/node/bin", { scheduler: "launchd" }),
+      "/opt/node/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    );
   });
 
   it("refuses a scheduler it does not know, rather than guessing a default set", () => {

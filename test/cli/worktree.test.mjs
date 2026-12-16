@@ -16,6 +16,7 @@ import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
+import { pathsEqual } from "../../src/foundation/fs-atomic.mjs";
 import {
   cleanupTempDirs,
   dataOf,
@@ -45,6 +46,7 @@ function makeRepo({ ignoreWorktrees = true } = {}) {
     return String(result.stdout ?? "").trim();
   };
   git("init", "-q", "-b", "dev");
+  git("config", "core.autocrlf", "false");
   git("config", "user.email", "test@example.com");
   git("config", "user.name", "Test");
   writeFileSync(join(dir, ".gitignore"), ignoreWorktrees ? ".worktrees/\n" : "");
@@ -76,7 +78,11 @@ gitDescribe("cli/worktree create", () => {
     const result = wt(dir, ["create", "a", "--json"]);
     assert.equal(result.status, 0, result.stderr);
     const data = dataOf(result);
-    assert.equal(data.path, join(realpathSync(dir), ".worktrees", "a"));
+    const nativeReal = realpathSync.native ?? realpathSync;
+    assert.ok(
+      pathsEqual(nativeReal(data.path), nativeReal(join(dir, ".worktrees", "a"))),
+      `expected ${data.path} to match ${join(dir, ".worktrees", "a")}`,
+    );
     assert.equal(data.branch, "a");
     assert.equal(data.base, "dev");
     assert.ok(existsSync(data.path));
@@ -304,7 +310,7 @@ gitDescribe("cli/worktree status", () => {
 
     const human = wt(dir, ["status"]);
     assert.equal(human.status, 0, human.stderr);
-    assert.match(human.stdout, /guard: armed \(docs\/agents\/worktree-scope\.json; free: strategies\)/);
+    assert.match(human.stdout, /guard: armed \(docs[/\\]agents[/\\]worktree-scope\.json; free: strategies\)/);
   });
 
   it("reports a legacy page opt-in and a broken scope file", () => {

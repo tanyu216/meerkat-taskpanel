@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, describe, it } from "node:test";
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 
 import { createTaskd } from "../../src/server/index.mjs";
 import { ACTIVITY_EVENT } from "../../src/foundation/board-vocabulary.mjs";
@@ -38,7 +39,7 @@ before(async () => {
 
 after(async () => {
   if (taskd) await taskd.close();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 async function api(method, path, body, extraHeaders = {}) {
@@ -69,15 +70,21 @@ async function subscribeEvents() {
   let buffer = "";
   const frames = [];
 
+  let pending = null;
+
   const next = async (predicate, timeoutMs = 4_000) => {
     const deadline = Date.now() + timeoutMs;
     while (!frames.some(predicate)) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw new Error(`timed out waiting for SSE event; saw ${JSON.stringify(frames)}`);
-      const { value, done } = await Promise.race([
-        reader.read(),
-        new Promise((resolve) => setTimeout(() => resolve({ value: undefined, done: false }), Math.min(remaining, 50))),
+      pending ??= reader.read();
+      const chunk = await Promise.race([
+        pending,
+        new Promise((resolve) => setTimeout(() => resolve(null), Math.min(remaining, 50))),
       ]);
+      if (chunk === null) continue;
+      pending = null;
+      const { value, done } = chunk;
       if (done) break;
       if (value === undefined) continue;
       buffer += decoder.decode(value, { stream: true });
@@ -93,7 +100,14 @@ async function subscribeEvents() {
     return frames.find(predicate);
   };
 
-  return { frames, next, close: () => controller.abort() };
+  return {
+    frames,
+    next,
+    close: () => {
+      pending?.catch(() => {});
+      controller.abort();
+    },
+  };
 }
 
 describe("server/llm-routing — GET / PUT / POST and SSE broadcast", () => {
