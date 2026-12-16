@@ -238,4 +238,6 @@ if (container) {
   process.stdout.write(`(container ${container} was removed by compose down -v)\n`);
 }
 
-process.exit(failed.length === 0 ? 0 : 1);
+// Set exitCode rather than calling process.exit() so buffered stdout drains
+// completely when stdout is piped (e.g., CI logs) instead of truncating tail.
+process.exitCode = failed.length === 0 ? 0 : 1;

@@ -80,7 +80,9 @@ export function pullArgs(ref) {
  * @returns {string[]}
  */
 export function runVerifyInContainerArgs(tag = imageTag()) {
-  return ["run", "--rm", tag, "bash", "docker/verify-in-container.sh"];
+  // `--init` runs tini as PID 1 so orphaned grandchildren from process-group
+  // cleanup tests are reaped instead of lingering as zombies under PID 1.
+  return ["run", "--rm", "--init", tag, "bash", "docker/verify-in-container.sh"];
 }
 
 /** @returns {string} path to the compose file, relative to the repository root */

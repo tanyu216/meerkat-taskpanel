@@ -456,6 +456,7 @@ describe("docker-plan", () => {
     const args = runVerifyInContainerArgs();
     assert.equal(args[0], "run");
     assert.ok(args.includes("--rm"), "expected --rm");
+    assert.ok(args.includes("--init"), "expected --init so orphaned grandchildren are reaped");
     assert.ok(args.includes(imageTag()), "expected the image tag");
     assert.deepEqual(args.slice(-2), ["bash", "docker/verify-in-container.sh"]);
   });
@@ -1117,7 +1118,7 @@ describe("static: CI workflow", () => {
     assert.match(text, /cache-from: type=gha/);
     assert.match(text, /cache-to: type=gha,mode=max/);
 
-    assert.match(text, /docker run --rm meerkat-taskpanel:verify bash docker\/verify-in-container\.sh/);
+    assert.match(text, /docker run --rm --init meerkat-taskpanel:verify bash docker\/verify-in-container\.sh/);
     // No shell step may install dependencies (comments may still mention the rule).
     assert.doesNotMatch(text, /^\s*(-\s*)?run:.*npm (install|ci)/m, "CI must not install dependencies");
     // The original job is preserved.
