@@ -197,7 +197,7 @@ jobs:
           # Re-run only the fast `vite build` step (after cached `npm ci --offline`)
           # so `web/dist` mtimes never predate the fresh `git checkout` of `web/src/`.
           build-args: |
-            WEBBUILD_NONCE=${{ github.run_id }}-${{ github.run_attempt }}
+            VERIFY_BUILD_NONCE=${{ github.run_id }}-${{ github.run_attempt }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
