@@ -2080,8 +2080,97 @@ describe("web/board — filtered board (visible branches)", () => {
 
     assert.deepEqual(
       { ...board.filters },
-      { search: "", assignee: "all", priority: "all", status: "all", kind: "all", label: "all" },
+      { search: "", assignee: "all", priority: "all", status: "all", kind: "all", label: "all", stall: "all" },
     );
+    assert.equal(activeFilterCount.value, 0);
+  });
+
+  it("counts stalled cards and filters board columns via the stall quick-filter (TP-0823)", async () => {
+    const {
+      board,
+      columns,
+      visibleTasks,
+      activeFilterCount,
+      stalledCount,
+      stalledHumanCount,
+      toggleStallFilter,
+      writeStallFilter,
+      resetFilters,
+    } = await freshBoard();
+
+    const busy = {
+      id: "t-busy",
+      identifier: "TD-B1",
+      title: "Landing busy",
+      status: "in_review",
+      priority: "high",
+      labels: [],
+      stall: {
+        reason: "landing_hold",
+        hold_code: "WORKSPACE_TARGET_BUSY",
+        project_dir: "/repo/a",
+        count: 4,
+        needs_human: true,
+        paths: [" M README.md"],
+      },
+    };
+    const conflict = {
+      id: "t-conflict",
+      identifier: "TD-C1",
+      title: "Auto conflict",
+      status: "in_review",
+      priority: "medium",
+      labels: [],
+      stall: {
+        reason: "landing_hold",
+        hold_code: "WORKSPACE_MERGE_CONFLICT",
+        project_dir: "/repo/a",
+        count: 1,
+        needs_human: false,
+        paths: ["src/a.mjs"],
+      },
+    };
+    const clean = {
+      id: "t-clean",
+      identifier: "TD-OK",
+      title: "Healthy task",
+      status: "todo",
+      priority: "low",
+      labels: [],
+      stall: null,
+    };
+
+    board.tasks = [clean];
+    board.activeTasks = [busy, conflict, clean];
+    board.activeLoaded = true;
+
+    assert.equal(stalledCount.value, 2);
+    assert.equal(stalledHumanCount.value, 1);
+    assert.equal(activeFilterCount.value, 0);
+
+    toggleStallFilter();
+    assert.equal(board.filters.stall, "stalled");
+    assert.equal(activeFilterCount.value, 1);
+    assert.deepEqual(
+      visibleTasks.value.map((task) => task.identifier),
+      ["TD-B1", "TD-C1"],
+      "stalled filter surfaces stalled cards from activeTasks even if absent from page 1",
+    );
+    assert.equal(
+      columns.value.find((col) => col.status === "in_review").total,
+      2,
+      "column total reflects the stall-filtered subset",
+    );
+
+    writeStallFilter("needs_human");
+    assert.deepEqual(
+      visibleTasks.value.map((task) => task.identifier),
+      ["TD-B1"],
+      "needs_human isolates stalls requiring human intervention",
+    );
+
+    resetFilters();
+    assert.equal(board.filters.stall, "all");
     assert.equal(activeFilterCount.value, 0);
   });
 

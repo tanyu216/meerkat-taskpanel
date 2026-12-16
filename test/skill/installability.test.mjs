@@ -40,6 +40,8 @@ const REPOSITORY_ONLY = [
   "docs/projects.md",
   "docs/access.md",
   "docs/events.md",
+  "docs/evolutions.md",
+  "docs/roles.md",
   "docs/im-integration.md",
   "docs/README.md",
   "docs/maintenance/",
@@ -188,5 +190,18 @@ describe("installed skills: self-contained references", () => {
     assert.ok(SCANNED.has(".yaml"));
     const scanned = filesUnder(SKILLS).map((file) => relative(ROOT, file));
     assert.ok(scanned.includes("skills/coding-init/assets/security/github/sbom.yml"));
+  });
+
+  it("contains no retired role names in meerkat-cli or meerkat-chat", () => {
+    const retired = /\b(linus|jobs|turing|meerkat-director)\b/i;
+    const hits = [];
+    for (const skill of ["meerkat-cli", "meerkat-chat"]) {
+      for (const file of filesUnder(join(SKILLS, skill))) {
+        const text = readFileSync(file, "utf8");
+        const match = retired.exec(text);
+        if (match !== null) hits.push(`${relative(ROOT, file)}: ${match[0]}`);
+      }
+    }
+    assert.deepEqual(hits, [], "retired role names must not remain in meerkat-cli or meerkat-chat");
   });
 });

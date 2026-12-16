@@ -27,3 +27,5 @@ export * from "./invariants.mjs";
 export * from "./workflow.mjs";
 export * from "./session-telemetry.mjs";
 export * from "./session-state.mjs";
+export * from "./llm-routing.mjs";
+export * from "./supplement.mjs";

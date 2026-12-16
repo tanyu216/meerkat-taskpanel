@@ -21,6 +21,7 @@ import {
   sessionTelemetryView,
   telemetryDurationView,
   telemetryModelView,
+  telemetryRoutingView,
   telemetrySkillView,
   telemetryTokensView,
 } from "../../web/src/lib/session-telemetry.js";
@@ -386,6 +387,62 @@ describe("web/session-telemetry — the whole strip", () => {
       sessionTelemetryView({
         status: "closed",
         telemetry: { models: [], skills: [], duration: { started_at: null, active_ms: null, last_turn_ms: null, turns: null } },
+      }),
+      null,
+    );
+  });
+
+  it("projects B16 routing provenance when requested_model or routing_rule_id is set and stays null otherwise (TP-0750)", () => {
+    assert.equal(telemetryRoutingView(session), null);
+    assert.equal(sessionTelemetryView(session).routing, null);
+
+    const rankMap = new Map([
+      ["rule_01", 1],
+      ["rule_02", 2],
+    ]);
+    const routed = {
+      ...session,
+      requested_model: "claude-opus-4-6",
+      routing_rule_id: "rule_02",
+      routing_reason: "Matched SQLite trigger and concurrency lock complexity",
+    };
+    const withRank = sessionTelemetryView(routed, { ruleRankById: rankMap });
+    assert.deepEqual(withRank.routing, {
+      ruleId: "rule_02",
+      labelArg: "#2",
+      title: "Requested: claude-opus-4-6 · Rule #2 · Matched SQLite trigger and concurrency lock complexity",
+    });
+
+    const withoutRank = telemetryRoutingView({
+      requested_model: "gpt-5.3-codex",
+      routing_rule_id: "rule_custom",
+      routing_reason: "Kind = review pre-filter",
+    });
+    assert.deepEqual(withoutRank, {
+      ruleId: "rule_custom",
+      labelArg: "rule_custom",
+      title: "Requested: gpt-5.3-codex · Rule rule_custom · Kind = review pre-filter",
+    });
+
+    const requestedOnly = telemetryRoutingView({
+      requested_model: "gateway/qwen-3-max",
+      routing_rule_id: null,
+      routing_reason: "manual override",
+    });
+    assert.deepEqual(requestedOnly, {
+      ruleId: "",
+      labelArg: "gateway/qwen-3-max",
+      title: "Requested: gateway/qwen-3-max · manual override",
+    });
+
+    // No-telemetry row stays null even if routing fields exist — never renders an empty telemetry skeleton.
+    assert.equal(
+      sessionTelemetryView({
+        status: "closed",
+        requested_model: "claude-opus-4-6",
+        routing_rule_id: "rule_02",
+        routing_reason: "no telemetry",
+        telemetry: null,
       }),
       null,
     );

@@ -79,18 +79,14 @@ describe("role-skills — the repository's role inventory", () => {
 });
 
 describe("role-skills — the install and package inventories", () => {
-  it("the shell installer discovers roles from role.json and hard-codes none", () => {
-    const source = readFileSync(join(ROOT, "scripts/install/_common.sh"), "utf8");
-    // Shell-only: a node spawn here would be intercepted by the node-check tests'
-    // fake `node`, which answers `-v` and nothing else.
-    // `common_dir`, not `repo_root`: install.sh sources this file and calls the
-    // lister, and its own $0 makes repo_root resolve the checkout's parent.
-    assert.match(source, /for dir in "\$\(common_dir\)\/\.\.\/\.\.\/skills"\/\*\/; do/);
-    assert.match(source, /"meerkat-role"/);
+  it("the Node installer discovers roles from role.json via role-skills.mjs and hard-codes none", () => {
+    const source = readFileSync(join(ROOT, "scripts/install/lib/skills.mjs"), "utf8");
+    assert.match(source, /import\s*\{[^}]*\blistRoleSkills\b[^}]*\}\s*from\s*["']\.\/role-skills\.mjs["']/);
+    assert.match(source, /export function roleSkillNames/);
     assert.doesNotMatch(
       source,
-      /role_skill_names\(\)\s*\{[^}]*\bjobs\b[^}]*\blinus\b/,
-      "the role names must not be a second inventory in the shell",
+      /roleSkillNames\([^)]*\)\s*\{[^}]*\bdeveloper\b[^}]*\btester\b/,
+      "the role names must not be a second inventory in skills.mjs",
     );
   });
 

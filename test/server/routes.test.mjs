@@ -17,6 +17,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, describe, it } from "node:test";
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 
 import { HTTP_TIMEOUTS, actorFromRequest, createTaskd } from "../../src/server/index.mjs";
 import { intOrUndefined, truthy } from "../../src/server/requests.mjs";
@@ -35,7 +36,7 @@ before(async () => {
 
 after(async () => {
   if (taskd) await taskd.close();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 /** Call the API. Returns `{status, body}` — never throws on a non-2xx. */
@@ -1068,6 +1069,7 @@ describe("server/routes — comments, relations, sessions, dictionary, export", 
 
     const boardWide = dataOf(await call("GET", "/api/v1/sessions?owner=linus"));
     assert.deepEqual(boardWide.sessions.map((s) => s.id).sort(), [registered.session.id, second.session.id].sort());
+    assert.ok(boardWide.sessions.every((s) => s.task_identifier === REF && typeof s.task_title === "string" && s.task_title.length > 0));
     assert.equal((await call("GET", "/api/v1/sessions")).body.error.code, "VALIDATION_FAILED");
   });
 

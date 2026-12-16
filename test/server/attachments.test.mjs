@@ -16,6 +16,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, describe, it } from "node:test";
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 
 import { createTaskd } from "../../src/server/index.mjs";
 import { attachmentContentPath, sanitizeFilename } from "../../src/server/routes/attachments.mjs";
@@ -48,7 +49,7 @@ before(async () => {
 
 after(async () => {
   if (taskd) await taskd.close();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 /** The one attachment the fixture inserted. */

@@ -738,6 +738,10 @@ should expect a new one.
 | `intake_requested` | `commands/intake.mjs` (`createIntake`) | none | `intake_id`, `project_id` | yes |
 | `intake_consumed` | `commands/intake.mjs` (`completeIntake`) | none | `intake_id`, `refs` | yes |
 | `intake_failed` | `commands/intake.mjs` (`failIntake`) | none | `intake_id`, `reason` | yes |
+| `llm_routing.updated` | `commands/llm-routing.mjs` (`setLlmRoutingRules`, `syncLlmKindModels`, `createLlmRoutingBootstrap`, `completeLlmRoutingBootstrap`, `failLlmRoutingBootstrap`, `cancelLlmRoutingBootstrap`) | none | `scope` (`rules`\|`models`\|`bootstrap`), `count`/`status`, optional `actor_kinds`/`bootstrap_id`/`reason` | yes |
+| `llm_routing_bootstrap_requested` | `commands/llm-routing.mjs` (`createLlmRoutingBootstrap`) | none | `bootstrap_id`, `lang` (`en`\|`zh`) | yes |
+| `supplement_requested` | `commands/supplements.mjs` (`createSupplement`) | task | `supplement_id`, `session_id`, `dispatch_gen`, `seq`, `loop_id`, `owner`, `owner_kind` | yes |
+| `supplement_receipt` | `commands/supplements.mjs` (`recordSupplementReceipt`), `commands/agent-sessions.mjs` (`closeSession` / dead-row reaper) | task | `supplement_id`, `session_id`, `dispatch_gen`, `seq`, `status`, `attempts`, optional `failure_reason` | yes |
 
 Notes that the table cannot carry:
 

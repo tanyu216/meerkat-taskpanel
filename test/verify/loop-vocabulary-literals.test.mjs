@@ -158,7 +158,12 @@ const LOCAL_LITERALS = Object.freeze([
   {
     file: "web/src/lib/board-enums.js",
     value: "pending",
-    meaning: "the browser mirror's INTAKE_STATUS.PENDING",
+    meaning: "the browser mirror's INTAKE_STATUS.PENDING / LLM_ROUTING_BOOTSTRAP_STATUS.PENDING",
+  },
+  {
+    file: "web/src/lib/board-enums.js",
+    value: "completed",
+    meaning: "the browser mirror's LLM_ROUTING_BOOTSTRAP_STATUS.COMPLETED (0018 / TP-0751); not LEDGER_STATUS.COMPLETED",
   },
 
   // ---- local state vocabularies (a worker phase, a lock reason, a protocol word) -----------
@@ -216,6 +221,11 @@ const LOCAL_LITERALS = Object.freeze([
     file: "scripts/install/lib/taskd-guard.mjs",
     value: "running",
     meaning: "the TaskPanel daemon guard's report state",
+  },
+  {
+    file: "scripts/install/lib/taskd-guard.mjs",
+    value: "failed",
+    meaning: "the TaskPanel daemon guard's uninstall report state, not QUEUE/LEDGER/DELIVERY failed",
   },
   {
     file: "scripts/install/lib/role-record.mjs",
@@ -299,7 +309,7 @@ const LOCAL_LITERALS = Object.freeze([
     meaning: "the peer-liveness evidence state, not SUPERVISOR_VERDICT.ABSENT",
   },
   {
-    file: "src/server/config-watch.mjs",
+    file: "src/foundation/config-watch.mjs",
     value: "absent",
     meaning: "the config file's presence state, not SUPERVISOR_VERDICT.ABSENT",
   },

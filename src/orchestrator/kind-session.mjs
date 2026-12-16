@@ -26,10 +26,14 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, resolve, win32 } from "node:path";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import { UNKNOWN_VALUE } from "../foundation/constants.mjs";
+import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
+import { isWindowsBatchCommand, prepareWin32BatchSpawn } from "../foundation/fs-atomic.mjs";
 import { DEFAULT_TURN_IDLE_MS, DEFAULT_TURN_TOOL_MS } from "../foundation/loop-state.mjs";
+import { resolveCommand } from "./platforms.mjs";
 import { RESUME_REJECTED, isResumeRejectedState } from "./resume-lifecycle.mjs";
 import {
   CAPABILITY_REASON,
@@ -96,6 +100,200 @@ function waitFor(predicate, timeoutMs, stepMs = 50) {
       setTimeout(tick, stepMs);
     };
     tick();
+  });
+}
+
+const CLOSE_STDIN_GRACE_MS = 5_000;
+const CLOSE_TERM_GRACE_MS = 2_000;
+const CLOSE_KILL_GRACE_MS = 2_000;
+const ORPHAN_GROUP_KILL_GRACE_MS = 200;
+
+function boundedGrace(raw, fallback) {
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+function pollStepFor(budgetMs) {
+  return Math.min(50, Math.max(10, Math.floor(budgetMs / 4) || 10));
+}
+
+function isSafeChildPid(pid) {
+  return Number.isInteger(pid) && pid > 1 && pid !== process.pid;
+}
+
+/**
+ * Whether a detached POSIX child's process group (`-pid`) still has at least
+ * one live process (e.g. a grandchild that outlived its parent).
+ *
+ * Returns `false` on Windows, for non-detached children, and for unsafe PIDs
+ * (`<= 1` or `process.pid`) so the pool never probes its own process group.
+ *
+ * @param {unknown} pid
+ * @param {{detached?: boolean, platform?: string, killProcess?: typeof process.kill}} [options]
+ * @returns {boolean}
+ */
+export function isProcessGroupAlive(pid, options = {}) {
+  const platform = options.platform ?? process.platform;
+  if (platform === "win32" || options.detached !== true) return false;
+  if (!isSafeChildPid(pid)) return false;
+  const killProcess = typeof options.killProcess === "function" ? options.killProcess : process.kill;
+  try {
+    killProcess(-pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
+/**
+ * Deliver a signal to a managed child process — targeting its independent POSIX
+ * process group (`-pid`) when spawned detached, and falling back cleanly on
+ * Windows or when the group is already gone.
+ *
+ * Guards against `pid <= 1` and `pid === process.pid` so the pool can never
+ * signal itself or its own process group (`0` / `-1`).
+ *
+ * @param {{
+ *   pid?: unknown,
+ *   signal: string,
+ *   detached?: boolean,
+ *   platform?: string,
+ *   killProcess?: typeof process.kill,
+ *   killChild?: ((sig: string) => void)|null,
+ * }} [input]
+ */
+export function signalProcessTarget(input = {}) {
+  const {
+    pid,
+    signal,
+    detached = false,
+    platform = process.platform,
+    killProcess = process.kill,
+    killChild = null,
+  } = input;
+  if (pid === process.pid) return;
+  if (platform !== "win32" && detached === true && isSafeChildPid(pid)) {
+    try {
+      killProcess(-pid, signal);
+      return;
+    } catch {
+      // Group already exited (ESRCH) or partial EPERM — fall back to direct child handle.
+    }
+  }
+  if (typeof killChild === "function") {
+    try {
+      killChild(signal);
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+/**
+ * Terminate a managed child process (and its POSIX process group) with real OS
+ * exit verification:
+ *   `endStdin` (5 s) → `SIGTERM` (2 s, warn) → `SIGKILL` (2 s, warn) →
+ *   `error` log + `DomainError(SESSION_CLOSE_FAILED)`.
+ *
+ * When a custom `spec.closeSession` hook already sent `SIGTERM`, the stdin wait
+ * is skipped and the function proceeds straight into `SIGTERM` exit verification
+ * and `SIGKILL` escalation.
+ *
+ * @param {{pid?: number|null, exited: boolean, groupAlive?: boolean, sigtermSent?: boolean, sigkillSent?: boolean, markTerminating?: () => void, endStdin?: () => void, kill: (sig: string) => void}|null|undefined} proc
+ * @param {{
+ *   label?: string,
+ *   log?: (line: string, meta?: object) => void,
+ *   opts?: object,
+ *   stdinGraceMs?: number,
+ *   termGraceMs?: number,
+ *   killGraceMs?: number,
+ *   skipEndStdin?: boolean,
+ * }} [options]
+ * @returns {Promise<{ok: true, exited: true, method: "clean"|"sigterm"|"sigkill", durationMs: number}>}
+ */
+export async function terminateChildProcess(proc, options = {}) {
+  const startedAt = Date.now();
+  const label = options.label ?? "session";
+  const log = typeof options.log === "function" ? options.log : () => {};
+  const opts = options.opts ?? {};
+  const stdinGraceMs = boundedGrace(options.stdinGraceMs ?? opts.closeStdinGraceMs, CLOSE_STDIN_GRACE_MS);
+  const termGraceMs = boundedGrace(options.termGraceMs ?? opts.closeTermGraceMs, CLOSE_TERM_GRACE_MS);
+  const killGraceMs = boundedGrace(options.killGraceMs ?? opts.closeKillGraceMs, CLOSE_KILL_GRACE_MS);
+
+  const elapsed = () => Math.max(0, Date.now() - startedAt);
+  const isProcessTreeGone = () => proc.exited === true && proc.groupAlive !== true;
+  if (proc === null || proc === undefined || isProcessTreeGone()) {
+    const method =
+      proc?.sigkillSent === true ? "sigkill" : proc?.sigtermSent === true ? "sigterm" : "clean";
+    return { ok: true, exited: true, method, durationMs: elapsed() };
+  }
+
+  proc.markTerminating?.();
+
+  if (options.skipEndStdin !== true && proc.sigtermSent !== true && proc.exited !== true) {
+    try {
+      proc.endStdin?.();
+    } catch {
+      // Stdin already closed.
+    }
+    const clean = await waitFor(() => proc.exited === true, stdinGraceMs, pollStepFor(stdinGraceMs));
+    if ((clean || proc.exited === true) && isProcessTreeGone()) {
+      return { ok: true, exited: true, method: "clean", durationMs: elapsed() };
+    }
+  }
+
+  if (proc.sigtermSent !== true) {
+    log(`${label} did not exit after stdin close (${stdinGraceMs}ms), sending SIGTERM`, {
+      level: "warn",
+      event: "session_close_sigterm",
+      pid: proc.pid ?? null,
+    });
+    try {
+      proc.kill("SIGTERM");
+    } catch {
+      // Already gone.
+    }
+  }
+
+  const termed = await waitFor(isProcessTreeGone, termGraceMs, pollStepFor(termGraceMs));
+  if (termed || isProcessTreeGone()) {
+    return { ok: true, exited: true, method: "sigterm", durationMs: elapsed() };
+  }
+
+  log(`${label} did not exit after SIGTERM (${termGraceMs}ms), escalating to SIGKILL`, {
+    level: "warn",
+    event: "session_close_sigkill",
+    pid: proc.pid ?? null,
+  });
+  try {
+    proc.kill("SIGKILL");
+  } catch {
+    // Already gone.
+  }
+
+  const killed = await waitFor(isProcessTreeGone, killGraceMs, pollStepFor(killGraceMs));
+  if (killed || isProcessTreeGone()) {
+    return { ok: true, exited: true, method: "sigkill", durationMs: elapsed() };
+  }
+
+  const durationMs = elapsed();
+  log(
+    `${label} child process pid=${proc.pid ?? UNKNOWN_VALUE} did not exit after SIGTERM and SIGKILL (${durationMs}ms)`,
+    {
+      level: "error",
+      event: "session_close_failed",
+      pid: proc.pid ?? null,
+      durationMs,
+    },
+  );
+  throw new DomainError(ERROR_CODE.SESSION_CLOSE_FAILED, {
+    message: `${label} child process (pid ${proc.pid ?? UNKNOWN_VALUE}) did not exit after SIGTERM and SIGKILL`,
+    details: {
+      label,
+      pid: proc.pid ?? null,
+      method: "leaked",
+      durationMs,
+    },
   });
 }
 
@@ -242,30 +440,131 @@ function createSkillEvidenceTracker({ cwd, emit, onToolCall = null }) {
 }
 
 /**
- * Default POSIX signal interrupt helper for per-session adapters that explicitly
- * declare signal-based interruption (`SIGINT` with `SIGTERM` fallback).
+ * Cross-platform signal interrupt helper for per-session adapters that
+ * explicitly declare signal-based interruption.
+ *
+ *   - POSIX: sends `SIGINT`, waits up to `graceMs` for the turn or process to
+ *     settle; when termination is required, escalates `SIGTERM` (2 s) →
+ *     `SIGKILL` (2 s) on real OS process exit (`ctx.exited`), logging `error`
+ *     and throwing `DomainError(SESSION_CLOSE_FAILED)` if still alive.
+ *   - Windows (`win32`): `child.kill("SIGINT")` invokes `TerminateProcess`
+ *     immediately rather than delivering a soft interrupt. Degrade gracefully
+ *     by closing stdin (`endStdin`) first within a bounded grace window,
+ *     escalating to `SIGTERM` → `SIGKILL` on real `ctx.exited`, and throwing
+ *     `DomainError(SESSION_CLOSE_FAILED)` if still alive.
  *
  * Adapters must opt in by wiring `interrupt: interruptWithSignal`; omitting
  * `interrupt` leaves the capability `null` (fail-closed, BM-11).
  *
- * @param {{closed: boolean, exited: boolean, inFlight: boolean, kill: (sig: string) => void}} ctx
+ * @param {{pid?: number|null, label?: string, log?: (line: string, meta?: object) => void, opts?: object, closed?: boolean, exited?: boolean, inFlight: boolean, kill: (sig: string) => void, endStdin?: () => void}} ctx
+ * @param {{graceMs?: number, exitWaitMs?: number, termGraceMs?: number, killGraceMs?: number, forceExit?: boolean, platform?: string, label?: string, log?: (line: string, meta?: object) => void}} [options]
  */
 export async function interruptWithSignal(ctx, options = {}) {
-  if (ctx.closed || ctx.exited) return;
-  const rawGrace = options.graceMs ?? ctx.opts?.interruptGraceMs;
-  const graceMs = Number.isFinite(Number(rawGrace)) && Number(rawGrace) >= 0 ? Number(rawGrace) : 10_000;
-  // When called after timeout/finish (`!ctx.inFlight`), `!ctx.inFlight` is already
-  // true — waiting on it would immediately skip SIGTERM escalation and leak a
-  // SIGINT-ignoring hung child. Wait for process exit instead.
-  const waitForExit = options.forceExit === true || !ctx.inFlight;
-  const stepMs = Math.min(50, Math.max(10, Math.floor(graceMs / 4) || 10));
-  ctx.kill("SIGINT");
-  const finished = await waitFor(
-    () => (waitForExit ? ctx.closed || ctx.exited : !ctx.inFlight || ctx.closed || ctx.exited),
-    graceMs,
-    stepMs,
+  const isExited = () =>
+    (typeof ctx.exited === "boolean" ? ctx.exited : ctx.closed === true) && ctx.groupAlive !== true;
+  if (isExited()) return { ok: true, exited: true, method: "clean" };
+
+  const platform = options.platform ?? process.platform;
+  const graceMs = boundedGrace(options.graceMs ?? ctx.opts?.interruptGraceMs, 10_000);
+  const termGraceMs = boundedGrace(
+    options.termGraceMs ?? options.exitWaitMs ?? ctx.opts?.closeTermGraceMs,
+    CLOSE_TERM_GRACE_MS,
   );
-  if (!finished && !ctx.closed && !ctx.exited) ctx.kill("SIGTERM");
+  const killGraceMs = boundedGrace(
+    options.killGraceMs ?? ctx.opts?.closeKillGraceMs,
+    CLOSE_KILL_GRACE_MS,
+  );
+  const log = typeof options.log === "function" ? options.log : (typeof ctx.log === "function" ? ctx.log : () => {});
+  const label = options.label ?? ctx.label ?? "session";
+
+  // When called after timeout/finish (`!ctx.inFlight`), `!ctx.inFlight` is already
+  // true — waiting on it would immediately skip SIGTERM/SIGKILL escalation and
+  // leak a SIGINT-ignoring hung child. Wait for real process exit instead.
+  const waitForExit = options.forceExit === true || !ctx.inFlight;
+  const startedAt = Date.now();
+
+  const escalateKill = async (reasonLabel) => {
+    log(`${label} interrupt (${reasonLabel}) sending SIGTERM`, {
+      level: "warn",
+      event: "session_interrupt_sigterm",
+      pid: ctx.pid ?? null,
+    });
+    try {
+      ctx.kill("SIGTERM");
+    } catch {
+      // Already gone.
+    }
+    if (isExited() || (await waitFor(isExited, termGraceMs, pollStepFor(termGraceMs)))) {
+      return { ok: true, exited: true, method: "sigterm", durationMs: Math.max(0, Date.now() - startedAt) };
+    }
+    log(`${label} interrupt did not exit after SIGTERM (${termGraceMs}ms), escalating to SIGKILL`, {
+      level: "warn",
+      event: "session_interrupt_sigkill",
+      pid: ctx.pid ?? null,
+    });
+    try {
+      ctx.kill("SIGKILL");
+    } catch {
+      // Already gone.
+    }
+    if (isExited() || (await waitFor(isExited, killGraceMs, pollStepFor(killGraceMs)))) {
+      return { ok: true, exited: true, method: "sigkill", durationMs: Math.max(0, Date.now() - startedAt) };
+    }
+    const durationMs = Math.max(0, Date.now() - startedAt);
+    log(
+      `${label} interrupt child process pid=${ctx.pid ?? UNKNOWN_VALUE} did not exit after SIGTERM and SIGKILL (${durationMs}ms)`,
+      {
+        level: "error",
+        event: "session_interrupt_failed",
+        pid: ctx.pid ?? null,
+        durationMs,
+      },
+    );
+    throw new DomainError(ERROR_CODE.SESSION_CLOSE_FAILED, {
+      message: `${label} child process (pid ${ctx.pid ?? UNKNOWN_VALUE}) did not exit after interrupt SIGTERM and SIGKILL`,
+      details: {
+        label,
+        pid: ctx.pid ?? null,
+        method: "leaked",
+        durationMs,
+      },
+    });
+  };
+
+  if (platform === "win32") {
+    const winGraceMs = options.graceMs !== undefined ? graceMs : Math.min(graceMs, 2_000);
+    if (typeof ctx.endStdin === "function") {
+      try {
+        ctx.endStdin();
+      } catch {
+        // Stdin already closed.
+      }
+      const cooperative = await waitFor(
+        () => (waitForExit ? isExited() : !ctx.inFlight || isExited()),
+        winGraceMs,
+        pollStepFor(winGraceMs),
+      );
+      if (cooperative || isExited()) {
+        return { ok: true, exited: isExited(), method: "clean", durationMs: Math.max(0, Date.now() - startedAt) };
+      }
+    }
+    return await escalateKill(`win32 stdin grace ${winGraceMs}ms expired`);
+  }
+
+  try {
+    ctx.kill("SIGINT");
+  } catch {
+    // Already gone.
+  }
+  const finished = await waitFor(
+    () => (waitForExit ? isExited() : !ctx.inFlight || isExited()),
+    graceMs,
+    pollStepFor(graceMs),
+  );
+  if (finished || isExited()) {
+    return { ok: true, exited: isExited(), method: "sigint", durationMs: Math.max(0, Date.now() - startedAt) };
+  }
+  return await escalateKill(`SIGINT grace ${graceMs}ms expired`);
 }
 
 function declaredCapabilitiesOf(spec) {
@@ -291,6 +590,8 @@ function createSessionHarness({
   resumeId = null,
   onEvent = null,
   getPid = () => null,
+  getExited = null,
+  ownsProcess = true,
   open = null,
   dispatchTurn,
   interrupt = null,
@@ -392,7 +693,15 @@ function createSessionHarness({
     {
       supplement:
         typeof rawCaps.supplement === "function"
-          ? (input) => rawCaps.supplement(input, getCtx?.())
+          ? async (input) => {
+              const res = await rawCaps.supplement(input, getCtx?.());
+              if (res && typeof res === "object" && res.ok === true) {
+                // BM-10 × BM-12: a delivered mid-run supplement is real turn activity;
+                // refresh the awake silence timer so the watchdog never kills a steered turn.
+                activity("supplement");
+              }
+              return res;
+            }
           : null,
       terminalObserved:
         typeof rawCaps.terminalObserved === "function"
@@ -409,8 +718,9 @@ function createSessionHarness({
       interrupt:
         interruptFn !== null
           ? async () => {
-              if (isClosed) return { ok: false, reason: CAPABILITY_REASON.SESSION_CLOSED };
-              await interruptFn();
+              const exited = typeof getExited === "function" ? getExited() === true : isClosed;
+              if (isClosed && exited) return { ok: false, reason: CAPABILITY_REASON.SESSION_CLOSED };
+              return await interruptFn();
             }
           : null,
     },
@@ -532,6 +842,12 @@ function createSessionHarness({
     },
     get pid() {
       return getPid();
+    },
+    get exited() {
+      return typeof getExited === "function" ? getExited() === true : isClosed;
+    },
+    get ownsProcess() {
+      return ownsProcess === true;
     },
     get sessionId() {
       return sessionId;
@@ -729,7 +1045,7 @@ function createSessionHarness({
       return invokeInterrupt(handle);
     },
     async close() {
-      await close?.();
+      return await close?.();
     },
   };
 
@@ -776,7 +1092,88 @@ function createSessionHarness({
 }
 
 /**
- * Managed child-process stdio transport with EPIPE protection and structured exit metadata.
+ * Extract the Node.js script target from a standard npm/cmd-shim `.cmd` wrapper.
+ *
+ * Running the underlying JS entry with `process.execPath` avoids `cmd.exe`
+ * entirely — preserving multi-line arguments (such as `--append-system-prompt`)
+ * that `cmd.exe` cannot carry safely.
+ *
+ * @param {string} cmdFile
+ * @param {{readFile?: typeof readFileSync, exists?: typeof existsSync, platform?: string}} [options]
+ * @returns {string|null}
+ */
+export function extractNpmCmdTarget(cmdFile, options = {}) {
+  const readFile = typeof options.readFile === "function" ? options.readFile : readFileSync;
+  const exists = typeof options.exists === "function" ? options.exists : existsSync;
+  const platform = options.platform ?? process.platform;
+  let content;
+  try {
+    content = String(readFile(cmdFile, "utf8"));
+  } catch {
+    return null;
+  }
+  const match = /"%_prog%"\s+"%dp0%\\([^"]+\.(?:[cm]?js))"\s+%\*/i.exec(content)
+    ?? /"?%dp0%\\([^"]+\.(?:[cm]?js))"?\s+%\*/i.exec(content);
+  if (match === null) return null;
+  const rel = match[1];
+  const baseDir = platform === "win32" ? win32.dirname(cmdFile) : dirname(cmdFile);
+  const target = platform === "win32" ? win32.resolve(baseDir, rel) : resolve(baseDir, rel.replace(/\\/g, "/"));
+  return exists(target) ? target : null;
+}
+
+/**
+ * Resolve and prepare child spawn arguments across POSIX and Windows.
+ *
+ * On Windows, bare command names are resolved via `PATHEXT`; `.cmd`/`.bat`
+ * wrappers either invoke their underlying npm Node entrypoint directly or fall
+ * back to `ComSpec /d /s /c` with safe argument quoting and `windowsHide: true`.
+ *
+ * @param {string} bin
+ * @param {readonly string[]} args
+ * @param {{
+ *   env?: NodeJS.ProcessEnv,
+ *   platform?: string,
+ *   resolveBin?: typeof resolveCommand,
+ *   nodeExecPath?: string,
+ *   readFile?: typeof readFileSync,
+ *   exists?: typeof existsSync,
+ * }} [options]
+ * @returns {{command: string, args: string[], options: Record<string, unknown>}}
+ */
+export function prepareSpawn(bin, args = [], options = {}) {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  if (platform !== "win32") {
+    return { command: bin, args: [...args], options: {} };
+  }
+  const resolveBin = typeof options.resolveBin === "function" ? options.resolveBin : resolveCommand;
+  const nodeExecPath = options.nodeExecPath ?? process.execPath;
+  const resolved = resolveBin(bin, { env, platform }) ?? bin;
+  if (isWindowsBatchCommand(resolved)) {
+    const jsTarget = extractNpmCmdTarget(resolved, {
+      readFile: options.readFile,
+      exists: options.exists,
+      platform,
+    });
+    if (jsTarget !== null) {
+      return {
+        command: nodeExecPath,
+        args: [jsTarget, ...args],
+        options: { windowsHide: true },
+      };
+    }
+    return prepareWin32BatchSpawn(resolved, args, { env });
+  }
+  return {
+    command: resolved,
+    args: [...args],
+    options: { windowsHide: true },
+  };
+}
+
+/**
+ * Managed child-process stdio transport with independent POSIX process-group
+ * isolation, EPIPE protection, and structured exit metadata.
  */
 function createStdioProcess({
   bin,
@@ -793,10 +1190,29 @@ function createStdioProcess({
   onExit,
 }) {
   let exited = false;
-  const spawnOptions = { env, stdio: ["pipe", "pipe", "pipe"] };
+  let sigtermSent = false;
+  let sigkillSent = false;
+  let terminating = false;
+  let orphanGroupTimer = null;
+  const useProcessGroup = process.platform !== "win32";
+  const prepared = prepareSpawn(bin, args, { env });
+  const spawnOptions = {
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+    ...(useProcessGroup ? { detached: true } : {}),
+    ...prepared.options,
+  };
   if (typeof cwd === "string" && cwd !== "") spawnOptions.cwd = cwd;
 
-  const child = spawn(bin, args, spawnOptions);
+  const clearOrphanGroupTimer = () => {
+    if (orphanGroupTimer !== null) {
+      clearTimeout(orphanGroupTimer);
+      orphanGroupTimer = null;
+    }
+  };
+
+  const child = spawn(prepared.command, prepared.args, spawnOptions);
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
   child.stdout.on("data", lineSplitter(onLine));
@@ -817,12 +1233,28 @@ function createStdioProcess({
 
   child.on("error", (err) => {
     exited = true;
+    clearOrphanGroupTimer();
     log(`${label} spawn error: ${err.message}`, { level: "error", event: "turn_spawn_failed" });
     onSpawnError?.(err);
   });
 
   child.on("exit", (code, signal) => {
     exited = true;
+    // If the child exited outside terminateChildProcess (e.g. unexpected crash)
+    // while grandchildren remain alive in its POSIX process group, reap the group
+    // so descendants never escape to PID 1.
+    if (!terminating && isProcessGroupAlive(child.pid, { detached: useProcessGroup })) {
+      const pgid = child.pid;
+      signalProcessTarget({ pid: pgid, signal: "SIGTERM", detached: useProcessGroup });
+      clearOrphanGroupTimer();
+      orphanGroupTimer = setTimeout(() => {
+        orphanGroupTimer = null;
+        if (!terminating && isProcessGroupAlive(pgid, { detached: useProcessGroup })) {
+          signalProcessTarget({ pid: pgid, signal: "SIGKILL", detached: useProcessGroup });
+        }
+      }, ORPHAN_GROUP_KILL_GRACE_MS);
+      orphanGroupTimer.unref?.();
+    }
     const cleanExit = code === 0 && signal === null;
     const message = `${exitLabel} exited (code=${code ?? "null"}, signal=${signal ?? "null"})`;
     onExit?.({ code, signal, cleanExit, message });
@@ -832,8 +1264,24 @@ function createStdioProcess({
     get pid() {
       return child.pid ?? null;
     },
+    get detached() {
+      return useProcessGroup;
+    },
     get exited() {
-      return exited || child.exitCode !== null;
+      return exited || child.exitCode !== null || child.signalCode !== null;
+    },
+    get groupAlive() {
+      return isProcessGroupAlive(child.pid, { detached: useProcessGroup });
+    },
+    get sigtermSent() {
+      return sigtermSent;
+    },
+    get sigkillSent() {
+      return sigkillSent;
+    },
+    markTerminating() {
+      terminating = true;
+      clearOrphanGroupTimer();
     },
     writeJson(value) {
       writeJsonLine(child.stdin, value);
@@ -846,11 +1294,14 @@ function createStdioProcess({
       }
     },
     kill(sig) {
-      try {
-        child.kill(sig);
-      } catch {
-        // Already gone.
-      }
+      if (sig === "SIGTERM") sigtermSent = true;
+      if (sig === "SIGKILL") sigkillSent = true;
+      signalProcessTarget({
+        pid: child.pid,
+        signal: sig,
+        detached: useProcessGroup,
+        killChild: (s) => child.kill(s),
+      });
     },
   };
 }
@@ -894,21 +1345,35 @@ export function createPerSessionAdapter(spec) {
           resumeId,
           onEvent: poolInput.onEvent ?? null,
           getPid: () => proc?.pid ?? null,
+          getExited: () => proc === null || proc.exited,
+          ownsProcess: true,
           dispatchTurn: (prompt, turn) => spec.send(prompt, Object.assign(Object.create(ctx), turn)),
           capabilitySpec: spec.capabilities ?? {},
           getCtx: () => ctx,
           interrupt: typeof spec.interrupt === "function" ? () => spec.interrupt(ctx) : null,
           close: async () => {
-            if (spec.closeSession) {
-              await spec.closeSession(ctx);
-              return;
-            }
-            if (driver.closed) return;
-            proc?.endStdin();
-            const gone = await waitFor(() => driver.closed, 5_000);
-            if (!gone && !driver.closed) {
-              proc?.kill("SIGTERM");
-              await waitFor(() => driver.closed, 2_000);
+            try {
+              if (spec.closeSession) {
+                try {
+                  await spec.closeSession(ctx);
+                } catch (err) {
+                  log(`${label} closeSession hook failed: ${err?.message ?? String(err)}`, {
+                    level: "warn",
+                    event: "session_close_hook_failed",
+                    pid: proc?.pid ?? null,
+                  });
+                }
+              }
+              return await terminateChildProcess(proc, {
+                label,
+                log,
+                opts: poolInput.opts ?? {},
+              });
+            } finally {
+              if (!driver.closed) {
+                driver.markClosed({ error: "session is closed", resumeFailed: false });
+              }
+              sessions.delete(handle);
             }
           },
         });
@@ -920,6 +1385,10 @@ export function createPerSessionAdapter(spec) {
           resumeId,
           state,
           log,
+          label,
+          get pid() {
+            return proc?.pid ?? null;
+          },
           get sessionId() {
             return driver.sessionId;
           },
@@ -928,6 +1397,9 @@ export function createPerSessionAdapter(spec) {
           },
           get exited() {
             return proc === null || proc.exited;
+          },
+          get groupAlive() {
+            return proc !== null && proc.groupAlive;
           },
           get inFlight() {
             return driver.inFlight;
@@ -963,6 +1435,7 @@ export function createPerSessionAdapter(spec) {
           cwd,
           role,
           sessionId: resumeId,
+          model: options.model ?? null,
           skillPath: options.skillPath ?? null,
           systemPrompt: options.systemPrompt ?? null,
           composedPrompt: composed.inlineText,
@@ -996,10 +1469,12 @@ export function createPerSessionAdapter(spec) {
               cleanExit: false,
               resumeRejected: RESUME_REJECTED.NOT_REJECTED,
             });
+            sessions.delete(handle);
           },
           onExit: (exit) => {
             spec.onClosed?.(ctx, exit.message);
             driver.markClosed({ error: exit.message, cleanExit: exit.cleanExit });
+            sessions.delete(handle);
           },
           onLine(line) {
             let parsed;
@@ -1014,12 +1489,31 @@ export function createPerSessionAdapter(spec) {
         });
 
         spec.onSpawn?.(ctx);
-        sessions.add(handle);
+        if (!driver.closed) sessions.add(handle);
         return handle;
       },
       async close() {
-        await Promise.all([...sessions].map((session) => session.close()));
-        sessions.clear();
+        const list = [...sessions];
+        const settled = await Promise.allSettled(list.map((session) => session.close()));
+        const errors = [];
+        for (let i = 0; i < list.length; i += 1) {
+          if (settled[i].status === "rejected") {
+            errors.push(settled[i].reason);
+          }
+          sessions.delete(list[i]);
+        }
+        if (errors.length > 0) throw errors[0];
+      },
+      get pids() {
+        return [...sessions]
+          .filter(
+            (session) =>
+              !session.closed &&
+              !session.exited &&
+              Number.isInteger(session.pid) &&
+              session.pid > 1,
+          )
+          .map((session) => session.pid);
       },
       get size() {
         return sessions.size;
@@ -1067,11 +1561,15 @@ export function createJsonRpcAdapter(spec) {
   function createServer(serverInput) {
     const log = serverInput.log;
     const opts = serverInput.opts;
+    const onDead = typeof serverInput.onDead === "function" ? serverInput.onDead : null;
+    const onIdle = typeof serverInput.onIdle === "function" ? serverInput.onIdle : null;
     const sessions = new Set();
     const pending = new Map();
     let nextId = 1;
     let initError = null;
     let initCleanExit = false;
+    let closing = false;
+    let closePromise = null;
     const serverMeta = { runtimeVersion: null };
     const exitLabel = spec.exitLabel ?? spec.actorKind;
 
@@ -1087,7 +1585,9 @@ export function createJsonRpcAdapter(spec) {
     const failAll = (error, cleanExit = false) => {
       for (const [, entry] of pending) entry.reject(makeError(error, { cleanExit }));
       pending.clear();
-      for (const item of sessions) {
+      const active = [...sessions];
+      sessions.clear();
+      for (const item of active) {
         item.driver.markClosed({ error, cleanExit, resumeFailed: false });
       }
     };
@@ -1107,12 +1607,14 @@ export function createJsonRpcAdapter(spec) {
         initError = `spawn error: ${err.message}`;
         initCleanExit = false;
         failAll(initError, false);
+        onDead?.();
       },
       onExit: (exit) => {
         initError = exit.message;
         initCleanExit = exit.cleanExit;
         log(`${spec.actorKind}: ${initError}`);
         failAll(initError, exit.cleanExit);
+        onDead?.();
       },
       onLine(line) {
         let message;
@@ -1196,6 +1698,8 @@ export function createJsonRpcAdapter(spec) {
         log(`${spec.actorKind}: ${initError}`);
         throw err;
       });
+    // Suppress unhandledRejection if no session ever awaits `handshake` before teardown.
+    handshake.catch(() => {});
 
     const rpc = {
       async request(method, params) {
@@ -1210,6 +1714,18 @@ export function createJsonRpcAdapter(spec) {
     return {
       get pid() {
         return proc.pid;
+      },
+      get exited() {
+        return proc.exited;
+      },
+      get closing() {
+        return closing;
+      },
+      get initFailed() {
+        return initError !== null;
+      },
+      get dead() {
+        return closing || proc.exited || initError !== null;
       },
       get size() {
         return sessions.size;
@@ -1226,6 +1742,21 @@ export function createJsonRpcAdapter(spec) {
 
         const item = { routeId: null, driver: null, ctx: null };
 
+        const maybeEvictAfterOpenFailure = async () => {
+          const removed = sessions.delete(item);
+          if (proc.exited) return;
+          try {
+            if (closePromise !== null) {
+              await closePromise;
+            } else if (removed && sessions.size === 0 && !closing) {
+              await onIdle?.();
+            }
+          } catch {
+            // Eviction failure is already logged by terminateChildProcess;
+            // any still-alive leaked server remains visible in pool.pids.
+          }
+        };
+
         const { handle, driver } = createSessionHarness({
           actorKind: spec.actorKind,
           cwd,
@@ -1233,6 +1764,8 @@ export function createJsonRpcAdapter(spec) {
           resumeId,
           onEvent: serverInput.onEvent ?? null,
           getPid: () => proc.pid,
+          getExited: () => proc.exited,
+          ownsProcess: false,
           open: async (id) => {
             try {
               const res = await spec.open(
@@ -1241,15 +1774,20 @@ export function createJsonRpcAdapter(spec) {
                   cwd,
                   role,
                   sessionId: id,
+                  model: options.model ?? null,
                   skillPath: options.skillPath ?? null,
                   systemPrompt: options.systemPrompt ?? null,
                   composedPrompt: composed.inlineText,
                 },
                 ctx,
               );
-              if (res && typeof res === "object" && res.ok === false) return res;
+              if (res && typeof res === "object" && res.ok === false) {
+                await maybeEvictAfterOpenFailure();
+                return res;
+              }
               return { ok: true };
             } catch (err) {
+              await maybeEvictAfterOpenFailure();
               return {
                 ok: false,
                 error: err instanceof Error ? err.message : String(err),
@@ -1262,9 +1800,48 @@ export function createJsonRpcAdapter(spec) {
           getCtx: () => ctx,
           interrupt: typeof spec.interrupt === "function" ? () => spec.interrupt(ctx) : null,
           close: async () => {
+            const startedAt = Date.now();
             const sid = driver.sessionId;
-            driver.markClosed({ error: "session is closed", resumeFailed: false });
-            if (spec.closeSession) await spec.closeSession(ctx, sid);
+            const wasTracked = sessions.has(item);
+            try {
+              driver.markClosed({ error: "session is closed", resumeFailed: false });
+              if (spec.closeSession) {
+                try {
+                  await spec.closeSession(ctx, sid);
+                } catch (err) {
+                  log(`${spec.actorKind}: closeSession hook failed: ${err?.message ?? String(err)}`, {
+                    level: "warn",
+                    event: "session_close_hook_failed",
+                    pid: proc.pid ?? null,
+                  });
+                }
+              }
+            } finally {
+              sessions.delete(item);
+            }
+            let serverEvicted = false;
+            let method = "clean";
+            if (wasTracked && sessions.size === 0 && !proc.exited) {
+              if (closePromise !== null) {
+                const res = await closePromise;
+                serverEvicted = true;
+                if (typeof res?.method === "string") method = res.method;
+              } else if (!closing) {
+                const evictRes = await onIdle?.();
+                if (evictRes?.evicted === true) {
+                  serverEvicted = true;
+                  if (typeof evictRes.method === "string") method = evictRes.method;
+                }
+              }
+            }
+            return {
+              ok: true,
+              exited: proc.exited,
+              sharedProcess: true,
+              serverEvicted,
+              method,
+              durationMs: Math.max(0, Date.now() - startedAt),
+            };
           },
         });
 
@@ -1305,18 +1882,45 @@ export function createJsonRpcAdapter(spec) {
 
         item.driver = driver;
         item.ctx = ctx;
-        sessions.add(item);
+        if (!driver.closed && !closing && !proc.exited) sessions.add(item);
         return handle;
       },
       async close() {
-        for (const item of sessions) {
-          const sid = item.driver.sessionId;
-          item.driver.markClosed({ error: "session is closed", resumeFailed: false });
-          if (spec.closeSession) await spec.closeSession(item.ctx, sid);
+        if (closePromise !== null) return await closePromise;
+        closing = true;
+        const run = (async () => {
+          for (const item of [...sessions]) {
+            const sid = item.driver.sessionId;
+            item.driver.markClosed({ error: "session is closed", resumeFailed: false });
+            if (spec.closeSession) {
+              try {
+                await spec.closeSession(item.ctx, sid);
+              } catch (err) {
+                log(`${spec.actorKind}[server] closeSession hook failed: ${err?.message ?? String(err)}`, {
+                  level: "warn",
+                  event: "session_close_hook_failed",
+                  pid: proc.pid ?? null,
+                });
+              }
+            }
+          }
+          sessions.clear();
+          return await terminateChildProcess(proc, {
+            label: `${spec.actorKind}[server]`,
+            log,
+            opts,
+          });
+        })();
+        closePromise = run;
+        try {
+          return await run;
+        } catch (err) {
+          // Keep `closing = true` (unusable for reuse), but allow pool.close() to retry if still alive.
+          if (!proc.exited && closePromise === run) {
+            closePromise = null;
+          }
+          throw err;
         }
-        sessions.clear();
-        proc.endStdin();
-        proc.kill("SIGTERM");
       },
     };
   }
@@ -1324,13 +1928,64 @@ export function createJsonRpcAdapter(spec) {
   return function createPool(poolInput = {}) {
     const opts = poolInput.opts ?? {};
     const servers = new Map();
+    const idleTimers = new Map();
+    const evictingServers = new Map();
+    const leakedServers = new Set();
+    const idleGraceMs = boundedGrace(opts.serverIdleGraceMs, 0);
+
+    const clearIdleTimer = (key) => {
+      const timer = idleTimers.get(key);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        idleTimers.delete(key);
+      }
+    };
+
+    const evictServer = (key, targetServer) => {
+      if (servers.get(key) === targetServer) {
+        clearIdleTimer(key);
+        servers.delete(key);
+      }
+      const existing = evictingServers.get(targetServer);
+      if (existing !== undefined) return existing;
+      const closeTask = targetServer.close();
+      evictingServers.set(targetServer, closeTask);
+      // Track settle without creating a secondary unhandled rejection, preserving live leaked PIDs.
+      closeTask.then(
+        () => {
+          evictingServers.delete(targetServer);
+          leakedServers.delete(targetServer);
+        },
+        () => {
+          evictingServers.delete(targetServer);
+          if (!targetServer.exited) {
+            leakedServers.add(targetServer);
+          } else {
+            leakedServers.delete(targetServer);
+          }
+        },
+      );
+      return closeTask;
+    };
 
     const serverFor = (agentEnv) => {
       const entries = normalizeAgentEnv(agentEnv);
       const key = entries.length === 0 ? "" : JSON.stringify(entries);
       let server = servers.get(key);
+      if (server !== undefined && server.dead) {
+        clearIdleTimer(key);
+        if (server.exited) {
+          servers.delete(key);
+        } else {
+          evictServer(key, server).catch(() => {});
+        }
+        server = undefined;
+      } else if (server !== undefined) {
+        clearIdleTimer(key);
+      }
       if (server === undefined) {
-        server = createServer({
+        let created = null;
+        created = createServer({
           opts,
           log: poolInput.log ?? (() => {}),
           bin: poolInput.bin,
@@ -1340,8 +1995,43 @@ export function createJsonRpcAdapter(spec) {
             ...Object.fromEntries(entries),
             TP_NODE: process.execPath,
           },
+          onDead: () => {
+            if (servers.get(key) === created) {
+              clearIdleTimer(key);
+              servers.delete(key);
+            }
+            leakedServers.delete(created);
+          },
+          onIdle: async () => {
+            if (servers.get(key) !== created || created.size > 0 || created.closing) {
+              return { evicted: false };
+            }
+            if (created.exited) {
+              clearIdleTimer(key);
+              servers.delete(key);
+              return { evicted: false };
+            }
+            if (idleGraceMs <= 0 || created.initFailed) {
+              const res = await evictServer(key, created);
+              return { evicted: true, method: res?.method ?? "clean" };
+            }
+            clearIdleTimer(key);
+            const timer = setTimeout(() => {
+              idleTimers.delete(key);
+              if (servers.get(key) !== created || created.size > 0 || created.closing) return;
+              if (created.exited) {
+                servers.delete(key);
+                return;
+              }
+              evictServer(key, created).catch(() => {});
+            }, idleGraceMs);
+            timer.unref?.();
+            idleTimers.set(key, timer);
+            return { evicted: false, scheduled: true };
+          },
         });
-        servers.set(key, server);
+        servers.set(key, created);
+        server = created;
       }
       return server;
     };
@@ -1357,13 +2047,71 @@ export function createJsonRpcAdapter(spec) {
           cwd: options.cwd,
           sessionId: options.sessionId ?? null,
           role: options.role,
+          model: options.model ?? null,
           skillPath: options.skillPath ?? null,
           systemPrompt: options.systemPrompt ?? null,
         });
       },
       async close() {
-        for (const server of servers.values()) await server.close();
-        servers.clear();
+        for (const timer of idleTimers.values()) clearTimeout(timer);
+        idleTimers.clear();
+        for (const server of [...leakedServers]) {
+          if (server.exited) leakedServers.delete(server);
+        }
+        const entries = [...servers.entries()];
+        const inFlight = [...evictingServers.entries()];
+        const leaked = [...leakedServers].filter((server) => !server.exited && !evictingServers.has(server));
+        const settled = await Promise.allSettled([
+          ...entries.map(([, server]) => server.close()),
+          ...inFlight.map(([, task]) => task),
+          ...leaked.map((server) => server.close()),
+        ]);
+        const errors = [];
+        let idx = 0;
+        for (const [key, server] of entries) {
+          const outcome = settled[idx++];
+          if (outcome.status === "rejected") {
+            errors.push(outcome.reason);
+            if (servers.get(key) === server) servers.delete(key);
+            if (!server.exited) leakedServers.add(server);
+            else leakedServers.delete(server);
+          } else {
+            if (servers.get(key) === server) servers.delete(key);
+            leakedServers.delete(server);
+          }
+        }
+        for (const [server] of inFlight) {
+          const outcome = settled[idx++];
+          if (outcome.status === "rejected") {
+            errors.push(outcome.reason);
+            if (!server.exited) leakedServers.add(server);
+            else leakedServers.delete(server);
+          } else {
+            leakedServers.delete(server);
+          }
+        }
+        for (const server of leaked) {
+          const outcome = settled[idx++];
+          if (outcome.status === "rejected") {
+            errors.push(outcome.reason);
+            if (server.exited) leakedServers.delete(server);
+          } else {
+            leakedServers.delete(server);
+          }
+        }
+        if (errors.length > 0) throw errors[0];
+      },
+      get pids() {
+        const live = new Set();
+        const collect = (server) => {
+          if (!server.exited && Number.isInteger(server.pid) && server.pid > 1) {
+            live.add(server.pid);
+          }
+        };
+        for (const server of servers.values()) collect(server);
+        for (const server of evictingServers.keys()) collect(server);
+        for (const server of leakedServers) collect(server);
+        return [...live];
       },
       get size() {
         let total = 0;

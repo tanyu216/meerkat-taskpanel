@@ -45,7 +45,7 @@ const AUTHOR_SEP = " — ";
  *   before the first heading (kept, so nothing is silently dropped)
  */
 export function splitSections(body) {
-  const lines = String(body).split("\n");
+  const lines = String(body).replace(/\r\n/g, "\n").split("\n");
   const sections = new Map();
   const prelude = [];
   let current = null;
@@ -118,7 +118,7 @@ export function joinSections(sections) {
 export function parseAcceptanceBlock(text, options = {}) {
   const section = options.section ?? "Acceptance";
   const notices = options.notices ?? null;
-  const lines = String(text).split("\n");
+  const lines = String(text).replace(/\r\n/g, "\n").split("\n");
   const items = [];
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
@@ -184,7 +184,7 @@ export function renderAcceptanceList(items) {
 
 /** Escape a body so it survives one line of markdown. */
 export function escapeInline(text) {
-  return String(text).replace(/\\/g, "\\\\").replace(/\n/g, "\\n");
+  return String(text).replace(/\r\n/g, "\n").replace(/\\/g, "\\\\").replace(/\n/g, "\\n");
 }
 
 /** The inverse of `escapeInline`. */
@@ -206,7 +206,7 @@ export function unescapeInline(text) {
 export function parseCommentsBlock(text, options = {}) {
   const section = options.section ?? "Comments";
   const notices = options.notices ?? null;
-  const lines = String(text).split("\n");
+  const lines = String(text).replace(/\r\n/g, "\n").split("\n");
   const comments = [];
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
@@ -296,7 +296,7 @@ export function parseSessionsBlock(text, options = {}) {
   const section = options.section ?? "Sessions";
   const notices = options.notices ?? null;
   const sessions = [];
-  const lines = String(text).split("\n");
+  const lines = String(text).replace(/\r\n/g, "\n").split("\n");
   let inComment = false;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
@@ -433,7 +433,7 @@ const SUB_BLOCK = /^(acceptance|evidence|leftovers):\s*$/;
 export function parseReportBlock(text, options = {}) {
   const notices = options.notices ?? null;
   const section = options.section ?? "Report";
-  const lines = String(text).split("\n");
+  const lines = String(text).replace(/\r\n/g, "\n").split("\n");
   const blocks = [];
   let current = null;
 

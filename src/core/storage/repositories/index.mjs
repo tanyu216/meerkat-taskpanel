@@ -13,9 +13,11 @@ import { createCommentsRepository } from "./comments.mjs";
 import { createDictionaryRepository } from "./dictionary.mjs";
 import { createIntakeRepository } from "./intake.mjs";
 import { createLabelsRepository } from "./labels.mjs";
+import { createLlmRoutingRepository } from "./llm-routing.mjs";
 import { createProjectsRepository } from "./projects.mjs";
 import { createRelationsRepository } from "./relations.mjs";
 import { createReportsRepository } from "./reports.mjs";
+import { createSupplementsRepository } from "./supplements.mjs";
 import { createTasksRepository } from "./tasks.mjs";
 
 /**
@@ -31,9 +33,11 @@ export function createRepositories(db) {
     dictionary: createDictionaryRepository(db),
     labels: createLabelsRepository(db),
     sessions: createAgentSessionsRepository(db),
+    supplements: createSupplementsRepository(db),
     attachments: createAttachmentsRepository(db),
     activities: createActivitiesRepository(db),
     intake: createIntakeRepository(db),
+    llmRouting: createLlmRoutingRepository(db),
   };
 }
 
@@ -45,8 +49,10 @@ export {
   createDictionaryRepository,
   createIntakeRepository,
   createLabelsRepository,
+  createLlmRoutingRepository,
   createProjectsRepository,
   createRelationsRepository,
   createReportsRepository,
+  createSupplementsRepository,
   createTasksRepository,
 };

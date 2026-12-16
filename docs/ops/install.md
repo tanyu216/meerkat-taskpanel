@@ -1,29 +1,34 @@
 # Installation
 
-Meerkat TaskPanel ships as **a local server**, **the board, director, chat console and five
+Meerkat TaskPanel ships as **a local server**, **the board, director, interactive team and four
 role skills**, and **one plugin root** — the repository itself, which every harness reads in
 place:
 
-- **`meerkat-cli`** (`skills/meerkat-cli/`) — the board. Installed for every selected agent kind.
-- **`meerkat-director`** (`skills/meerkat-director/`) — the decision hub and the
+- **`meerkat-cli`** (`skills/meerkat-cli/`) — the board. Installed for every selected target
+  (loop actor kinds and personal-assistant skill hosts).
+- **`director`** (`skills/director/`) — the decision hub and the
   supervisor's operator skill: assignment, worker questions and reserved-matter escalation. Installed
-  on the **primary kind** (the explicit `--supervisor=enable` kind when one is named, else
-  the first `claude|codex|pi` in `--target` order; `all` → claude). The supervisor finds
-  the skill wherever it is installed at runtime; no config records its path.
+  on the **primary kind only** (the explicit `--supervisor=enable` kind when one is named, else the
+  sole already-loaded loop supervisor on default `--target all` upgrades, else the first
+  `claude|codex|pi|antigravity` in `--target` order; `all` → `claude`). The supervisor finds
+  the skill wherever it is installed at runtime; no config records its path. An older copy on a
+  non-primary kind is reported and left untouched.
 - **`meerkat-chat`** (`skills/meerkat-chat/`) — the human's live console: progress, awaiting
   questions, pending acceptance, `taskctl doctor` and abnormal-card triage; records the human's
-  own words with `--as-human`. Installed beside the director on the primary kind.
-- **`jobs`, `linus`, `turing`, `reviewer`, `worker`** (`skills/<role>/`) — the five
+  own words with `--as-human`. Installed on **every loop kind in `--target`** (`claude`, `codex`,
+  `pi`, `antigravity`) and on personal-assistant skill hosts.
+- **`developer`, `tester`, `reviewer`, `worker`** (`skills/<role>/`) — the four
   standalone role skills. Each is a complete role: `SKILL.md`, `role.json` and `references/`.
-  A fresh install puts them on the primary kind; on an upgrade each role is refreshed on the
-  kind(s) that already carry it and are in `--target`. Installation location is the platform
-  the role runs on.
-- **`meerkat-setup`** (`skills/meerkat-setup/`) — the user-invoked `/meerkat-setup`
-  command: it detects what is installed, repairs what is missing, and moves role skills
-  between platforms. Project initialization — the scaffold, the `docs/agents/` project rules
-  and the worktree guard — is `/coding-init`. The bash installer
-  copies it **on the primary kind only**; the repository bundle and marketplace still carry
-  it for the other agent kinds.
+  Installed by default on **every loop kind in `--target`**, alongside generated native agent
+  definitions on platforms that support them (`claude` `.md`, `codex` `.toml`, `pi` `.md`).
+  **Installation location no longer decides routing**: installing every role across all loop
+  platforms gives each platform full capability, while actual execution platform and model routing
+  are decided by **LLM routing rules** (board UI `Agents → Routing rules`, B28) and per-card
+  `assignee_kind` (ADR 0052).
+- **`meerkat-setup`** (`skills/meerkat-setup/`) and **`coding-init`** (`skills/coding-init/`) —
+  the user-invoked setup and project-initialization skills. Installed on **every loop kind in
+  `--target`** so any platform window can inspect/configure the installation or initialize a
+  repository.
 
 > **"Actor kind" and "agent".** An **actor kind** is the application that runs the agent —
 > Claude Code, Codex or Pi / Agent Skills. `--target` installs all three. An **agent** is the identity
@@ -53,11 +58,11 @@ There are three layers, and it is worth keeping them straight:
    it; it prints the command and you run it once. The repository root *is* the board's
    plugin root (`.claude-plugin/plugin.json`), which is what lets every harness share the
    one `skills/` tree instead of receiving a copy. The marketplace has a single entry —
-   `meerkat-taskpanel`, sourced at `./`. `meerkat-director`, `meerkat-chat`, the role skills,
+   `meerkat-taskpanel`, sourced at `./`. `director`, `meerkat-chat`, the role skills,
    `meerkat-setup` and `coding-init` are **not** separate marketplace plugins: the root bundle
-   carries them from the same tree, and `install.sh` copies the director, chat console, setup
-   command, system-initialization command and roles into the **primary** agent kind's skill
-   directory only.
+   carries them from the same tree, and the installer copies the interactive skills (`meerkat-chat`,
+   `meerkat-setup`, `coding-init`) and all role skills into **every loop kind in `--target`**,
+   while `director` stays on the **primary** agent kind only.
 
 > **Status: the engine has landed in full.** The skill is discoverable, the `taskctl`
 > commands it describes are implemented, and the board backend (`src/server/`, HTTP + SSE)
@@ -89,18 +94,80 @@ serves its UI with no build step.
 ### From a source checkout
 
 ```bash
-bash install.sh --target all                # server + the skill for every agent (the default)
-bash install.sh --target claude,server,pi   # server + those two agents
-bash install.sh --target all --no-server    # the agent-kind skills, no server
-bash install.sh --target server             # server runtime + taskctl only
-bash install.sh --target claude             # one agent, no server
-bash install.sh --target openclaw           # personal-assistant skill host (two skills)
+node scripts/install/cli.mjs --target all              # cross-platform pure Node.js (macOS / Linux / Windows)
+bash install.sh --target all                           # POSIX thin wrapper forwarding to scripts/install/cli.mjs
+bash install.sh --target claude,server,pi              # server + those two agents
+bash install.sh --target all --no-server               # the agent-kind skills, no server
+bash install.sh --target server                        # server runtime + taskctl only
+bash install.sh --target claude                        # one agent, no server
+bash install.sh --target openclaw                      # personal-assistant skill host (two skills)
 ```
 
 `all` is every agent **plus** the server; `--no-server` leaves the server out, and an
 explicit comma list selects exactly the targets named. From a checkout, `web/dist` is
 copied if present; if it is absent and `web/node_modules` exists the installer builds it;
 otherwise it warns and installs an API-only server (it never runs `npm ci`).
+
+### Platform support matrix
+
+| Area | macOS | Linux | Windows (native) | Windows (WSL2) |
+|---|---|---|---|---|
+| **Install entry** | `npx meerkat-taskpanel`, `node scripts/install/cli.mjs`, `bash install.sh` | `npx meerkat-taskpanel`, `node scripts/install/cli.mjs`, `bash install.sh` | `npx meerkat-taskpanel`, `node scripts/install/cli.mjs` (no bash required) | Standard Linux path (`npx meerkat-taskpanel` / `bash install.sh`) |
+| **Runtime root** | `~/.meerkat-taskpanel` | `~/.meerkat-taskpanel` | `%USERPROFILE%\.meerkat-taskpanel` | `~/.meerkat-taskpanel` (keep on Linux FS, not `/mnt/c`) |
+| **Launchers & shims** | POSIX scripts (`0755`) | POSIX scripts (`0755`) | CRLF `.cmd` wrappers (`taskd.cmd`, `taskctl.cmd`, `<agent>\bin\taskctl.cmd`) | POSIX scripts (`0755`) |
+| **`--link` mode** | Directory symlink | Directory symlink | Directory junction (`junction`), auto-fallback to copy | Directory symlink |
+| **Service manager** | `launchd` (default) · `cron` | `systemd --user` (default) · `cron` | Windows Task Scheduler (`schtasks`, default) | `systemd --user` · `cron` |
+| **Graceful stop** | `SIGTERM` / `SIGINT` | `SIGTERM` / `SIGINT` | Cooperative `<name>.shutdown` control file + `schtasks /End` | `SIGTERM` / `SIGINT` |
+| **Doubao GUI config** | `~/Library/Application Support/Doubao` | `$XDG_CONFIG_HOME` / `~/.config/{Doubao,doubao}` | `%APPDATA%\Doubao`, `%LOCALAPPDATA%\Doubao` | Linux paths |
+
+### Windows (native & WSL2)
+
+The installer (`scripts/install/cli.mjs` and `scripts/install/lib/orchestrator.mjs`) runs
+in pure Node.js ESM with zero external shell dependencies (`bash`, `cp -R`, `ln -s`,
+`stat`, `mktemp` are not used).
+
+**Native Windows (PowerShell / Command Prompt):**
+
+```powershell
+# via npm / npx (recommended)
+npx meerkat-taskpanel
+
+# or from a source checkout
+node scripts/install/cli.mjs --target all
+node scripts/install/cli.mjs --target claude,server --yes
+```
+
+- **Launchers & shims**: `--target server` generates CRLF `.cmd` wrappers at
+  `%USERPROFILE%\.meerkat-taskpanel\bin\taskd.cmd` and `taskctl.cmd`. Each agent kind
+  gets a Windows `taskctl.cmd` shim under `<home>\<agent-dir>\bin\taskctl.cmd` that
+  injects `--agent` and `--actor-kind` before `%*`. Add
+  `%USERPROFILE%\.meerkat-taskpanel\bin` to your user `PATH` (or install globally with
+  `npm install -g meerkat-taskpanel`).
+- **Claude `SessionStart` hook**: Rendered as a cross-platform Node ESM script at
+  `<home>\.claude\hooks\meerkat-taskpanel-session-start.mjs` and registered in
+  `settings.json` as `node "<hook-path>"`, so it works identically on macOS, Linux, and
+  Windows without bash.
+- **`--link` on Windows**: Creates a Windows directory junction (`symlinkSync(..., "junction")`),
+  which requires neither Administrator privileges nor Developer Mode. If junction creation
+  fails on an unsupported filesystem, the installer logs a notice and falls back to a
+  recursive copy automatically.
+- **Background scheduling (`schtasks`) & graceful shutdown**: `--supervisor=enable` (and
+  `--scheduler auto` / `--scheduler schtasks`) registers Windows Task Scheduler tasks for
+  `taskd` and the supervisor units (`ping`, `tick`, `subscribe`, `pool`) using native Node
+  launchers so no console window flashes. Because Windows lacks POSIX `SIGTERM`, stopping or
+  upgrading a running unit writes a cooperative `<name>.shutdown` control file (for example
+  `<dataDir>\taskd.shutdown`) that drains in-flight work and exits cleanly before any hard
+  termination.
+- **Doubao GUI profile lookup (`--target doubao-gui`)**: Probes `%APPDATA%\Doubao` and
+  `%LOCALAPPDATA%\Doubao` on Windows (`$XDG_CONFIG_HOME` / `~/.config/{Doubao,doubao}` on
+  Linux; `~/Library/Application Support/Doubao` on macOS).
+
+**WSL2:**
+
+Inside WSL2, run the standard Linux install (`npx meerkat-taskpanel` or `bash install.sh`).
+Keep `~/.meerkat-taskpanel/.data/` and your project repositories on the WSL2 Linux
+filesystem (for example under `~/`) rather than `/mnt/c` — cross-filesystem SQLite WAL
+locking and `fs.watch` events on `/mnt/c` are significantly slower and less reliable.
 
 ### The server tree
 
@@ -127,13 +194,16 @@ variables. Add `~/.meerkat-taskpanel/bin` to `PATH`, or use `npm install -g`.
 
 ### When a configuration change takes effect
 
-`taskd` watches the install-root `.env` and applies a change within one second, without a
-restart — the running board lands on the values a restart would produce. Whichever writer made
-the change (a hand edit, `install.sh`, `taskctl`, the Access panel), the effect is the same. An
-edit that fails validation refuses the whole reload: the last applied values stay in force,
-`config_reload_failed` is logged, and the board carries on — a typo never lands silently and
-never takes the board down. A deleted `.env` is not an instruction either: it also keeps the
-last applied values.
+`taskd` and long-lived supervisor processes (`pool`, `subscribe`, `run` daemon) share one
+1-second stat-polling watcher (`src/foundation/config-watch.mjs`, `TS-29`) and apply changes
+without a restart — live state lands on the values a restart would produce, keeping
+`flag > env > file > default` precedence. Whichever writer made the change (a hand edit,
+`install.sh`, `taskctl`, the Access panel), the effect is the same. An edit that fails
+validation refuses the whole reload atomically: the last applied values stay in force,
+`config_reload_failed` is logged at `warn`, and the process carries on — a typo never lands
+silently and never takes a daemon down. A deleted config file is not an instruction either: it
+also keeps the last applied values. A file absent at startup is still watched and applies
+automatically once created.
 
 Per key:
 
@@ -141,17 +211,19 @@ Per key:
 | --- | --- |
 | `TASKD_ALLOW_LIST_ENABLED`, `TASKD_ALLOW_CIDRS` | on the running board, within one second — the same path an Access-panel save drives |
 | the board token (`<data dir>/token`) | within one second, like a `token rotate` |
-| `TASKD_LOG_LEVEL` | within one second |
-| `TASKD_LOG_MAX_BYTES`, `TASKD_LOG_KEEP` | within one second; the new bound is judged from the next log write |
+| `TASKD_LOG_LEVEL` | within one second on both `taskd` and running supervisor daemons |
+| `TASKD_LOG_MAX_BYTES`, `TASKD_LOG_KEEP` | within one second on both `taskd` and running supervisor daemons; the new bound is judged from the next log write |
+| `TASKD_URL` | within one second for the running supervisor daemon's ping `/health` probe (and on the next `taskctl` call) |
 | `TASKD_LABEL_GC`, `TASKD_LABEL_TTL_DAYS` | within one second (the GC's next sweep uses the new TTL) |
 | `TASKCTL_HUMAN` | within one second (requests with no actor header record the new name) |
 | `TASKD_SLA_*` | the next pass or request — the SLA table is re-read per call |
-| `TASKD_URL`, `TASKD_TOKEN`, `TASKD_TOKEN_FILE`, `TASKD_NO_AUTOSTART`, `TASKD_RUNTIME_POINTER`, `TASKCTL_AGENT` | the next `taskctl` call — these are client keys; the running board reads none of them |
-| `TASKD_HOST`, `TASKD_PORT`, `TASKD_DATA_DIR`, `TASKD_DB` | **restart required** — a running process cannot re-point itself |
+| `TASKD_TOKEN`, `TASKD_TOKEN_FILE`, `TASKD_NO_AUTOSTART`, `TASKD_RUNTIME_POINTER`, `TASKCTL_AGENT` | the next `taskctl` call — these are client keys; the running board reads none of them |
+| `.env.<actor-kind>` runtime policy (`MAX_CONCURRENCY`, `PROJECT_CONCURRENCY`, `CPU_PAUSE_PCT`, `SESSION_POLL_MS`, `SESSION_POOL_MAX`, `SESSION_MAX_AGE`, `PROJECT_IDLE_MS`, `TURN_IDLE_MS`, `TURN_TOOL_MS`, `SUPPLEMENT_MAX_ATTEMPTS`, `PING_INTERVAL`, `CONTINUE_INTERVAL`, `CONTINUE`, `EVENT_CONTINUE`, `AGENT_KIND_ORDER`, `ROLES_DIR`, `SLA_LEADER`, `SLA_PEER`, workflow/workspace/landing/GC keys) | within one second on running `pool`, `subscribe`, and `run` daemons (and on each deterministic pass). Lowering concurrency never interrupts in-flight turns (only caps new dispatches); `TURN_IDLE_MS`/`TURN_TOOL_MS` apply to newly started turns; `PROJECT_IDLE_MS`/`SESSION_MAX_AGE` apply on the next eviction check |
+| `TASKD_HOST`, `TASKD_PORT`, `TASKD_DATA_DIR`, `TASKD_DB` | **restart required** (`taskd`) — a running process cannot re-point itself |
+| `MEERKAT_TASKPANEL_STATE_DIR`, `MEERKAT_TASKPANEL_REPO` | **restart required** (supervisor) — logs a `config_restart_required` warning without blocking other reloadable keys in the same save |
 
-The per-kind files (`.env.<actor-kind>`) are the loop's policy and are re-read per tick, so
-they have their own short bound. The watcher's schedule is the `config_watch_scheduled` log
-line; every applied change is a `config_reloaded` line naming the keys that moved.
+The watcher's schedule is the `config_watch_scheduled` log line; every applied change is a
+`config_reloaded` line naming the keys that moved.
 
 When the server is installed alongside agent-kind skills (the default, and every npm/npx
 install), the agent shim and per-kind config (`MEERKAT_TASKPANEL_REPO`,
@@ -240,39 +312,51 @@ match the assignee the board uses for it; it defaults to `Worker`.
 
 ## Where things land
 
-| Agent | `--target` | Board skill | Director + chat + setup + init | Role skills |
+| Agent | `--target` | Board + interactive team skills | Director | Role skills + native agent defs |
 |---|---|---|---|---|
-| Claude Code | `claude` | `~/.claude/skills/meerkat-cli` | `~/.claude/skills/{meerkat-director,meerkat-chat,meerkat-setup,coding-init}` **when primary** | `~/.claude/skills/<role>` when the role is assigned there |
-| Codex | `codex` | `~/.codex/skills/meerkat-cli` | `~/.codex/skills/{meerkat-director,meerkat-chat,meerkat-setup,coding-init}` **when primary** | `~/.codex/skills/<role>` when the role is assigned there |
-| Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat-cli` | `~/.agents/skills/{meerkat-director,meerkat-chat,meerkat-setup,coding-init}` **when primary** | `~/.agents/skills/<role>` when the role is assigned there |
+| Claude Code | `claude` | `~/.claude/skills/{meerkat-cli,meerkat-chat,meerkat-setup,coding-init}` | `~/.claude/skills/director` **when primary** | `~/.claude/skills/{developer,tester,reviewer,worker}` + `~/.claude/agents/<role>.md` |
+| Codex | `codex` | `~/.codex/skills/{meerkat-cli,meerkat-chat,meerkat-setup,coding-init}` | `~/.codex/skills/director` **when primary** | `~/.codex/skills/{developer,tester,reviewer,worker}` + `~/.codex/agents/<role>.toml` |
+| Pi / Agent Skills | `pi` | `~/.agents/skills/{meerkat-cli,meerkat-chat,meerkat-setup,coding-init}` | `~/.agents/skills/director` **when primary** | `~/.agents/skills/{developer,tester,reviewer,worker}` + `~/.pi/agent/agents/<role>.md` |
+| Antigravity | `antigravity` | `~/.gemini/config/skills/{meerkat-cli,meerkat-chat,meerkat-setup,coding-init}` | `~/.gemini/config/skills/director` **when primary** | `~/.gemini/config/skills/{developer,tester,reviewer,worker}` (no native agent format) |
 
 Personal-assistant skill hosts (`openclaw`, `workbuddy`, `doubao-gui`) are a separate class:
 they get only `meerkat-cli` and `meerkat-chat`, with no team layer, shim or unit — see
 [Personal-assistant skill hosts](#personal-assistant-skill-hosts).
 
 **The primary kind** is the explicit `--supervisor=enable` actor kind when one is named,
-else the first `claude|codex|pi` in normalized `--target` order — `--target all` → `claude`;
-`--target codex,pi` → `codex`. It is the same primary `--supervisor=enable` acts on. The
-director, the chat console, `meerkat-setup`, `coding-init` and a fresh install's role skills go
-there, and nowhere else. `--supervisor=disable`/`status` name no primary, so the first loop kind leads.
+else the sole already-loaded loop supervisor on default `--target all` upgrades, else the first
+`claude|codex|pi|antigravity` in normalized `--target` order — `--target all` → `claude`;
+`--target codex,pi` → `codex`. It is the same primary `--supervisor=enable` acts on, and the
+only kind that receives `director`. Interactive team skills (`meerkat-chat`, `meerkat-setup`,
+`coding-init`) and all four role skills (`developer`, `tester`, `reviewer`, `worker`) install on
+**every loop kind in `--target`** so any platform window can work interactively and any role can
+be dispatched or fail over across platforms. `--supervisor=disable`/`status` name no primary, so
+the first loop kind leads.
 
-**Roles on an upgrade.** `install.sh` scans `<home>/{.claude,.codex,.agents}/skills/<role>/`
-for each role. Every kind that already carries the role **and is in `--target`** is refreshed;
-the primary kind is not given a second copy. A role whose only home is outside `--target` is
-named on stderr and left alone — the write scope is exactly the declared targets. A role the
-repository adds later has no installed home, so it defaults to the primary kind. Roles are
-never deleted; move one between kinds with `/meerkat-setup` (`taskctl role migrate`).
+**Installation location no longer decides routing.** Installing every role skill on every loop
+platform equips all platforms with full role capability (`loadRoles()` reports `installedOn`
+covering every installed loop platform). Actual platform and model routing is decided by **LLM
+routing rules** (configured in the board UI under `Agents → Routing rules`, B28, with one-click
+initialization) and per-card `assignee_kind` (ADR 0052). When no LLM routing rule matches and
+`assignee_kind` is generic (`agent`), the supervisor falls back to `primaryKind` followed by
+`MEERKAT_TASKPANEL_AGENT_KIND_ORDER`.
 
-**The install record.** The installer also reads `<config root>/roles.json` (read-only) and
-reconciles it with the disk scan: `recorded_on` says where setup approved a role. Disk wins;
-a recorded carrier that vanished from disk is restored only when the role has **zero** carriers
-and that kind is in `--target`; every disagreement is reported (`recorded on X but not on disk`,
-`installed on X but not recorded`). The installer never writes the record — `taskctl role
-record` and `taskctl role migrate` do, and `taskctl role sync` preserves it.
+**Upgrading from a legacy cross-platform role split.** Before multi-platform installation, operators
+pinned a role to a platform by installing its skill on only one kind (for example `developer` on
+`claude` and `worker`/`reviewer` on `antigravity`). On an upgrade, the installer checks the
+pre-install disk layout before writing: if it detects a prior cross-platform role split **and**
+the board database has no LLM routing rules configured yet, it prints an explicit notice guiding
+you to open `Agents → Routing rules` (B28) and run one-click routing initialization so your
+preferred platform/model per role is preserved explicitly. Existing role copies on kinds outside
+`--target` are reported and left untouched — the write scope is always bounded by `--target`.
+
+**The install record.** `<config root>/roles.json` remains read-only for the installer (a
+malformed file is reported and ignored); `taskctl role sync` updates the discovered catalog on
+every supervisor tick.
 
 `install.sh` ships no roles root and never creates, writes or deletes one; a forced reinstall
-carries an existing `roles/` across untouched. A copy of the director, chat console or setup
-command left on a non-primary kind by an older install is kept, not refreshed.
+carries an existing `roles/` across untouched. A copy of `director` left on a non-primary kind
+by an older install is kept and reported, not refreshed or deleted.
 
 The repository-root Claude marketplace `.claude-plugin/marketplace.json` lists a single
 plugin, `./` (the board); Codex reads the same marketplace manifest, which is why it has no
@@ -309,9 +393,9 @@ adoption and writes nothing.
 The two bundle agent kinds write more than the skill. **Claude** additionally writes
 `~/.claude/settings.json` (merged `env.TASKCTL_AGENT`, `env.TASKCTL_ACTOR_KIND`,
 `env.TASKCTL_HUMAN` + a `SessionStart` hook),
-`~/.claude/hooks/meerkat-taskpanel-session-start.sh`, `~/.claude/commands/{board,claim,deliver}.md`
-and `~/.claude/bin/taskctl`. **Codex** writes `~/.codex/AGENTS.md` (a claim-first snippet),
-the scheduling units under `~/.codex/scheduling/`, and `~/.codex/bin/taskctl`.
+`~/.claude/hooks/meerkat-taskpanel-session-start.mjs`, `~/.claude/commands/{board,claim,deliver}.md`
+and `~/.claude/bin/taskctl` (`taskctl.cmd` on Windows). **Codex** writes `~/.codex/AGENTS.md` (a claim-first snippet),
+the scheduling units under `~/.codex/scheduling/`, and `~/.codex/bin/taskctl` (`taskctl.cmd` on Windows).
 (Their shims are the same file described above — every agent kind gets one.) The bundle writes
 only Claude's `SessionStart` hook; coding-init's branch & worktree step may merge
 `PreToolUse` guard entries (and a Codex `hooks.json` entry) afterward.
@@ -380,11 +464,11 @@ claimable.
 
 | Artefact | Where | What |
 |---|---|---|
-| director skill | `<primary-agent-dir>/skills/meerkat-director/` | the decision hub as a skill: its `SKILL.md` plus the decision policy and operator view. The execution body is `taskctl run` in the runtime tree, not a copy. Always **copied**, never symlinked; the runtime finds it wherever it is installed |
-| chat skill | `<primary-agent-dir>/skills/meerkat-chat/` | the human's console as a skill: its `SKILL.md` router plus the status, answer, accept, health and edit pages and the console and watch deep references. It carries no execution body; every write is the `meerkat-cli` board skill's command. Always **copied**, never symlinked |
-| setup skill | `<primary-agent-dir>/skills/meerkat-setup/` | `/meerkat-setup`: detect, repair, and move a role between kinds. Always **copied**, never symlinked |
-| init skill | `<primary-agent-dir>/skills/coding-init/` | `/coding-init`: scaffold, project documents and `docs/agents/` rules, agent instructions, branch & worktree workflow and guard, security toolchain and CI gates. Always **copied**, never symlinked |
-| role skills | `<agent-dir>/skills/<role>/` for every discovered role (the standard five are jobs, linus, turing, reviewer, worker) | each role's workflow, `role.json` and references. The list is data (`scripts/install/lib/role-skills.mjs`), not a hard-coded set. Always **copied**; where a role is installed is the platform that runs it |
+| director skill | `<primary-agent-dir>/skills/director/` | the decision hub as a skill: its `SKILL.md` plus the decision policy and operator view. The execution body is `taskctl run` in the runtime tree, not a copy. Always **copied**, never symlinked; primary kind only |
+| chat skill | `<agent-dir>/skills/meerkat-chat/` | the human's console as a skill: its `SKILL.md` router plus the status, answer, accept, health and edit pages and the console and watch deep references. Installed on every loop kind in `--target` and on skill hosts. Always **copied**, never symlinked |
+| setup skill | `<agent-dir>/skills/meerkat-setup/` | `/meerkat-setup`: detect, repair, and configure the install. Installed on every loop kind in `--target`. Always **copied**, never symlinked |
+| init skill | `<agent-dir>/skills/coding-init/` | `/coding-init`: scaffold, project documents and `docs/agents/` rules, agent instructions, branch & worktree workflow and guard, security toolchain and CI gates. Installed on every loop kind in `--target`. Always **copied**, never symlinked |
+| role skills | `<agent-dir>/skills/<role>/` for every discovered role (`developer`, `tester`, `reviewer`, `worker`) | each role's workflow, `role.json` and references. The list is data (`scripts/install/lib/role-skills.mjs`), not a hard-coded set. Installed on **every loop kind in `--target`**, with native agent definitions generated on `claude`, `codex`, `pi`. Always **copied**; installation location no longer decides routing (LLM routing rules + `assignee_kind` do) |
 | loop state | `<config root>/loop/` | the loop's runtime state — queue, ledger, locks, `sessions.state.json`, worker transcripts, `continue.state.json` (see [`scheduling.md §The loop's state directory`](../scheduling.md#the-loops-state-directory)) |
 | launchd | `<agent-dir>/scheduling/launchd/com.meerkat-taskpanel.{session,ping,continue,subscribe}.plist` | `KeepAlive` for the resident pool and the event subscriber; `StartInterval` 60 / 600 for the two clocks |
 | launchd login copy | `~/Library/LaunchAgents/<Label>.plist` (e.g. `com.meerkat-taskpanel.Worker.claude.session.plist`) | the same four units, named by Label, so launchd loads them at the next login. `launchctl bootstrap` is session-scoped; `--supervisor=disable` removes these copies |
@@ -449,12 +533,13 @@ bash install.sh --target all --supervisor=disable       # stop every loop kind i
 
 **One supervisor per machine is the rule** (see
 [`scheduling.md §One supervisor per machine`](../scheduling.md#one-supervisor-per-machine)).
-`--supervisor=enable` acts on the **first loop kind in normalized `--target` order** — the
-**primary kind**; `--target all` therefore enables `claude` only. The primary kind is also
-where the team skills land (director, chat, setup and a fresh install's roles); see
-[Where things land](#where-things-land). Other platforms join by installing a role skill
-there, not by starting a second supervisor, and `--supervisor-actor-kinds` naming several
-kinds is refused with that hint. `--supervisor-actor-kinds` selects the **action's** kind; it
+`--supervisor=enable` acts on the **first loop kind in normalized `--target` order** (or the sole
+already-loaded supervisor on default `--target all` upgrades) — the **primary kind**; `--target
+all` therefore enables `claude` only on a fresh machine. The primary kind is also where `director`
+lands; interactive skills (`meerkat-chat`, `meerkat-setup`, `coding-init`) and all four role skills
+land on **every loop kind in `--target`** (see [Where things land](#where-things-land)). Other
+platforms participate via LLM routing rules (B28) and `assignee_kind` — never by starting a second
+supervisor — and `--supervisor-actor-kinds` naming several kinds is refused with that hint. `--supervisor-actor-kinds` selects the **action's** kind; it
 does not move the team skills.
 `--supervisor=disable` and `--supervisor=status` cover **every** loop kind in `--target`, so
 a pre-rule multi-supervisor machine is visible in one status and stopped by one disable.
@@ -472,11 +557,11 @@ an explicit list still narrows the action, and both default to every loop kind i
 flag selects *which* kinds an action applies to, rather than naming the kind the installer
 itself runs as, which is why it is not called `--actor-kind` here: that name is the
 per-command identity flag (`taskctl run --actor-kind claude|codex|pi`). A kind outside
-`{claude,codex,pi}` is rejected (reason on stderr, exit 2).
+`{claude,codex,pi,antigravity}` is rejected (reason on stderr, exit 2).
 
 **One entry point, four actions.** `--supervisor=enable|disable|status|none` (aliases
 `--enable-supervisor`, `--disable-supervisor`, `--supervisor-status`), with
-`--scheduler auto|launchd|systemd|cron` choosing the mechanism — there is no second script
+`--scheduler auto|launchd|systemd|cron|schtasks` choosing the mechanism — there is no second script
 to remember. Non-interactive callers use
 `MEERKAT_TASKPANEL_SUPERVISOR=enable|disable|status|none` instead of the flag (an explicit
 flag wins), the same precedence style as `MEERKAT_TASKPANEL_CLAIM_UNASSIGNED`.
@@ -893,14 +978,14 @@ install.sh [--target claude|codex|pi|server|openclaw|workbuddy|doubao-gui|all]
            [--workflow=yes|no] [--reviewer <agent>]
            [--ping-interval <sec>] [--continue-interval <sec>] [--continue=yes|no]
            [--supervisor=enable|disable|status] [--supervisor-actor-kinds <list>]
-           [--scheduler auto|launchd|systemd|cron]
+           [--scheduler auto|launchd|systemd|cron|schtasks]
            [--link] [--force] [--dry-run] [--skip-node-check] [--skip-web-build]
            [-i|--interactive] [--yes|--non-interactive] [-h|--help]
 ```
 
 | Flag | Effect |
 |---|---|
-| `--target <agent-kind>` | Which agent kind(s) to install for, or `server` for the runtime tree. Default `all` — every agent plus the server. Repeatable, and a comma-separated list (`--target claude,server,pi`) works too. The **first** `claude|codex|pi` in the list is the primary kind and receives the team skills; the board skill goes to every selected kind. `--no-server` removes the server from whatever the selection resolves to. `openclaw`, `workbuddy` and `doubao-gui` are personal-assistant skill hosts — explicit-only, never part of `all`; see [Personal-assistant skill hosts](#personal-assistant-skill-hosts). |
+| `--target <agent-kind>` | Which agent kind(s) to install for, or `server` for the runtime tree. Default `all` — every loop agent (`claude`, `codex`, `pi`, `antigravity`) plus the server. Repeatable, and a comma-separated list (`--target claude,server,pi`) works too. Every selected loop kind receives `meerkat-cli`, interactive team skills (`meerkat-chat`, `meerkat-setup`, `coding-init`), and all four role skills (`developer`, `tester`, `reviewer`, `worker`) plus native agent definitions where supported (`claude`, `codex`, `pi`); the **primary** loop kind also receives `director`. `--no-server` removes the server from whatever the selection resolves to. `openclaw`, `workbuddy` and `doubao-gui` are personal-assistant skill hosts — explicit-only, never part of `all`; see [Personal-assistant skill hosts](#personal-assistant-skill-hosts). |
 | `--no-server` | Install the agent-kind skills only, leaving the runtime tree out (`--target all --no-server` is the old `all`). |
 | `--prefix <home>` | Install relative to `<home>` instead of `$HOME`; the server tree lands at `<home>/.meerkat-taskpanel`. |
 | `--profile <name>` | The Doubao GUI profile `--target doubao-gui` installs into. Default: the profile `Local State` records as last used (`profile.last_used`), else the profile whose `.user_skills/` was modified most recently. A profile that does not exist is refused, never created; using the flag without `doubao-gui` is a usage error. |
@@ -909,7 +994,7 @@ install.sh [--target claude|codex|pi|server|openclaw|workbuddy|doubao-gui|all]
 | `--supervisor-actor-kinds <kind>` | With `--supervisor=enable`, which loop kind is the **primary** (one per machine). The normalized `--target` order, primary first, becomes `MEERKAT_TASKPANEL_AGENT_KIND_ORDER`; a kind the order omits is appended at discovery time, never excluded. |
 | `--supervisor=enable\|disable\|status` | Apply the supervisor action per loop kind. `status` prints the discovered scan set (worker roles + reviewer-lane roles) and the machine view. |
 | `--no-automation` | Skip the Codex scheduling units **and** the `taskd` keepalive guard; the Claude/Pi skill bundles are otherwise unaffected. |
-| `MEERKAT_TASKPANEL_NO_AUTOMATION=1` | The environment form of the `--no-automation` bypass — `install.sh` sets exactly this variable for each agent-kind installer, and `scripts/install/_common.sh` reads it, so a direct installer run honours it too. Internal bypass, not a user option. |
+| `MEERKAT_TASKPANEL_NO_AUTOMATION=1` | The environment form of the `--no-automation` bypass — `scripts/install/lib/orchestrator.mjs` reads it directly, matching `--no-automation`. Internal bypass, not a user option. |
 | `--claim-unassigned=yes\|no` | May the supervisor claim **unassigned** cards (the public pool)? Persisted to `<program root>/.env.<actor-kind>`; overrides the interactive answer. Default `yes`. |
 | `--assignee-only` | Alias for `--claim-unassigned=no`. |
 | `--recover-stale=yes\|no` | Add stale `in_progress` cards to the poll's candidate read (`issue candidates --stale`). The takeover itself is still `issue claim`, decided by the board: the holder after 10 minutes, the card's **assignee** after 6 hours, and anyone else only with `--allow-steal --reason`. Persisted to the per-kind config; default `yes`. |
@@ -919,8 +1004,8 @@ install.sh [--target claude|codex|pi|server|openclaw|workbuddy|doubao-gui|all]
 | `--continue-interval <sec>` | The judgment clock, rendered into the units; default `600` (10 minutes). It wakes the agent kind with a bounded `Continue` prompt; that turn runs poll, patrol and workflow. |
 | `--continue=yes\|no` | Enable the continue turn. Persisted to the per-kind config; default `yes`. `no` keeps the ping clock but discovers no work until a human runs the poll entry. |
 | `--supervisor=enable\|disable\|status\|none` | Control of the supervisor **daemon** (the units above): `enable` loads/enables it and is the **default**; `disable` unloads/removes it; `status` prints each agent kind's load state, platform and discovered scan set (worker roles + reviewer-lane roles), plus a machine-level view of every loaded loop kind, and changes nothing; `none` writes the units and prints the load command without loading anything (the old plain install). Aliases: `--enable-supervisor`, `--disable-supervisor`, `--supervisor-status`. See [The supervisor: enabled by default](#the-supervisor-enabled-by-default). |
-| `--supervisor-actor-kinds <list>` | Which loop agent kinds the `--supervisor` action applies to — a comma list ⊆ `{claude,codex,pi}`. For `enable` it must name exactly one kind (the primary kind); listing several is refused because one supervisor already holds every kind. `disable`/`status` default to every loop kind in `--target` and accept a narrowing list. A kind outside `--target` is named and dropped. Not `--actor-kind`: that is the loop's per-command identity flag. Any other kind is **rejected** (reason on stderr, exit 2). |
-| `--scheduler <auto\|launchd\|systemd\|cron>` | Which mechanism the `--supervisor` action acts on (default `auto`: launchd on macOS, systemd on Linux, cron elsewhere). Only one mechanism may be loaded per agent kind — see [`scheduling.md §The supervisor: enabled by default`](../scheduling.md#the-supervisor-enabled-by-default). |
+| `--supervisor-actor-kinds <list>` | Which loop agent kinds the `--supervisor` action applies to — a comma list ⊆ `{claude,codex,pi,antigravity}`. For `enable` it must name exactly one kind (the primary kind); listing several is refused because one supervisor already holds every kind. `disable`/`status` default to every loop kind in `--target` and accept a narrowing list. A kind outside `--target` is named and dropped. Not `--actor-kind`: that is the loop's per-command identity flag. Any other kind is **rejected** (reason on stderr, exit 2). |
+| `--scheduler <auto\|launchd\|systemd\|cron\|schtasks>` | Which mechanism the `--supervisor` action acts on (default `auto`: launchd on macOS, systemd on Linux, schtasks on Windows, cron elsewhere). Only one mechanism may be loaded per agent kind — see [`scheduling.md §The supervisor: enabled by default`](../scheduling.md#the-supervisor-enabled-by-default). |
 | `MEERKAT_TASKPANEL_SUPERVISOR=enable\|disable\|status\|none` | The non-interactive form of `--supervisor` (an explicit flag wins; default `enable`) — the same precedence style as `MEERKAT_TASKPANEL_CLAIM_UNASSIGNED`. |
 | `--link` | Symlink the **board** skill instead of copying it — edits to the repo take effect immediately. Recommended for a checkout. The director, chat console and role skills are always copied (standalone docs + decisions), and a personal-assistant skill host is always copied. For `--target server` it only warns: the runtime tree is always copied, because it must survive the checkout and the npx cache. |
 | `--force` | The **only** way to overwrite. Without it, an existing destination is left untouched (merge, never clobber) and the installer prints a `left unchanged — use --force to overwrite` notice, so a re-run is safe, idempotent, and exits 0. With it, managed files and managed config keys are re-rendered from the current flags — but operator data is kept: an installed `roles/` directory, an existing config-root `projects.json`, config keys the template does not carry, and the server `.env` / `.data`. An old skill-beside map is migrated into the config root rather than kept beside the skill. |
@@ -937,16 +1022,16 @@ bypasses are `--no-automation` (or its environment form
 `MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE=1`. The loop supervisor is also enabled by default,
 but it has a switch (`--supervisor=disable`) and a prompt; the guard has neither.
 
-Before dispatching, `install.sh` requires **Node >= 22** — the engine stores to SQLite
+Before dispatching, the installer requires **Node >= 22** — the engine stores to SQLite
 through the built-in `node:sqlite` module, which the 22.x line is the first to ship. A
 missing or older `node` is a hard error (`exit 2`), so a machine that cannot run the board
-never gets a "successful" install; `--skip-node-check` bypasses the check. The same check
-runs from `scripts/install/_common.sh`, so a direct `scripts/install/<agent-dir>.sh` invocation
-is guarded too.
+never gets a "successful" install; `--skip-node-check` bypasses the check.
 
-`install.sh` is a thin dispatcher: it parses the flags once, then runs
-`scripts/install/<actor-kind>.sh` for each target and prints a per-agent-kind summary. It
-exits non-zero if any agent kind failed, and each failure names the destination and the fix.
+`install.sh` is a backward-compatible thin POSIX wrapper that verifies `node` is on `PATH`
+and forwards straight to `scripts/install/cli.mjs`. All flag parsing, interactive wizard
+prompts, preflight checks, target installs, and summary reporting live in pure Node.js
+(`scripts/install/lib/orchestrator.mjs`). It exits non-zero if any target failed, and each
+failure names the destination and the fix.
 
 ### Idempotence: re-running and `--force`
 
@@ -1020,7 +1105,7 @@ claude plugin marketplace remove meerkat-taskpanel-marketplace
 rm -rf ~/.claude/skills/meerkat-cli ~/.claude/skills/{meerkat-director,meerkat-chat} ~/.claude/skills/{jobs,linus,turing,reviewer,worker} \
        ~/.claude/skills/{meerkat-setup,coding-init} \
        ~/.claude/commands/{board,claim,deliver}.md \
-       ~/.claude/hooks/meerkat-taskpanel-session-start.sh ~/.claude/bin/taskctl \
+       ~/.claude/hooks/meerkat-taskpanel-session-start.mjs ~/.claude/bin/taskctl \
        ~/.claude/scheduling
 # The loop state moved to <config root>/loop (the pre-migration
 # ~/.claude/meerkat-taskpanel is a backup after the one-time migration).
@@ -1257,7 +1342,7 @@ throwaway prefix, artifact assertions, then an idempotent re-run — no service 
 web build, nothing written outside the sandbox:
 
 ```bash
-bash scripts/install/test.sh
+node scripts/install/test.mjs
 ```
 
 What an upgrade preserves, restarts and removes — the red lines — are written down in
@@ -1321,8 +1406,8 @@ The bundle agent kinds write their config, commands and trigger into the same ho
 bundle stays isolated:
 
 ```bash
-bash install.sh --target all --prefix /tmp/tp-home
-MEERKAT_TASKPANEL_TARGET_HOME=/tmp/tp-home bash scripts/install/claude.sh   # env equivalent
+node scripts/install/cli.mjs --target all --prefix /tmp/tp-home
+MEERKAT_TASKPANEL_TARGET_HOME=/tmp/tp-home node scripts/install/cli.mjs --target claude   # env equivalent
 ```
 
 The agent CLIs honour their own config-directory variables, so a fully isolated plugin

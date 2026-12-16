@@ -14,6 +14,7 @@ dependency direction is `core/cli/server → foundation`, never the reverse.
 |---|---|
 | `env-file.mjs` | `parseEnvText` — the `KEY=VALUE` text format, no I/O |
 | `env-config.mjs` | `loadEnvFile` — locate the board `.env` and the per-kind `.env.<kind>`, validate the shared file's allowed keys, take the per-kind file's per-agent keys, and merge both under the process environment (flag > env > per-kind > `.env`); `readConfigFileVars` re-reads the board file for a per-request resolver |
+| `config-watch.mjs` | `watchFileChanges`, `createConfigWatcher` — shared stat-polling hot-reload watcher for `taskd` and supervisor daemons (TS-29) |
 | `sla-config.mjs` | the `TASKD_SLA_*` vocabulary: `DEFAULT_SLA_ROWS`, `readSlaConfig` (process env > `.env` > default), validation, and the `/api/v1/sla` wire shape |
 | `runtime-locator.mjs` | `resolveEnvFilePath`, `repoRoot` — the install root and the env-file path |
 

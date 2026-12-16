@@ -93,6 +93,7 @@ import {
 } from "./landing-holds.mjs";
 import { liveSubagents, readLedger } from "./ledger.mjs";
 import { parseArgs, resolveLoopConfig } from "./options.mjs";
+import { detectOrphanedChildren } from "./process-reaper.mjs";
 import { readCards, readJsonFile } from "./queue.mjs";
 import { isProcessAlive, readPeerMarker } from "./runtime.mjs";
 import { readWorkerSessions, workerRecordIsRunning } from "./worker-session.mjs";
@@ -1753,6 +1754,41 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     errors.push(`workers: ${error.message}`);
   }
 
+  // 8c. Orphaned / leaked agent child processes (TP-0799): surfaces both
+  // persisted `leaked: true` (or closed-but-alive) records in
+  // `sessions.state.json` and live untracked OS children of the resident pool
+  // whose command line matches a resident agent CLI. Strictly read-only.
+  const orphanedChildren = (() => {
+    try {
+      const sessionsRead = readJsonFile(join(stateDir, QUEUE_FILES.sessions), null);
+      const projects =
+        sessionsRead.value &&
+        typeof sessionsRead.value === "object" &&
+        sessionsRead.value.projects &&
+        typeof sessionsRead.value.projects === "object"
+          ? sessionsRead.value.projects
+          : (supervisor?.pool?.projects ?? {});
+      const managedPids = Array.isArray(sessionsRead.value?.managedPids)
+        ? sessionsRead.value.managedPids
+        : (supervisor?.pool?.managedPids ?? []);
+      const detected = detectOrphanedChildren({
+        projects,
+        managedPids,
+        poolPid: supervisor?.pool?.poolPid ?? null,
+        poolLive: supervisor?.pool?.live === true,
+        isAlive: typeof deps.isAlive === "function" ? deps.isAlive : isProcessAlive,
+        startToken: typeof deps.startToken === "function" ? deps.startToken : undefined,
+        listChildren:
+          typeof deps.listChildProcesses === "function" ? deps.listChildProcesses : undefined,
+        nowMs,
+      });
+      return { ...detected, error: null };
+    } catch (error) {
+      errors.push(`orphaned_children: ${error.message}`);
+      return { total: 0, leaked: [], untracked: [], error: error.message };
+    }
+  })();
+
   // 9. The evolutions (ADR 0027 §6.3, TP-0233): the round, the slice/safety
   // position, the last checkpoint and hold, the digest, and the newest
   // evaluation's unmet criteria. These are the four questions G8 names, and
@@ -1838,6 +1874,9 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   }
   if (workers.missing_worktree.length > 0) {
     attentionReasons.push(`worker_worktrees: ${workers.missing_worktree.length}`);
+  }
+  if (orphanedChildren.total > 0) {
+    attentionReasons.push(`orphaned_children: ${orphanedChildren.total}`);
   }
   if (cycles.needs_human > 0) {
     attentionReasons.push(`cycles: ${cycles.needs_human} need a human`);
@@ -1925,6 +1964,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     landing_blocked: landingBlocked,
     workspaces,
     workers,
+    orphaned_children: orphanedChildren,
     errors,
     skipped,
   };
@@ -2006,6 +2046,23 @@ function humanReport(report) {
         ? ` (blocked ${report.workers.blocked.length}, stale ${report.workers.stale.length})`
         : ""),
   );
+  if ((report.orphaned_children?.total ?? 0) > 0) {
+    lines.push(
+      `orphans     ${report.orphaned_children.total} orphaned/leaked child process(es) ` +
+        `(leaked ${report.orphaned_children.leaked.length}, untracked ${report.orphaned_children.untracked.length})`,
+    );
+    for (const item of report.orphaned_children.leaked) {
+      const age = item.age_ms === null ? "?" : minutes(item.age_ms);
+      lines.push(
+        `  pid ${item.pid ?? "?"}  ${item.kind}  ${item.key}  ${item.alive ? "alive" : "dead"}  ${age}`.trimEnd(),
+      );
+    }
+    for (const item of report.orphaned_children.untracked) {
+      lines.push(
+        `  pid ${item.pid}  untracked  ppid ${item.ppid}  ${oneLine(item.command)}`.trimEnd(),
+      );
+    }
+  }
 
   lines.push(`stuck       ${report.stuck_cards.total} card(s): ${report.stuck_cards.in_progress.length} in_progress`);
   for (const card of report.stuck_cards.in_progress) {

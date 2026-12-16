@@ -177,11 +177,11 @@ describe("cli-wrapper — dry run", () => {
 });
 
 describe("cli-wrapper — wizard translation", () => {
-  it("no options leaves target and prefix to install.sh", () => {
+  it("no options leaves target and prefix to the installer", () => {
     const args = parse([]);
     const built = buildInstallArgs(args, planTargets(args), "/tmp/home");
     assert.equal(built.wizardMayRun, true);
-    assert.deepEqual(built.argv, [join(ROOT, "install.sh")]);
+    assert.deepEqual(built.argv, []);
     assert.equal(built.env.MEERKAT_TASKPANEL_TARGET_HOME, "/tmp/home");
     assert.equal(built.env.MEERKAT_TASKPANEL_REPO, undefined);
   });
@@ -195,7 +195,7 @@ describe("cli-wrapper — wizard translation", () => {
   it("--interactive is forwarded without injected defaults", () => {
     const args = parse(["--interactive"]);
     const built = buildInstallArgs(args, planTargets(args), "/tmp/home");
-    assert.deepEqual(built.argv, [join(ROOT, "install.sh"), "--interactive"]);
+    assert.deepEqual(built.argv, ["--interactive"]);
   });
 
   it("explicit flags prefill the wizard and stay on the argv", () => {
@@ -203,7 +203,6 @@ describe("cli-wrapper — wizard translation", () => {
     const built = buildInstallArgs(args, planTargets(args), "/tmp/x");
     assert.equal(built.wizardMayRun, true);
     assert.deepEqual(built.argv, [
-      join(ROOT, "install.sh"),
       "--interactive",
       "--target",
       "claude",
@@ -212,12 +211,11 @@ describe("cli-wrapper — wizard translation", () => {
     ]);
   });
 
-  it("--yes and --dry-run take the legacy argv", () => {
+  it("--yes and --dry-run take the non-interactive argv", () => {
     const yes = parse(["--yes"]);
     const built = buildInstallArgs(yes, planTargets(yes), "/tmp/home");
     assert.equal(built.wizardMayRun, false);
     assert.deepEqual(built.argv, [
-      join(ROOT, "install.sh"),
       "--target",
       "all",
       "--prefix",
@@ -230,6 +228,13 @@ describe("cli-wrapper — wizard translation", () => {
     const dryBuilt = buildInstallArgs(dry, planTargets(dry), "/tmp/home");
     assert.equal(dryBuilt.wizardMayRun, false);
     assert.ok(dryBuilt.argv.includes("--dry-run"));
+  });
+
+  it("scripts/install/cli.mjs runs pure Node.js and never spawns bash", () => {
+    const source = readFileSync(CLI, "utf8");
+    assert.doesNotMatch(source, /node:child_process/);
+    assert.doesNotMatch(source, /spawnSync\s*\(\s*["']bash["']/);
+    assert.match(source, /runInstaller/);
   });
 
   it("any other flag opts out of the auto wizard (strict no-arguments rule)", () => {

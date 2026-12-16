@@ -47,6 +47,10 @@ const PLANNED = [
   "domain/session-telemetry.mjs",
   // TP-0581 / BM-08 — agent-session CAS state machine and dispatch generation rules (0016).
   "domain/session-state.mjs",
+  // TP-0748 / ADR 0055 — LLM routing rules, model catalog validation, and pure 0 ms pre-filter (0017).
+  "domain/llm-routing.mjs",
+  // TP-0804 / BM-12 / ADR 0056 — run steering supplement validation & receipt CAS state machine (0019).
+  "domain/supplement.mjs",
   "domain/index.mjs",
   "storage/paths.mjs",
   "storage/driver.mjs",
@@ -67,6 +71,10 @@ const PLANNED = [
   "storage/repositories/activities.mjs",
   // 0007 — the intake request's state (a human's description before any card).
   "storage/repositories/intake.mjs",
+  // 0017 / ADR 0055 — LLM routing rules and per-platform model catalog.
+  "storage/repositories/llm-routing.mjs",
+  // 0019 / BM-12 / ADR 0056 — run steering supplements & CAS receipt persistence.
+  "storage/repositories/supplements.mjs",
   "storage/repositories/index.mjs",
   "storage/md/frontmatter.mjs",
   "storage/md/sections.mjs",
@@ -85,6 +93,10 @@ const PLANNED = [
   "commands/comments.mjs",
   // 0007 — submit, read and settle an intake request.
   "commands/intake.mjs",
+  // 0017 / ADR 0055 — read/save LLM routing rules and sync platform model catalogs.
+  "commands/llm-routing.mjs",
+  // 0019 / BM-12 / ADR 0056 — create, read and settle mid-run steering supplements.
+  "commands/supplements.mjs",
   "commands/relations.mjs",
   "commands/rollup.mjs",
   "commands/workflow.mjs",
@@ -154,7 +166,7 @@ describe("core/index — the surface", () => {
 
   it("has no stray modules beyond the planned set", () => {
     const found = listModuleFiles(join(ROOT, "src/core"))
-      .map((file) => file.slice(join(ROOT, "src/core").length + 1))
+      .map((file) => file.slice(join(ROOT, "src/core").length + 1).replaceAll("\\", "/"))
       .sort();
     const unplanned = found.filter((rel) => !PLANNED.includes(rel));
     assert.deepEqual(unplanned, [], "a module exists that nobody planned or documented");

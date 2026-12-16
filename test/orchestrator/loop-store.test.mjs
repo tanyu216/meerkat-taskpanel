@@ -50,12 +50,12 @@ describe("orchestrator/loop-store — JSON primitives and locked update", () => 
     assert.equal(readJsonFile(file, null).value.n, 1);
 
     // Simulate another live process holding the lock by writing a lock file
-    // owned by a different pid (pid 1 is always alive on POSIX) without going
-    // through this process's re-entrant held-lock map.
+    // owned by a different live pid (`process.ppid` is alive on POSIX and Windows)
+    // without going through this process's re-entrant held-lock map.
     const lockPath = `${file}.lock`;
     writeFileSync(
       lockPath,
-      JSON.stringify({ version: 1, pid: 1, token: "foreign-owner", acquiredAt: new Date().toISOString() }),
+      JSON.stringify({ version: 1, pid: process.ppid, token: "foreign-owner", acquiredAt: new Date().toISOString() }),
       "utf8",
     );
     t.after(() => rmSync(lockPath, { force: true }));

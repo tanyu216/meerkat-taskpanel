@@ -206,15 +206,31 @@ meerkat-taskpanel/
 ### Install
 
 ```bash
-# server, taskctl and the skill for every supported agent kind, in one command
+# server, taskctl and the skill for every supported agent kind, in one command (macOS / Linux / Windows)
 npx meerkat-taskpanel
 
-# from a source checkout
-bash install.sh --target all
+# from a source checkout (cross-platform pure Node.js; install.sh is a POSIX thin forwarder)
+node scripts/install/cli.mjs --target all
 bash install.sh --target claude,server,pi
 ```
 
-Run it in a terminal and an interactive wizard walks you through every setting; `--yes` accepts all the defaults without asking. The installer puts the runtime at `~/.meerkat-taskpanel/`: `src/`, the built `web/dist`, `bin/taskd`, `bin/taskctl`, one `.env`, the board database under `.data`, and `loop/` for the loop's queue, session records, locks and transcripts. Add `~/.meerkat-taskpanel/bin` to your `PATH`.
+Run it in a terminal and an interactive wizard walks you through every setting; `--yes` accepts all the defaults without asking. The installer puts the runtime at `~/.meerkat-taskpanel/`: `src/`, the built `web/dist`, `bin/taskd` (`bin\taskd.cmd` on Windows), `bin/taskctl` (`bin\taskctl.cmd` on Windows), one `.env`, the board database under `.data`, and `loop/` for the loop's queue, session records, locks and transcripts. Add `~/.meerkat-taskpanel/bin` (or `%USERPROFILE%\.meerkat-taskpanel\bin` on Windows) to your `PATH`.
+
+#### Platform support matrix
+
+| Platform | Install entry | Launchers & shims | Service manager (`--scheduler`) | Graceful stop | CI verification |
+|---|---|---|---|---|---|
+| **macOS** | `npx meerkat-taskpanel` / `node scripts/install/cli.mjs` / `bash install.sh` | POSIX scripts (`bin/taskd`, `bin/taskctl`, `<agent>/bin/taskctl`) | `launchd` (default) · `cron` | `SIGTERM` / `SIGINT` | `macos-latest` native (`install/test`, `tarball-install`, core suite, release smoke) |
+| **Linux** | `npx meerkat-taskpanel` / `node scripts/install/cli.mjs` / `bash install.sh` | POSIX scripts (`bin/taskd`, `bin/taskctl`, `<agent>/bin/taskctl`) | `systemd --user` (default) · `cron` | `SIGTERM` / `SIGINT` | `ubuntu-latest` authoritative full gate (Node 22/24, 80% coverage, Docker e2e, web DOM, release smoke) |
+| **Windows (native)** | `npx meerkat-taskpanel` / `node scripts/install/cli.mjs` | CRLF `.cmd` wrappers (`bin\taskd.cmd`, `bin\taskctl.cmd`, `<agent>\bin\taskctl.cmd`) | Task Scheduler (`schtasks`, default) | Cooperative `<name>.shutdown` control file | `windows-latest` native (`install/test`, `tarball-install`, core suite, release smoke) |
+| **Windows (WSL2)** | Standard Linux path (`npx meerkat-taskpanel` / `bash install.sh`) | POSIX scripts | `systemd --user` · `cron` | `SIGTERM` / `SIGINT` | Covered via Linux |
+
+#### Windows (native & WSL2)
+
+- **Native Windows (PowerShell / cmd)**: Requires Node >= 22 — no `bash` or Git Bash needed. Run `npx meerkat-taskpanel` (or `node scripts/install/cli.mjs --target all` from a checkout). The installer emits `.cmd` wrappers for `taskd`, `taskctl`, and each agent's `taskctl.cmd` shim, executes Claude's `SessionStart` hook via Node (`meerkat-taskpanel-session-start.mjs`), registers background scheduling via Windows Task Scheduler (`schtasks`, `--scheduler schtasks`) with cooperative `<name>.shutdown` draining, and uses directory junctions (with automatic copy fallback) for `--link`. Add `%USERPROFILE%\.meerkat-taskpanel\bin` to your user `PATH`.
+- **WSL2**: Runs the standard Linux install (`npx meerkat-taskpanel` or `bash install.sh`). Keep `~/.meerkat-taskpanel/.data/` and your project repos on the WSL2 Linux filesystem (for example under `~/`) rather than `/mnt/c` so SQLite WAL locking and file watching stay fast and reliable.
+
+See [`docs/ops/install.md`](docs/ops/install.md#platform-support-matrix) for details.
 
 | Agent kind | `--target` | Skill directory | Bundle |
 |---|---|---|---|
@@ -280,7 +296,7 @@ Every board write is shown before it is made and recorded `--as-human`: the comm
 ## Scheduling across agent platforms
 
 ```text
-        one supervisor per machine (launchd / systemd / cron)
+        one supervisor per machine (launchd / systemd / cron / schtasks)
              ping 60s · tick 600s · subscribe (early tick)
                                 │
                                 ▼
@@ -321,17 +337,21 @@ Full design: [`docs/scheduling.md`](docs/scheduling.md); the role layer: [`docs/
 Requires **Node >= 22** (the `node:sqlite` era). The engine is runtime zero-dependency and needs no network access — everything under `src/` uses Node builtins only. The one exception is `web/` (Vue 3 + Vite + Tailwind + daisyUI), whose build-time devDependencies the image installs offline from the committed `web/.vendor/npm-cache`; nothing from it reaches the runtime.
 
 ```bash
-node --test                          # run the smoke / contract test suite
-node scripts/verify/manifests.mjs    # validate plugin manifests
-node scripts/verify/skill.mjs        # validate the board skill's SKILL.md frontmatter
-node scripts/build.mjs               # produce dist/
+node scripts/verify/cross-platform-tests.mjs   # core cross-platform suite (macOS / Linux / Windows)
+node scripts/install/test.mjs                  # installer self-test (no bash required)
+node scripts/verify/manifests.mjs              # validate plugin manifests
+node scripts/verify/skill.mjs                  # validate the board skill's SKILL.md frontmatter
+npm run test:coverage                          # 80% line/branch/function floor (cross-platform wrapper)
+node scripts/build.mjs                         # produce dist/
 ```
 
-Or run everything at once:
+Or run the full local verification suite at once:
 
 ```bash
 npm run check
 ```
+
+See [`docs/maintenance/development.md`](docs/maintenance/development.md) for cross-platform host testing, offline `web/` builds, and daemon operations.
 
 **Contributing?** Start with [CONTRIBUTING.md](CONTRIBUTING.md) — it covers the container gate (`npm run verify:docker`), the pull-request flow and the conventions CI enforces. Contributions land under the MIT license.
 
@@ -343,13 +363,13 @@ The system record is [docs/architecture.md](docs/architecture.md) — boundaries
 |---|---|---|
 | **Engine** | `src/core/` — domain model, SQLite storage + migrations, state machine, invariants pushed down into database triggers, `openBoard()` | *landed* |
 | **CLI & local service** | `src/cli/` — the `taskctl` command surface; the loopback `taskd` it auto-starts | *landed* |
-| **Installers** | `install.sh` + `scripts/install/<actor-kind>.sh` — the claude / codex / pi agent-kind targets plus the `server` runtime, idempotent and merge-style | *landed* |
+| **Installers** | `scripts/install/cli.mjs` (pure Node.js across macOS / Linux / Windows) + `install.sh` thin wrapper — the claude / codex / pi / antigravity agent-kind targets plus the `server` runtime, idempotent and merge-style | *landed* |
 | **Markdown export** | `src/core/storage/md/` — `taskctl export md` writes one canonical card per task | *landed* |
 | **Board API & frontend** | `src/server/` — the full board HTTP API and its SSE stream; `web/` — the Vue 3 board built to `web/dist` | *landed* |
 | **supervisor + director** | `skills/meerkat-director/` and the five role skills — the external supervisor: a 60s ping, a 600s deterministic tick (SLA patrol → workflow → poll), the multi-kind session pool, and the director's dedicated decision session; drives the board through `taskctl` only | *landed* |
 | **human console** | `skills/meerkat-chat/` — the human's live view: progress, awaiting questions, pending acceptance, board health and abnormal-card triage; records the human's own words with `--as-human` | *landed* |
 | **LLM routing rules** | Route tasks to different LLMs via rules editable in the UI — match task attributes (kind, role, priority, etc.) to a target model, with available LLMs reported by the CLI per agent kind since each agent supports a different model set | *(planned)* |
-| **Run steering** | Guide an agent mid-run — a reply can land in the current turn instead of the next one: the message persists as a supplement row with a per-run receipt (delivered / failed / retryable), agents never steer themselves, and one run accepts at most a few | *(planned)* |
+| **Run steering** | Guide an agent mid-run — a reply can land in the current turn instead of the next one: the message persists as a supplement row with a per-run receipt (delivered / failed / retryable), agents never steer themselves, and one run accepts at most a few (`docs/adr/0056-run-steering.md`) | *landed* |
 | **Autopilots** | Scheduled card creation — a cron trigger plus a runbook prompt and an assignee files a real card into the existing queue on each firing: offline-tolerant (the card persists until the loop claims it) and idempotent (a lease and a unique slot block double fires; late fires are abandoned), with scheduling state kept in the database | *(planned)* |
 | **Preview environments** | A repo declares how it runs in `environments.toml` (start / ready / stop / TTL); an agent pulls up a supervised preview with its own port segment — readiness probe, TTL-bounded lifetime that survives restart — and the card carries the URL, redacted log tails and crash excerpts, so reviewing a UI change becomes opening a link | *(planned)* |
 | **Epic & evolution view** | Visual view of containers — the epic hierarchy with child-card status/progress rollup, and an evolution's round line: plan → execute → evaluate per delivery round, with synthesis reviews and the decision each round reached — so container work aggregates over both children and rounds | *(planned)* |

@@ -239,6 +239,10 @@ describe("buildDirectorSystemPrompt and buildQuestionPrompt fallback", () => {
       { actorKind: "claude", directorSkillPath: null, directorSkillLoaded: false },
     );
     assert.ok(prompt.includes(DIRECTOR_SYSTEM_PROMPT_FALLBACK));
+    assert.match(DIRECTOR_SYSTEM_PROMPT_FALLBACK, /docs\/agents\/decision-policy\.md/);
+    assert.match(DIRECTOR_SYSTEM_PROMPT_FALLBACK, /two or more answers stay defensible/i);
+    assert.match(DIRECTOR_SYSTEM_PROMPT_FALLBACK, /E3[\s\S]{0,120}director/i);
+    assert.match(DIRECTOR_SYSTEM_PROMPT_FALLBACK, /backlog[\s\S]{0,60}evolution/i);
   });
 });
 

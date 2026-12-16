@@ -30,14 +30,16 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, describe, it } from "node:test";
 
-import { SSE_SHUTDOWN_EVENT } from "../../src/foundation/constants.mjs";
+import { SSE_SHUTDOWN_EVENT, WRITER_LOCK_FILENAME } from "../../src/foundation/constants.mjs";
 import { SHUTDOWN_GRACE_MS, closeServer, createTaskd } from "../../src/server/index.mjs";
+import { parseServerArgs, stopTaskd } from "../../src/server/main.mjs";
+import { rmSyncSafe, skipOnWindows, stopChildGracefully } from "../helpers/cross-platform.mjs";
 import { formatShutdown } from "../../src/server/sse.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const tempDirs = [];
 after(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 const tempDir = () => {
   const dir = mkdtempSync(join(tmpdir(), "meerkat-taskpanel-stop-"));
@@ -78,17 +80,26 @@ async function withTimeout(promise, ms) {
 /** Read an SSE body until `predicate` holds, the stream ends, or the clock runs out. */
 async function readUntil(reader, decoder, predicate, timeoutMs) {
   let buffer = "";
+  let pending = null;
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const { value, done } = await Promise.race([
-      reader.read(),
-      new Promise((resolve) => setTimeout(() => resolve({ value: undefined, done: false }), 25)),
-    ]);
-    if (done) return { text: buffer, ended: true };
-    if (value !== undefined) buffer += decoder.decode(value, { stream: true });
-    if (predicate(buffer)) return { text: buffer, ended: false };
+  try {
+    while (Date.now() < deadline) {
+      pending ??= reader.read();
+      const chunk = await Promise.race([
+        pending,
+        new Promise((resolve) => setTimeout(() => resolve(null), 25)),
+      ]);
+      if (chunk === null) continue;
+      pending = null;
+      const { value, done } = chunk;
+      if (done) return { text: buffer, ended: true };
+      if (value !== undefined) buffer += decoder.decode(value, { stream: true });
+      if (predicate(buffer)) return { text: buffer, ended: false };
+    }
+    return { text: buffer, ended: false };
+  } finally {
+    pending?.catch(() => {});
   }
-  return { text: buffer, ended: false };
 }
 
 /** A `createTaskd` board with a client genuinely subscribed to `/api/v1/events`. */
@@ -211,7 +222,7 @@ describe("server/shutdown — the real daemon, signalled for real", () => {
     let stderr = "";
     child.stdout.on("data", (chunk) => { stdout += chunk; });
     child.stderr.on("data", (chunk) => { stderr += chunk; });
-    const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
+    const exited = new Promise((resolve) => child.on("close", (code, signal) => resolve({ code, signal })));
     return { child, exited, output: () => ({ stdout, stderr }) };
   }
 
@@ -224,7 +235,10 @@ describe("server/shutdown — the real daemon, signalled for real", () => {
     return daemon.output().stderr.match(pattern)?.[1] ?? null;
   }
 
-  it("exits 0 exactly once when two SIGTERMs arrive together", async () => {
+  it("exits 0 exactly once when two SIGTERMs arrive together", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM; graceful control-file shutdown is tested separately")) {
+      return;
+    }
     const dir = tempDir();
     const daemon = startDaemon(dir);
     try {
@@ -251,11 +265,14 @@ describe("server/shutdown — the real daemon, signalled for real", () => {
       assert.equal(completes.length, 1, "the board is closed and the exit is reported once");
       assert.equal(existsSync(join(dir, "runtime.json")), false, "the pointer was removed");
     } finally {
-      if (daemon.child.exitCode === null && daemon.child.signalCode === null) daemon.child.kill("SIGKILL");
+      await stopChildGracefully(daemon.child, { shutdownDir: dir, shutdownName: "taskd" });
     }
   });
 
-  it("exits 0 on SIGTERM inside the 5 s budget and leaves no -wal behind", async () => {
+  it("exits 0 on SIGTERM inside the 5 s budget and leaves no -wal behind", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM; graceful control-file shutdown is tested separately")) {
+      return;
+    }
     const dir = tempDir();
     const child = spawn(process.execPath, [join(REPO_ROOT, "src", "server", "main.mjs")], {
       cwd: REPO_ROOT,
@@ -272,7 +289,7 @@ describe("server/shutdown — the real daemon, signalled for real", () => {
     let stderr = "";
     child.stdout.on("data", (chunk) => { stdout += chunk; });
     child.stderr.on("data", (chunk) => { stderr += chunk; });
-    const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
+    const exited = new Promise((resolve) => child.on("close", (code, signal) => resolve({ code, signal })));
 
     try {
       // The address is a structured field on stderr now (`event=startup url=…`);
@@ -312,7 +329,52 @@ describe("server/shutdown — the real daemon, signalled for real", () => {
       assert.equal(existsSync(join(dir, "runtime.json")), false, "the pointer was removed on the way out");
       void reader;
     } finally {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await stopChildGracefully(child, { shutdownDir: dir, shutdownName: "taskd" });
     }
+  });
+
+  it("exits 0 cleanly via the cross-platform control file (win32 graceful channel) and cleans up WAL, lock and pointer", async () => {
+    const dir = tempDir();
+    const daemon = startDaemon(dir);
+    try {
+      const url = await waitForLine(daemon, /url=(http:\/\/\S+)/);
+      assert.ok(url, `the daemon never reported a URL\n${daemon.output().stderr}`);
+      assert.equal(existsSync(join(dir, WRITER_LOCK_FILENAME)), true, "write lock exists while running");
+      assert.equal(existsSync(join(dir, "runtime.json")), true, "runtime pointer exists while running");
+
+      const stopOutcome = await stopTaskd({
+        dataDir: dir,
+        platform: "win32",
+        timeoutMs: 5_000,
+      });
+      assert.equal(stopOutcome.ok, true);
+      assert.equal(stopOutcome.method, "control-file");
+
+      const outcome = await withTimeout(daemon.exited, 5_000);
+      assert.notEqual(outcome, "timeout", "control-file shutdown must exit promptly");
+      assert.equal(outcome.code, 0, `exit code ${outcome.code}, signal ${outcome.signal}`);
+      assert.match(daemon.output().stderr, /event=shutdown_signal .*taskd_shutdown — closing/);
+      assert.equal(
+        readdirSync(dir).some((name) => name.endsWith("-wal")),
+        false,
+        "graceful control-file shutdown checkpoints SQLite cleanly",
+      );
+      assert.equal(existsSync(join(dir, "runtime.json")), false, "runtime pointer removed");
+      assert.equal(existsSync(join(dir, WRITER_LOCK_FILENAME)), false, "writer lock released");
+      assert.equal(existsSync(join(dir, "taskd.shutdown")), false, "control file cleaned up");
+    } finally {
+      await stopChildGracefully(daemon.child, { shutdownDir: dir, shutdownName: "taskd" });
+    }
+  });
+
+  it("parses direct server CLI arguments for Windows Task Scheduler XML launches", () => {
+    assert.deepEqual(
+      parseServerArgs(["--data-dir", "C:\\Users\\alice\\.data", "--runtime-pointer", "C:\\Users\\alice\\runtime.json", "--env-file", "C:\\Users\\alice\\.env"]),
+      {
+        dataDir: "C:\\Users\\alice\\.data",
+        runtimePointer: "C:\\Users\\alice\\runtime.json",
+        envFile: "C:\\Users\\alice\\.env",
+      },
+    );
   });
 });

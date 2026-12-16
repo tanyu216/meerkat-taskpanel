@@ -19,7 +19,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -32,6 +31,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
+
+import { chmodPosix, mergeEnv, prependPath, rmSyncSafe, skipOnWindows, writeFakeCli } from "../helpers/cross-platform.mjs";
 
 import { readOpenQuestions, readPendingIntake } from "../../src/orchestrator/board.mjs";
 import { TASK_GC_META_FILE } from "../../src/foundation/card-brief.mjs";
@@ -58,7 +59,7 @@ import {
 } from "../../src/orchestrator/board-port.mjs";
 import { createDeferralRecorder, readDeferralLedger } from "../../src/orchestrator/deferrals.mjs";
 import { holdCard, releaseCard } from "../../src/orchestrator/holds.mjs";
-import { claimCards, enqueueCard, QUEUE_FILES, readCards } from "../../src/orchestrator/queue.mjs";
+import { claimCards, enqueueCard, QUEUE_FILES, questionDispatches, readCards } from "../../src/orchestrator/queue.mjs";
 import { findWorkspace, upsertWorkspaceRecord } from "../../src/orchestrator/workspace.mjs";
 import {
   runIntakeTick,
@@ -93,7 +94,7 @@ function tempDir(prefix) {
 }
 
 after(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 /** A taskctl stand-in that records its argv and answers every read with empty data. */
@@ -158,7 +159,7 @@ function runEntry(entry, args, env = {}, subcommand = null) {
     ],
     {
       encoding: "utf8",
-      env: { ...process.env, ...env },
+      env: mergeEnv(process.env, env),
     },
   );
 }
@@ -166,7 +167,7 @@ function runEntry(entry, args, env = {}, subcommand = null) {
 function runSupervisor(args, env = {}) {
   return spawnSync(process.execPath, [join(ROOT, "src", "orchestrator", "supervisor.mjs"), ...args], {
     encoding: "utf8",
-    env: { ...process.env, ...env },
+    env: mergeEnv(process.env, env),
   });
 }
 
@@ -784,7 +785,7 @@ describe("ping and continue entries", () => {
     writeFileSync(state, JSON.stringify({ version: 1, running: {} }));
     // A dead board: connection refused is immediate, so the 1 s probe bound is
     // not what this test spends time on.
-    const env = { ...process.env, HOME: dir, TASKD_URL: "http://127.0.0.1:1" };
+    const env = mergeEnv(process.env, { HOME: dir, USERPROFILE: dir, TASKD_URL: "http://127.0.0.1:1" });
     const argv = [
       join(ROOT, "src", "orchestrator", "supervisor.mjs"),
       "--actor-kind", "claude", "--agent", "alice", "--ping-only", "--once",
@@ -815,7 +816,7 @@ describe("ping and continue entries", () => {
       "--repo", dir, "--state", join(dir, "state.json"),
       "--log", join(dir, "log"), "--continue-state", join(dir, "continue.state.json"),
       "--dry-run",
-    ], { TP_FAKE_CLAUDE: record, PATH: `${bin}:${process.env.PATH}` });
+    ], { TP_FAKE_CLAUDE: record, PATH: prependPath(bin) });
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stderr, /tick: would run patrol → workflow → poll on claude/);
     assert.equal(existsSync(record), false, "dry-run spawns no agent");
@@ -1176,12 +1177,17 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
 
     poll();
     assert.equal(routeRows().length, 1, "the first window routes the card");
+    assert.equal(routeRows()[0].status, "pending");
+    assert.equal(questionDispatches(dir, "route:T-9"), 1);
     finishRows();
     poll();
-    assert.equal(routeRows().length, 2, "the second window dispatches once more");
+    assert.equal(routeRows().length, 1, "the second window replaces the terminal row in place (TP-0806)");
+    assert.equal(routeRows()[0].status, "pending", "the second window dispatches once more");
+    assert.equal(questionDispatches(dir, "route:T-9"), 2);
     finishRows();
     poll();
-    assert.equal(routeRows().length, 2, "the third window is capped");
+    assert.equal(routeRows().length, 1, "the third window is capped");
+    assert.equal(questionDispatches(dir, "route:T-9"), 2);
     assert.equal(routeRows().some((row) => row.status === "pending"), false);
   });
 
@@ -3367,12 +3373,13 @@ describe("the resident poll dispatch", () => {
 describe("the tick runs the passes in-process", () => {
   function fakeClaude(dir) {
     const bin = join(dir, "bin");
-    mkdirSync(bin, { recursive: true });
     const record = join(dir, "args.txt");
-    const script = join(bin, "claude");
-    writeFileSync(script, '#!/bin/sh\nprintf "%s\\n" "$@" > "$TP_FAKE_CLAUDE"\n', "utf8");
-    chmodSync(script, 0o755);
-    return { bin, record, env: { TP_FAKE_CLAUDE: record, PATH: `${bin}:${process.env.PATH}` } };
+    writeFakeCli(
+      bin,
+      "claude",
+      'import { writeFileSync } from "node:fs";\nwriteFileSync(process.env.TP_FAKE_CLAUDE, process.argv.slice(2).join("\\n") + "\\n", "utf8");',
+    );
+    return { bin, record, env: { TP_FAKE_CLAUDE: record, PATH: prependPath(bin) } };
   }
 
   function tickArgs(dir, extra = []) {
@@ -4270,7 +4277,8 @@ describe("continue — a failed pass is one record, not a dead tick (TP-0335 mat
     assert.equal(existsSync(join(dir, "continue.state.json")), false);
   });
 
-  it("B5 · one IO failure on the ping tick is one record and the next tick prunes", () => {
+  it("B5 · one IO failure on the ping tick is one record and the next tick prunes", (t) => {
+    if (skipOnWindows(t)) return;
     const base = tempDir("tp-ping-io-");
     const stateDir = join(base, "state");
     mkdirSync(stateDir, { recursive: true });
@@ -4305,12 +4313,12 @@ describe("continue — a failed pass is one record, not a dead tick (TP-0335 mat
       );
 
     // The one IO failure: the registry write cannot happen.
-    chmodSync(stateDir, 0o555);
+    chmodPosix(stateDir, 0o555);
     let first;
     try {
       first = run();
     } finally {
-      chmodSync(stateDir, 0o755);
+      chmodPosix(stateDir, 0o755);
     }
     assert.equal(first.status, 1, first.stderr);
     assert.match(first.stderr, /ping error/);

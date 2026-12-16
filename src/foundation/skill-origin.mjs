@@ -28,6 +28,8 @@
  * Node builtins only; no I/O.
  */
 
+import { isAbsoluteForPlatform } from "./fs-atomic.mjs";
+
 /** The schema marker every ledger carries. A different one is "not ours". */
 export const SKILL_ORIGIN_SCHEMA = "meerkat-skill-origin/1";
 
@@ -109,7 +111,13 @@ function originOf(raw, field, errors) {
       return undefined;
     }
     const segments = raw.path.split("/");
-    if (raw.path.startsWith("/") || segments.some((segment) => segment === "" || segment === "..")) {
+    if (
+      raw.path.startsWith("/") ||
+      raw.path.includes("\\") ||
+      /^[A-Za-z]:/.test(raw.path) ||
+      isAbsoluteForPlatform(raw.path, "win32") ||
+      segments.some((segment) => segment === "" || segment === "..")
+    ) {
       errors.push(`${field}.path must be relative and stay inside the source`);
       return undefined;
     }
@@ -133,7 +141,7 @@ function originOf(raw, field, errors) {
  * @param {number} index
  * @param {string[]} errors
  */
-function normalizeEntry(raw, index, errors) {
+function normalizeEntry(raw, index, errors, options = {}) {
   if (!isObject(raw)) {
     errors.push(`skills[${index}] is not an object`);
     return undefined;
@@ -147,7 +155,8 @@ function normalizeEntry(raw, index, errors) {
   // The ledger is machine-local state: an absolute path is what points at the
   // one installed copy, and a relative one would silently re-anchor to
   // whatever directory the next reader runs from.
-  if (dir === "" || !dir.startsWith("/")) {
+  const platform = options.platform ?? process.platform;
+  if (dir === "" || !isAbsoluteForPlatform(dir, platform)) {
     errors.push(`skills[${index}].dir must be an absolute path`);
     return undefined;
   }
@@ -181,7 +190,7 @@ function normalizeEntry(raw, index, errors) {
  * @param {unknown} raw
  * @returns {{ok: true, ledger: object} | {ok: false, code: string, message: string}}
  */
-export function normalizeSkillOriginLedger(raw) {
+export function normalizeSkillOriginLedger(raw, options = {}) {
   if (!isObject(raw)) {
     return { ok: false, code: "schema", message: "the skill origin ledger is not a JSON object" };
   }
@@ -210,7 +219,7 @@ export function normalizeSkillOriginLedger(raw) {
   const errors = [];
   const byName = new Map();
   for (const [index, rawEntry] of entries.entries()) {
-    const skill = normalizeEntry(rawEntry, index, errors);
+    const skill = normalizeEntry(rawEntry, index, errors, options);
     if (skill === undefined) continue;
     if (byName.has(skill.name)) {
       errors.push(`duplicate skill name ${skill.name}`);
@@ -243,7 +252,7 @@ export const SKILL_ORIGIN_WRITE_SCHEMA = "meerkat-skill-origin-write/1";
  * @returns {{ok: true, payload: {records: object[], forget: string[], updated_by: string}}
  *   | {ok: false, message: string}}
  */
-export function normalizeSkillOriginWrite(raw) {
+export function normalizeSkillOriginWrite(raw, options = {}) {
   if (!isObject(raw)) return { ok: false, message: "the skill origin write payload is not a JSON object" };
   if (raw.schema !== SKILL_ORIGIN_WRITE_SCHEMA) {
     return { ok: false, message: `the payload does not carry the "${SKILL_ORIGIN_WRITE_SCHEMA}" marker` };
@@ -257,7 +266,7 @@ export function normalizeSkillOriginWrite(raw) {
   const errors = [];
   const records = [];
   for (const [index, rawRecord] of (raw.records ?? []).entries()) {
-    const record = normalizeEntry(rawRecord, index, errors);
+    const record = normalizeEntry(rawRecord, index, errors, options);
     if (record !== undefined) records.push(record);
   }
   const forget = [];

@@ -10,7 +10,8 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rmSyncSafe, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -133,6 +134,16 @@ rl.on("line", (line) => {
       jsonrpc: "2.0",
       id: msg.id,
       result: { sessionId: sid, models: { currentModelId: "gemini-3-pro" } },
+    });
+    return;
+  }
+
+  if (msg.method === "session/set_model") {
+    appendFileSync(join(base, "set-model.jsonl"), JSON.stringify(msg.params) + "\\n");
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { models: { currentModelId: msg.params?.modelId ?? "gemini-3-pro" } },
     });
     return;
   }
@@ -397,9 +408,7 @@ rl.on("line", (line) => {
 
 function makeFake() {
   const dir = mkdtempSync(join(tmpdir(), "tp-agy-fake-"));
-  const bin = join(dir, "agy");
-  writeFileSync(bin, FAKE);
-  chmodSync(bin, 0o755);
+  const bin = writeFakeCli(dir, "agy", FAKE);
   return { dir, bin };
 }
 
@@ -420,7 +429,7 @@ describe("antigravity adapter — pure helpers", () => {
       assert.equal(skillSystemPrompt(null, null), null);
       assert.equal(skillSystemPrompt("/nonexistent/SKILL.md", "Only card"), "Only card");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -523,8 +532,8 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       const skills = events.filter((e) => e.type === "skill");
       assert.equal(skills.length, 2);
       assert.equal(skills[0].partial, true);
-      assert.ok(skills[0].path.endsWith("/.gemini/config/skills/linus/SKILL.md"));
-      assert.ok(skills[1].path.endsWith("/.agents/skills/meerkat-cli/SKILL.md"));
+      assert.ok(skills[0].path.replace(/\\/g, "/").endsWith("/.gemini/config/skills/linus/SKILL.md"));
+      assert.ok(skills[1].path.replace(/\\/g, "/").endsWith("/.agents/skills/meerkat-cli/SKILL.md"));
 
       // Permission request was auto-approved with allow_always
       const perms = JSON.parse(readFileSync(join(fake.dir, "permissions.jsonl"), "utf8").trim());
@@ -541,7 +550,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.equal(closed.sessionId, "agy-1");
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -564,7 +573,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.deepEqual(calls, ["session/resume", "session/load"]);
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -582,7 +591,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.equal(res.resumeFailed, true);
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -600,7 +609,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.equal(cancelled.sessionId, "agy-1");
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -619,7 +628,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.notEqual(s1.pid, s3.pid);
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -633,7 +642,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.match(res.error, /refusal/);
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -667,7 +676,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.match(res.error, /session not found/);
     } finally {
       await poolFail.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -700,7 +709,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.match(res.error, /auth required/);
     } finally {
       await poolInitFail.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -737,7 +746,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
     } finally {
       await pool.close();
       assert.equal(pool.size, 0);
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -765,7 +774,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.deepEqual(reply, {});
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -795,7 +804,7 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.equal(usageEvents[2].costUsd, 0.065);
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 });
@@ -816,7 +825,7 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.equal(res.ok, true);
       await pool.close();
     } finally {
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
@@ -847,17 +856,16 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.notEqual(directorEnv.pid, workerEnv.pid);
     } finally {
       await pool.close();
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
     }
   });
 
   it("suppresses idle budget while an ACP tool_call is in flight and converges true idle hangs (BM-10)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "tp-agy-wd-"));
-    const bin = join(dir, "fake-agy-wd");
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env node
-      import { createInterface } from "node:readline";
+    const bin = writeFakeCli(
+      dir,
+      "fake-agy-wd",
+      `import { createInterface } from "node:readline";
       const rl = createInterface({ input: process.stdin });
       const send = (obj) => console.log(JSON.stringify(obj));
       rl.on("line", (line) => {
@@ -877,11 +885,8 @@ describe("antigravity integration — platforms & kind-session registry", () => 
           return;
         }
         if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
-      });
-      `,
-      "utf8",
+      });`,
     );
-    chmodSync(bin, 0o755);
 
     const pool = createAntigravityPool({ bin, log: () => {} });
     try {
@@ -904,17 +909,16 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.equal(hangRes.timeoutKind, "idle");
     } finally {
       await pool.close();
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
   it("ignores delayed cancelled session/prompt RPC response from a timed-out turn so the next turn is not hijacked (BM-10)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "tp-agy-late-"));
-    const bin = join(dir, "fake-agy-late");
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env node
-      import { createInterface } from "node:readline";
+    const bin = writeFakeCli(
+      dir,
+      "fake-agy-late",
+      `import { createInterface } from "node:readline";
       const rl = createInterface({ input: process.stdin });
       const send = (obj) => console.log(JSON.stringify(obj));
       let pendingHangId = null;
@@ -948,11 +952,8 @@ describe("antigravity integration — platforms & kind-session registry", () => 
           }
         }
         if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
-      });
-      `,
-      "utf8",
+      });`,
     );
-    chmodSync(bin, 0o755);
 
     const events = [];
     const pool = createAntigravityPool({ bin, log: () => {}, onEvent: (e) => events.push(e) });
@@ -980,7 +981,7 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.equal(staleUsage.length, 0, "stale turn 1 usage must not be emitted into turn 2");
     } finally {
       await pool.close();
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -1061,7 +1062,178 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.equal(vMis.reason, CAPABILITY_REASON.RESUME_SESSION_ID_MISMATCH);
     } finally {
       await Promise.all([poolOk.close(), poolMissing.close(), poolFail.close(), poolMismatch.close()]);
-      rmSync(fake.dir, { recursive: true, force: true });
+      rmSyncSafe(fake.dir);
+    }
+  });
+
+  it("calls session/set_model after open only when requested model differs from currentModelId (ADR 0055)", async () => {
+    const fake = makeFake();
+    const events = [];
+    const pool = createAntigravityPool({
+      bin: fake.bin,
+      log: () => {},
+      onEvent: (ev) => events.push(ev),
+    });
+    try {
+      // 1. Different model requested -> invokes session/set_model
+      const s1 = pool.openSession({ cwd: fake.dir, model: "gemini-3-flash" });
+      assert.equal((await s1.send("hello")).ok, true);
+      const setModelCalls = readFileSync(join(fake.dir, "set-model.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.equal(setModelCalls.length, 1);
+      assert.equal(setModelCalls[0].modelId, "gemini-3-flash");
+      assert.equal(events.find((e) => e.type === "init" && e.sessionId === s1.sessionId)?.model, "gemini-3-flash");
+
+      // 2. Same model as currentModelId ("gemini-3-pro") -> skips session/set_model
+      const s2 = pool.openSession({ cwd: fake.dir, model: "gemini-3-pro" });
+      assert.equal((await s2.send("hello")).ok, true);
+      const afterSecond = readFileSync(join(fake.dir, "set-model.jsonl"), "utf8")
+        .trim()
+        .split("\n");
+      assert.equal(afterSecond.length, 1, "must not call session/set_model when currentModelId already matches");
+    } finally {
+      await pool.close();
+      rmSyncSafe(fake.dir);
+    }
+  });
+});
+
+describe("antigravity adapter — TP-0800 sessions cleanup, idle server eviction, crash rebuild, and grandchild reaping", () => {
+  function isPidAlive(pid) {
+    if (!Number.isInteger(pid) || pid <= 1) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return err?.code === "EPERM";
+    }
+  }
+
+  it("drops pool.size on session.close(), keeps shared ACP server alive until last session closes, and evicts idle server", async () => {
+    const fake = makeFake();
+    const pool = createAntigravityPool({
+      opts: { closeStdinGraceMs: 80, closeTermGraceMs: 80, closeKillGraceMs: 1000 },
+      bin: fake.bin,
+      log: () => {},
+    });
+    try {
+      const s1 = pool.openSession({ cwd: fake.dir, agentEnv: { TASKCTL_AGENT: "Worker" } });
+      const s2 = pool.openSession({ cwd: fake.dir, agentEnv: { TASKCTL_AGENT: "Worker" } });
+      assert.equal((await s1.send("hello")).ok, true);
+      assert.equal((await s2.send("hello")).ok, true);
+      const serverPid = s1.pid;
+      assert.equal(s2.pid, serverPid);
+      assert.equal(pool.size, 2);
+      assert.deepEqual(pool.pids, [serverPid]);
+
+      await s1.close();
+      assert.equal(pool.size, 1);
+      assert.deepEqual(pool.pids, [serverPid]);
+      assert.equal(isPidAlive(serverPid), true);
+      assert.equal((await s2.send("still working")).ok, true);
+
+      await s2.close();
+      assert.equal(pool.size, 0);
+      assert.deepEqual(pool.pids, []);
+      assert.equal(isPidAlive(serverPid), false, "idle ACP server must be evicted and terminated when last session closes");
+    } finally {
+      await pool.close();
+      rmSyncSafe(fake.dir);
+    }
+  });
+
+  it("removes crashed ACP server from cache so the same agentEnv rebuilds cleanly and reaps grandchildren on POSIX", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-agy-tp0800-"));
+    t.after(() => rmSyncSafe(dir));
+    const bin = writeFakeCli(
+      dir,
+      "agy-tp0800",
+      `import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+let seq = 1;
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { version: "1.5.23" } } });
+  }
+  if (msg.method === "session/new") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "agy-" + (seq++) } });
+  }
+  if (msg.method === "session/close") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  }
+  if (msg.method === "session/prompt") {
+    const sid = msg.params?.sessionId;
+    const text = String(msg.params?.prompt?.[0]?.text ?? "");
+    if (text === "CRASH") process.exit(1);
+    let reply = "pid:" + process.pid;
+    if (text === "SPAWN_GC") {
+      const gc = spawn(process.execPath, ["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);'], {
+        stdio: "ignore",
+      });
+      reply = String(gc.pid);
+    }
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } } },
+    });
+    return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+  if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+});`,
+    );
+
+    const pool = createAntigravityPool({
+      opts: { closeStdinGraceMs: 80, closeTermGraceMs: 80, closeKillGraceMs: 1000 },
+      bin,
+      log: () => {},
+    });
+    t.after(() => pool.close());
+
+    const s1 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "Reviewer" } });
+    const r1 = await s1.send("hello");
+    assert.equal(r1.ok, true);
+    const oldPid = s1.pid;
+
+    // Crash ACP server -> sessions cleared and dead server removed from servers Map.
+    const crashed = await s1.send("CRASH");
+    assert.equal(crashed.ok, false);
+    assert.equal(pool.size, 0);
+    assert.deepEqual(pool.pids, []);
+
+    // Same agentEnv immediately spawns a fresh healthy ACP server.
+    const s2 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "Reviewer" } });
+    const r2 = await s2.send("hello");
+    assert.equal(r2.ok, true, `rebuilt ACP server should succeed: ${r2.error}`);
+    const newPid = s2.pid;
+    assert.notEqual(newPid, oldPid);
+    assert.equal(r2.result, `pid:${newPid}`);
+
+    // On POSIX, stubborn grandchild spawned under ACP server is killed when idle server is evicted.
+    let gcPid = null;
+    if (process.platform !== "win32") {
+      const gcOut = await s2.send("SPAWN_GC");
+      assert.equal(gcOut.ok, true);
+      gcPid = Number(gcOut.result);
+      assert.equal(isPidAlive(gcPid), true);
+      t.after(() => {
+        try {
+          if (gcPid) process.kill(gcPid, "SIGKILL");
+        } catch {}
+      });
+    }
+
+    await s2.close();
+    assert.equal(pool.size, 0);
+    assert.deepEqual(pool.pids, []);
+    assert.equal(isPidAlive(newPid), false);
+    if (gcPid !== null) {
+      assert.equal(isPidAlive(gcPid), false, "grandchild spawned by ACP server must not escape to PID 1");
     }
   });
 });

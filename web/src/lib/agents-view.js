@@ -245,7 +245,7 @@ function runOutcomeOf(session) {
  * ordered newest-first.
  *
  * @param {object[]} sessions wire session rows from `GET /api/v1/sessions`
- * @param {{since?: string|null, now?: number, limit?: number}} [options]
+ * @param {{since?: string|null, now?: number, limit?: number, tasksById?: Map<string, {identifier?: string, title?: string}>}} [options]
  */
 export function buildRunRows(sessions, options = {}) {
   const now = options.now ?? Date.now();
@@ -310,9 +310,30 @@ export function buildRunRows(sessions, options = {}) {
           : null);
     const started = startedIso ? timeLadder(startedIso, now, TIME_RUNGS_THREE) : null;
 
+    const fallbackTask =
+      options.tasksById instanceof Map && typeof session.task_id === "string"
+        ? options.tasksById.get(session.task_id)
+        : null;
+    const rawTaskIdentifier =
+      typeof session.task_identifier === "string" && session.task_identifier !== ""
+        ? session.task_identifier
+        : typeof fallbackTask?.identifier === "string" && fallbackTask.identifier !== ""
+          ? fallbackTask.identifier
+          : null;
+    const taskTitle =
+      typeof session.task_title === "string" && session.task_title !== ""
+        ? session.task_title
+        : typeof fallbackTask?.title === "string"
+          ? fallbackTask.title
+          : "";
+
     return {
       id: session.id ?? session.session_id,
       sessionId: session.session_id ?? session.id ?? "",
+      taskId: typeof session.task_id === "string" && session.task_id !== "" ? session.task_id : null,
+      taskIdentifier: rawTaskIdentifier,
+      taskDisplay: rawTaskIdentifier ? identifierText(rawTaskIdentifier) : null,
+      taskTitle,
       owner,
       platform,
       outcome,

@@ -10,6 +10,8 @@
  * Verified against codex-cli 0.161.0 (`app-server generate-json-schema`).
  */
 
+import { SUPPLEMENT_FAILURE_REASON } from "../../foundation/board-vocabulary.mjs";
+import { isValidModelId } from "../../foundation/llm-routing.mjs";
 import { CAPABILITY_REASON, RESUME_VERDICT } from "../adapter-capabilities.mjs";
 import { composeRoleSystemPrompt, createJsonRpcAdapter } from "../kind-session.mjs";
 
@@ -42,6 +44,9 @@ export function skillDeveloperInstructions(skillPath, systemPrompt) {
  */
 export function threadStartParams(input) {
   const params = { cwd: input.cwd, ...threadPolicy() };
+  if (typeof input.model === "string" && isValidModelId(input.model.trim())) {
+    params.model = input.model.trim();
+  }
   if (typeof input.developerInstructions === "string" && input.developerInstructions !== "") {
     params.developerInstructions = input.developerInstructions;
   }
@@ -51,11 +56,14 @@ export function threadStartParams(input) {
 /**
  * `thread/resume` params for one stored session.
  *
- * @param {{opts?: object, cwd?: string, threadId: string, developerInstructions?: string|null}} input
+ * @param {{opts?: object, cwd?: string, threadId: string, model?: string|null, developerInstructions?: string|null}} input
  */
 export function threadResumeParams(input) {
   const params = { threadId: input.threadId, ...threadPolicy() };
   if (typeof input.cwd === "string" && input.cwd !== "") params.cwd = input.cwd;
+  if (typeof input.model === "string" && isValidModelId(input.model.trim())) {
+    params.model = input.model.trim();
+  }
   if (typeof input.developerInstructions === "string" && input.developerInstructions !== "") {
     params.developerInstructions = input.developerInstructions;
   }
@@ -144,6 +152,50 @@ const codexPool = createJsonRpcAdapter({
   capabilities: {
     terminalObserved: true,
     resumeRejected: true,
+    async supplement(input, ctx) {
+      if (ctx.closed || ctx.state.threadId === null || !ctx.isCurrentTurn()) {
+        return { ok: false, retryable: false, reason: SUPPLEMENT_FAILURE_REASON.SESSION_CLOSED };
+      }
+      if (ctx.state.turnId === null) {
+        return { ok: false, retryable: true, reason: SUPPLEMENT_FAILURE_REASON.TURN_NOT_READY };
+      }
+      const text = typeof input === "string" ? input : String(input?.text ?? input?.body ?? "");
+      try {
+        await ctx.rpc.request("turn/steer", {
+          threadId: ctx.state.threadId,
+          expectedTurnId: ctx.state.turnId,
+          input: [{ type: "text", text }],
+        });
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (
+          ctx.closed ||
+          /no active turn|turn.*(ended|completed|not found|closed)|expectedTurnId|stale/i.test(msg)
+        ) {
+          return {
+            ok: false,
+            retryable: false,
+            reason: SUPPLEMENT_FAILURE_REASON.SESSION_CLOSED,
+            error: msg,
+          };
+        }
+        if (/not ready|starting|busy|try again/i.test(msg)) {
+          return {
+            ok: false,
+            retryable: true,
+            reason: SUPPLEMENT_FAILURE_REASON.TURN_NOT_READY,
+            error: msg,
+          };
+        }
+        return {
+          ok: false,
+          retryable: false,
+          reason: SUPPLEMENT_FAILURE_REASON.REJECTED_BY_RUNTIME,
+          error: msg,
+        };
+      }
+    },
   },
 
   async handshake({ requestRaw, notifyRaw }) {
@@ -157,11 +209,11 @@ const codexPool = createJsonRpcAdapter({
   onServerRequest: serverReply,
   routeKey: (_method, params) => params?.threadId ?? params?.thread?.id,
 
-  async open({ opts, cwd, sessionId: resumeId, composedPrompt }, ctx) {
+  async open({ opts, cwd, sessionId: resumeId, composedPrompt, model }, ctx) {
     const params =
       resumeId === null
-        ? threadStartParams({ opts, cwd, developerInstructions: composedPrompt })
-        : threadResumeParams({ opts, cwd, threadId: resumeId, developerInstructions: composedPrompt });
+        ? threadStartParams({ opts, cwd, model, developerInstructions: composedPrompt })
+        : threadResumeParams({ opts, cwd, threadId: resumeId, model, developerInstructions: composedPrompt });
     const method = resumeId === null ? "thread/start" : "thread/resume";
     let result;
     try {
@@ -207,6 +259,7 @@ const codexPool = createJsonRpcAdapter({
 
   send(prompt, ctx) {
     ctx.state.text = "";
+    ctx.state.turnId = null;
     return ctx.rpc
       .request("turn/start", turnStartParams({ threadId: ctx.state.threadId, prompt }))
       .then((result) => {
@@ -217,6 +270,7 @@ const codexPool = createJsonRpcAdapter({
 
   onNotification(method, params, ctx) {
     if (method === "turn/completed" && params?.threadId === ctx.state.threadId) {
+      ctx.state.turnId = null;
       ctx.markTerminalObserved();
       const turn = params.turn ?? {};
       const failed = turn.status === "failed";

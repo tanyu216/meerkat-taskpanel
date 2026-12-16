@@ -27,6 +27,7 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, describe, it } from "node:test";
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 
 import { DomainError } from "../../src/foundation/errors.mjs";
 import { createTaskd } from "../../src/server/index.mjs";
@@ -49,7 +50,7 @@ before(async () => {
 after(async () => {
   if (taskd) await taskd.close();
   for (const board of matrixBoards) await board.close();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 const asAgent = (id) => ({ "x-taskctl-actor": JSON.stringify({ kind: "agent", id }) });

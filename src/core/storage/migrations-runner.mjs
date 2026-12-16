@@ -64,7 +64,7 @@ const FOREIGN_KEYS_OFF = /^[ \t]*--[ \t]*@foreign-keys:[ \t]*off[ \t]*$/m;
 
 /** @param {string} sql */
 export function wantsForeignKeysOff(sql) {
-  return FOREIGN_KEYS_OFF.test(String(sql));
+  return FOREIGN_KEYS_OFF.test(normalizeSql(sql));
 }
 
 /**

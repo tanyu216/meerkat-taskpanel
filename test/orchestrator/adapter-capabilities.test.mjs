@@ -12,10 +12,12 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+
+import { writeFakeCli } from "../helpers/cross-platform.mjs";
 
 import {
   CAPABILITY_REASON,
@@ -44,10 +46,7 @@ function makeTempDir() {
 }
 
 function makeFakeCli(dir, name, body) {
-  const file = join(dir, name);
-  writeFileSync(file, `#!/usr/bin/env node\n${body}\n`, "utf8");
-  chmodSync(file, 0o755);
-  return file;
+  return writeFakeCli(dir, name, body);
 }
 
 after(() => {
@@ -225,10 +224,18 @@ describe("adapter-capabilities — Nil = fail-closed for every optional callback
     assert.equal(supOk.supported, true);
     assert.equal(supOk.delivered, true);
 
+    supplementReturn = { ok: false, retryable: true, reason: "turn_not_ready", error: "starting" };
+    const supRetry = await invokeSupplement(handle, { text: "steer" });
+    assert.equal(supRetry.ok, false);
+    assert.equal(supRetry.supported, true);
+    assert.equal(supRetry.retryable, true);
+    assert.equal(supRetry.reason, "turn_not_ready");
+
     supplementReturn = { ok: false, reason: "queue_full", error: "buffer full" };
     const supDenied = await invokeSupplement(handle, { text: "steer" });
     assert.equal(supDenied.ok, false);
     assert.equal(supDenied.supported, true);
+    assert.equal(supDenied.retryable, false);
     assert.equal(supDenied.reason, "queue_full");
     assert.equal(supDenied.error, "buffer full");
 
@@ -336,17 +343,17 @@ describe("adapter-capabilities — opt-in undetectable list vs tri-state backend
 });
 
 describe("adapter-capabilities — existing resident adapter declarations", () => {
-  it("declares honest capability matrices for claude, codex, antigravity, and pi (BM-12 supplement stays null)", async () => {
+  it("declares honest capability matrices for claude, codex, antigravity, and pi (BM-12)", async () => {
     const expected = {
       claude: {
-        supplement: false,
+        supplement: true,
         terminalObserved: true,
         resumeRejected: true,
         interrupt: true,
         resumeRejectionUndetectable: false,
       },
       codex: {
-        supplement: false,
+        supplement: true,
         terminalObserved: true,
         resumeRejected: true,
         interrupt: true,
@@ -360,7 +367,7 @@ describe("adapter-capabilities — existing resident adapter declarations", () =
         resumeRejectionUndetectable: false,
       },
       pi: {
-        supplement: false,
+        supplement: true,
         terminalObserved: true,
         resumeRejected: false,
         interrupt: true,

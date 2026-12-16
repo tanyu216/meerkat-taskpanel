@@ -1,0 +1,37 @@
+# Normalize line endings across macOS, Linux and Windows checkouts.
+* text=auto eol=lf
+
+# Shell scripts must stay LF or bash/sh fails on Windows/WSL/containers.
+*.sh text eol=lf
+
+# Source, config and documentation stay LF.
+*.mjs text eol=lf
+*.js text eol=lf
+*.cjs text eol=lf
+*.ts text eol=lf
+*.vue text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.sql text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.txt text eol=lf
+
+# Windows batch and PowerShell scripts use CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary assets are never text-normalized.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.tgz binary

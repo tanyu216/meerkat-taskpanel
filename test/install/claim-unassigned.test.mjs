@@ -13,11 +13,14 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
+import { mergeEnv, prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
+import { claimUnassignedValue } from "../../scripts/install/lib/orchestrator.mjs";
+import { createLineReader } from "../../scripts/install/lib/wizard.mjs";
 
 const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarness({
   prefix: "meerkat-taskpanel-claim-",
@@ -29,22 +32,18 @@ after(cleanup);
 
 /** An executable fake agent CLI that does nothing and exits 0. */
 function makeFakeCli(binDir, name) {
-  const dest = join(binDir, name);
-  writeFileSync(dest, `#!/usr/bin/env bash\nexit 0\n`, "utf8");
-  chmodSync(dest, 0o755);
-  return dest;
+  return writeFakeCli(binDir, name, "process.exit(0);");
 }
 
 /** An environment that sees fake agent CLIs and installs into an isolated home. */
 function installEnv(home, bin) {
-  return {
-    ...process.env,
+  return mergeEnv(process.env, {
     MEERKAT_TASKPANEL_TARGET_HOME: home,
     // The taskd guard loads a real OS unit on install; its own cases live in
     // `taskd-guard.test.mjs`. This is the contract's test-only bypass.
     MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
-    PATH: `${bin}:${process.env.PATH}`,
-  };
+    PATH: prependPath(bin),
+  });
 }
 
 const KIND_BY_DIR = { ".claude": "claude", ".codex": "codex", ".agents": "pi" };
@@ -59,14 +58,6 @@ function configPathOf(home, agentDir) {
 function configOf(home, agentDir) {
   const path = configPathOf(home, agentDir);
   return existsSync(path) ? readFileSync(path, "utf8") : null;
-}
-
-/** Run one line of shell that sources `_common.sh` and calls a function. */
-function runCommon(snippet, { input = "" } = {}) {
-  return spawnSync("bash", ["-c", `. "$1/scripts/install/_common.sh"\n${snippet}`, "_", ROOT], {
-    encoding: "utf8",
-    input,
-  });
 }
 
 describe("install.sh: claim-unassigned flags and persisted config", () => {
@@ -125,7 +116,7 @@ describe("install.sh: claim-unassigned flags and persisted config", () => {
     makeFakeCli(bin, "claude");
     const run = runInstall(
       ["--target", "claude", "--prefix", home, "--claim-unassigned=maybe"],
-      { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      mergeEnv(process.env, { PATH: prependPath(bin) }),
     );
     assert.equal(run.status, 2);
     assert.match(run.stderr, /--claim-unassigned/);
@@ -138,7 +129,7 @@ describe("install.sh: claim-unassigned flags and persisted config", () => {
     makeFakeCli(bin, "claude");
     const run = runInstall(
       ["--target", "claude", "--prefix", home, "--dry-run"],
-      { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      mergeEnv(process.env, { PATH: prependPath(bin) }),
     );
     assert.equal(run.status, 0, run.stderr);
     assert.equal(existsSync(join(home, ".claude")), false);
@@ -218,10 +209,10 @@ describe("install.sh: the workflow config", () => {
     const bin = makeTempDir();
     makeFakeCli(bin, "claude");
     for (const flag of ["--workflow=maybe", "--recover-stale=sometimes"]) {
-      const run = runInstall(["--target", "claude", "--prefix", home, flag], {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
-      });
+      const run = runInstall(
+        ["--target", "claude", "--prefix", home, flag],
+        mergeEnv(process.env, { PATH: prependPath(bin) }),
+      );
       assert.equal(run.status, 2, `${flag} must be a usage error`);
       assert.match(run.stderr, flag.startsWith("--workflow") ? /--workflow/ : /--recover-stale/);
       assert.equal(existsSync(join(home, ".claude")), false);
@@ -308,10 +299,10 @@ describe("install.sh: the scheduler's two clocks", () => {
     const bin = makeTempDir();
     makeFakeCli(bin, "claude");
     for (const flag of ["--ping-interval=0", "--continue-interval=abc", "--continue=maybe"]) {
-      const run = runInstall(["--target", "claude", "--prefix", home, flag], {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
-      });
+      const run = runInstall(
+        ["--target", "claude", "--prefix", home, flag],
+        mergeEnv(process.env, { PATH: prependPath(bin) }),
+      );
       assert.equal(run.status, 2, `${flag} must be a usage error`);
       assert.equal(existsSync(join(home, ".claude")), false);
     }
@@ -336,28 +327,38 @@ describe("install.sh: the scheduler's two clocks", () => {
   });
 });
 
-describe("_common.sh: claim_unassigned_value decision matrix", () => {
+describe("orchestrator: claimUnassignedValue decision matrix", () => {
+  const callClaim = (flag, interactive = false, input = "") => {
+    let stderr = "";
+    const res = claimUnassignedValue(flag, interactive, {
+      readLine: createLineReader(input),
+      writeErr: (s) => { stderr += s; },
+      err: (line) => { stderr += `${line}\n`; },
+    });
+    return { ...res, stderr };
+  };
+
   it("returns an explicit flag verbatim", () => {
-    assert.equal(runCommon('claim_unassigned_value yes ""').stdout.trim(), "yes");
-    assert.equal(runCommon('claim_unassigned_value no ""').stdout.trim(), "no");
+    assert.equal(callClaim("yes").value, "yes");
+    assert.equal(callClaim("no").value, "no");
   });
 
   it("defaults to yes when non-interactive", () => {
-    assert.equal(runCommon('claim_unassigned_value "" ""').stdout.trim(), "yes");
+    assert.equal(callClaim("").value, "yes");
   });
 
   it("prompts when interactive: blank or y is yes, anything else is no", () => {
-    assert.equal(runCommon('claim_unassigned_value "" 1', { input: "\n" }).stdout.trim(), "yes");
-    assert.equal(runCommon('claim_unassigned_value "" 1', { input: "y\n" }).stdout.trim(), "yes");
-    assert.equal(runCommon('claim_unassigned_value "" 1', { input: "Y\n" }).stdout.trim(), "yes");
-    assert.equal(runCommon('claim_unassigned_value "" 1', { input: "n\n" }).stdout.trim(), "no");
-    assert.equal(runCommon('claim_unassigned_value "" 1', { input: "no\n" }).stdout.trim(), "no");
+    assert.equal(callClaim("", true, "\n").value, "yes");
+    assert.equal(callClaim("", true, "y\n").value, "yes");
+    assert.equal(callClaim("", true, "Y\n").value, "yes");
+    assert.equal(callClaim("", true, "n\n").value, "no");
+    assert.equal(callClaim("", true, "no\n").value, "no");
     // The question is shown on stderr so a piped stdout stays clean.
-    assert.match(runCommon('claim_unassigned_value "" 1', { input: "n\n" }).stderr, /Allow claiming unassigned tasks\?/);
+    assert.match(callClaim("", true, "n\n").stderr, /Allow claiming unassigned tasks\?/);
   });
 
   it("rejects an invalid flag value", () => {
-    const run = runCommon('claim_unassigned_value maybe ""');
-    assert.notEqual(run.status, 0);
+    const run = callClaim("maybe");
+    assert.equal(run.ok, false);
   });
 });

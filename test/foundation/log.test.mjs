@@ -26,6 +26,7 @@ import {
   withLogContext,
 } from "../../src/foundation/log.mjs";
 import { ACTIVITY_EVENTS } from "../../src/core/domain/enums.mjs";
+import { assertPosixMode } from "../helpers/cross-platform.mjs";
 
 const FIXED = new Date("2026-01-02T03:04:05.678Z");
 
@@ -390,7 +391,7 @@ describe("log — the rotating file sink", () => {
     const root = dir();
     const path = join(root, "taskd.log");
     createFileSink({ path })("secret");
-    assert.equal(statSync(path).mode & 0o777, 0o600);
+    assertPosixMode(path, 0o600);
   });
 
   it("rotates at the size threshold", () => {

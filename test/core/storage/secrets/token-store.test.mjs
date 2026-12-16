@@ -6,7 +6,7 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test, { after, describe, it } from "node:test";
 
@@ -27,11 +27,12 @@ import {
   serializePointer,
   writeRuntimePointer,
 } from "../../../../src/core/storage/secrets/runtime-pointer.mjs";
+import { ensureDir } from "../../../../src/core/storage/paths.mjs";
+import { assertPosixMode, chmodPosix, skipOnWindows } from "../../../helpers/cross-platform.mjs";
 import { cleanupTempDirs, makeTempDir, TS } from "../../../helpers/sqlite-fixture.mjs";
 
 after(cleanupTempDirs);
 
-const mode = (path) => statSync(path).mode & 0o777;
 const dataDir = () => join(makeTempDir("token-"), "data");
 
 describe("secrets/token-store", () => {
@@ -41,8 +42,8 @@ describe("secrets/token-store", () => {
     assert.equal(created.created, true);
     assert.match(created.token, TOKEN_FORMAT);
     assert.equal(created.file, tokenFilePath(dir));
-    assert.equal(mode(dir), 0o700, "the data directory is private");
-    assert.equal(mode(created.file), 0o600, "the token file is private");
+    assertPosixMode(dir, 0o700, "the data directory is private");
+    assertPosixMode(created.file, 0o600, "the token file is private");
     assert.equal(readFileSync(created.file, "utf8").trim(), created.token);
 
     const again = ensureToken(dir);
@@ -89,22 +90,22 @@ describe("secrets/token-store", () => {
     assert.equal(rotated.rotated, true);
     assert.notEqual(rotated.token, first.token);
     assert.equal(readToken(dir), rotated.token);
-    assert.equal(mode(rotated.file), 0o600);
+    assertPosixMode(rotated.file, 0o600);
 
-    chmodSync(rotated.file, 0o644);
-    chmodSync(dir, 0o755);
+    chmodPosix(rotated.file, 0o644);
+    chmodPosix(dir, 0o755);
     ensureToken(dir);
-    assert.equal(mode(rotated.file), 0o600, "a permissive file is tightened, not trusted");
-    assert.equal(mode(dir), 0o700);
+    assertPosixMode(rotated.file, 0o600, "a permissive file is tightened, not trusted");
+    assertPosixMode(dir, 0o700);
     assert.equal(readdirSync(dir).filter((name) => name.includes(".tmp-")).length, 0, "no temp files");
   });
 
   it("tightens a permissive directory rather than trusting it, and cleans up a failed write", () => {
     const dir = dataDir();
     ensureToken(dir);
-    chmodSync(dir, 0o777);
+    chmodPosix(dir, 0o777);
     rotateToken(dir);
-    assert.equal(mode(dir), 0o700, "a world-writable data directory is not left that way");
+    assertPosixMode(dir, 0o700, "a world-writable data directory is not left that way");
 
     // A realistic failure: something replaced `token` with a directory, so the
     // atomic rename cannot land. The temp file must not survive it.
@@ -138,8 +139,8 @@ describe("secrets/runtime-pointer", () => {
     const path = join(makeTempDir("pointer-"), "state", "runtime.json");
     const written = writeRuntimePointer(pointer, { path });
     assert.equal(written.path, path);
-    assert.equal(mode(path), 0o600);
-    assert.equal(mode(dirname(path)), 0o700, "the directory that holds it is private too");
+    assertPosixMode(path, 0o600);
+    assertPosixMode(dirname(path), 0o700, "the directory that holds it is private too");
     assert.deepEqual(Object.keys(written.pointer).sort(), [...POINTER_KEYS].sort());
     assert.equal(written.pointer.pid, 4242);
     assert.deepEqual(readRuntimePointer({ path }), written.pointer);
@@ -197,9 +198,9 @@ describe("secrets/runtime-pointer", () => {
   it("tightens a pointer directory that was left open", () => {
     const dir = join(makeTempDir("pointer-mode-"), "state");
     mkdirSync(dir, { recursive: true });
-    chmodSync(dir, 0o755);
+    chmodPosix(dir, 0o755);
     writeRuntimePointer(pointer, { path: join(dir, "runtime.json") });
-    assert.equal(mode(dir), 0o700);
+    assertPosixMode(dir, 0o700);
   });
 
   it("serialises only known keys and drops empty ones", () => {
@@ -208,5 +209,29 @@ describe("secrets/runtime-pointer", () => {
     assert.deepEqual(Object.keys(parsed), ["url", "host", "port", "dataDir", "tokenFile"]);
     assert.equal(text.includes("secret"), false);
     assert.equal(/td_\*{4}/.test(serializePointer({ url: "http://x/?token=td_****" })), true, "a redacted placeholder is allowed");
+  });
+
+  it("skips chmodSync when platform is win32 across ensureDir, token-store and runtime-pointer", (t) => {
+    if (skipOnWindows(t)) return;
+    const dir = makeTempDir("win32-chmod-");
+    chmodPosix(dir, 0o755);
+    ensureDir(dir, { mode: 0o700, platform: "win32" });
+    assertPosixMode(dir, 0o755, "ensureDir does not chmod on win32");
+
+    const tok = ensureToken(dir, { platform: "win32" });
+    chmodPosix(tok.file, 0o644);
+    ensureToken(dir, { platform: "win32" });
+    assertPosixMode(tok.file, 0o644, "ensureToken does not chmod existing token on win32");
+    assertPosixMode(dir, 0o755, "ensureToken does not chmod dir on win32");
+
+    const rotated = rotateToken(dir, { platform: "win32" });
+    assert.notEqual(rotated.token, tok.token);
+    assertPosixMode(dir, 0o755, "rotateToken does not chmod dir on win32");
+
+    const ptrDir = join(makeTempDir("win32-ptr-"), "state");
+    mkdirSync(ptrDir, { recursive: true });
+    chmodPosix(ptrDir, 0o755);
+    writeRuntimePointer(pointer, { path: join(ptrDir, "runtime.json"), platform: "win32" });
+    assertPosixMode(ptrDir, 0o755, "writeRuntimePointer does not chmod dir on win32");
   });
 });

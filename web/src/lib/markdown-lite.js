@@ -194,7 +194,7 @@
       var task = /^\[([ xX])\]\s+([\s\S]*)$/.exec(item.text);
       var body;
       if (task) {
-        html += '<li class="td-task-item">';
+        html += "<li>";
         body =
           '<span class="td-check" data-checked="' +
           (task[1].toLowerCase() === "x" ? "true" : "false") +

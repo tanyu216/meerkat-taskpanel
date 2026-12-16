@@ -18,6 +18,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
+
 import { enqueueEvolutionDecision, runWorkflowPass } from "../../src/orchestrator/board.mjs";
 import { parseArgs } from "../../src/orchestrator/options.mjs";
 import { readCards } from "../../src/orchestrator/queue.mjs";
@@ -29,7 +31,7 @@ function tempDir() {
   return dir;
 }
 after(() => {
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs) rmSyncSafe(dir);
 });
 
 /**
@@ -399,6 +401,7 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
   function repository() {
     const projectDir = tempDir();
     git(projectDir, "init", "-b", "dev");
+    git(projectDir, "config", "core.autocrlf", "false");
     git(projectDir, "config", "user.email", "test@example.com");
     git(projectDir, "config", "user.name", "Test");
     writeFileSync(join(projectDir, "README.md"), "# p\n");
@@ -595,6 +598,7 @@ gitDescribe("runWorkflowPass — QS-0014: the board's own .meerkat/ export", () 
     const dir = tempDir();
     const projectDir = tempDir();
     git(projectDir, "init", "-b", "dev");
+    git(projectDir, "config", "core.autocrlf", "false");
     git(projectDir, "config", "user.email", "test@example.com");
     git(projectDir, "config", "user.name", "Test");
     writeFileSync(join(projectDir, "README.md"), "# p\n");

@@ -138,8 +138,8 @@ routing window instead of staying `pending` forever. The map is read per event a
 
 A project absent from the file has no registered directory (`PROJECT_DIR_UNMAPPED`), and the
 board cannot supply one — no `workspace_path`, no `context` command, no registry anchor. Do
-not invent, guess or derive one: stop and ask. `SKILL.md` carries the prompt to use; the same
-applies to a registered-but-unusable path, naming what is wrong.
+not invent, guess or derive one: stop and ask. [`scenarios/setup.md`](scenarios/setup.md#the-project-directory)
+carries the prompt to use; the same applies to a registered-but-unusable path, naming what is wrong.
 
 There is deliberately **no reverse lookup**: a directory does not resolve to a project.
 `run_dir` can be a generic place (an inbox, `$HOME`), so claiming every directory under it

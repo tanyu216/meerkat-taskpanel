@@ -236,6 +236,34 @@ describe("chat skill: the four things a human asks for", () => {
     assert.match(health, /blocked_reason/);
     assert.match(health, /report only|never .*behind the human|do not .*unblock/i);
   });
+
+  it("uses scoped active and counts queries instead of full-board local counting", () => {
+    const status = page("status.md");
+    assert.match(status, /issue list --active --json/);
+    assert.match(status, /issue list --counts --limit 0 --json/);
+    assert.doesNotMatch(status, /no stats command/i, "issue list --counts provides exact SQL counts");
+  });
+
+  it("documents pending_intake, dispatch, evolution rows and landing conflicts in console.md", () => {
+    const consoleDoc = page("console.md");
+    for (const field of ["pending_intake", "dispatch", "evolution-confirm", "evolution-stopped", "conflicts"]) {
+      assert.ok(consoleDoc.includes(field), `console.md documents ${field}`);
+    }
+  });
+
+  it("covers blocked and evolution dedupe keys in watch.md", () => {
+    const watch = page("watch.md");
+    for (const key of ["blocked-decision:", "blocked-external:", "evolution-confirm:", "evolution-stopped:"]) {
+      assert.ok(watch.includes(key), `watch.md documents ${key}`);
+    }
+  });
+
+  it("routes card creation and evolution confirmation through edit.md", () => {
+    const edit = page("edit.md");
+    assert.match(text, /create a card|intake/i, "SKILL.md routes card creation/intake");
+    assert.match(edit, /--evolution-freeze/, "edit.md shows evolution freeze command");
+    assert.match(edit, /scenarios\/create\.md/, "edit.md routes card creation to meerkat-cli create.md");
+  });
 });
 
 describe("chat skill: watch mode on the waiting queue", () => {
@@ -377,41 +405,69 @@ describe("chat skill: references resolve where the skill is installed", () => {
   ];
   const read = (rel) => readFileSync(join(skillDir, rel), "utf8");
 
-  it("has no link that climbs out of the skill into the repository root", () => {
+  it("has no link that climbs out of the bundled skills (meerkat-chat + meerkat-cli)", () => {
     for (const file of files) {
-      // A reference sits one level below the skill root, so a sibling skill needs
-      // `../../<skill>/`. Those two siblings are installed together; anything else
-      // that climbs is a link into the repository or nowhere.
+      // Skill hosts (openclaw/workbuddy/doubao-gui) install only `meerkat-cli` and
+      // `meerkat-chat`, without `director`. Relative file links must stay inside
+      // this skill or its bundled `meerkat-cli` sibling so no link dangles there.
       const climbing = [...read(file).matchAll(/\]\((\.\.\/[^)]*)\)/g)]
         .map((match) => match[1])
-        .filter(
-          (target) =>
-            target.startsWith("../..") && !/^\.\.\/\.\.\/(meerkat-cli|director)\//.test(target),
-        );
-      assert.deepEqual(climbing, [], `${file}: links must not climb out of the skill`);
+        .filter((target) => !/^(\.\.\/){1,2}meerkat-cli\//.test(target));
+      assert.deepEqual(climbing, [], `${file}: links must stay inside meerkat-chat or meerkat-cli`);
     }
   });
 
-  it("has a real target for every relative link", () => {
+  it("has a real target and heading for every relative link", () => {
+    const slug = (heading) =>
+      heading
+        .trim()
+        .toLowerCase()
+        .replace(/[`*]/g, "")
+        .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+        .replace(/ /g, "-");
+    const headingsOf = (doc) => {
+      const out = new Set();
+      let fence = null;
+      for (const line of doc.split("\n")) {
+        const m = /^\s*(```|~~~)/.exec(line);
+        if (m) {
+          fence = fence === null ? m[1] : fence === m[1] ? null : fence;
+          continue;
+        }
+        if (fence) continue;
+        const h = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
+        if (h) out.add(slug(h[1]));
+      }
+      return out;
+    };
     for (const file of files) {
       const targets = [...read(file).matchAll(/\]\(([^)]+)\)/g)]
         .map((match) => match[1])
-        .filter((target) => !/^(https?:|mailto:|#)/.test(target))
-        .map((target) => target.split("#")[0])
-        .filter((target) => target !== "");
-      for (const target of targets) {
+        .filter((target) => !/^(https?:|mailto:)/.test(target));
+      for (const raw of targets) {
+        const [pathPart, fragment] = raw.split("#");
+        const dest = pathPart
+          ? resolve(dirname(join(skillDir, file)), pathPart)
+          : join(skillDir, file);
         assert.ok(
-          existsSync(join(dirname(join(skillDir, file)), target)),
-          `${file}: ${target} does not resolve`,
+          existsSync(dest) && statSync(dest).isFile(),
+          `${file}: ${raw} does not resolve to a file`,
         );
+        if (fragment) {
+          assert.ok(
+            headingsOf(readFileSync(dest, "utf8")).has(fragment),
+            `${file}: ${raw} heading #${fragment} does not exist`,
+          );
+        }
       }
     }
   });
 
-  it("points at the board and director skills without reaching into the repo", () => {
+  it("points at the board skill and names director without a dangling file link", () => {
     const text = read("SKILL.md");
     assert.match(text, /\.\.\/meerkat-cli\/SKILL\.md/);
-    assert.match(text, /\.\.\/director\/SKILL\.md/);
+    assert.match(text, /director/i);
+    assert.doesNotMatch(text, /\.\.\/director\/SKILL\.md/, "director is not installed on skill hosts");
     assert.equal(text.includes("src/"), false, "the skill runs taskctl, not repository code");
   });
 });

@@ -18,13 +18,14 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+
+import { IS_WINDOWS, createDirLink, rmSyncSafe, skipOnWindows } from "../helpers/cross-platform.mjs";
 
 import * as ws from "../../src/orchestrator/workspace.mjs";
 
@@ -53,7 +54,7 @@ describe("orchestrator/workspace — names and refs", () => {
     assert.equal(ws.worktreeName("TP-0001", 2), "TP-0001-r2");
     assert.equal(ws.laneBranch("TP-0001", 1), "lane/TP-0001");
     assert.equal(ws.laneBranch("TP-0001", 3), "lane/TP-0001-r3");
-    assert.equal(ws.workspacePath("/p", "TP-0001", 2), "/p/.worktrees/TP-0001-r2");
+    assert.equal(ws.workspacePath("/p", "TP-0001", 2), join("/p", ".worktrees", "TP-0001-r2"));
 
     // A title adds one readable segment after the round, in the branch and in
     // the directory equally: lane/<taskid>[-r<round>]-<slug>.
@@ -62,7 +63,7 @@ describe("orchestrator/workspace — names and refs", () => {
     assert.equal(ws.laneBranch("TP-0001", 2, "Fix the rail"), "lane/TP-0001-r2-fix-the-rail");
     assert.equal(
       ws.workspacePath("/p", "TP-0001", 2, "Fix the rail"),
-      "/p/.worktrees/TP-0001-r2-fix-the-rail",
+      join("/p", ".worktrees", "TP-0001-r2-fix-the-rail"),
     );
     assert.equal(ws.worktreeName("TP-0001", 2, null), "TP-0001-r2", "no title, no slug");
   });
@@ -197,7 +198,7 @@ describe("orchestrator/workspace — create and remove", () => {
       previousBranch: "lane/TP-0001",
       run,
       mkdir: () => {},
-      exists: (candidate) => candidate === "/p/.git",
+      exists: (candidate) => candidate === join("/p", ".git"),
     });
     assert.equal(result.ok, true);
     const { created_at, ...workspace } = result.workspace;
@@ -205,7 +206,7 @@ describe("orchestrator/workspace — create and remove", () => {
       identifier: "TP-0001",
       project: "TP",
       round: 2,
-      path: "/p/.worktrees/TP-0001-r2-fix-the-rail",
+      path: join("/p", ".worktrees", "TP-0001-r2-fix-the-rail"),
       branch: "lane/TP-0001-r2-fix-the-rail",
       base_ref: "lane/TP-0001",
       project_dir: "/p",
@@ -220,7 +221,7 @@ describe("orchestrator/workspace — create and remove", () => {
       "add",
       "-b",
       "lane/TP-0001-r2-fix-the-rail",
-      "/p/.worktrees/TP-0001-r2-fix-the-rail",
+      join("/p", ".worktrees", "TP-0001-r2-fix-the-rail"),
       "lane/TP-0001",
     ]);
   });
@@ -291,7 +292,7 @@ describe("orchestrator/workspace — create and remove", () => {
       "add",
       "-b",
       "lane/TP-0002",
-      "/p/sub/.worktrees/TP-0002",
+      join("/p/sub", ".worktrees", "TP-0002"),
       "dev",
     ]);
   });
@@ -312,7 +313,7 @@ describe("orchestrator/workspace — create and remove", () => {
       reuseExistingBranch: true,
       run,
       mkdir: () => {},
-      exists: (path) => path === "/p/.git",
+      exists: (path) => path === join("/p", ".git"),
     });
     assert.equal(result.ok, true);
     assert.equal(result.workspace.reused_branch, true);
@@ -323,7 +324,7 @@ describe("orchestrator/workspace — create and remove", () => {
       "/p",
       "worktree",
       "add",
-      "/p/.worktrees/TP-0001-r2",
+      join("/p", ".worktrees", "TP-0001-r2"),
       "lane/TP-0001-r2",
     ]);
     assert.equal(
@@ -358,7 +359,7 @@ describe("orchestrator/workspace — create and remove", () => {
       previousBranch: null,
       run,
       mkdir: () => {},
-      exists: (candidate) => candidate === "/p/.git",
+      exists: (candidate) => candidate === join("/p", ".git"),
     });
     assert.equal(result.ok, true, result.message);
     assert.equal(result.workspace.reused_branch, true);
@@ -371,7 +372,7 @@ describe("orchestrator/workspace — create and remove", () => {
       "/p",
       "worktree",
       "add",
-      "/p/.worktrees/TP-0001",
+      join("/p", ".worktrees", "TP-0001"),
       "lane/TP-0001",
     ]);
     assert.ok(
@@ -400,20 +401,20 @@ describe("orchestrator/workspace — create and remove", () => {
       previousBranch: null,
       run,
       mkdir: () => {},
-      exists: (candidate) => candidate === "/p/.git",
+      exists: (candidate) => candidate === join("/p", ".git"),
     });
     assert.equal(result.ok, false, "no shared-tree fallback");
     assert.equal(result.code, "WORKSPACE_CREATE_FAILED");
     assert.match(result.message, /already checked out/);
     assert.equal(
-      calls.some((call) => call.argv.join(" ").includes("worktree add /p/.worktrees/TP-0001")),
+      calls.some((call) => call.argv.join(" ").includes(`worktree add ${join("/p", ".worktrees", "TP-0001")}`)),
       true,
       "the attach was attempted before the coded failure",
     );
   });
 
   it("moves an orphan non-checkout directory aside before creating the worktree", () => {
-    const path = "/p/.worktrees/TP-0001-r2";
+    const path = join("/p", ".worktrees", "TP-0001-r2");
     const moves = [];
     const { run } = recorder([
       ["worktree prune", OK("")],
@@ -429,7 +430,7 @@ describe("orchestrator/workspace — create and remove", () => {
       reuseExistingBranch: true,
       run,
       mkdir: () => {},
-      exists: (candidate) => candidate === "/p/.git" || candidate === path,
+      exists: (candidate) => candidate === join("/p", ".git") || candidate === path,
       rename: (from, to) => moves.push({ from, to }),
       now: () => 1700000000000,
     });
@@ -444,7 +445,7 @@ describe("orchestrator/workspace — create and remove", () => {
     // `worktree add` refuses the path as "already exists" forever. The slot is
     // the loop's own, so the unusable directory is moved aside (all or nothing)
     // and the branch is re-attached.
-    const path = "/p/.worktrees/TP-0001";
+    const path = join("/p", ".worktrees", "TP-0001");
     const moves = [];
     let present = true;
     const { run, calls } = recorder([
@@ -471,7 +472,7 @@ describe("orchestrator/workspace — create and remove", () => {
       previousBranch: null,
       run,
       mkdir: () => {},
-      exists: (candidate) => candidate === "/p/.git" || candidate === path || candidate === `${path}/.git`,
+      exists: (candidate) => candidate === join("/p", ".git") || candidate === path || candidate === join(path, ".git"),
       rename: (from, to) => {
         moves.push({ from, to });
         present = false;
@@ -500,7 +501,7 @@ describe("orchestrator/workspace — create and remove", () => {
     // `.git` can resolve to this project while git does not list the path (a
     // worktree registration that lost its `gitdir` file). `worktree add` still
     // refuses an existing path, so "not registered" is unusable too.
-    const path = "/p/.worktrees/TP-0001";
+    const path = join("/p", ".worktrees", "TP-0001");
     const moves = [];
     let present = true;
     const { run } = recorder([
@@ -527,7 +528,7 @@ describe("orchestrator/workspace — create and remove", () => {
       previousBranch: null,
       run,
       mkdir: () => {},
-      exists: (candidate) => candidate === "/p/.git" || candidate === path || candidate === `${path}/.git`,
+      exists: (candidate) => candidate === join("/p", ".git") || candidate === path || candidate === join(path, ".git"),
       rename: (from, to) => {
         moves.push({ from, to });
         present = false;
@@ -555,7 +556,7 @@ describe("orchestrator/workspace — create and remove", () => {
             ? FAIL("fatal: already exists")
             : OK("dev\n"),
       mkdir: () => {},
-      exists: (candidate) => candidate === "/p/.git",
+      exists: (candidate) => candidate === join("/p", ".git"),
     });
     assert.equal(result.ok, false);
     assert.equal(result.code, "WORKSPACE_CREATE_FAILED");
@@ -601,7 +602,7 @@ describe("orchestrator/workspace — create and remove", () => {
     });
     assert.equal(result.ok, true);
     assert.equal(attempts, 2, "the removal is retried once");
-    assert.deepEqual(cleared, ["/p/.worktrees/TP-0001/.meerkat"]);
+    assert.deepEqual(cleared, [join("/p/.worktrees/TP-0001", ".meerkat")]);
   });
 
   it("leaves a dirty worktree in place and does not delete its branch", () => {
@@ -637,7 +638,7 @@ describe("orchestrator/workspace — create and remove", () => {
       assert.ok(existsSync(join(lane, "web", "node_modules")));
 
       rmSync(join(lane, "web", "node_modules"), { recursive: true });
-      symlinkSync(join(root, "nowhere"), join(lane, "web", "node_modules"));
+      createDirLink(join(root, "nowhere"), join(lane, "web", "node_modules"));
       const foreign = ws.removeWorkspace({
         workspace: { path: lane, branch: "lane/TP-0001", project_dir: project },
         run: fail,
@@ -645,7 +646,7 @@ describe("orchestrator/workspace — create and remove", () => {
       assert.deepEqual(foreign.cleared, [], "a link to another target is left alone");
       assert.equal(lstatSync(join(lane, "web", "node_modules")).isSymbolicLink(), true);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
     const noProject = ws.removeWorkspace({
       workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "" },
@@ -1125,7 +1126,7 @@ describe("orchestrator/workspace — merge into the project branch", () => {
 });
 
 describe("orchestrator/workspace — integration landing", () => {
-  const INT = "/p/.worktrees/.integration";
+  const INT = join("/p", ".worktrees", ".integration");
   const workspace = {
     identifier: "TP-0001",
     branch: "lane/TP-0001",
@@ -1494,7 +1495,7 @@ describe("orchestrator/workspace — integration landing", () => {
       entry: { merge_ref: "dev" },
       run,
       mkdir: () => {},
-      exists: (path) => path === INT || path === `${INT}/.git`,
+      exists: (path) => path === INT || path === join(INT, ".git"),
     });
     assert.equal(result.ok, true, result.message);
     const checkout = calls.find((call) => call.argv.includes("--detach"));
@@ -1547,7 +1548,7 @@ describe("orchestrator/workspace — integration landing", () => {
 describe("orchestrator/workspace — the registry", () => {
   const dirs = [];
   after(() => {
-    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+    for (const dir of dirs) rmSyncSafe(dir);
   });
   const stateDir = () => {
     const dir = mkdtempSync(join(tmpdir(), "meerkat-workspace-"));
@@ -1598,7 +1599,7 @@ describe("orchestrator/workspace — the registry", () => {
     };
     assert.equal(
       ws.isUsableWorkspaceRecord(record, {
-        exists: (path) => path === "/p/.worktrees/TP-0001/.git",
+        exists: (path) => path === join("/p/.worktrees/TP-0001", ".git"),
         projectDir: "/p",
       }),
       true,
@@ -1621,7 +1622,9 @@ describe("orchestrator/workspace — the registry", () => {
     const branchExists = (cmd, argv) =>
       argv.join(" ").includes("rev-parse --verify --quiet") ? OK("abc\n") : OK("");
     const exists = (path) =>
-      path === "/p/.worktrees/TP-0001/.git" ? true : path === "/p/.worktrees/TP-0001-r2/.git";
+      path === join("/p/.worktrees/TP-0001", ".git")
+        ? true
+        : path === join("/p/.worktrees/TP-0001-r2", ".git");
     const reused = ws.reusableReworkWorkspace({
       stateDir: dir,
       identifier: "TP-0001",
@@ -1662,7 +1665,7 @@ describe("orchestrator/workspace — the registry", () => {
       branch: "lane/TP-0001",
       project_dir: "/p",
     };
-    const exists = (path) => path === "/p/.git";
+    const exists = (path) => path === join("/p", ".git");
     const probe = (status) => (cmd, argv) =>
       argv.join(" ").includes("rev-parse --verify --quiet")
         ? { status, stdout: status === 0 ? "abc\n" : "", stderr: "" }
@@ -1674,7 +1677,7 @@ describe("orchestrator/workspace — the registry", () => {
     assert.equal(ws.isStaleWorkspaceRecord(record, { exists: () => false, run: probe(1) }), false);
     assert.equal(
       ws.isStaleWorkspaceRecord(record, {
-        exists: (path) => path === "/p/.git" || path === "/p/.worktrees/TP-0001/.git",
+        exists: (path) => path === join("/p", ".git") || path === join("/p/.worktrees/TP-0001", ".git"),
         run: probe(1),
       }),
       false,
@@ -1686,7 +1689,7 @@ describe("orchestrator/workspace — the registry", () => {
 describe("orchestrator/workspace — sweeping the registry", () => {
   const dirs = [];
   after(() => {
-    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+    for (const dir of dirs) rmSyncSafe(dir);
   });
   const stateDir = () => {
     const dir = mkdtempSync(join(tmpdir(), "meerkat-sweep-"));
@@ -1714,7 +1717,7 @@ describe("orchestrator/workspace — sweeping the registry", () => {
       stateDir: dir,
       tasks,
       run: probe(1),
-      exists: (path) => path === "/p/.git",
+      exists: (path) => path === join("/p", ".git"),
       log: (line) => lines.push(line),
     });
     assert.equal(result.removed.length, 1);
@@ -1729,7 +1732,7 @@ describe("orchestrator/workspace — sweeping the registry", () => {
       stateDir: dir,
       tasks,
       run: probe(0),
-      exists: (path) => path === "/p/.git",
+      exists: (path) => path === join("/p", ".git"),
     });
     assert.equal(result.removed.length, 0);
     assert.notEqual(ws.findWorkspace(dir, { identifier: "TP-0001" }), null);
@@ -1742,7 +1745,7 @@ describe("orchestrator/workspace — sweeping the registry", () => {
       stateDir: dir,
       tasks,
       run: () => null,
-      exists: (path) => path === "/p/.git",
+      exists: (path) => path === join("/p", ".git"),
     });
     assert.equal(result.removed.length, 0);
     assert.notEqual(ws.findWorkspace(dir, { identifier: "TP-0001" }), null);
@@ -1755,7 +1758,7 @@ describe("orchestrator/workspace — sweeping the registry", () => {
       stateDir: dir,
       tasks,
       run: probe(1),
-      exists: (path) => path === "/p/.git",
+      exists: (path) => path === join("/p", ".git"),
       isBusy: () => true,
     });
     assert.equal(result.removed.length, 0);
@@ -1855,7 +1858,7 @@ describe("orchestrator/workspace — sweeping the registry", () => {
     });
     assert.equal(result.removed.length, 1);
     assert.equal(
-      calls.some((call) => call.argv.includes("--no-ff") && call.argv[1] === "/p/.worktrees/.integration"),
+      calls.some((call) => call.argv.includes("--no-ff") && call.argv[1] === join("/p", ".worktrees", ".integration")),
       true,
     );
   });
@@ -2126,9 +2129,10 @@ describe("orchestrator/workspace — real git", () => {
     const project = join(root, "project");
     try {
       execFileSync("git", ["init", "-q", "-b", "dev", project]);
+      execFileSync("git", ["-C", project, "config", "core.autocrlf", "false"]);
       execFileSync("git", ["-C", project, "config", "user.email", "test@example.com"]);
       execFileSync("git", ["-C", project, "config", "user.name", "Test"]);
-      execFileSync("sh", ["-c", `printf 'a\\n' > '${project}/a.txt'`]);
+      writeFileSync(join(project, "a.txt"), "a\n", "utf8");
       execFileSync("git", ["-C", project, "add", "a.txt"]);
       execFileSync("git", ["-C", project, "commit", "-q", "-m", "base"]);
 
@@ -2143,7 +2147,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.ok(existsSync(created.workspace.path), "the worktree exists");
       assert.ok(existsSync(join(created.workspace.path, "a.txt")), "it is a checkout of the base");
 
-      execFileSync("sh", ["-c", `printf 'b\\n' > '${created.workspace.path}/b.txt'`]);
+      writeFileSync(join(created.workspace.path, "b.txt"), "b\n", "utf8");
       execFileSync("git", ["-C", created.workspace.path, "add", "b.txt"]);
       execFileSync("git", ["-C", created.workspace.path, "commit", "-q", "-m", "work"]);
 
@@ -2155,7 +2159,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(removed.ok, true, removed.reason);
       assert.equal(existsSync(created.workspace.path), false);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2164,6 +2168,7 @@ describe("orchestrator/workspace — real git", () => {
     const project = join(root, "project");
     try {
       execFileSync("git", ["init", "-q", "-b", "dev", project]);
+      execFileSync("git", ["-C", project, "config", "core.autocrlf", "false"]);
       execFileSync("git", ["-C", project, "config", "user.email", "test@example.com"]);
       execFileSync("git", ["-C", project, "config", "user.name", "Test"]);
       writeFileSync(join(project, "a.txt"), "a\n");
@@ -2190,7 +2195,7 @@ describe("orchestrator/workspace — real git", () => {
         "lane/TP-0001",
       );
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2200,6 +2205,7 @@ describe("orchestrator/workspace — real git", () => {
     const lanePath = join(project, ".worktrees", "TP-0001");
     try {
       execFileSync("git", ["init", "-q", "-b", "dev", project]);
+      execFileSync("git", ["-C", project, "config", "core.autocrlf", "false"]);
       execFileSync("git", ["-C", project, "config", "user.email", "test@example.com"]);
       execFileSync("git", ["-C", project, "config", "user.name", "Test"]);
       writeFileSync(join(project, "a.txt"), "a\n");
@@ -2234,7 +2240,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(orphans.length, 1, "the dangling directory was moved aside, not deleted");
       assert.ok(existsSync(join(project, ".worktrees", orphans[0], ".git")), "its bytes survived");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2243,6 +2249,7 @@ describe("orchestrator/workspace — real git", () => {
     const project = join(root, "project");
     try {
       execFileSync("git", ["init", "-q", "-b", "dev", project]);
+      execFileSync("git", ["-C", project, "config", "core.autocrlf", "false"]);
       execFileSync("git", ["-C", project, "config", "user.email", "test@example.com"]);
       execFileSync("git", ["-C", project, "config", "user.name", "Test"]);
       writeFileSync(join(project, "a.txt"), "a\n");
@@ -2273,7 +2280,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.match(created.message, /is already used by worktree/);
       assert.equal(existsSync(ws.workspacePath(project, "TP-0001", 1)), false);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2282,6 +2289,7 @@ describe("orchestrator/workspace — real git", () => {
     const root = mkdtempSync(join(tmpdir(), prefix));
     const project = join(root, "project");
     execFileSync("git", ["init", "-q", "-b", "dev", project]);
+    execFileSync("git", ["-C", project, "config", "core.autocrlf", "false"]);
     execFileSync("git", ["-C", project, "config", "user.email", "test@example.com"]);
     execFileSync("git", ["-C", project, "config", "user.name", "Test"]);
     // `node_modules/` ends in a slash: it ignores a directory, not a symlink of
@@ -2330,7 +2338,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(existsSync(lane.path), false, "the worktree is gone");
       assert.equal(git(project, "branch", "--list", lane.branch), "", "the merged branch is gone");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2338,12 +2346,14 @@ describe("orchestrator/workspace — real git", () => {
     const { root, project } = makeWebRepo("meerkat-lane-artifact-link-");
     try {
       const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
-      symlinkSync(join(project, "web", "node_modules"), join(lane.path, "web", "node_modules"));
-      assert.match(
-        git(lane.path, "status", "--porcelain"),
-        /web\/node_modules/,
-        "the link is untracked even though node_modules/ is ignored",
-      );
+      createDirLink(join(project, "web", "node_modules"), join(lane.path, "web", "node_modules"));
+      if (!IS_WINDOWS) {
+        assert.match(
+          git(lane.path, "status", "--porcelain"),
+          /web\/node_modules/,
+          "the link is untracked even though node_modules/ is ignored",
+        );
+      }
       ws.mergeWorkspace({ workspace: lane });
 
       const removed = ws.removeWorkspace({ workspace: lane });
@@ -2353,7 +2363,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(existsSync(lane.path), false, "the worktree is gone");
       assert.equal(git(project, "branch", "--list", lane.branch), "", "the merged branch is gone");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2362,7 +2372,7 @@ describe("orchestrator/workspace — real git", () => {
     const stateDir = mkdtempSync(join(tmpdir(), "meerkat-sweep-artifact-state-"));
     try {
       const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
-      symlinkSync(join(project, "web", "node_modules"), join(lane.path, "web", "node_modules"));
+      createDirLink(join(project, "web", "node_modules"), join(lane.path, "web", "node_modules"));
       ws.mergeWorkspace({ workspace: lane });
       ws.upsertWorkspaceRecord(stateDir, { ...lane, project: "P" });
       const lines = [];
@@ -2374,7 +2384,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(result.removed.length, 1);
       assert.equal(existsSync(lane.path), false);
       assert.ok(
-        lines.some((line) => /cleared the build-artifact link web\/node_modules/.test(line)),
+        lines.some((line) => /cleared the build-artifact link web[/\\]node_modules/.test(line)),
         `the clear is announced: ${JSON.stringify(lines)}`,
       );
       assert.equal(
@@ -2383,27 +2393,30 @@ describe("orchestrator/workspace — real git", () => {
         "the removed lane is not reported as refused",
       );
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
   });
 
-  it("leaves a link that points anywhere but the project checkout, and keeps the lane", { skip: !gitAvailable }, () => {
+  it("leaves a link that points anywhere but the project checkout, and keeps the lane", { skip: !gitAvailable }, (t) => {
+    if (skipOnWindows(t, "Git for Windows treats NTFS directory junctions as ignored directories under trailing-slash .gitignore rules")) {
+      return;
+    }
     const { root, project } = makeWebRepo("meerkat-lane-other-link-");
     try {
       const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
       const elsewhere = join(root, "elsewhere");
       mkdirSync(elsewhere);
-      symlinkSync(elsewhere, join(lane.path, "web", "node_modules"));
+      createDirLink(elsewhere, join(lane.path, "web", "node_modules"));
       ws.mergeWorkspace({ workspace: lane });
 
       const removed = ws.removeWorkspace({ workspace: lane });
       assert.equal(removed.ok, false, "only the project's own artifact link is cleared");
       assert.deepEqual(removed.cleared, []);
-      assert.match(removed.reason, /web\/node_modules/, "the blocking link is named");
+      assert.match(removed.reason, /web[/\\]node_modules/, "the blocking link is named");
       assert.ok(existsSync(join(lane.path, "web", "node_modules")), "the link is untouched");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2424,7 +2437,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.ok(existsSync(join(lane.path, "a.txt")), "the work is still there");
       assert.notEqual(git(project, "branch", "--list", lane.branch), "", "the lane branch survives");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2447,7 +2460,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.ok(existsSync(integrationTree(project)), "the integration worktree survives for reuse");
       assert.equal(git(integrationTree(project), "status", "--porcelain"), "", "it is left clean");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2458,6 +2471,7 @@ describe("orchestrator/workspace — real git", () => {
     const root = mkdtempSync(join(tmpdir(), "meerkat-land-subdir-"));
     try {
       execFileSync("git", ["-C", root, "init", "-b", "dev"]);
+      execFileSync("git", ["-C", root, "config", "core.autocrlf", "false"]);
       execFileSync("git", ["-C", root, "config", "user.email", "test@example.com"]);
       execFileSync("git", ["-C", root, "config", "user.name", "Test"]);
       const project = join(root, "sub");
@@ -2507,7 +2521,7 @@ describe("orchestrator/workspace — real git", () => {
         "it is still modified — the board never commits it",
       );
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2540,7 +2554,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.ok(status.split("\n").includes("M a.txt"), "the human edit is still unstaged");
       assert.ok(status.split("\n").includes("?? notes.txt"), "the human file is still untracked");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2560,7 +2574,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.ok(git(project, "status", "--porcelain").split("\n").includes("M a.txt"), "it is still dirty");
       assert.equal(readFileSync(join(project, "b.txt"), "utf8"), "b\n", "the lane's work landed");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2577,7 +2591,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(git(project, "rev-parse", "dev"), before, "the branch did not move");
       assert.equal(readFileSync(join(project, "b.txt"), "utf8"), "my own b\n", "the file is untouched");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2604,7 +2618,7 @@ describe("orchestrator/workspace — real git", () => {
         "it is still untracked",
       );
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2612,17 +2626,17 @@ describe("orchestrator/workspace — real git", () => {
     const { root, project } = makeRepo("meerkat-land-untracked-dir-");
     try {
       const lane = makeLane(project, (dir) => {
-        execFileSync("mkdir", ["-p", join(dir, "notes")]);
+        mkdirSync(join(dir, "notes"), { recursive: true });
         writeFileSync(join(dir, "notes", "added.txt"), "incoming\n");
       });
-      execFileSync("mkdir", ["-p", join(project, "notes")]);
+      mkdirSync(join(project, "notes"), { recursive: true });
       writeFileSync(join(project, "notes", "keep.txt"), "mine\n");
       const result = ws.landWorkspace({ workspace: lane, entry: { merge_ref: "dev" } });
       assert.equal(result.ok, true, result.message);
       assert.equal(readFileSync(join(project, "notes", "added.txt"), "utf8"), "incoming\n");
       assert.equal(readFileSync(join(project, "notes", "keep.txt"), "utf8"), "mine\n", "kept as it was");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2642,7 +2656,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(git(project, "status", "--porcelain"), "", "no merge state leaked into the checkout");
       assert.equal(git(integrationTree(project), "status", "--porcelain"), "", "the integration tree aborted");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2663,7 +2677,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(readFileSync(join(project, "a.txt"), "utf8"), "a\nhuman edit\n", "the edit survives");
       assert.equal(readFileSync(join(project, "notes.txt"), "utf8"), "human notes\n", "untouched");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2688,7 +2702,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(result.ok, true, result.message);
       assert.equal(readFileSync(join(project, "c.txt"), "utf8"), "c\n", "the clean checkout came along");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2716,7 +2730,7 @@ describe("orchestrator/workspace — real git", () => {
         "the aborted merge left the checkout clean",
       );
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2750,8 +2764,8 @@ describe("orchestrator/workspace — real git", () => {
       );
       void lane;
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
   });
 
@@ -2799,8 +2813,8 @@ describe("orchestrator/workspace — real git", () => {
         "a deleted lane leaves nothing to merge",
       );
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
   });
 
@@ -2814,6 +2828,7 @@ describe("orchestrator/workspace — real git", () => {
     const repo = join(root, "repo");
     const project = join(repo, sub);
     execFileSync("git", ["init", "-q", "-b", "dev", repo]);
+    execFileSync("git", ["-C", repo, "config", "core.autocrlf", "false"]);
     execFileSync("git", ["-C", repo, "config", "user.email", "test@example.com"]);
     execFileSync("git", ["-C", repo, "config", "user.name", "Test"]);
     // `.worktrees/` has no leading slash, so it ignores the lane directory at
@@ -2852,7 +2867,7 @@ describe("orchestrator/workspace — real git", () => {
         "the lane branch is checked out in the new tree",
       );
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2867,7 +2882,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(git(repo, "rev-parse", "dev"), landed.sha, "dev advanced to the merge commit");
       assert.ok(existsSync(join(repo, "b.txt")), "the checkout was fast-forwarded past the landing");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2885,7 +2900,7 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(git(repo, "branch", "--show-current"), "dev");
       assert.ok(existsSync(join(repo, "b.txt")), "the merge ran in the repository checkout");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(root);
     }
   });
 
@@ -2925,8 +2940,8 @@ describe("orchestrator/workspace — real git", () => {
         "the .git/worktrees entry is gone",
       );
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
   });
 
@@ -2956,8 +2971,8 @@ describe("orchestrator/workspace — real git", () => {
         assert.notEqual(git(project, "branch", "--list", lane.branch), "", `${lane.identifier}'s branch stays`);
       }
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
   });
 
@@ -2967,7 +2982,7 @@ describe("orchestrator/workspace — real git", () => {
     try {
       const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
       ws.mergeWorkspace({ workspace: lane });
-      rmSync(lane.path, { recursive: true, force: true });
+      rmSyncSafe(lane.path);
       assert.match(
         git(project, "worktree", "list", "--porcelain"),
         /prunable/,
@@ -2980,8 +2995,8 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(git(project, "branch", "--list", lane.branch), "", "the merged branch goes");
       assert.equal(existsSync(join(project, ".git", "worktrees", "TP-0001")), false);
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
   });
 
@@ -2999,8 +3014,8 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(existsSync(lane.path), false, "the dangling directory is gone");
       assert.equal(git(project, "branch", "--list", lane.branch), "", "the merged branch is gone");
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
   });
 
@@ -3010,7 +3025,7 @@ describe("orchestrator/workspace — real git", () => {
     try {
       const merged = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
       ws.mergeWorkspace({ workspace: merged });
-      rmSync(join(project, ".git", "worktrees", "TP-0001"), { recursive: true, force: true });
+      rmSyncSafe(join(project, ".git", "worktrees", "TP-0001"));
       assert.doesNotMatch(
         git(project, "worktree", "list", "--porcelain"),
         /worktrees\/TP-0001/,
@@ -3019,7 +3034,7 @@ describe("orchestrator/workspace — real git", () => {
       ageLane(merged.path);
 
       const open = makeLane(project, (dir) => writeFileSync(join(dir, "c.txt"), "c\n"), "TP-0002");
-      rmSync(join(project, ".git", "worktrees", "TP-0002"), { recursive: true, force: true });
+      rmSyncSafe(join(project, ".git", "worktrees", "TP-0002"));
       ageLane(open.path);
 
       const result = closeout({ stateDir, project, absent: ["TP-0001", "TP-0002"] });
@@ -3033,8 +3048,8 @@ describe("orchestrator/workspace — real git", () => {
         /not merged into dev/,
       );
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
   });
 
@@ -3050,7 +3065,7 @@ describe("orchestrator/workspace — real git", () => {
       // proving absence — remains unknown even when git forgot the tree.
       const unknown = makeLane(project, (dir) => writeFileSync(join(dir, "c.txt"), "c\n"), "TP-0002");
       ws.mergeWorkspace({ workspace: unknown });
-      rmSync(join(project, ".git", "worktrees", "TP-0002"), { recursive: true, force: true });
+      rmSyncSafe(join(project, ".git", "worktrees", "TP-0002"));
       ws.upsertWorkspaceRecord(stateDir, { ...unknown, project: "P" });
 
       const result = closeout({
@@ -3068,8 +3083,8 @@ describe("orchestrator/workspace — real git", () => {
       assert.match(reasons, /a live card's lane/);
       assert.match(reasons, /the card is unknown/);
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
   });
 
@@ -3079,7 +3094,7 @@ describe("orchestrator/workspace — real git", () => {
     try {
       const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
       ws.mergeWorkspace({ workspace: lane });
-      rmSync(join(project, ".git", "worktrees", "TP-0001"), { recursive: true, force: true });
+      rmSyncSafe(join(project, ".git", "worktrees", "TP-0001"));
 
       const result = closeout({ stateDir, project, absent: ["TP-0001"] });
       assert.equal(result.removed.length, 0);
@@ -3088,8 +3103,8 @@ describe("orchestrator/workspace — real git", () => {
       assert.notEqual(git(project, "branch", "--list", lane.branch), "", "its merged branch stays");
       assert.match(result.kept.map((entry) => entry.reason).join("\n"), /orphan younger than/);
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
   });
 
@@ -3108,8 +3123,8 @@ describe("orchestrator/workspace — real git", () => {
       assert.ok(existsSync(lane.path), "the unmerged work stays on disk");
       assert.notEqual(git(project, "branch", "--list", lane.branch), "", "and its branch stays");
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
   });
 
@@ -3151,8 +3166,8 @@ describe("orchestrator/workspace — real git", () => {
       });
       assert.equal(lanes.removed.length + lanes.repaired.length + lanes.pruned.length, 0);
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
   });
 
@@ -3181,8 +3196,8 @@ describe("orchestrator/workspace — real git", () => {
       assert.ok(existsSync(live.path), "a live card's lane is working state");
       assert.ok(existsSync(busy.path), "a queued card's tree is never touched");
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
   });
 
@@ -3203,8 +3218,8 @@ describe("orchestrator/workspace — real git", () => {
       assert.ok(existsSync(young), "a young shell keeps its grace");
       assert.match(result.kept.map((entry) => entry.reason).join("\n"), /orphan younger than/);
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
   });
 
@@ -3225,8 +3240,59 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(result.removed.length, 1);
       assert.equal(git(project, "branch", "--list", lane.branch), "", "the residue branch is gone");
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSyncSafe(stateDir);
+      rmSyncSafe(root);
     }
+  });
+});
+
+describe("removeDirectoryLink — Windows junction fallback", () => {
+  it("falls back to rmdirSync when unlinkSync fails on a Windows directory junction", () => {
+    const calls = [];
+    const removed = ws.removeDirectoryLink("C:\\repo\\web\\node_modules", {
+      unlinkSync: (p) => {
+        calls.push(["unlink", p]);
+        const err = new Error("EPERM");
+        err.code = "EPERM";
+        throw err;
+      },
+      rmdirSync: (p) => {
+        calls.push(["rmdir", p]);
+      },
+      rmSync: () => {
+        calls.push(["rm"]);
+      },
+    });
+    assert.equal(removed, true);
+    assert.deepEqual(calls, [
+      ["unlink", "C:\\repo\\web\\node_modules"],
+      ["rmdir", "C:\\repo\\web\\node_modules"],
+    ]);
+  });
+
+  it("falls back to rmSync when both unlinkSync and rmdirSync fail, and returns false if all fail", () => {
+    const calls = [];
+    const ok = ws.removeDirectoryLink("link", {
+      unlinkSync: () => {
+        calls.push("unlink");
+        throw new Error("EPERM");
+      },
+      rmdirSync: () => {
+        calls.push("rmdir");
+        throw new Error("EINVAL");
+      },
+      rmSync: () => {
+        calls.push("rm");
+      },
+    });
+    assert.equal(ok, true);
+    assert.deepEqual(calls, ["unlink", "rmdir", "rm"]);
+
+    const failed = ws.removeDirectoryLink("link", {
+      unlinkSync: () => { throw new Error("fail"); },
+      rmdirSync: () => { throw new Error("fail"); },
+      rmSync: () => { throw new Error("fail"); },
+    });
+    assert.equal(failed, false);
   });
 });

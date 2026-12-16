@@ -7,7 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
 
@@ -15,6 +15,7 @@ import { openBoard, readPointer } from "../../src/core/bootstrap.mjs";
 import { closeDatabase, openDatabase } from "../../src/core/storage/driver.mjs";
 import { TOKEN_FORMAT } from "../../src/core/storage/secrets/token-store.mjs";
 import { ensureParentDir } from "../../src/core/storage/paths.mjs";
+import { assertPosixMode, chmodPosix } from "../helpers/cross-platform.mjs";
 import { cleanupTempDirs, makeTempDir, TS } from "../helpers/sqlite-fixture.mjs";
 
 after(cleanupTempDirs);
@@ -28,8 +29,6 @@ function scratch() {
   return { base, dataDir, pointerPath };
 }
 
-const mode = (path) => statSync(path).mode & 0o777;
-
 describe("core/bootstrap — openBoard", () => {
   it("migrates, makes a token, writes a pointer and hands back commands", async () => {
     const { dataDir, pointerPath } = scratch();
@@ -41,7 +40,7 @@ describe("core/bootstrap — openBoard", () => {
       pointerUrl: undefined,
     });
     try {
-      assert.deepEqual(board.migration.applied.map((m) => m.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016"]);
+      assert.deepEqual(board.migration.applied.map((m) => m.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020"]);
       assert.equal(board.schema.ok, true);
       assert.match(board.version, /^\d+\.\d+\.\d+$/);
       assert.equal(board.dbPath, join(dataDir, "board.sqlite"));
@@ -49,14 +48,14 @@ describe("core/bootstrap — openBoard", () => {
 
       const tokenFile = join(dataDir, "token");
       assert.match(readFileSync(tokenFile, "utf8").trim(), TOKEN_FORMAT);
-      assert.equal(mode(tokenFile), 0o600);
-      assert.equal(mode(dataDir), 0o700);
+      assertPosixMode(tokenFile, 0o600);
+      assertPosixMode(dataDir, 0o700);
       assert.equal(board.token.file, tokenFile);
       assert.equal(board.token.created, true);
 
       // The pointer is the only thing outside the data dir, and it is a path,
       // not a secret.
-      assert.equal(mode(pointerPath), 0o600);
+      assertPosixMode(pointerPath, 0o600);
       const pointerText = readFileSync(pointerPath, "utf8");
       assert.equal(/td_[0-9a-f]{64}/.test(pointerText), false);
       const pointer = JSON.parse(pointerText);
@@ -96,7 +95,7 @@ describe("core/bootstrap — openBoard", () => {
     const second = await openBoard({ dataDir, pointerPath, env: {} });
     try {
       assert.deepEqual(second.migration.applied, []);
-      assert.deepEqual(second.migration.skipped, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016"]);
+      assert.deepEqual(second.migration.skipped, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020"]);
       assert.equal(second.token.created, false);
       assert.equal(readFileSync(join(dataDir, "token"), "utf8").trim(), token, "the token survives a restart");
       assert.equal(second.schema.ok, true);
@@ -127,7 +126,7 @@ describe("core/bootstrap — openBoard", () => {
     const stale = await openBoard({ dataDir, pointerPath, env: {}, readonly: true, allowStale: true });
     try {
       assert.equal(stale.schema.ok, false);
-      assert.deepEqual(stale.schema.missing, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016"]);
+      assert.deepEqual(stale.schema.missing, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020"]);
       assert.equal(stale.migration.applied.length, 0, "a read-only open never migrates");
       // The repositories would build statements against tables that do not
       // exist yet, so they name the real problem instead.
@@ -146,7 +145,7 @@ describe("core/bootstrap — openBoard", () => {
     // apply" — and says exactly which file it applied.
     const upgraded = await openBoard({ dataDir, pointerPath, env: {} });
     try {
-      assert.deepEqual(upgraded.migration.applied.map((m) => m.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016"]);
+      assert.deepEqual(upgraded.migration.applied.map((m) => m.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020"]);
       assert.equal(upgraded.schema.ok, true);
     } finally {
       upgraded.close();
@@ -206,10 +205,10 @@ describe("core/bootstrap — openBoard", () => {
 
   it("tightens permissions on a data directory that was left open", async () => {
     const { dataDir, pointerPath } = scratch();
-    chmodSync(dataDir, 0o777);
+    chmodPosix(dataDir, 0o777);
     const board = await openBoard({ dataDir, pointerPath, env: {} });
     try {
-      assert.equal(mode(dataDir), 0o700);
+      assertPosixMode(dataDir, 0o700);
     } finally {
       board.close();
     }

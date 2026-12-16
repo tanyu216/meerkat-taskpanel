@@ -110,6 +110,31 @@ function verb(name, loopVerb, summary, extra = []) {
   };
 }
 
+/**
+ * Lazy-load the orchestrator's routing helpers through the single
+ * `src/cli -> src/orchestrator` seam so other CLI commands (such as
+ * `llm match`) never import `src/orchestrator/**` directly or pull it in
+ * at module load time.
+ */
+export async function loadLlmRouter() {
+  const [{ availableKinds }, { routeCardsBatch }] = await Promise.all([
+    import("../../orchestrator/platforms.mjs"),
+    import("../../orchestrator/semantic-router.mjs"),
+  ]);
+  return { availableKinds, routeCardsBatch };
+}
+
+/**
+ * Lazy-load the orchestrator's one-click bootstrap synthesizer through the
+ * single `src/cli -> src/orchestrator` seam (`llm bootstrap run`, TP-0751).
+ */
+export async function loadLlmBootstrap() {
+  const { collectBootstrapContext, generateBootstrapRules } = await import(
+    "../../orchestrator/routing-bootstrap.mjs"
+  );
+  return { collectBootstrapContext, generateBootstrapRules };
+}
+
 export const COMMANDS = [
   verb("patrol", "patrol", "One notify-only SLA/heartbeat pass."),
   verb("workflow", "workflow", "Apply the board's workflow plan."),

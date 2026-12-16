@@ -21,6 +21,7 @@ import { epicProgressOf } from "../../lib/epic.js";
 import { cardKind, evolutionProgressOf } from "../../lib/evolution.js";
 import { identifierText } from "../../lib/identifier.js";
 import { reviewTargetOf } from "../../lib/review.js";
+import { isStalled, stallNeedsHuman, stallShortReasonText, stallTooltipText } from "../../lib/stall.js";
 import { t, unit } from "../../i18n/index.js";
 import {
   allowedTargets,
@@ -48,6 +49,10 @@ const selected = computed(() => board.selectedRef === props.task.identifier);
  */
 const stage = computed(() => stageOf(props.task));
 const awaiting = computed(() => isAwaiting(props.task));
+const stall = computed(() => (isStalled(props.task) ? props.task.stall : null));
+const stallHuman = computed(() => stallNeedsHuman(stall.value));
+const stallShortLabel = computed(() => stallShortReasonText(stall.value, t));
+const stallTooltip = computed(() => stallTooltipText(stall.value, t));
 
 /**
  * TP-0234/TP-0259 — what the card *is*. Every kind says its name in words, so
@@ -244,7 +249,9 @@ function onMenu(event) {
       <!-- R8 ③ — the same cap, the same function and the same pair of values as
            the list's row and the drawer's head: the text is the display value,
            `title` the full identifier, and the card root's `data-identifier`
-           (above) the full value lookups use. -->
+           (above) the full value lookups use. Cards live inside scrollable
+           `[data-column-body]` (`overflow-y: auto`), so all card metadata
+           intentionally retains native `title` rather than CSS `.tooltip` (TP-0787). -->
       <span
         class="td-mono td-id text-[11px] text-(--brand-text-3)"
         data-card-identifier
@@ -296,6 +303,24 @@ function onMenu(event) {
          with the rest of the title's metrics, so the button and the box it is
          clipped by are stated together. -->
     <button type="button" class="td-card-title" data-card-title>{{ task.title }}</button>
+
+    <!-- TP-0823 — stall visibility directly on the kanban card. Sits inside
+         scrollable `[data-column-body]`, so it retains reactive native `:title`
+         rather than CSS `.tooltip` (TP-0787). -->
+    <div v-if="stall" class="td-card-stall-row">
+      <span
+        class="badge badge-sm td-chip td-card-stall"
+        data-card-stall
+        :data-stall-human="stallHuman ? 'true' : 'false'"
+        :data-stall-code="stall.hold_code ?? ''"
+        role="status"
+        :aria-label="stallTooltip"
+        :title="stallTooltip"
+      >
+        <span class="td-stall-dot" aria-hidden="true"></span>
+        <span data-card-stall-label>{{ stallShortLabel }}</span>
+      </span>
+    </div>
 
     <!-- TP-0234 — the evolution's place in its loop. The list read carries no
          report verdicts, so the card states the authoritative round rather than

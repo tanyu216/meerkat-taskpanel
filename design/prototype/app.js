@@ -174,6 +174,7 @@
       "drawer.session.skillsSubagent": "subagent",
       "drawer.session.skillsNotExhaustive": "Observed from runtime events — not exhaustive.",
       "drawer.session.notReported": "not reported by the runtime",
+      "drawer.session.routedVia": "routed %s",
       "drawer.resume": "Resume",
       "drawer.attachments": "Attachments",
       "attachments.none": "No attachments",
@@ -462,6 +463,55 @@
       "agents.run.outcome.completed": "Completed",
       "agents.run.outcome.failed": "Failed",
       "agents.runs.col.started": "Started",
+      /* TP-0747 · B28 — Agents sub-tabs and LLM routing rules editor. */
+      "agents.tabs.label": "Agents sections",
+      "agents.tab.overview": "Overview",
+      "agents.tab.routing": "Routing rules",
+      "routing.platforms.label": "Platform model catalogs",
+      "routing.platforms.modelsCount": "%s models",
+      "routing.platforms.unavailable": "CLI unavailable or not logged in — model catalog not reported",
+      "routing.platforms.unreported": "Not reported",
+      "routing.rules.title": "Ordered routing rules",
+      "routing.rules.subtitle": "Evaluated top to bottom. First match wins; pure Role/Kind/Label rules skip LLM calls.",
+      "routing.rules.add": "Add rule",
+      "routing.rules.limit": "%s / %s rules",
+      "routing.rule.enable": "Enable rule",
+      "routing.rule.rolesLabel": "Roles",
+      "routing.rule.allRoles": "All roles",
+      "routing.rule.kindsLabel": "Kinds",
+      "routing.rule.allKinds": "All kinds",
+      "routing.rule.promptLabel": "Semantic condition",
+      "routing.rule.promptOptional": "Optional: narrow by natural-language task traits (blank matches all in 0ms)",
+      "routing.rule.promptRequired": "Describe matching task traits in natural language (required when no Role/Kind/Label is picked)",
+      "routing.rule.platformLabel": "Target platform",
+      "routing.rule.platformAuto": "Auto",
+      "routing.rule.modelLabel": "Target model",
+      "routing.rule.modelPlaceholder": "Pick a reported model or enter a custom ID",
+      "routing.rule.customModel": "Use custom model ID",
+      "routing.rule.moveUp": "Move rule up",
+      "routing.rule.moveDown": "Move rule down",
+      "routing.rule.delete": "Delete rule",
+      "routing.rule.empty": "No routing rules configured. All dispatches use the role's default platform and CLI model.",
+      "routing.default.tag": "Fallback",
+      "routing.default.desc": "Unmatched tasks fall back to the role's preferred available platform and its CLI default model.",
+      "routing.draft.clean": "All changes saved",
+      "routing.draft.dirty": "Unsaved changes",
+      "routing.draft.discard": "Discard",
+      "routing.draft.invalidCondition": "Pick at least one Role, Kind, or Label, or enter a natural-language condition.",
+      "routing.draft.invalidModel": "Model ID must be 1–128 safe characters and must not begin with '-'.",
+      "routing.save": "Save routing rules",
+      "routing.savedToast": "Routing rules saved",
+      "routing.bootstrap.action": "Initialize recommended rules",
+      "routing.bootstrap.hint": "Collect online agents, discovered roles, and reported models to generate an initial rule set.",
+      "routing.bootstrap.manual": "Add rule manually",
+      "routing.bootstrap.pending": "Collecting agents, roles & models and generating recommended routing rules…",
+      "routing.bootstrap.pendingSlow": "Still waiting for the local supervisor. Ensure the loop is running, or cancel to add rules manually.",
+      "routing.bootstrap.cancel": "Cancel",
+      "routing.bootstrap.retry": "Retry initialization",
+      "routing.bootstrap.failed": "Initialization failed",
+      "routing.bootstrap.completedToast": "Generated %s recommended routing rules",
+      "routing.bootstrap.canceledToast": "Routing initialization canceled",
+      "routing.bootstrap.rulesNotEmpty": "Routing rules already exist. Clear saved rules first to run one-click initialization.",
     },
     zh: {
       /* chrome */
@@ -599,6 +649,7 @@
       "drawer.session.skillsSubagent": "子代理",
       "drawer.session.skillsNotExhaustive": "来自运行时事件，可能不完整。",
       "drawer.session.notReported": "运行时未上报",
+      "drawer.session.routedVia": "命中规则 %s",
       "drawer.resume": "继续会话",
       "drawer.attachments": "附件",
       "attachments.none": "暂无附件",
@@ -858,6 +909,55 @@
       "agents.run.outcome.completed": "已完成",
       "agents.run.outcome.failed": "已失败",
       "agents.runs.col.started": "开始于",
+      /* TP-0747 · B28 —— Agents 分区页签与 LLM 路由规则编辑器。 */
+      "agents.tabs.label": "Agents 分区",
+      "agents.tab.overview": "概览",
+      "agents.tab.routing": "路由规则",
+      "routing.platforms.label": "平台可用模型目录",
+      "routing.platforms.modelsCount": "%s 个模型",
+      "routing.platforms.unavailable": "CLI 不可用或未登录 — 未上报模型目录",
+      "routing.platforms.unreported": "未上报",
+      "routing.rules.title": "有序路由规则",
+      "routing.rules.subtitle": "按自上而下顺序评估，首个命中即生效；纯角色/类型/标签规则 0ms 直中免调用模型。",
+      "routing.rules.add": "新增规则",
+      "routing.rules.limit": "%s / %s 条规则",
+      "routing.rule.enable": "启用该规则",
+      "routing.rule.rolesLabel": "角色",
+      "routing.rule.allRoles": "全部角色",
+      "routing.rule.kindsLabel": "类型",
+      "routing.rule.allKinds": "全部类型",
+      "routing.rule.promptLabel": "自然语言条件",
+      "routing.rule.promptOptional": "可选：补充自然语言任务特征（留空即按角色/类型/标签 0ms 直中）",
+      "routing.rule.promptRequired": "用自然语言描述匹配的任务特征（未选角色/类型/标签时必填）",
+      "routing.rule.platformLabel": "目标平台",
+      "routing.rule.platformAuto": "自动选择",
+      "routing.rule.modelLabel": "目标模型",
+      "routing.rule.modelPlaceholder": "选择已上报模型或输入自定义模型 ID",
+      "routing.rule.customModel": "使用自定义模型 ID",
+      "routing.rule.moveUp": "上移规则",
+      "routing.rule.moveDown": "下移规则",
+      "routing.rule.delete": "删除规则",
+      "routing.rule.empty": "暂未配置路由规则。所有派发将直接使用角色首选平台的 CLI 默认模型。",
+      "routing.default.tag": "默认兜底",
+      "routing.default.desc": "未命中以上任何规则时，回落至角色首选可用平台的 CLI 默认模型。",
+      "routing.draft.clean": "规则已同步",
+      "routing.draft.dirty": "有未保存草稿",
+      "routing.draft.discard": "撤销更改",
+      "routing.draft.invalidCondition": "请至少选择一个角色、类型或标签，或填写自然语言条件。",
+      "routing.draft.invalidModel": "模型 ID 须为 1–128 位合法字符，且不可使用 '-' 开头。",
+      "routing.save": "保存路由规则",
+      "routing.savedToast": "路由规则已保存",
+      "routing.bootstrap.action": "一键初始化推荐规则",
+      "routing.bootstrap.hint": "收集当前在线平台、已发现角色与可用模型目录，由主 Agent 自动生成推荐路由规则。",
+      "routing.bootstrap.manual": "手动添加规则",
+      "routing.bootstrap.pending": "正在收集 Agents、角色与模型目录并生成推荐路由规则…",
+      "routing.bootstrap.pendingSlow": "仍在等待本地 Supervisor 响应。请确认调度循环已启动，或取消后手动添加规则。",
+      "routing.bootstrap.cancel": "取消",
+      "routing.bootstrap.retry": "重试初始化",
+      "routing.bootstrap.failed": "初始化失败",
+      "routing.bootstrap.completedToast": "已生成 %s 条推荐路由规则",
+      "routing.bootstrap.canceledToast": "已取消路由规则初始化",
+      "routing.bootstrap.rulesNotEmpty": "当前已存在路由规则，请先清空并保存后再执行一键初始化。",
     },
   };
 
@@ -2109,7 +2209,10 @@
        press path (`selectAgentsRole`) sets the role *before* routing and is
        why the clear happens only on this nav entry. */
     $("[data-agents-view]").prop("hidden", view !== "agents");
-    if (view === "agents") selectAgentsRole(null);
+    if (view === "agents") {
+      selectAgentsTab("overview");
+      selectAgentsRole(null);
+    }
 
     /* R12x — the filter bar belongs to the board area: it narrows cards, and the
        activity feed is narrowed by its own three controls, so above the feed it
@@ -2165,6 +2268,17 @@
     return value == null || value === "" ? null : String(value);
   }
 
+  function agentsTab() {
+    var tab = $("[data-agents-view]").attr("data-agents-active-tab");
+    return tab === "routing" ? "routing" : "overview";
+  }
+
+  function selectAgentsTab(tab) {
+    var next = tab === "routing" ? "routing" : "overview";
+    $("[data-agents-view]").attr("data-agents-active-tab", next);
+    renderAgentsView();
+  }
+
   /* Writes the role parameter (null clears it) and restates the page. */
   function selectAgentsRole(name) {
     var $root = $("[data-agents-view]");
@@ -2186,8 +2300,16 @@
      same truth, like choosing the same activity filter again. */
   function renderAgentsView() {
     var role = agentsRole();
+    var tab = agentsTab();
     var $root = $("[data-agents-view]");
     var shown = !$root.prop("hidden");
+
+    $root.find("[data-agents-tab]").each(function () {
+      var $btn = $(this);
+      $btn.attr("aria-pressed", String($btn.attr("data-agents-tab") === tab));
+    });
+    $root.find('[data-agents-panel="overview"]').prop("hidden", tab !== "overview");
+    $root.find('[data-agents-panel="routing"]').prop("hidden", tab !== "routing");
 
     $root.find("[data-agents-row]").each(function () {
       var $row = $(this);
@@ -2208,22 +2330,401 @@
     var $empty = $root.find("[data-agents-runs-empty]");
     var $list = $root.find("[data-agents-runs-body]");
     var hasRows = false;
+    var overviewShown = shown && tab === "overview";
     $root.find("[data-agents-run-group]").each(function () {
       var $group = $(this);
-      var show = shown && role != null && $group.attr("data-agents-run-group") === role;
+      var show = overviewShown && role != null && $group.attr("data-agents-run-group") === role;
       $group.prop("hidden", !show);
       if (show) hasRows = $group.find("[data-agents-run]").length > 0;
     });
 
-    $unselected.prop("hidden", !shown || role != null);
-    $empty.prop("hidden", !shown || role == null || hasRows);
-    $list.prop("hidden", !shown || role == null || !hasRows);
+    $unselected.prop("hidden", !overviewShown || role != null);
+    $empty.prop("hidden", !overviewShown || role == null || hasRows);
+    $list.prop("hidden", !overviewShown || role == null || !hasRows);
 
     /* The empty sentence names its role, so the arg rides on the element and
        is restated here — a language switch re-translates the attribute seat,
        and a role change re-words the sentence around the new name. */
     if (role != null) {
       $empty.find(".td-empty-title").attr("data-i18n-arg", role);
+    }
+  }
+
+  /* --------------------------------------- B28.3 · LLM routing rules editor */
+  var ROUTING_MAX_RULES = 64;
+  var ROUTING_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
+  var ROUTING_ROLES = ["jobs", "linus", "simons", "elon", "turing", "assistant"];
+  var ROUTING_KINDS = ["task", "review", "evolution"];
+  var ROUTING_PLATFORMS = ["claude", "codex", "pi", "antigravity"];
+  var ROUTING_MODELS = {
+    claude: ["claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "opusplan"],
+    codex: ["gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.1-codex-mini"],
+    pi: ["claude-sonnet-4-6", "gemini-2.5-pro", "deepseek-r1"],
+    antigravity: [],
+  };
+  var routingDirty = false;
+  var routingNextId = 4;
+  var routingSavedRules = null;
+
+  function splitRoutingValues(raw) {
+    if (!raw) return [];
+    var out = [];
+    String(raw)
+      .split(",")
+      .forEach(function (part) {
+        var trimmed = $.trim(part);
+        if (trimmed && out.indexOf(trimmed) === -1) out.push(trimmed);
+      });
+    return out;
+  }
+
+  function routingCapsuleSummary(values, allKey) {
+    if (!values.length) return text(allKey);
+    if (values.length === 1) return values[0];
+    return values[0] + " +" + String(values.length - 1);
+  }
+
+  function setRoutingDirty(dirty) {
+    routingDirty = Boolean(dirty);
+    var $state = $("[data-routing-draft-state]");
+    var key = routingDirty ? "routing.draft.dirty" : "routing.draft.clean";
+    $state
+      .attr("data-routing-dirty", String(routingDirty))
+      .attr("data-i18n", key)
+      .text(text(key));
+    $("[data-routing-discard]").prop("hidden", !routingDirty);
+    $("[data-routing-save]").prop("disabled", !routingDirty);
+  }
+
+  function setRoutingError(key) {
+    var $err = $("[data-routing-error]");
+    if (!key) {
+      $err.prop("hidden", true).text("").removeAttr("data-i18n");
+      return;
+    }
+    $err.attr("data-i18n", key).text(text(key)).prop("hidden", false);
+  }
+
+  function syncRoutingCapsule($capsule, optAttr, allKey, summarySel) {
+    var values = splitRoutingValues($capsule.attr("data-routing-values"));
+    var scoped = values.length > 0;
+    $capsule.attr("data-routing-scoped", String(scoped));
+    $capsule.find(summarySel).text(routingCapsuleSummary(values, allKey));
+    $capsule.find("[" + optAttr + "]").each(function () {
+      var $opt = $(this);
+      var val = $opt.attr(optAttr);
+      var pressed = val === "all" ? !scoped : values.indexOf(val) !== -1;
+      $opt.attr("aria-pressed", String(pressed));
+    });
+    return values;
+  }
+
+  function refreshRoutingLedger() {
+    var $rules = $("[data-routing-rules] [data-routing-rule]");
+    var count = $rules.length;
+    $("[data-routing-count]").text(text("routing.rules.limit", count, ROUTING_MAX_RULES));
+    $("[data-routing-empty]").prop("hidden", count > 0);
+    $("[data-routing-add]").prop("disabled", count >= ROUTING_MAX_RULES);
+
+    $rules.each(function (idx) {
+      var $row = $(this);
+      $row.find("[data-routing-rank]").text("#" + String(idx + 1));
+      $row.find("[data-routing-move-up]").prop("disabled", idx === 0);
+      $row.find("[data-routing-move-down]").prop("disabled", idx === count - 1);
+
+      var enabled = $row.find("[data-routing-enabled]").prop("checked");
+      $row.attr("data-routing-rule-enabled", String(enabled));
+
+      var roles = syncRoutingCapsule(
+        $row.find("[data-routing-roles]"),
+        "data-routing-role-opt",
+        "routing.rule.allRoles",
+        "[data-routing-roles-summary]"
+      );
+      var kinds = syncRoutingCapsule(
+        $row.find("[data-routing-kinds]"),
+        "data-routing-kind-opt",
+        "routing.rule.allKinds",
+        "[data-routing-kinds-summary]"
+      );
+
+      var hasFilter = roles.length > 0 || kinds.length > 0;
+      var phKey = hasFilter ? "routing.rule.promptOptional" : "routing.rule.promptRequired";
+      $row
+        .find("[data-routing-prompt]")
+        .attr("data-i18n-placeholder", phKey)
+        .attr("placeholder", text(phKey));
+    });
+
+    setRoutingDirty(routingDirty);
+  }
+
+  function snapshotRoutingRules() {
+    var items = [];
+    $("[data-routing-rules] [data-routing-rule]").each(function () {
+      var $row = $(this);
+      items.push({
+        id: $row.attr("data-routing-rule") || "rule_" + String(routingNextId++),
+        enabled: $row.find("[data-routing-enabled]").prop("checked"),
+        roles: splitRoutingValues($row.find("[data-routing-roles]").attr("data-routing-values")),
+        kinds: splitRoutingValues($row.find("[data-routing-kinds]").attr("data-routing-values")),
+        prompt: String($row.find("[data-routing-prompt]").val() || ""),
+        targetKind: String($row.find("[data-routing-target-kind]").val() || "auto"),
+        targetModel: String($row.find("[data-routing-target-model]").val() || ""),
+      });
+    });
+    return items;
+  }
+
+  function buildRoutingRuleRow(spec) {
+    var id = spec.id || "rule_" + String(routingNextId++);
+    var enabled = spec.enabled !== false;
+    var roles = spec.roles || [];
+    var kinds = spec.kinds || [];
+    var targetKind = spec.targetKind || "auto";
+    var targetModel = spec.targetModel || "";
+    var promptVal = spec.prompt || "";
+
+    var $row = $('<article class="td-routing-rule"></article>')
+      .attr("data-routing-rule", id)
+      .attr("data-routing-rule-enabled", String(enabled));
+
+    var $top = $('<div class="td-routing-rule-top"></div>');
+    $top.append('<span class="td-routing-rank td-mono" data-routing-rank>#1</span>');
+    $top.append(
+      $('<input type="checkbox" class="toggle toggle-xs td-toggle" data-routing-enabled />')
+        .prop("checked", enabled)
+        .attr("data-i18n-aria-label", "routing.rule.enable")
+        .attr("aria-label", text("routing.rule.enable"))
+    );
+
+    var $roleDetails = $('<details class="dropdown td-routing-capsule" data-routing-roles data-dismiss-on-outside></details>')
+      .attr("data-routing-values", roles.join(","));
+    $roleDetails.append(
+      $('<summary class="td-routing-capsule-btn"></summary>')
+        .append($('<span class="td-routing-capsule-k" data-i18n="routing.rule.rolesLabel"></span>').text(text("routing.rule.rolesLabel")))
+        .append($('<span class="td-routing-capsule-v td-mono" data-routing-roles-summary></span>'))
+        .append('<svg class="td-icon td-icon-xs" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6.5 8 10.5 12 6.5" /></svg>')
+    );
+    var $roleUl = $('<ul class="dropdown-content td-routing-capsule-panel" role="group"></ul>')
+      .attr("data-i18n-aria-label", "routing.rule.rolesLabel")
+      .attr("aria-label", text("routing.rule.rolesLabel"));
+    $roleUl.append(
+      $("<li></li>").append(
+        $('<button type="button" class="td-routing-opt" data-routing-role-opt="all" data-i18n="routing.rule.allRoles"></button>').text(text("routing.rule.allRoles"))
+      )
+    );
+    ROUTING_ROLES.forEach(function (r) {
+      $roleUl.append(
+        $("<li></li>").append(
+          $('<button type="button" class="td-routing-opt td-mono"></button>')
+            .attr("data-routing-role-opt", r)
+            .text(r)
+        )
+      );
+    });
+    $roleDetails.append($roleUl);
+    $top.append($roleDetails);
+
+    var $kindDetails = $('<details class="dropdown td-routing-capsule" data-routing-kinds data-dismiss-on-outside></details>')
+      .attr("data-routing-values", kinds.join(","));
+    $kindDetails.append(
+      $('<summary class="td-routing-capsule-btn"></summary>')
+        .append($('<span class="td-routing-capsule-k" data-i18n="routing.rule.kindsLabel"></span>').text(text("routing.rule.kindsLabel")))
+        .append($('<span class="td-routing-capsule-v td-mono" data-routing-kinds-summary></span>'))
+        .append('<svg class="td-icon td-icon-xs" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6.5 8 10.5 12 6.5" /></svg>')
+    );
+    var $kindUl = $('<ul class="dropdown-content td-routing-capsule-panel" role="group"></ul>')
+      .attr("data-i18n-aria-label", "routing.rule.kindsLabel")
+      .attr("aria-label", text("routing.rule.kindsLabel"));
+    $kindUl.append(
+      $("<li></li>").append(
+        $('<button type="button" class="td-routing-opt" data-routing-kind-opt="all" data-i18n="routing.rule.allKinds"></button>').text(text("routing.rule.allKinds"))
+      )
+    );
+    ROUTING_KINDS.forEach(function (k) {
+      $kindUl.append(
+        $("<li></li>").append(
+          $('<button type="button" class="td-routing-opt td-mono"></button>')
+            .attr("data-routing-kind-opt", k)
+            .text(k)
+        )
+      );
+    });
+    $kindDetails.append($kindUl);
+    $top.append($kindDetails);
+
+    var $actions = $('<div class="td-routing-rule-actions"></div>');
+    $actions.append(
+      $('<button type="button" class="td-iconbtn td-routing-act" data-routing-move-up></button>')
+        .attr("data-i18n-aria-label", "routing.rule.moveUp")
+        .attr("data-i18n-title", "routing.rule.moveUp")
+        .attr("aria-label", text("routing.rule.moveUp"))
+        .attr("title", text("routing.rule.moveUp"))
+        .append('<svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 15l-6-6-6 6" /></svg>')
+    );
+    $actions.append(
+      $('<button type="button" class="td-iconbtn td-routing-act" data-routing-move-down></button>')
+        .attr("data-i18n-aria-label", "routing.rule.moveDown")
+        .attr("data-i18n-title", "routing.rule.moveDown")
+        .attr("aria-label", text("routing.rule.moveDown"))
+        .attr("title", text("routing.rule.moveDown"))
+        .append('<svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6" /></svg>')
+    );
+    $actions.append(
+      $('<button type="button" class="td-iconbtn td-routing-act" data-routing-delete></button>')
+        .attr("data-i18n-aria-label", "routing.rule.delete")
+        .attr("data-i18n-title", "routing.rule.delete")
+        .attr("aria-label", text("routing.rule.delete"))
+        .attr("title", text("routing.rule.delete"))
+        .append('<svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>')
+    );
+    $top.append($actions);
+    $row.append($top);
+
+    var $body = $('<div class="td-routing-rule-body"></div>');
+    var $prompt = $('<textarea rows="2" class="textarea td-input td-routing-prompt" data-routing-prompt></textarea>')
+      .attr("data-i18n-aria-label", "routing.rule.promptLabel")
+      .attr("aria-label", text("routing.rule.promptLabel"))
+      .val(promptVal);
+    $body.append($('<div class="td-routing-prompt-wrap"></div>').append($prompt));
+
+    var $target = $('<div class="td-routing-target"></div>');
+    var $kindSel = $('<select class="select select-sm td-select td-routing-kind-select" data-routing-target-kind></select>')
+      .attr("data-i18n-aria-label", "routing.rule.platformLabel")
+      .attr("aria-label", text("routing.rule.platformLabel"));
+    $kindSel.append($('<option value="auto" data-i18n="routing.rule.platformAuto"></option>').text(text("routing.rule.platformAuto")));
+    ROUTING_PLATFORMS.forEach(function (p) {
+      $kindSel.append($("<option></option>").attr("value", p).text(p));
+    });
+    $kindSel.val(targetKind);
+    $target.append($kindSel);
+
+    var $combo = $('<div class="td-combo td-routing-model-combo" data-routing-model-combo></div>');
+    $combo.append(
+      $('<input type="text" class="input td-input td-mono td-routing-model-input" data-routing-target-model autocomplete="off" />')
+        .val(targetModel)
+        .attr("data-i18n-aria-label", "routing.rule.modelLabel")
+        .attr("data-i18n-placeholder", "routing.rule.modelPlaceholder")
+        .attr("aria-label", text("routing.rule.modelLabel"))
+        .attr("placeholder", text("routing.rule.modelPlaceholder"))
+    );
+    $combo.append('<ul class="td-combo-menu td-routing-model-panel" data-routing-model-menu hidden></ul>');
+    $target.append($combo);
+    $body.append($target);
+    $row.append($body);
+
+    return $row;
+  }
+
+  function routingCatalogEntries(platform) {
+    var entries = [];
+    var seen = {};
+    var kinds = platform === "auto" ? ROUTING_PLATFORMS : [platform];
+    kinds.forEach(function (k) {
+      (ROUTING_MODELS[k] || []).forEach(function (modelId) {
+        var key = k + "::" + modelId;
+        if (seen[key]) return;
+        seen[key] = true;
+        entries.push({ model: modelId, platform: k });
+      });
+    });
+    return entries;
+  }
+
+  function openRoutingModelMenu($input) {
+    var $row = $input.closest("[data-routing-rule]");
+    var $combo = $input.closest("[data-routing-model-combo]");
+    var $panel = $combo.find("[data-routing-model-menu]");
+    var platform = String($row.find("[data-routing-target-kind]").val() || "auto");
+    var query = $.trim(String($input.val() || "")).toLowerCase();
+    var entries = routingCatalogEntries(platform);
+
+    $("[data-routing-model-menu]").not($panel).prop("hidden", true);
+    $panel.empty();
+
+    var exact = false;
+    entries.forEach(function (entry) {
+      if (entry.model.toLowerCase() === query) exact = true;
+      if (query && entry.model.toLowerCase().indexOf(query) === -1 && entry.platform.indexOf(query) === -1) {
+        return;
+      }
+      var $btn = $('<button type="button" class="td-routing-model-opt"></button>')
+        .attr("data-routing-model-opt", entry.model)
+        .append($('<span class="td-routing-model-id td-mono"></span>').text(entry.model))
+        .append($('<span class="td-routing-model-meta td-mono"></span>').text(entry.platform));
+      $panel.append($("<li></li>").append($btn));
+    });
+
+    var rawVal = $.trim(String($input.val() || ""));
+    if (rawVal && !exact && ROUTING_MODEL_RE.test(rawVal)) {
+      var $custom = $('<button type="button" class="td-routing-model-opt"></button>')
+        .attr("data-routing-model-opt", rawVal)
+        .append($('<span class="td-routing-model-id td-mono"></span>').text(rawVal))
+        .append($('<span class="td-routing-model-meta"></span>').text(text("routing.rule.customModel")));
+      $panel.append($("<li></li>").append($custom));
+    }
+
+    $panel.prop("hidden", $panel.children().length === 0);
+  }
+
+  function closeRoutingModelMenus() {
+    $("[data-routing-model-menu]").prop("hidden", true);
+  }
+
+  function validateAndSaveRoutingRules() {
+    var valid = true;
+    var firstError = null;
+    $("[data-routing-rules] [data-routing-rule]").each(function () {
+      var $row = $(this);
+      var $prompt = $row.find("[data-routing-prompt]");
+      var $model = $row.find("[data-routing-target-model]");
+      var roles = splitRoutingValues($row.find("[data-routing-roles]").attr("data-routing-values"));
+      var kinds = splitRoutingValues($row.find("[data-routing-kinds]").attr("data-routing-values"));
+      var promptVal = $.trim(String($prompt.val() || ""));
+      var modelVal = $.trim(String($model.val() || ""));
+
+      var condOk = promptVal.length > 0 || roles.length > 0 || kinds.length > 0;
+      $prompt.attr("aria-invalid", condOk ? "false" : "true");
+      if (!condOk && valid) {
+        valid = false;
+        firstError = "routing.draft.invalidCondition";
+      }
+
+      var modelOk = ROUTING_MODEL_RE.test(modelVal);
+      $model.attr("aria-invalid", modelOk ? "false" : "true");
+      if (!modelOk && valid) {
+        valid = false;
+        firstError = "routing.draft.invalidModel";
+      }
+    });
+
+    if (!valid) {
+      setRoutingError(firstError);
+      return;
+    }
+
+    setRoutingError(null);
+    routingSavedRules = snapshotRoutingRules();
+    setRoutingDirty(false);
+    bumpRevision();
+    toast(text("routing.savedToast"), "success");
+  }
+
+  function readAgentsQuery() {
+    var search = window.location.search || "";
+    if (!search) return;
+    var qs = search.charAt(0) === "?" ? search.slice(1) : search;
+    var tabParam = null;
+    qs.split("&").forEach(function (pair) {
+      var bits = pair.split("=");
+      if (decodeURIComponent(bits[0] || "") === "tab") {
+        tabParam = decodeURIComponent(bits[1] || "");
+      }
+    });
+    if (tabParam === "routing") {
+      setView("agents");
+      selectAgentsTab("routing");
     }
   }
 
@@ -2459,6 +2960,8 @@
        row's, which `translateTree` has just re-worded, so the restatement has to
        come after it. */
     renderActivityFilters();
+
+    refreshRoutingLedger();
 
     applyFilters();
   }
@@ -4400,6 +4903,187 @@
       selectAgentsRole($(this).closest("[data-agents-row]").attr("data-agents-name"));
     });
 
+    /* I25 · B28.3 Routing rules sub-tab and editor interactions (TP-0747) */
+    $("[data-agents-view]").on("click", "[data-agents-tab]", function () {
+      selectAgentsTab($(this).attr("data-agents-tab"));
+    });
+
+    $("[data-agents-view]").on("change", "[data-routing-enabled]", function () {
+      setRoutingError(null);
+      setRoutingDirty(true);
+      refreshRoutingLedger();
+    });
+
+    $("[data-agents-view]").on("click", "[data-routing-role-opt], [data-routing-kind-opt]", function () {
+      var $opt = $(this);
+      var isRole = $opt.is("[data-routing-role-opt]");
+      var val = $opt.attr(isRole ? "data-routing-role-opt" : "data-routing-kind-opt");
+      var $capsule = $opt.closest(isRole ? "[data-routing-roles]" : "[data-routing-kinds]");
+      var next = [];
+      if (val !== "all") {
+        next = splitRoutingValues($capsule.attr("data-routing-values"));
+        var idx = next.indexOf(val);
+        if (idx === -1) next.push(val);
+        else next.splice(idx, 1);
+      }
+      $capsule.attr("data-routing-values", next.join(","));
+      $capsule.closest("[data-routing-rule]").find("[data-routing-prompt]").attr("aria-invalid", "false");
+      setRoutingError(null);
+      setRoutingDirty(true);
+      refreshRoutingLedger();
+    });
+
+    $("[data-agents-view]").on("input", "[data-routing-prompt]", function () {
+      $(this).attr("aria-invalid", "false");
+      setRoutingError(null);
+      setRoutingDirty(true);
+    });
+
+    $("[data-agents-view]").on("change", "[data-routing-target-kind]", function () {
+      setRoutingError(null);
+      setRoutingDirty(true);
+      var $modelInput = $(this).closest("[data-routing-rule]").find("[data-routing-target-model]");
+      if (!$modelInput.closest("[data-routing-model-combo]").find("[data-routing-model-menu]").prop("hidden")) {
+        openRoutingModelMenu($modelInput);
+      }
+    });
+
+    $("[data-agents-view]").on("focus input", "[data-routing-target-model]", function (event) {
+      var $input = $(this);
+      $input.attr("aria-invalid", "false");
+      if (event.type === "input") {
+        setRoutingError(null);
+        setRoutingDirty(true);
+      }
+      openRoutingModelMenu($input);
+    });
+
+    $("[data-agents-view]").on("click", "[data-routing-model-opt]", function () {
+      var $opt = $(this);
+      var $combo = $opt.closest("[data-routing-model-combo]");
+      $combo
+        .find("[data-routing-target-model]")
+        .val($opt.attr("data-routing-model-opt"))
+        .attr("aria-invalid", "false");
+      closeRoutingModelMenus();
+      setRoutingError(null);
+      setRoutingDirty(true);
+    });
+
+    $("[data-agents-view]").on("click", "[data-routing-move-up]", function () {
+      var $row = $(this).closest("[data-routing-rule]");
+      var $prev = $row.prev("[data-routing-rule]");
+      if (!$prev.length) return;
+      $prev.before($row);
+      setRoutingError(null);
+      setRoutingDirty(true);
+      refreshRoutingLedger();
+    });
+
+    $("[data-agents-view]").on("click", "[data-routing-move-down]", function () {
+      var $row = $(this).closest("[data-routing-rule]");
+      var $next = $row.next("[data-routing-rule]");
+      if (!$next.length) return;
+      $next.after($row);
+      setRoutingError(null);
+      setRoutingDirty(true);
+      refreshRoutingLedger();
+    });
+
+    $("[data-agents-view]").on("click", "[data-routing-delete]", function () {
+      $(this).closest("[data-routing-rule]").remove();
+      setRoutingError(null);
+      setRoutingDirty(true);
+      refreshRoutingLedger();
+    });
+
+    $("[data-agents-view]").on("click", "[data-routing-add], [data-routing-empty-add]", function () {
+      if ($("[data-routing-rules] [data-routing-rule]").length >= ROUTING_MAX_RULES) return;
+      var $newRow = buildRoutingRuleRow({
+        enabled: true,
+        roles: [],
+        kinds: [],
+        prompt: "",
+        targetKind: "auto",
+        targetModel: "",
+      });
+      $("[data-routing-rules]").append($newRow);
+      setRoutingError(null);
+      setRoutingDirty(true);
+      refreshRoutingLedger();
+      $newRow.find("[data-routing-prompt]").trigger("focus");
+    });
+
+    /* TP-0751 — empty-state one-click bootstrap prototype interaction. */
+    var routingBootstrapTimer = null;
+    function setRoutingBootstrapState(nextState, errorText) {
+      var $empty = $("[data-routing-empty]");
+      $empty.attr("data-routing-bootstrap-state", nextState);
+      var isPending = nextState === "pending";
+      var isFailed = nextState === "failed";
+      $empty.find("[data-routing-empty-actions]").prop("hidden", isPending);
+      $empty.find("[data-routing-bootstrap-pending]").prop("hidden", !isPending);
+      $empty.find("[data-routing-bootstrap-error]").prop("hidden", !isFailed);
+      $empty.find("[data-routing-bootstrap-error-detail]").text(isFailed ? String(errorText || "") : "");
+      $empty
+        .find("[data-routing-bootstrap] span")
+        .attr("data-i18n", isFailed ? "routing.bootstrap.retry" : "routing.bootstrap.action")
+        .text(text(isFailed ? "routing.bootstrap.retry" : "routing.bootstrap.action"));
+    }
+
+    $("[data-agents-view]").on("click", "[data-routing-bootstrap]", function () {
+      if (routingBootstrapTimer !== null) {
+        clearTimeout(routingBootstrapTimer);
+        routingBootstrapTimer = null;
+      }
+      setRoutingBootstrapState("pending");
+      routingBootstrapTimer = setTimeout(function () {
+        routingBootstrapTimer = null;
+        var $host = $("[data-routing-rules]").empty();
+        (routingSavedRules || []).forEach(function (spec) {
+          $host.append(buildRoutingRuleRow(spec));
+        });
+        setRoutingBootstrapState("idle");
+        setRoutingError(null);
+        setRoutingDirty(false);
+        refreshRoutingLedger();
+        toast(text("routing.bootstrap.completedToast", $host.find("[data-routing-rule]").length), "success");
+      }, 300);
+    });
+
+    $("[data-agents-view]").on("click", "[data-routing-bootstrap-cancel]", function () {
+      if (routingBootstrapTimer !== null) {
+        clearTimeout(routingBootstrapTimer);
+        routingBootstrapTimer = null;
+      }
+      setRoutingBootstrapState("idle");
+      toast(text("routing.bootstrap.canceledToast"), "info");
+    });
+
+    $("[data-agents-view]").on("click", "[data-routing-discard]", function () {
+      var $host = $("[data-routing-rules]").empty();
+      (routingSavedRules || []).forEach(function (spec) {
+        $host.append(buildRoutingRuleRow(spec));
+      });
+      setRoutingError(null);
+      setRoutingDirty(false);
+      refreshRoutingLedger();
+    });
+
+    $("[data-agents-view]").on("click", "[data-routing-save]", validateAndSaveRoutingRules);
+
+    $(document).on("click", function (event) {
+      if (!$(event.target).closest("[data-routing-model-combo]").length) {
+        closeRoutingModelMenus();
+      }
+    });
+
+    $(document).on("keydown", function (event) {
+      if (event.key === "Escape") {
+        closeRoutingModelMenus();
+      }
+    });
+
     $("[data-filter-toggle]").on("click", function () {
       var $button = $(this);
       var open = $button.attr("aria-pressed") !== "true";
@@ -5169,7 +5853,10 @@
     /* B28 starts on its overview face; the first pass restates the static
        markup's resting state explicitly, so the invariant does not depend on
        the markup staying hand-aligned. */
+    routingSavedRules = snapshotRoutingRules();
     renderAgentsView();
+    refreshRoutingLedger();
+    readAgentsQuery();
 
     /* The stand-in token is minted once per load, then rendered masked. */
     state.token.value = newToken();

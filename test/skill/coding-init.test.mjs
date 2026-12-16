@@ -328,6 +328,7 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(reference, /unsure/i, "the human takes an unsure matter");
     assert.match(reference, /always human/i, "a project can make an item always human");
     assert.match(reference, /always director/i, "a project can make an item always director");
+    assert.doesNotMatch(reference, /references\/core\.md/, "no dangling pointer to retired meerkat-director/references/core.md");
   });
 
   it("owns the branch and worktree workflow, the project map and the guard", () => {

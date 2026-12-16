@@ -31,9 +31,12 @@ keeps promise vocabulary off the skill pages and the identity files.
 
 ## Discovery
 
-Only the agent kinds `claude`, `codex` and `pi` are loop kinds (`ROLE_KINDS`); the supervisor
-dispatches role skills only for those kinds. It scans each installed kind's
-skills tree, `<home>/<agent-dir>/skills/*/role.json`:
+Only the loop actor kinds `claude`, `codex`, `pi` and `antigravity` (`ROLE_KINDS`) are loop kinds;
+the supervisor dispatches role skills only for those kinds. By default, the installer installs all
+four standard role skills (`developer`, `tester`, `reviewer`, `worker`) on **every loop kind in
+`--target`** (and generates native agent definitions on `claude`, `codex` and `pi`), so each
+discovered role's `installedOn` covers every installed loop platform. The supervisor scans each
+installed kind's skills tree, `<home>/<agent-dir>/skills/*/role.json`:
 
 - an explicit `--roles-dir` / `MEERKAT_TASKPANEL_ROLES_DIR` directory of role directories
   replaces the scanned set (it is still read, and is not "legacy" when it carries `role.json`);
@@ -52,21 +55,33 @@ formats the card's runtime values — agent, project, card and plan paths, flags
 appends the static text at session open. The local role catalog projection does not carry
 `system_prompt`: the catalog is the board-facing view, not the session prompt.
 
-## The kind order
+## Platform routing and kind order
 
-The order comes from the install: `install.sh` writes the normalized `--target` order (loop
-kinds only, the selected primary first) as `MEERKAT_TASKPANEL_AGENT_KIND_ORDER` in each per-kind
-config. Precedence is process env > per-kind config > default `claude,codex,pi`. A direct
-per-kind installer run defaults to `<that kind>,<the rest>`.
+**Installation location no longer decides routing.** The installer places every role skill across
+all loop platforms in `--target` so every platform carries the complete role set (enabling
+cross-platform fallback, per-card `assignee_kind` locking, cross-platform rework, and LLM routing
+rules out of the box). Actual execution platform and model selection are decided by:
 
-**Installation location is the routing.** A role installed on codex runs on codex. When several
-kinds carry it, the chain is the primary kind first, then the configured order. Availability is
-the CLI probe, not the directory: an unavailable carrier falls back only to another kind that
-also carries the role; if none is available, the card is not claimed and the gap is reported
-(`taskctl loop`, `taskctl doctor`).
+1. **Per-card `assignee_kind`** (ADR 0052) — when a card pins a concrete platform (e.g. `claude`,
+   `codex`, `pi`, `antigravity`), only that platform may claim and execute it.
+2. **LLM routing rules** (board UI `Agents → Routing rules`, B28, with one-click initialization;
+   ADR 0055) — ordered rules matching card role, kind, and semantic condition to a target platform
+   and model.
+3. **Default fallback chain (`MEERKAT_TASKPANEL_AGENT_KIND_ORDER`)** — when no LLM routing rule
+   matches and `assignee_kind` is generic (`agent`), the supervisor resolves from `primaryKind`
+   first, then `MEERKAT_TASKPANEL_AGENT_KIND_ORDER` (written by the installer in normalized
+   `--target` order, primary first; precedence: process env > per-kind config > default
+   `claude,codex,pi,antigravity`), filtered to platforms where the role is installed and the CLI
+   is available.
 
-Changing the order moves the **fallback** preference. Changing the **primary** kind is the
-unit's `--actor-kind` and needs `install.sh … --supervisor=enable` re-run.
+Availability is the CLI probe, not the directory: an unavailable carrier falls back only to another
+kind that also carries the role; if none is available, the card is not claimed and the gap is
+reported (`taskctl loop`, `taskctl doctor`).
+
+Changing `MEERKAT_TASKPANEL_AGENT_KIND_ORDER` changes the **fallback** preference when no routing
+rule applies; use B28 LLM routing rules to control per-role platform and model routing. Changing
+the **primary** kind is the unit's `--actor-kind` and needs `install.sh … --supervisor=enable`
+re-run.
 
 ## How the roles sequence
 
@@ -138,7 +153,9 @@ set it discovered, and the file exists for humans and the skills.
 meerkat-setup approved) and `record.orphans` (recorded roles with no disk carrier). It is a
 projection, not a second routing source:
 
-- `installed_on` is the disk discovery and the only routing/assignee input;
+- `installed_on` is the disk discovery (which platforms carry the role skill, i.e., which
+  platforms are capable of running it); routing is decided by LLM routing rules and
+  `assignee_kind`, falling back to `primaryKind` + `MEERKAT_TASKPANEL_AGENT_KIND_ORDER`;
 - `recorded_on` is intent. It may be empty (`unrecorded`) or disagree with disk (`drift`, with
   the `missing` and `unrecorded` kinds named); detection and `taskctl role list` report the
   difference, nothing obeys it;
@@ -202,6 +219,7 @@ discovery; the dictionary is the board's authority for who wrote what.
 - Reviewer roles are in the catalog but are not routed ordinary work; the `meerkat-cli` skill filters
   to worker-lane roles.
 
-See ADR 0007 (roles are skills; installation location routes), ADR 0012 (the kind order comes
-from the install), ADR 0013 (the local catalog and the discovered scan set) and ADR 0052
-(three-layer decoupling of actor identity, platform kind and model, and per-kind role variants).
+See ADR 0007 (roles are skills), ADR 0012 (the kind order comes
+from the install), ADR 0013 (the local catalog and the discovered scan set), ADR 0052
+(three-layer decoupling of actor identity, platform kind and model, and per-kind role variants),
+and ADR 0055 (LLM routing rules and one-click bootstrap).

@@ -46,12 +46,14 @@ import {
   RUNTIME_POINTER_ENV,
   SPAWN_ENV_OMIT,
 } from "../constants.mjs";
+import { processStartToken } from "../daemon-state.mjs";
 import {
   logFilePath,
   resolveDataDir,
   resolveRuntimePointerPath,
   runtimePointerPathForDataDir,
 } from "../runtime-locator.mjs";
+import { requestGracefulShutdown } from "../shutdown-control.mjs";
 import { ioError } from "./errors.mjs";
 
 /** Repository root, from `src/foundation/transport/`. */
@@ -109,6 +111,12 @@ export async function spawnTaskd(options) {
     platform,
     home,
     spawnFn = spawn,
+    isAlive,
+    kill,
+    startToken = processStartToken,
+    rollbackTimeoutMs = 2_000,
+    rollbackKillTimeoutMs = 2_000,
+    rollbackPollMs = 50,
   } = options;
 
   const dataDir = resolveDataDir({ env });
@@ -159,6 +167,7 @@ export async function spawnTaskd(options) {
   try {
     child = spawnFn(process.execPath, [serverEntry()], {
       detached: true,
+      windowsHide: true,
       stdio: ["ignore", "ignore", "ignore"],
       env: childEnv,
     });
@@ -168,21 +177,44 @@ export async function spawnTaskd(options) {
       hint: { fix: "start it by hand (`node src/server/main.mjs`) to see the error" },
     });
   }
+  let childExited =
+    (child.exitCode !== null && child.exitCode !== undefined) ||
+    (child.signalCode !== null && child.signalCode !== undefined);
+  child.once?.("exit", () => {
+    childExited = true;
+  });
+  const pid = Number.isInteger(child.pid) ? child.pid : null;
+  const pidStart = pid !== null ? startToken(pid) : null;
   child.unref?.();
 
   const started = await waitForPointer({
     pointerPaths: candidates,
     timeoutMs: waitMs,
-    pid: child.pid ?? null,
+    pid,
     requireOwnPid: named === null,
   });
   if (started === null || !(await probeHealth(started.url, { timeoutMs: 2_000 }))) {
+    if (pid !== null && pid > 1 && !childExited) {
+      await requestGracefulShutdown({
+        dir: dataDir,
+        name: "taskd",
+        pid,
+        pidStart,
+        reason: "autostart_timeout_rollback",
+        timeoutMs: rollbackTimeoutMs,
+        killTimeoutMs: rollbackKillTimeoutMs,
+        pollMs: rollbackPollMs,
+        ...(platform === undefined ? {} : { platform }),
+        ...(typeof isAlive === "function" ? { isAlive } : {}),
+        ...(typeof kill === "function" ? { kill } : {}),
+      });
+    }
     throw ioError("taskd was started but never answered /health", {
-      details: { logFile, pointer: pointerPath, pid: child.pid ?? null },
+      details: { logFile, pointer: pointerPath, pid },
       hint: { fix: `read ${logFile}` },
     });
   }
-  return { url: started.url, pointer: started, pid: child.pid ?? null, logFile };
+  return { url: started.url, pointer: started, pid, logFile };
 }
 
 /**

@@ -19,8 +19,9 @@
 | `--if-version <n>` | Refuse the write with `VERSION_CONFLICT` if the task moved on. |
 | `--actor-kind <name>` | The platform (`claude`, `codex`, `openclaw`, `pi`; automation uses `system`). **Required on every command that talks to the board** (`--help`/`--version`, the local read `board`, and `project map` need none); `human` is reserved — use `--as-human`. |
 | `--as-human` | Write as the configured human (`$TASKCTL_HUMAN`) — for conversation with the human or their explicit instruction; never for the loop's or your own writes. Also satisfies the identity requirement. |
+| `--as-director` | Write as the cross-role Director (`system:Director`, mutually exclusive with `--as-human`) — used by the Director lane for cross-role `steer`. |
 | `--session-id <id>` | Agent session identifier. Requires `--actor-kind`. |
-| `--agent <name>` | The role/person recorded on writes (`jobs`, `linus`, …); defaults to `$TASKCTL_AGENT` / `$USER`. |
+| `--agent <name>` | The role/person recorded on writes (`developer`, `reviewer`, …); defaults to `$TASKCTL_AGENT` / `$USER`. |
 | `--version` | Print the version and exit. |
 | `-h`, `--help` | Help for the CLI, a group, or one command. |
 
@@ -126,7 +127,7 @@
 
 | Command | Purpose |
 |---|---|
-| `session set <ref> --seg <seg> --owner-kind <name> [--owner] [--phase] [--pid] [--goal <text>] [--meta k=v]… [--session <id>] [telemetry: --model <name>… --role-skill <name> --role-skill-source <host-inject\|opener> --skills <json> --tokens-input <n> --tokens-output <n> --tokens-cache-read <n> --tokens-cache-write <n> --cost-usd <n> --started-at <iso> --active-ms <n> --last-turn-ms <n> --turns <n> --usage-session <native-id> --token-source <runtime-report\|host-measured\|mixed> --runtime-version <version>]` | See [cli/core.md](cli/core.md). |
+| `session set <ref> --seg <seg> --owner-kind <name> [--owner] [--phase] [--pid] [--goal <text>] [--requested-model <id>] [--routing-rule-id <id>] [--routing-reason <text>] [--meta k=v]… [--session <id>] [telemetry: --model <name>… --role-skill <name> --role-skill-source <host-inject\|opener> --skills <json> --tokens-input <n> --tokens-output <n> --tokens-cache-read <n> --tokens-cache-write <n> --cost-usd <n> --started-at <iso> --active-ms <n> --last-turn-ms <n> --turns <n> --usage-session <native-id> --token-source <runtime-report\|host-measured\|mixed> --runtime-version <version>]` | See [cli/core.md](cli/core.md). |
 | `session id <ref> --seg <seg> [--owner <name>] [--session <task-id>]` | See [cli/core.md](cli/core.md). |
 | `session close <ref> [<session-id>] [--seg <seg>] [--owner <name>] [--owner-kind <kind>] [--failed] [--meta k=v]… [telemetry: --model <name>… --role-skill <name> --role-skill-source <host-inject\|opener> --skills <json> --tokens-input <n> --tokens-output <n> --tokens-cache-read <n> --tokens-cache-write <n> --cost-usd <n> --started-at <iso> --active-ms <n> --last-turn-ms <n> --turns <n> --usage-session <native-id> --token-source <runtime-report\|host-measured\|mixed> --runtime-version <version>]` | See [cli/core.md](cli/core.md). |
 | `session list [<ref>] [--owner <name>] [--owner-kind <kind>] [--status running\|closed\|failed] [--limit <n>]` | See [cli/core.md](cli/core.md). |
@@ -266,5 +267,28 @@ local path answers offline).
 | `worktree leave <slug> [--keep\|--remove] [--project <id>] [--into <ref>]` | See [cli/ops.md](cli/ops.md). |
 | `worktree sweep [--older-than <hours>] [--project <id>] [--into <ref>] [--dry-run]` | See [cli/ops.md](cli/ops.md). |
 | `worktree guard --runtime claude\|codex\|pi` | See [cli/ops.md](cli/ops.md). |
+
+### `llm`
+
+| Command | Purpose |
+|---|---|
+| `llm models list [--kind <claude\|codex\|pi\|antigravity>]` / `llm models sync --file <path\|-> [--kind <claude\|codex\|pi\|antigravity>]` | List or idempotently sync per-platform available model catalogs (`POST /api/v1/llm-routing/models`, ADR 0055). |
+| `llm rules list` / `llm rules set --file <path\|->` | List or atomically replace ordered LLM routing rules (`GET\|PUT /api/v1/llm-routing`, ADR 0055). |
+| `llm match <id\|identifier> [--kind <claude\|codex\|pi\|antigravity>] [--home <dir>] [--roles-dir <dir>] [--state-dir <dir>] [--no-cache]` | Locally diagnose five-gate routing resolution, pre-filter candidates, semantic match rule, and final `(actor_kind, requested_model)` (ADR 0055). |
+| `llm bootstrap list [--status <pending\|completed\|failed\|canceled>] [--limit <n>]` / `complete <id> --file <path\|->` / `fail <id> --reason <text>` / `cancel <id>` / `run [--lang <en\|zh>] [--dry-run] [--kind <claude\|codex\|pi\|antigravity>] [--home <dir>] [--roles-dir <dir>] [--state-dir <dir>]` | List, CAS-settle, fail, cancel, or locally execute one-click empty-table routing bootstrap (`POST /api/v1/llm-routing/bootstrap`, TP-0751). |
+
+### `steer` (no group) & `supplement`
+
+Mid-run guidance (`BM-12` / ADR 0056). **Agent roles (Worker / Reviewer) are strictly forbidden
+from calling `steer`**: active agent turns carry `MEERKAT_TASKPANEL_AGENT_TURN=1` (refused locally
+before any board contact), `--agent` is rejected, and both the server and SQLite trigger
+`tr_supplements_no_self_steer` enforce `SUPPLEMENT_SELF_STEER_FORBIDDEN`.
+
+| Command | Purpose |
+|---|---|
+| `steer <ref> <message> (--as-human \| --as-director) [--idem <key>]` | Send mid-run guidance (1..4000 chars) to a card's live running session (`POST /api/v1/tasks/:ref/supplements`). Requires `--as-human` or `--as-director`; never callable by Worker/Reviewer agents. |
+| `supplement list <ref> [--session <id>] [--dispatch-gen <n>] [--status <pending\|delivered\|retryable\|failed>] [--limit <n>]` | List mid-run supplements and `active_run` steering metadata (`can_supplement`, `used`, `limit`) for a card (`GET /api/v1/tasks/:ref/supplements`). |
+| `supplement get <supplement-id>` | Fetch one mid-run supplement row (`GET /api/v1/supplements/:id`). |
+| `supplement receipt <supplement-id> --status <delivered\|retryable\|failed> --dispatch-gen <n> [--reason <code>] [--error <text>] [--no-attempt]` | Record a CAS delivery receipt (`POST /api/v1/supplements/:id/receipt`; `Board` system identity only). |
 
 The full prose for each group is in `cli/core.md`, `cli/issue.md` and `cli/ops.md`.

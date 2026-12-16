@@ -1,0 +1,514 @@
+/*
+ * LLM Routing rules editor panel (B28.3 · ADR 0055): platform inventory cards,
+ * rules ledger, scope capsules (reusing `.td-details-menu` shell), model combobox
+ * (reusing `.td-combo-menu` shell), bootstrap states, and responsive breakpoints.
+ */
+
+.td-routing-panel {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.td-routing-panel-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* --------------------------------------------------------- platform cards */
+
+.td-routing-platforms {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  flex: none;
+  min-width: 0;
+}
+.td-routing-platform {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 8px 10px;
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-field);
+}
+.td-routing-platform[data-routing-available="false"] {
+  background-color: var(--brand-sunken);
+}
+.td-routing-platform-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.td-routing-platform-count {
+  margin-left: auto;
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+  color: var(--brand-text-2);
+  white-space: nowrap;
+}
+.td-routing-platform-models {
+  overflow: hidden;
+  font-size: var(--text-11);
+  color: var(--brand-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ----------------------------------------------------------- rules ledger */
+
+.td-routing-ledger {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-field);
+}
+.td-routing-ledger-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--brand-border);
+}
+.td-routing-ledger-head-text {
+  min-width: 0;
+}
+.td-routing-ledger-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.td-routing-ledger-title {
+  margin: 0;
+  font-size: var(--text-13);
+  font-weight: var(--weight-semibold);
+  color: var(--brand-text);
+}
+.td-routing-count {
+  padding: 0 6px;
+  font-size: 10px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--brand-text-2);
+  background-color: var(--brand-sunken);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-full);
+}
+.td-routing-ledger-sub {
+  margin: 2px 0 0;
+  font-size: var(--text-11);
+  color: var(--brand-text-3);
+}
+.td-routing-add-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: var(--text-12);
+  flex: none;
+}
+
+.td-routing-rules {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.td-routing-rule {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--brand-border);
+  min-width: 0;
+}
+.td-routing-rule:first-child {
+  border-top: 0;
+}
+.td-routing-rule:hover {
+  background-color: var(--brand-hover);
+}
+.td-routing-rule[data-routing-rule-enabled="false"] .td-routing-rule-body,
+.td-routing-rule[data-routing-rule-enabled="false"] .td-routing-capsule,
+.td-routing-rule[data-routing-rule-enabled="false"] .td-routing-rank {
+  opacity: 0.55;
+}
+.td-routing-rule-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.td-routing-rank {
+  min-width: 24px;
+  font-size: var(--text-12);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  color: var(--brand-text-3);
+}
+
+/* --------------------------------------------------------- scope capsules */
+
+.td-routing-capsule {
+  flex: none;
+  max-width: 100%;
+}
+.td-routing-capsule-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--text-11);
+  color: var(--brand-text-2);
+  background-color: var(--brand-sunken);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-full);
+  list-style: none;
+  cursor: pointer;
+  max-width: 100%;
+  transition:
+    border-color var(--dur-1) var(--ease-brand),
+    background-color var(--dur-1) var(--ease-brand);
+}
+.td-routing-capsule-btn::-webkit-details-marker {
+  display: none;
+}
+.td-routing-capsule-btn:hover {
+  border-color: var(--brand-border-strong);
+}
+.td-routing-capsule-btn:focus-visible {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 1px;
+}
+.td-routing-capsule[data-routing-scoped="true"] .td-routing-capsule-btn {
+  color: var(--brand-accent);
+  background-color: var(--brand-accent-soft);
+  border-color: var(--brand-border-strong);
+}
+.td-routing-capsule-k {
+  color: var(--brand-text-3);
+  white-space: nowrap;
+}
+.td-routing-capsule[data-routing-scoped="true"] .td-routing-capsule-k {
+  color: var(--brand-accent);
+}
+.td-routing-capsule-v {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 120px;
+}
+
+/* Extends `.td-details-menu` base floating shell from `primitives.css`. */
+.td-routing-capsule-panel,
+.td-routing-capsule-panel[data-anchored="true"] {
+  max-height: min(220px, calc(100vh - 16px));
+  overflow-y: auto;
+}
+.td-routing-capsule-panel .td-routing-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 4px 8px;
+  font-size: var(--text-12);
+  color: var(--brand-text-2);
+  background-color: transparent;
+  border: 0;
+  border-radius: var(--radius-selector);
+  cursor: pointer;
+  text-align: left;
+}
+.td-routing-capsule-panel .td-routing-opt:hover {
+  color: var(--brand-text);
+  background-color: var(--brand-hover);
+}
+.td-routing-capsule-panel .td-routing-opt[aria-pressed="true"] {
+  color: var(--brand-accent);
+  background-color: var(--brand-accent-soft);
+  font-weight: var(--weight-medium);
+}
+.td-routing-capsule-panel .td-routing-capsule-empty {
+  padding: 4px 8px;
+  font-size: var(--text-11);
+  color: var(--brand-text-3);
+}
+
+.td-routing-rule-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.td-routing-act {
+  --size: 26px;
+}
+
+/* ------------------------------------------------- rule prompt & target */
+
+.td-routing-rule-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr);
+  gap: 10px;
+  align-items: start;
+  min-width: 0;
+}
+.td-routing-prompt-wrap {
+  min-width: 0;
+}
+.td-routing-prompt {
+  width: 100%;
+  min-height: 52px;
+  height: auto;
+  padding: 6px 8px;
+  font-size: var(--text-12);
+  line-height: 1.45;
+  resize: vertical;
+}
+.td-routing-target {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  min-width: 0;
+}
+.td-routing-model-combo {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+}
+.td-routing-model-input {
+  width: 100%;
+  height: 32px;
+  min-height: 32px;
+  padding-right: 28px;
+  font-size: var(--text-12);
+}
+.td-routing-model-toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  color: var(--brand-text-3);
+  cursor: pointer;
+}
+.td-routing-model-toggle:hover {
+  color: var(--brand-text);
+}
+.td-routing-model-toggle[aria-expanded="true"] > .td-icon {
+  transform: rotate(180deg);
+}
+/* Extends `.td-combo-menu` base floating shell from `primitives.css`. */
+.td-routing-model-panel {
+  z-index: 30;
+}
+.td-routing-model-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  font-size: var(--text-12);
+  color: var(--brand-text);
+  background-color: transparent;
+  border: 0;
+  border-radius: var(--radius-selector);
+  cursor: pointer;
+  text-align: left;
+}
+.td-routing-model-opt:hover {
+  background-color: var(--brand-hover);
+}
+.td-routing-model-opt[aria-selected="true"] {
+  color: var(--brand-accent);
+  background-color: var(--brand-accent-soft);
+  font-weight: var(--weight-medium);
+}
+.td-routing-model-id {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-routing-model-meta {
+  flex: none;
+  font-size: 10px;
+  color: var(--brand-text-3);
+}
+
+/* ------------------------------------------- empty, bootstrap & save bar */
+
+.td-routing-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 22px 16px;
+  text-align: center;
+}
+.td-routing-empty[hidden],
+.td-routing-empty-actions[hidden],
+.td-routing-bootstrap-pending[hidden],
+.td-routing-bootstrap-slow[hidden],
+.td-routing-bootstrap-error[hidden],
+.td-routing-error[hidden] {
+  display: none;
+}
+.td-routing-empty-hint {
+  margin: 0;
+  max-width: 520px;
+  font-size: var(--text-12);
+  line-height: 1.5;
+  color: var(--brand-text-2);
+}
+.td-routing-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.td-routing-bootstrap-pending {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.td-routing-bootstrap-pending-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-12);
+  color: var(--brand-text);
+}
+.td-routing-bootstrap-slow {
+  margin: 0;
+  max-width: 480px;
+  font-size: var(--text-11);
+  color: var(--brand-text-2);
+}
+/* Paired with daisyUI `.alert.alert-vertical`. */
+.td-routing-bootstrap-error {
+  gap: 4px;
+  max-width: 560px;
+  padding: 8px 12px;
+  border-color: var(--brand-border);
+  border-radius: var(--radius-field);
+  background-color: var(--brand-sunken);
+  background-image: none;
+  box-shadow: none;
+  font-size: var(--text-12);
+  color: var(--color-error);
+}
+.td-routing-bootstrap-error-title {
+  font-weight: var(--weight-semibold);
+}
+.td-routing-bootstrap-error-detail {
+  color: var(--brand-text-2);
+  word-break: break-word;
+}
+
+.td-routing-default {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background-color: var(--brand-sunken);
+  border-top: 1px solid var(--brand-border);
+  border-radius: 0 0 var(--radius-field) var(--radius-field);
+}
+.td-routing-default-tag {
+  flex: none;
+  padding: 0 6px;
+  font-size: 10px;
+  line-height: 18px;
+  color: var(--brand-text-2);
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-full);
+}
+.td-routing-default-desc {
+  font-size: var(--text-11);
+  color: var(--brand-text-3);
+}
+
+.td-routing-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex: none;
+  padding: 8px 12px;
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-field);
+}
+.td-routing-bar-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.td-routing-draft-state {
+  font-size: var(--text-12);
+  color: var(--brand-text-3);
+}
+.td-routing-draft-state[data-routing-dirty="true"] {
+  color: var(--brand-accent);
+  font-weight: var(--weight-medium);
+}
+.td-routing-error {
+  font-size: var(--text-12);
+  color: var(--color-error);
+}
+.td-routing-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* ------------------------------------------------------------ responsive */
+
+@media (max-width: 980px) {
+  .td-routing-platforms {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .td-routing-rule-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .td-routing-target {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .td-routing-platforms {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

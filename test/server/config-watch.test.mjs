@@ -11,12 +11,14 @@
  */
 
 import assert from "node:assert/strict";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
 
-import { createConfigWatcher, watchFileChanges } from "../../src/server/config-watch.mjs";
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
+
+import { createConfigWatcher, watchFileChanges } from "../../src/foundation/config-watch.mjs";
 import { loadEnvFile } from "../../src/foundation/env-config.mjs";
 import { createDaemonLogger } from "../../src/server/main.mjs";
 import { createTaskd } from "../../src/server/index.mjs";
@@ -46,9 +48,10 @@ function track(watcher) {
   return watcher;
 }
 
-after(() => {
+after(async () => {
   for (const watcher of watchers) watcher.stop?.();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const taskd of boards) await taskd.close().catch(() => {});
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 /** Poll `check` until it holds or the deadline passes — the watcher's own pace. */
@@ -61,10 +64,19 @@ async function waitFor(check, { timeoutMs = 2000, stepMs = 10 } = {}) {
   }
 }
 
-/** Bump mtime/ctime without changing content — the editor's no-op save. */
+let touchTick = 0;
+
+/** Bump mtime without changing content — the editor's no-op save (NTFS-safe). */
 function touch(file) {
-  const fd = openSync(file, "a");
-  closeSync(fd);
+  touchTick += 2;
+  const future = new Date(Date.now() + touchTick * 1000);
+  utimesSync(file, future, future);
+}
+
+/** Write file and advance mtime so same-length overwrites register inside one NTFS tick. */
+function writeAndBump(file, text) {
+  writeFileSync(file, text);
+  touch(file);
 }
 
 describe("server/config-watch — the file-change primitive", () => {
@@ -177,9 +189,11 @@ describe("server/config-watch — the .env watcher", () => {
     writeFileSync(file, `${ALLOW_CIDRS_ENV}=10.0.0.0/8\n`);
     const applied = [];
     const events = [];
+    const initial = loadEnvFile({ flag: file, env: {} });
     track(createConfigWatcher({
       file,
       load: () => loadEnvFile({ flag: file, env: {} }),
+      vars: initial.vars,
       intervalMs: 15,
       apply: (loaded) => applied.push(loaded),
       logger: (event) => events.push(event),
@@ -199,9 +213,11 @@ describe("server/config-watch — the .env watcher", () => {
     writeFileSync(file, `${ALLOW_CIDRS_ENV}=10.0.0.0/8\n`);
     const applied = [];
     const events = [];
+    const initial = loadEnvFile({ flag: file, env: {} });
     track(createConfigWatcher({
       file,
       load: () => loadEnvFile({ flag: file, env: {} }),
+      vars: initial.vars,
       intervalMs: 15,
       apply: (loaded) => applied.push(loaded),
       logger: (event) => events.push(event),
@@ -226,9 +242,11 @@ describe("server/config-watch — the .env watcher", () => {
     writeFileSync(file, `${ALLOW_CIDRS_ENV}=10.0.0.0/8\n`);
     const applied = [];
     const events = [];
+    const initial = loadEnvFile({ flag: file, env: {} });
     track(createConfigWatcher({
       file,
       load: () => loadEnvFile({ flag: file, env: {} }),
+      vars: initial.vars,
       intervalMs: 15,
       apply: (loaded) => applied.push(loaded),
       logger: (event) => events.push(event),
@@ -246,9 +264,11 @@ describe("server/config-watch — the .env watcher", () => {
     writeFileSync(file, `${ALLOW_CIDRS_ENV}=10.0.0.0/8\n`);
     const applied = [];
     const events = [];
+    const initial = loadEnvFile({ flag: file, env: {} });
     track(createConfigWatcher({
       file,
       load: () => loadEnvFile({ flag: file, env: {} }),
+      vars: initial.vars,
       intervalMs: 15,
       apply: (loaded) => applied.push(loaded),
       logger: (event) => events.push(event),
@@ -551,7 +571,7 @@ describe("server/config-watch — a running board applies a hand edit", () => {
     assert.equal(taskd.labelGc.running, true);
     const scheduledAt = (state) => events.filter((event) => event.event === "label_gc_scheduled").length;
 
-    writeFileSync(envFile, `${LABEL_TTL_DAYS_ENV}=99\n`);
+    writeAndBump(envFile, `${LABEL_TTL_DAYS_ENV}=99\n`);
     await waitFor(() => taskd.labelGc.ttlDays === 99);
     assert.equal(scheduledAt(), 2, "the reload re-derived the schedule off the seam (24 h) and said so");
     assert.equal(taskd.labelGc.intervalMs, 24 * 60 * 60 * 1000, "a reload derives from the env alone");
@@ -563,7 +583,7 @@ describe("server/config-watch — a running board applies a hand edit", () => {
     assert.ok(events.some((event) => event.event === "label_gc_disabled"));
     assert.equal(scheduledAt(), announcements, "a disable is not a schedule");
 
-    writeFileSync(envFile, `${LABEL_TTL_DAYS_ENV}=99\n`);
+    writeAndBump(envFile, `${LABEL_TTL_DAYS_ENV}=99\n`);
     await waitFor(() => taskd.labelGc.running === true);
     assert.equal(scheduledAt(), announcements + 1, "re-enabling re-announces the schedule");
   });
@@ -576,7 +596,7 @@ describe("server/config-watch — a running board applies a hand edit", () => {
     const taskd = await startBoard({ dataDir: dir, envFile, logger: (event) => events.push(event) });
     const boundPort = taskd.port;
 
-    writeFileSync(envFile, `${PORT_ENV}=1234\n`);
+    writeAndBump(envFile, `${PORT_ENV}=1234\n`);
     await waitFor(() => reloadsIn(events).length >= 1);
     assert.ok(reloadsIn(events)[0].changed.includes(PORT_ENV), "the edit is on the record");
     assert.equal(taskd.port, boundPort, "the bound port does not move");
@@ -611,7 +631,7 @@ describe("server/config-watch — a running board applies a hand edit", () => {
     const tokenFile = taskd.board.token.file;
     const nextToken = `td_${"b".repeat(64)}`;
 
-    writeFileSync(tokenFile, `${nextToken}\n`);
+    writeAndBump(tokenFile, `${nextToken}\n`);
     await waitFor(() => events.some((event) => event.event === "token_reloaded"));
     assert.equal(taskd.token, nextToken);
 

@@ -24,7 +24,17 @@
 
 import { readFileSync } from "node:fs";
 
-import { CLI_EXIT, CLI_NAME, CONTRACT_SCHEMA_VERSION, HUMAN_KIND, LANE_ENV, LOG_LEVEL_ENV, VERSION } from "../foundation/constants.mjs";
+import {
+  AGENT_TURN_ENV,
+  CLI_EXIT,
+  CLI_NAME,
+  CONTRACT_SCHEMA_VERSION,
+  HUMAN_KIND,
+  LANE_ENV,
+  LOG_LEVEL_ENV,
+  SYSTEM_KIND,
+  VERSION,
+} from "../foundation/constants.mjs";
 import { loadEnvFile } from "../foundation/env-config.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { resolveKindConfigPath } from "../foundation/agent-paths.mjs";
@@ -233,6 +243,24 @@ export async function run(argv, io) {
     }
   }
 
+  // BM-12 Layer 1 anti-self-steer guard: Worker/Reviewer child processes carry
+  // `MEERKAT_TASKPANEL_AGENT_TURN=1`. Refuse `taskctl steer` locally before any
+  // board contact — even when `--as-human` or `--as-director` is passed.
+  if (
+    parsed.command !== null &&
+    commandPath(parsed.group, parsed.command) === "steer" &&
+    String(env[AGENT_TURN_ENV] ?? "").trim() === "1"
+  ) {
+    const failure = new DomainError(ERROR_CODE.SUPPLEMENT_SELF_STEER_FORBIDDEN, {
+      message: "agents running inside an active turn may never invoke `taskctl steer`",
+      details: { env: AGENT_TURN_ENV },
+      hint: { fix: "only a human or Director outside the steered run may call `taskctl steer`" },
+    });
+    log({ event: "cli_failure", command: parsed.command.name, code: failure.code });
+    renderFailure(failure, { json, debug, out, err });
+    return exitCodeFor(failure);
+  }
+
   // A **local** command reports something the client itself knows. `board`
   // reads the runtime pointer; `project dir --require-dir` reads the local
   // projects map for a wake and must work with the board down. Both run before
@@ -268,6 +296,7 @@ export async function run(argv, io) {
         argv: argv.slice(),
         commandIndex: parsed.commandIndex ?? null,
         env: config.env,
+        processEnv: env,
         cwd: io.cwd ?? process.cwd(),
         readFile: io.readFile ?? ((file) => readFileSync(file, "utf8")),
         // `role sync --file -` is stdin, exactly like `comment add --file -`.
@@ -297,7 +326,11 @@ export async function run(argv, io) {
     const declaredKind =
       parsed.flags.actorKind ??
       env[ACTOR_ENV_KEYS.kind] ??
-      (parsed.flags.asHuman === true ? HUMAN_KIND : null);
+      (parsed.flags.asHuman === true
+        ? HUMAN_KIND
+        : parsed.flags.asDirector === true
+          ? SYSTEM_KIND
+          : null);
     if (declaredKind === null || String(declaredKind).trim() === "") {
       throw new DomainError(ERROR_CODE.CLI_USAGE, {
         message:

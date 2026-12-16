@@ -139,7 +139,16 @@ const MUTATORS = {
   // 0007 — the request row and its two terminal writes each append their own
   // activity row in the same transaction.
   intake: ["insert", "complete", "fail"],
+  llmRouting: [
+    "replaceRules",
+    "syncModels",
+    "insertBootstrap",
+    "completeBootstrap",
+    "failBootstrap",
+    "cancelBootstrap",
+  ],
   sessions: ["upsertByNaturalKey", "close", "closeByNaturalKey"],
+  supplements: ["insert", "updateReceiptCas", "failOpenForRun"],
 };
 
 /** Reads, so an unclassified pair is a finding rather than a silent pass. */
@@ -149,6 +158,14 @@ const READERS = {
   dictionary: ["getById", "list", "search"],
   intake: ["get", "findByProjectIdem", "list"],
   labels: ["getByNorm", "list", "listUnusedActive", "referenceCount", "usedColors"],
+  llmRouting: [
+    "listModels",
+    "listRules",
+    "getBootstrap",
+    "findPendingBootstrap",
+    "getLatestBootstrap",
+    "listBootstraps",
+  ],
   projects: ["get", "list"],
   relations: [
     "get", "getParent", "listAncestors", "listBlockEdges", "listBlockedBy",
@@ -157,6 +174,7 @@ const READERS = {
   ],
   reports: ["latestForRound", "listByTask", "listGateReports"],
   sessions: ["list", "listByTask", "listRunning", "listRunningByTasks", "summarize"],
+  supplements: ["get", "getByIdem", "listByTask", "runStats"],
   tasks: [
     "findByIdemActive", "findByIdentifierAnyProject", "get", "list", "listReviewsOf",
     "listSlaSnapshot", "listWorkflowSnapshot", "requireAnyRef", "resolve",

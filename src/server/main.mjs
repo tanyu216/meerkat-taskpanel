@@ -36,9 +36,16 @@ import {
   LOG_MAX_BYTES_DEFAULT,
   LOG_MAX_BYTES_ENV,
   PORT_ENV,
+  RUNTIME_POINTER_ENV,
   VERSION,
+  WRITER_LOCK_FILENAME,
 } from "../foundation/constants.mjs";
+import { readJsonFile } from "../foundation/daemon-state.mjs";
 import { loadEnvFile } from "../foundation/env-config.mjs";
+import {
+  requestGracefulShutdown,
+  watchShutdownControl,
+} from "../foundation/shutdown-control.mjs";
 import {
   createFileSink,
   createLogger,
@@ -52,8 +59,174 @@ import {
   registerFatalHook,
   registerLongLivedEntry,
 } from "../foundation/crash-guard.mjs";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createTaskd } from "./index.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
+
+const SELF_ENTRY_PATH = fileURLToPath(import.meta.url);
+
+/** Default poll interval for the daemon's own orphan guard (5 seconds). */
+export const ORPHAN_GUARD_POLL_MS = 5_000;
+
+/** Consecutive misses required before shutting down (guards against atomic replace blips). */
+export const ORPHAN_GUARD_CONSECUTIVE_MISSES = 2;
+
+/**
+ * Watch for signs that this `taskd` process has been orphaned — its data
+ * directory, write lock, or entry script disappeared (e.g. a deleted worktree,
+ * scratch tree, or temp test directory), or another process took over the lock.
+ *
+ * Requires `consecutiveMisses` checks in a row before firing `onOrphan(reason)`
+ * so a single transient rename/replace never triggers a spurious shutdown.
+ *
+ * @param {{
+ *   dataDir: string,
+ *   lockPath: string,
+ *   entryPath?: string|null,
+ *   pid?: number,
+ *   pollMs?: number,
+ *   consecutiveMisses?: number,
+ *   exists?: (path: string) => boolean,
+ *   readJson?: (path: string) => object|null,
+ *   onOrphan: (reason: string) => void,
+ * }} options
+ * @returns {{check: () => string|null, stop: () => void}}
+ */
+export function watchOrphanGuard(options) {
+  const {
+    dataDir,
+    lockPath,
+    entryPath = SELF_ENTRY_PATH,
+    pid = process.pid,
+    pollMs = ORPHAN_GUARD_POLL_MS,
+    consecutiveMisses = ORPHAN_GUARD_CONSECUTIVE_MISSES,
+    exists = existsSync,
+    readJson = readJsonFile,
+    onOrphan,
+  } = options;
+
+  const threshold = Math.max(1, Number(consecutiveMisses) || ORPHAN_GUARD_CONSECUTIVE_MISSES);
+  let stopped = false;
+  let triggered = false;
+  let misses = 0;
+  let timer = null;
+
+  const probe = () => {
+    if (!exists(dataDir)) return "data_dir_missing";
+    if (!exists(lockPath)) return "lock_missing";
+    const lock = readJson(lockPath);
+    if (lock !== null && Number.isInteger(lock.pid) && lock.pid !== pid) {
+      return "lock_reassigned";
+    }
+    if (typeof entryPath === "string" && entryPath !== "" && !exists(entryPath)) {
+      return "entry_missing";
+    }
+    return null;
+  };
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+  };
+
+  const check = () => {
+    if (stopped || triggered) return null;
+    const reason = probe();
+    if (reason === null) {
+      misses = 0;
+      return null;
+    }
+    misses += 1;
+    if (misses >= threshold) {
+      triggered = true;
+      stop();
+      onOrphan(reason);
+      return reason;
+    }
+    return null;
+  };
+
+  if (Number.isFinite(pollMs) && pollMs > 0) {
+    timer = setInterval(check, Math.max(10, pollMs));
+    if (typeof timer.unref === "function") timer.unref();
+  }
+
+  return { check, stop };
+}
+
+/**
+ * Parse optional CLI flags passed directly to `src/server/main.mjs` (used by
+ * Windows Task Scheduler XML `<Arguments>`, which has no native per-task
+ * `<EnvironmentVariables>` block).
+ *
+ * @param {string[]} argv
+ * @returns {{dataDir?: string, runtimePointer?: string, envFile?: string}}
+ */
+export function parseServerArgs(argv = []) {
+  const out = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--data-dir" && argv[i + 1]) {
+      out.dataDir = argv[++i];
+    } else if (arg === "--runtime-pointer" && argv[i + 1]) {
+      out.runtimePointer = argv[++i];
+    } else if (arg === "--env-file" && argv[i + 1]) {
+      out.envFile = argv[++i];
+    }
+  }
+  return out;
+}
+
+/**
+ * Stop a running `taskd` daemon gracefully across POSIX (`SIGTERM`) and
+ * Windows (`<dataDir>/taskd.shutdown` control file), escalating to force-kill
+ * only after `timeoutMs` expires.
+ *
+ * @param {{
+ *   dataDir: string,
+ *   pid?: number|null,
+ *   pidStart?: string|null,
+ *   timeoutMs?: number,
+ *   killTimeoutMs?: number,
+ *   platform?: string,
+ *   isAlive?: (pid: number) => boolean,
+ *   kill?: (pid: number, signal?: string) => void,
+ *   sleep?: (ms: number) => Promise<void>,
+ *   now?: () => number,
+ * }} options
+ */
+export async function stopTaskd(options) {
+  const { dataDir } = options;
+  const lock = readJsonFile(join(dataDir, WRITER_LOCK_FILENAME));
+  const pid = Number.isInteger(options.pid) ? options.pid : (Number.isInteger(lock?.pid) ? lock.pid : null);
+  const pidStart = options.pidStart !== undefined ? options.pidStart : (lock?.pidStart ?? null);
+  if (pid === null) {
+    return { ok: true, already: true, method: "already-gone" };
+  }
+  return requestGracefulShutdown({
+    dir: dataDir,
+    name: "taskd",
+    pid,
+    pidStart,
+    reason: "taskd_shutdown",
+    timeoutMs: options.timeoutMs,
+    killTimeoutMs: options.killTimeoutMs,
+    pollMs: options.pollMs,
+    escalate: options.escalate,
+    platform: options.platform,
+    isAlive: options.isAlive,
+    isGone: options.isGone,
+    kill: options.kill,
+    sleep: options.sleep,
+    now: options.now,
+  });
+}
 
 /**
  * The daemon's logger: stderr for the console, `<dataDir>/logs/taskd.log` for
@@ -162,12 +335,22 @@ export async function main(env = process.env, options = {}) {
   // (below) and disarmed as soon as the board closes: a hook left behind would
   // try to close an already-closed board on some later, unrelated crash.
   let unregisterFatal = () => {};
+  let stopShutdownWatch = () => {};
+  let stopOrphanWatch = () => {};
+  let unregisterSignals = () => {};
+  let shuttingDown = false;
   const boardClose = taskd.close.bind(taskd);
   taskd.close = async () => {
     unregisterFatal();
+    stopShutdownWatch();
+    stopOrphanWatch();
     try {
       await boardClose();
     } finally {
+      // Keep the idempotent signal handler armed while a graceful shutdown is
+      // already in flight so a second SIGTERM cannot terminate the process
+      // before close/pointer-removal/exit completes.
+      if (!shuttingDown) unregisterSignals();
       lock.release();
     }
   };
@@ -222,12 +405,16 @@ export async function main(env = process.env, options = {}) {
     throw err;
   }
 
-  const shutdown = createShutdown({
+  const runShutdown = createShutdown({
     taskd,
     pointerOptions,
     logger,
     ...(exit === undefined ? {} : { exit }),
   });
+  const shutdown = (signal, code) => {
+    shuttingDown = true;
+    return runShutdown(signal, code);
+  };
 
   // The process-level boundary's last words. Re-entering `shutdown` is what
   // makes the cleanup one path: the board closes, the write lock is released by
@@ -260,6 +447,46 @@ export async function main(env = process.env, options = {}) {
     };
     process.on("SIGTERM", onSignal);
     process.on("SIGINT", onSignal);
+    unregisterSignals = () => {
+      process.off("SIGTERM", onSignal);
+      process.off("SIGINT", onSignal);
+    };
+    // Cross-platform graceful shutdown channel: on Windows, SIGTERM calls
+    // TerminateProcess immediately; watching `<dataDir>/taskd.shutdown` lets
+    // local tools request a clean SQLite checkpoint + pointer/lock cleanup.
+    const control = watchShutdownControl({
+      dir: dataDir,
+      name: "taskd",
+      pid: process.pid,
+      ...(options.shutdownPollMs === undefined ? {} : { pollMs: options.shutdownPollMs }),
+      onShutdown: (reason) => {
+        void shutdown(reason);
+      },
+    });
+    stopShutdownWatch = control.stop;
+
+    // Self-terminate if our data directory, lock, or entry script disappears
+    // (e.g. a deleted worktree, scratch tree, or temp test directory).
+    if (options.orphanPollMs !== 0) {
+      const orphan = watchOrphanGuard({
+        dataDir,
+        lockPath: lock.path,
+        ...(options.orphanEntryPath === undefined ? {} : { entryPath: options.orphanEntryPath }),
+        ...(options.orphanPollMs === undefined ? {} : { pollMs: options.orphanPollMs }),
+        ...(options.orphanMisses === undefined ? {} : { consecutiveMisses: options.orphanMisses }),
+        onOrphan: (reason) => {
+          logger({
+            event: "orphan_shutdown",
+            level: "warn",
+            reason,
+            data_dir: dataDir,
+            message: `taskd orphaned (${reason}) — shutting down`,
+          });
+          void shutdown(`orphan:${reason}`, 0);
+        },
+      });
+      stopOrphanWatch = orphan.stop;
+    }
   }
 
   return taskd;
@@ -361,7 +588,15 @@ if (isEntryPoint(import.meta.url)) {
   // installs the guard for it (the CLI's) reads to keep the guard's EPIPE
   // swallow instead of turning a closed reader into a one-shot exit 0.
   registerLongLivedEntry();
-  main().catch((err) => {
+  const cliArgs = parseServerArgs(process.argv.slice(2));
+  const entryEnv =
+    cliArgs.runtimePointer !== undefined
+      ? { ...process.env, [RUNTIME_POINTER_ENV]: cliArgs.runtimePointer }
+      : process.env;
+  main(entryEnv, {
+    ...(cliArgs.dataDir === undefined ? {} : { dataDir: cliArgs.dataDir }),
+    ...(cliArgs.envFile === undefined ? {} : { envFile: cliArgs.envFile }),
+  }).catch((err) => {
     // The daemon never came up, so this record is the only evidence. It gets the
     // same sinks as a running daemon when the data directory can be resolved;
     // otherwise stderr is still there. The stack is included here deliberately:

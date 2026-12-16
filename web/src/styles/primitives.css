@@ -1,0 +1,750 @@
+/*
+ * Reusable UI primitives (TP-0779 / TP-0780 / TP-0781 / TP-0782 / TP-0786 / TP-0787).
+ *
+ * Layering contract for Tailwind v4 + daisyUI v5:
+ *   1. Standalone brand primitives (no daisyUI component class on the same
+ *      element) live inside `@layer components`, so Tailwind utilities (`w-full`,
+ *      `ms-auto`, `bg-error/12`, etc.) override them cleanly.
+ *   2. Brand overrides paired with daisyUI component classes (`input`, `btn`,
+ *      `badge`, `tabs`, `tab`, `menu`, `toggle`, `alert`, `tooltip`) and dark-mode `.td-modal-panel`
+ *      edge overrides stay unlayered because Tailwind v4 emits `@plugin "daisyui"`
+ *      inside `@layer utilities.daisyui.*`, which outranks `@layer components`.
+ *   3. All fill declarations use `background-color:` (never `background:`
+ *      shorthand) so daisyUI/control background-image layers are never wiped.
+ */
+
+@layer components {
+  /* ------------------------------------------------------------- textarea */
+
+  .td-textarea {
+    width: 100%;
+    min-height: 64px;
+    padding: 6px var(--space-2);
+    font-family: inherit;
+    font-size: var(--text-13);
+    color: var(--brand-text);
+    background-color: var(--brand-surface);
+    border: var(--border) solid var(--brand-border);
+    border-radius: var(--radius-field);
+    resize: vertical;
+    transition: border-color var(--dur-1) var(--ease-brand);
+  }
+  .td-textarea:hover {
+    border-color: var(--brand-border-strong);
+  }
+  .td-textarea:focus,
+  .td-textarea:focus-visible {
+    outline: none;
+    border-color: var(--brand-accent);
+    box-shadow: 0 0 0 3px var(--brand-focus-ring);
+  }
+  .td-textarea[aria-invalid="true"] {
+    border-color: var(--color-error);
+  }
+
+  /* ------------------------------------------------- combobox & chip rows */
+
+  .td-combo {
+    position: relative;
+    min-width: 0;
+  }
+  .td-combo-field {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .td-combo-field > input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .td-combo-clear {
+    display: none;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    font-size: 14px;
+    line-height: 1;
+    color: var(--brand-text-3);
+    background-color: transparent;
+    border: 0;
+    border-radius: var(--radius-selector);
+    cursor: pointer;
+  }
+  .td-combo-field:has(> input:not(:placeholder-shown)) .td-combo-clear {
+    display: inline-flex;
+  }
+  .td-combo:has([data-parent-chip]) .td-combo-clear {
+    display: inline-flex;
+  }
+  .td-combo-clear:hover {
+    color: var(--brand-text);
+    background-color: var(--brand-hover);
+  }
+
+  .td-combo-id {
+    flex: none;
+    font-size: var(--text-12);
+    color: var(--brand-text-3);
+  }
+  .td-combo-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .td-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    margin-bottom: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
+  }
+  .td-chips:empty {
+    display: none;
+  }
+
+  .td-chip-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    color: var(--brand-text-3);
+    background-color: transparent;
+    border: 0;
+    border-radius: var(--radius-full);
+    cursor: pointer;
+  }
+  .td-chip-remove:hover {
+    color: var(--brand-text);
+    background-color: var(--brand-hover);
+  }
+  .td-chip-remove:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* --------------------------------------------------------------- switch */
+
+  .td-switch {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-bottom: 10px;
+    cursor: pointer;
+  }
+  .td-switch-text {
+    font-size: var(--text-12);
+    color: var(--brand-text-2);
+  }
+
+  /* ---------------------------------------------------- copy & avatar pills */
+
+  .td-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 6px;
+    font-family: var(--font-mono);
+    font-size: var(--text-12);
+    font-variant-numeric: tabular-nums;
+    color: var(--brand-text-2);
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-selector);
+    cursor: pointer;
+  }
+  .td-copy:hover {
+    color: var(--brand-text);
+    background-color: var(--brand-hover);
+    border-color: var(--brand-border);
+  }
+  .td-copy-command {
+    display: block;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .td-avatar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    font-size: 10px;
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.02em;
+    color: var(--brand-text-2);
+    background-color: var(--brand-sunken);
+    border-radius: var(--radius-full);
+  }
+  /* Agent identity uses a dashed ring rather than a distinct colour. */
+  .td-avatar[data-assignee-kind="agent"] {
+    color: var(--brand-text-2);
+    background-color: var(--brand-surface);
+    border: 1px dashed var(--brand-border-strong);
+  }
+
+  /* --------------------------------------------------- shared progress bars */
+
+  .td-progress {
+    display: grid;
+    gap: 4px;
+    margin-top: 6px;
+  }
+  .td-progress-text,
+  .td-evo-metrics,
+  .td-card-progress-metrics {
+    font-size: 11px;
+    line-height: 1.35;
+    color: var(--brand-text-3);
+  }
+  .td-evo-meter,
+  .td-progress-meter,
+  .td-card-meter {
+    width: 100%;
+    height: 4px;
+    border: 0;
+    border-radius: var(--radius-full);
+    background-color: var(--brand-active);
+    appearance: none;
+  }
+  .td-evo-meter::-webkit-progress-bar,
+  .td-progress-meter::-webkit-progress-bar,
+  .td-card-meter::-webkit-progress-bar {
+    border-radius: var(--radius-full);
+    background-color: var(--brand-active);
+  }
+  .td-evo-meter::-webkit-progress-value,
+  .td-progress-meter::-webkit-progress-value,
+  .td-card-meter::-webkit-progress-value {
+    border-radius: var(--radius-full);
+    background-color: var(--brand-accent);
+  }
+  .td-evo-meter::-moz-progress-bar,
+  .td-progress-meter::-moz-progress-bar,
+  .td-card-meter::-moz-progress-bar {
+    border-radius: var(--radius-full);
+    background-color: var(--brand-accent);
+  }
+
+  /* ------------------------------------------------- UiModal transition shell */
+
+  .td-modal-scrim[hidden],
+  .td-modal-backdrop[hidden],
+  .td-modal-panel-centered[hidden] {
+    display: none;
+  }
+  .td-modal-panel-centered {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    display: flex;
+    flex-direction: column;
+    width: min(480px, calc(100vw - 32px));
+    max-height: min(88vh, 720px);
+    background-color: var(--brand-surface);
+    border: 1px solid var(--brand-border);
+    border-radius: var(--radius-box);
+    box-shadow: var(--shadow-pop);
+    opacity: 0;
+    visibility: hidden;
+    transform: translate(-50%, -50%) scale(0.98);
+    transition:
+      opacity var(--dur-2) var(--ease-brand),
+      transform var(--dur-2) var(--ease-brand),
+      visibility var(--dur-2) var(--ease-brand);
+  }
+  .td-modal-panel-centered[data-state="open"] {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  .td-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background-color: var(--brand-scrim);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-2) var(--ease-brand);
+  }
+  .td-modal-backdrop[data-state="open"] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* --------------------------------------------------- empty / error states */
+
+  .td-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-4) var(--space-3);
+    color: var(--brand-text-3);
+    text-align: center;
+    border: 1px dashed var(--brand-border-strong);
+    border-radius: var(--radius-field);
+    background-color: transparent;
+  }
+  .td-empty-title {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--brand-text-2);
+  }
+  .td-empty-hint {
+    font-size: 11px;
+    color: var(--brand-text-3);
+  }
+  .td-empty-lg {
+    gap: var(--space-3);
+    padding: var(--space-8) var(--space-6);
+  }
+  .td-empty-lg .td-empty-title {
+    font-size: 14px;
+  }
+  .td-empty-lg .td-empty-hint {
+    font-size: 12px;
+  }
+}
+
+/* ============================================================================
+   daisyUI-paired brand overrides (outrank `@layer utilities.daisyui.*`)
+   ============================================================================ */
+
+/* ----------------------------------------------------------- text inputs */
+
+.td-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--space-2);
+  font-size: var(--text-13);
+  color: var(--brand-text);
+  background-color: var(--brand-surface);
+  border: var(--border) solid var(--brand-border-strong);
+  border-radius: var(--radius-field);
+}
+.td-input:focus,
+.td-input:focus-visible {
+  outline: none;
+  border-color: var(--brand-accent);
+  box-shadow: 0 0 0 3px var(--brand-focus-ring);
+}
+.td-input[aria-invalid="true"] {
+  border-color: var(--color-error);
+}
+
+.td-input-flat {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 6px;
+  font-size: var(--text-13);
+  background-color: transparent;
+  border-color: transparent;
+  border-radius: var(--radius-selector);
+}
+.td-input-flat:hover {
+  border-color: var(--brand-border);
+  background-color: var(--brand-hover);
+}
+.td-input-flat:focus,
+.td-input-flat:focus-visible {
+  outline: none;
+  border-color: var(--brand-accent);
+  background-color: var(--brand-surface);
+  box-shadow: 0 0 0 3px var(--brand-focus-ring);
+}
+
+/* ----------------------------------------------------- dropdown triggers */
+
+.td-label-trigger {
+  position: relative;
+  height: var(--space-7);
+  min-height: var(--space-7);
+  padding: 0 26px 0 var(--space-2);
+  gap: 6px;
+  justify-content: flex-start;
+  font-size: var(--text-12);
+  font-weight: var(--weight-regular);
+  color: var(--brand-text);
+  background-color: var(--brand-surface);
+  border: var(--border) solid var(--brand-border-strong);
+  border-radius: var(--radius-field);
+}
+.td-label-trigger:focus,
+.td-label-trigger:focus-visible {
+  outline: none;
+  border-color: var(--brand-accent);
+  box-shadow: 0 0 0 3px var(--brand-focus-ring);
+}
+.td-label-trigger[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+.td-select-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-label-trigger > .td-icon-sm {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.td-label-trigger [data-filter-label-summary] {
+  border: 0;
+  background-color: transparent;
+  padding: 0;
+  border-radius: 0;
+  font-size: var(--text-12);
+  font-weight: var(--weight-regular);
+  color: inherit;
+}
+
+/* ----------------------------------------------------- floating menu shell */
+
+/* Shared box, list reset, and row interactions for `.td-details-menu`
+   (including `.td-routing-capsule-panel`) and `.td-combo-menu`. */
+.td-details-menu,
+.td-combo-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  margin: 0;
+  padding: var(--space-1);
+  list-style: none;
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  box-shadow: var(--shadow-pop);
+}
+.td-details-menu button,
+.td-combo-menu button {
+  width: 100%;
+  border: 0;
+  background-color: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.td-details-menu button:hover,
+.td-combo-menu button:hover {
+  background-color: var(--brand-hover);
+}
+
+.td-details-menu {
+  z-index: 40;
+  min-width: 180px;
+  border-radius: var(--radius-box);
+}
+.td-details-menu[data-anchored="true"] {
+  position: fixed;
+  top: auto;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+.td-details-menu button {
+  display: block;
+  color: inherit;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-field);
+}
+.td-details-menu button[aria-current="true"],
+.td-details-menu button[aria-selected="true"] {
+  background-color: var(--brand-active);
+}
+.td-details-menu button[data-filter-active="true"] {
+  background-color: var(--brand-hover);
+}
+
+.td-menu-search {
+  padding: var(--space-1) var(--space-1) var(--space-2);
+}
+
+.td-status-menu button,
+.td-priority-menu button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+.td-status-menu button[aria-pressed="true"] {
+  color: var(--brand-accent);
+  font-weight: var(--weight-medium);
+}
+[data-filter-priority-option][data-priority] {
+  --status-color: var(--pri-color);
+}
+
+/* Explicit `display` / `width` beat daisyUI `.menu`'s `width: fit-content`. */
+.td-combo-menu {
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  width: max(100%, 220px);
+  max-height: 232px;
+  overflow-y: auto;
+  font-size: var(--text-13);
+  line-height: var(--leading-body);
+  border-radius: var(--radius-field);
+}
+.td-combo-menu > li {
+  flex: none;
+}
+.td-combo-menu button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  color: var(--brand-text-2);
+  border-radius: var(--radius-selector);
+}
+.td-combo-menu button[aria-selected="true"] {
+  color: var(--brand-accent);
+  background-color: var(--brand-accent-soft);
+}
+[data-drop="up"] .td-combo-menu {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.td-combo-menu [data-parent-option],
+.td-combo-menu [data-depends-option] {
+  align-items: baseline;
+  min-width: 0;
+  font-size: var(--text-13);
+  text-align: start;
+}
+.td-combo-menu .td-combo-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  font-size: var(--text-13);
+  text-align: start;
+}
+.td-combo-menu .td-combo-option:disabled:not([aria-selected="true"]) {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.td-combo-menu .td-combo-option:disabled[aria-selected="true"] {
+  cursor: default;
+}
+
+/* ------------------------------------------------- segmented view toggle */
+
+.td-tabs {
+  flex: none;
+  padding: 2px;
+  gap: 0;
+  background-color: var(--brand-sunken);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-field);
+}
+.td-tab {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 var(--space-2);
+  gap: var(--space-1);
+  font-size: var(--text-12);
+  font-weight: var(--weight-medium);
+  color: var(--brand-text-2);
+  background-color: transparent;
+  border: 0;
+  border-radius: var(--radius-selector);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease-brand),
+    color var(--dur-1) var(--ease-brand);
+}
+.td-tab:hover {
+  color: var(--brand-text);
+  background-color: var(--brand-hover);
+}
+.td-tab[aria-pressed="true"] {
+  color: var(--brand-accent);
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+}
+
+/* ---------------------------------------------------- chips, badges, toggle */
+
+.td-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 18px;
+  padding: 2px 4px 2px 8px;
+  font-size: var(--text-12);
+  line-height: var(--text-12);
+  font-weight: var(--weight-medium);
+  color: var(--brand-text);
+  background-color: var(--brand-accent-soft);
+  border: 1px solid var(--brand-border);
+  border-radius: 999px;
+}
+.td-chips > .td-chip {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.td-chip .td-mono {
+  flex: 0 0 auto;
+}
+.td-chip-status .td-status-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.td-count {
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--brand-text-3);
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: 999px;
+}
+.td-count[hidden] {
+  display: none;
+}
+
+.td-agent-badge {
+  gap: var(--space-1);
+  height: 18px;
+  padding: 0 6px;
+  font-size: var(--text-11);
+  font-weight: var(--weight-medium);
+  color: var(--brand-text-2);
+  background-color: var(--brand-surface);
+  border: 1px dashed var(--brand-border-strong);
+  border-radius: var(--radius-full);
+}
+
+.td-toggle {
+  color: var(--brand-text-3);
+  --input-color: var(--brand-border-strong);
+}
+.td-toggle:checked {
+  color: var(--brand-accent);
+  --input-color: var(--brand-accent);
+}
+
+/* ---------------------------------------------------------- icon button */
+
+/* Paired with daisyUI `.btn.btn-ghost.btn-square`; `--size` holds the 32px
+   default (overridden to 28/26/24px by view modifiers) while daisyUI owns
+   button reset, disabled fading/pointer-events, and `:focus-visible`. */
+.td-iconbtn {
+  --size: 32px;
+  --btn-rest-fg: var(--brand-text-2);
+  --btn-fg: var(--brand-text);
+  min-height: 0;
+  font-weight: 500;
+  transition:
+    background-color var(--dur-1) var(--ease-brand),
+    color var(--dur-1) var(--ease-brand),
+    border-color var(--dur-1) var(--ease-brand);
+}
+.td-iconbtn:hover {
+  --btn-bg: var(--brand-hover);
+  --btn-border: var(--brand-border);
+}
+.td-iconbtn:active,
+.td-iconbtn[aria-pressed="true"] {
+  --btn-bg: var(--brand-active);
+  --btn-border: transparent;
+  translate: none;
+}
+.td-iconbtn:focus-visible {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--brand-focus-ring);
+}
+
+/* --------------------------------------------------------------- tooltip */
+
+/* Paired with daisyUI `.tooltip` (TP-0787).
+   - Inactive pseudo-elements are removed from layout (`display: none`) so
+     off-screen tooltips never inflate `scrollWidth` on scroll containers or
+     the viewport at rest.
+   - Direct `:focus-visible` activates tooltips on `<button class="tooltip">`
+     (daisyUI v5's default `:has(:focus-visible)` only matches wrapper hosts).
+   - Restores flex layout where `.tooltip`'s `display: inline-block` would
+     override `.td-iconbtn`, `.td-chip-remove`, or `.td-combo-clear`. */
+.tooltip[data-tip]::before,
+.tooltip::after {
+  z-index: 45;
+}
+.tooltip[data-tip]::before {
+  max-width: 14rem;
+  font-size: var(--text-12);
+  line-height: 1.35;
+  box-shadow: var(--shadow-pop);
+}
+.tooltip:not(:hover):not(:focus-visible):not(:has(:focus-visible)):not(.tooltip-open)::before,
+.tooltip:not(:hover):not(:focus-visible):not(:has(:focus-visible)):not(.tooltip-open)::after {
+  display: none;
+}
+.tooltip[data-tip]:not([data-tip=""]):focus-visible::before,
+.tooltip[data-tip]:not([data-tip=""]):focus-visible::after {
+  opacity: 100%;
+  --tt-pos: 0rem;
+}
+.td-iconbtn.tooltip,
+.td-chip-remove.tooltip {
+  display: inline-flex;
+}
+.td-combo-clear.tooltip {
+  display: none;
+}
+.td-combo-field:has(> input:not(:placeholder-shown)) .td-combo-clear.tooltip,
+.td-combo:has([data-parent-chip]) .td-combo-clear.tooltip {
+  display: inline-flex;
+}
+
+/* ----------------------------------------------------------- error alert */
+
+/* Paired with daisyUI `.alert.alert-vertical` (`bg-error/12` supplies the fill). */
+.td-error {
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-3);
+  color: var(--brand-text-2);
+  border-color: var(--brand-border);
+  border-radius: var(--radius-field);
+  background-image: none;
+  box-shadow: none;
+}
+.td-error > .td-icon {
+  color: var(--color-error);
+}
+
+/* ---------------------------------------------------- dark modal panel edge */
+
+/* Beats `border-(--brand-border)` utility on `UiModal` in dark / auto-dark themes. */
+html[data-theme="dark"] .td-modal-panel {
+  border-color: var(--brand-border-strong);
+}
+@media (prefers-color-scheme: dark) {
+  html[data-theme="auto"] .td-modal-panel {
+    border-color: var(--brand-border-strong);
+  }
+}

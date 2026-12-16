@@ -35,6 +35,9 @@ const CAMEL = {
   status: "status",
   ts: "ts",
   goal: "goal",
+  requested_model: "requestedModel",
+  routing_rule_id: "routingRuleId",
+  routing_reason: "routingReason",
   meta_json: "meta",
   dispatch_gen: "dispatchGen",
   dispatched_at: "dispatchedAt",
@@ -173,6 +176,16 @@ export function requireSessionMeta(meta) {
   }
 }
 
+const SELECT_SESSION_WITH_TASK = `
+  SELECT s.*, t.identifier AS task_identifier, t.title AS task_title, t.status AS task_status
+  FROM agent_sessions s
+  LEFT JOIN tasks t ON t.id = s.task_id
+`;
+
+function selectSessionById(db, id) {
+  return db.prepare(`${SELECT_SESSION_WITH_TASK} WHERE s.id = ?`).get(id);
+}
+
 /** @param {object} row */
 export function agentSessionFromRow(row) {
   if (row === null || row === undefined) return null;
@@ -180,6 +193,9 @@ export function agentSessionFromRow(row) {
   for (const [column, field] of Object.entries(CAMEL)) {
     out[field] = row[column] === undefined ? null : row[column];
   }
+  out.taskIdentifier = row.task_identifier ?? null;
+  out.taskTitle = row.task_title ?? null;
+  out.taskStatus = row.task_status ?? null;
   // `meta_json` is TEXT; the DTO carries the decoded object, never the string.
   out.meta = decodeMeta(row.meta_json);
   // 0013 — the telemetry columns are part of the same record. The two lists are
@@ -304,7 +320,17 @@ export function createAgentSessionsRepository(db) {
           : deriveSessionId(input.taskId, input.owner, input.seg, input.ownerKind);
       const merged = { ...input };
       if (current !== undefined) {
-        for (const field of ["ownerKind", "sessionId", "phase", "pid", "status", "goal"]) {
+        for (const field of [
+          "ownerKind",
+          "sessionId",
+          "phase",
+          "pid",
+          "status",
+          "goal",
+          "requestedModel",
+          "routingRuleId",
+          "routingReason",
+        ]) {
           if (merged[field] === undefined) merged[field] = current[toColumn(field)];
         }
       }
@@ -354,7 +380,9 @@ export function createAgentSessionsRepository(db) {
         }
         const columns = [
           "id", "task_id", "seg", "owner", "owner_kind", "session_id",
-          "phase", "pid", "status", "ts", "goal", "meta_json",
+          "phase", "pid", "status", "ts", "goal",
+          "requested_model", "routing_rule_id", "routing_reason",
+          "meta_json",
           "dispatch_gen", "dispatched_at",
           ...(withTelemetry ? TELEMETRY_COLUMN_NAMES : []),
         ];
@@ -370,6 +398,9 @@ export function createAgentSessionsRepository(db) {
           status,
           input.ts,
           goal,
+          input.requestedModel ?? null,
+          input.routingRuleId ?? null,
+          input.routingReason ?? null,
           JSON.stringify(meta),
           1,
           dispatchedAt,
@@ -383,7 +414,7 @@ export function createAgentSessionsRepository(db) {
         } catch (err) {
           throw mapSqliteError(err, { op: "agentSessions.upsert", table: "agent_sessions" });
         }
-        return agentSessionFromRow(db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id));
+        return agentSessionFromRow(selectSessionById(db, id));
       }
 
       // Existing row: check transition legality and execute a single guarded SQL CAS UPDATE.
@@ -423,6 +454,9 @@ export function createAgentSessionsRepository(db) {
         "status = ?",
         "ts = ?",
         "goal = ?",
+        "requested_model = ?",
+        "routing_rule_id = ?",
+        "routing_reason = ?",
         "meta_json = ?",
       ];
       const setValues = [
@@ -433,6 +467,9 @@ export function createAgentSessionsRepository(db) {
         status,
         input.ts,
         goal,
+        input.requestedModel ?? null,
+        input.routingRuleId ?? null,
+        input.routingReason ?? null,
         JSON.stringify(meta),
       ];
       if (redispatchFromTerminal) {
@@ -467,12 +504,12 @@ export function createAgentSessionsRepository(db) {
           expectedDispatchedAt,
         });
       }
-      return agentSessionFromRow(db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id));
+      return agentSessionFromRow(selectSessionById(db, id));
     },
 
     /** @param {string} id */
     get(id) {
-      return agentSessionFromRow(db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id));
+      return agentSessionFromRow(selectSessionById(db, id));
     },
 
     /**
@@ -556,7 +593,7 @@ export function createAgentSessionsRepository(db) {
           });
         }
         // Same terminal status with matching (or unspecified) fence is idempotent.
-        if (after.status === status) return agentSessionFromRow(after);
+        if (after.status === status) return agentSessionFromRow(selectSessionById(db, id));
         // Opposing terminal status (`closed` vs `failed`) is forbidden.
         throwCasMiss(db, id, {
           targetStatus: status,
@@ -565,7 +602,7 @@ export function createAgentSessionsRepository(db) {
           expectedDispatchedAt,
         });
       }
-      return agentSessionFromRow(db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id));
+      return agentSessionFromRow(selectSessionById(db, id));
     },
 
     /**
@@ -611,7 +648,7 @@ export function createAgentSessionsRepository(db) {
     /** @param {string} taskId */
     listByTask(taskId) {
       return db
-        .prepare("SELECT * FROM agent_sessions WHERE task_id = ? ORDER BY ts ASC")
+        .prepare(`${SELECT_SESSION_WITH_TASK} WHERE s.task_id = ? ORDER BY s.ts ASC`)
         .all(taskId)
         .map(agentSessionFromRow);
     },
@@ -631,9 +668,9 @@ export function createAgentSessionsRepository(db) {
       const placeholders = ids.map(() => "?").join(", ");
       return db
         .prepare(
-          `SELECT * FROM agent_sessions
-           WHERE status = 'running' AND task_id IN (${placeholders})
-           ORDER BY ts ASC`,
+          `${SELECT_SESSION_WITH_TASK}
+           WHERE s.status = 'running' AND s.task_id IN (${placeholders})
+           ORDER BY s.ts ASC`,
         )
         .all(...ids)
         .map(agentSessionFromRow);
@@ -647,7 +684,7 @@ export function createAgentSessionsRepository(db) {
      */
     listRunning() {
       return db
-        .prepare("SELECT * FROM agent_sessions WHERE status = 'running' ORDER BY ts ASC")
+        .prepare(`${SELECT_SESSION_WITH_TASK} WHERE s.status = 'running' ORDER BY s.ts ASC`)
         .all()
         .map(agentSessionFromRow);
     },
@@ -663,21 +700,21 @@ export function createAgentSessionsRepository(db) {
       const clauses = [];
       const values = [];
       if (typeof filter.owner === "string" && filter.owner !== "") {
-        clauses.push("owner = ?");
+        clauses.push("s.owner = ?");
         values.push(filter.owner);
       }
       if (typeof filter.ownerKind === "string" && filter.ownerKind !== "") {
-        clauses.push("owner_kind = ?");
+        clauses.push("s.owner_kind = ?");
         values.push(filter.ownerKind);
       }
       if (typeof filter.status === "string" && filter.status !== "") {
-        clauses.push("status = ?");
+        clauses.push("s.status = ?");
         values.push(filter.status);
       }
       const limit = Number.isInteger(filter.limit) && filter.limit > 0 ? filter.limit : 200;
-      const sql = `SELECT * FROM agent_sessions
+      const sql = `${SELECT_SESSION_WITH_TASK}
                    ${clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : ""}
-                   ORDER BY ts DESC
+                   ORDER BY s.ts DESC
                    LIMIT ?`;
       return db.prepare(sql).all(...values, limit).map(agentSessionFromRow);
     },
@@ -692,10 +729,10 @@ export function createAgentSessionsRepository(db) {
       return agentSessionFromRow(
         hasKind
           ? db
-              .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner_kind = ? AND owner = ?")
+              .prepare(`${SELECT_SESSION_WITH_TASK} WHERE s.task_id = ? AND s.seg = ? AND s.owner_kind = ? AND s.owner = ?`)
               .get(taskId, seg, ownerKind.trim(), owner)
           : db
-              .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ? ORDER BY ts DESC LIMIT 1")
+              .prepare(`${SELECT_SESSION_WITH_TASK} WHERE s.task_id = ? AND s.seg = ? AND s.owner = ? ORDER BY s.ts DESC LIMIT 1`)
               .get(taskId, seg, owner),
       );
     },

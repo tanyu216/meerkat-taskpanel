@@ -30,7 +30,9 @@
  * not brick a session. Only a positive match denies.
  */
 
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { join, posix, win32 } from "node:path";
+
+import { normalizePathForCompare, pathsEqual } from "./fs-atomic.mjs";
 
 export const GUARD_RUNTIMES = Object.freeze(["claude", "codex", "pi"]);
 
@@ -46,24 +48,40 @@ export const LEGACY_WORKTREE_RULES_FILE = join("docs", "agents", "worktrees.md")
  */
 export const WORKTREE_SCOPE_FILE = join("docs", "agents", "worktree-scope.json");
 
+const WORKTREE_RULES_SEGMENTS = ["docs", "agents", "branch-worktree-workflow.md"];
+const LEGACY_WORKTREE_RULES_SEGMENTS = ["docs", "agents", "worktrees.md"];
+const WORKTREE_SCOPE_SEGMENTS = ["docs", "agents", "worktree-scope.json"];
+
 /** Paths inside the primary checkout that a session may still write. */
-const EXEMPT_PREFIXES = [
-  ".worktrees",
-  ".meerkat",
-  ".claude",
-  ".git",
-  "node_modules",
-  "coverage",
-  "dist",
-  join("web", "dist"),
+const EXEMPT_PREFIX_SEGMENTS = [
+  [".worktrees"],
+  [".meerkat"],
+  [".claude"],
+  [".git"],
+  ["node_modules"],
+  ["coverage"],
+  ["dist"],
+  ["web", "dist"],
 ];
 
 /** The paths a session may edit in place: the opt-out switch itself. */
-const EXEMPT_PATHS = [WORKTREE_RULES_FILE, LEGACY_WORKTREE_RULES_FILE];
+const EXEMPT_PATH_SEGMENTS = [WORKTREE_RULES_SEGMENTS, LEGACY_WORKTREE_RULES_SEGMENTS];
 
 /** A shell command that intends to write; best-effort, not a parser. */
-const WRITE_COMMAND =
+const POSIX_WRITE_COMMAND =
   /(^|[\s;&|(])(?:sed\s+-i|perl\s+-i|tee\b|cp\b|mv\b|rm\b|mkdir\b|rmdir\b|touch\b|chmod\b|chown\b|ln\b|truncate\b|dd\b|patch\b|git\s+(?:apply|restore|checkout\s+--|reset\s+--hard|clean\s+-[A-Za-z]*f)|>>?)/;
+
+/** Common Windows cmd.exe and PowerShell commands that modify the filesystem. */
+const WIN32_WRITE_COMMAND =
+  /(?:^|[;&|(]\s*)(?:(?:cmd(?:\.exe)?\s+(?:\/[a-z]\s+)*|powershell(?:\.exe)?\s+(?:-[a-z]+\s+)*))?(?:del|erase|copy|xcopy|robocopy|move|ren|rename|md|rd|mklink|new-item|set-content|add-content|out-file|remove-item|copy-item|move-item|rename-item|clear-content)(?:\.exe)?\b/i;
+
+function isWriteCommand(command) {
+  return POSIX_WRITE_COMMAND.test(command) || WIN32_WRITE_COMMAND.test(command);
+}
+
+function pathApi(platform = process.platform) {
+  return platform === "win32" ? win32 : posix;
+}
 
 /** `{decision:"allow"}` with a diagnostic reason. */
 function allow(reason) {
@@ -76,8 +94,10 @@ function deny(reason, target) {
 }
 
 /** Resolve a tool path against the session cwd. */
-function absolute(cwd, path) {
-  return isAbsolute(String(path)) ? resolve(String(path)) : resolve(String(cwd), String(path));
+function absolute(cwd, path, platform = process.platform) {
+  const api = pathApi(platform);
+  const value = String(path);
+  return api.isAbsolute(value) ? api.resolve(value) : api.resolve(String(cwd), value);
 }
 
 /**
@@ -86,13 +106,14 @@ function absolute(cwd, path) {
  * `/private/var`, so comparing a payload's literal path with git's answer
  * without this step lets a real write slip through as "outside the checkout".
  */
-function physical(path, realpath) {
-  const value = resolve(String(path));
+function physical(path, realpath, platform = process.platform) {
+  const api = pathApi(platform);
+  const value = api.resolve(String(path));
   try {
-    return resolve(realpath(value));
+    return api.resolve(realpath(value));
   } catch {
     try {
-      return join(resolve(realpath(dirname(value))), basename(value));
+      return api.join(api.resolve(realpath(api.dirname(value))), api.basename(value));
     } catch {
       return value;
     }
@@ -100,18 +121,21 @@ function physical(path, realpath) {
 }
 
 /** Is `path` equal to or under `parent`? */
-function within(path, parent) {
-  const child = resolve(path);
-  const root = resolve(parent);
-  return child === root || child.startsWith(`${root}${sep}`);
+function within(path, parent, platform = process.platform) {
+  const api = pathApi(platform);
+  const child = normalizePathForCompare(api.resolve(path), platform);
+  const root = normalizePathForCompare(api.resolve(parent), platform);
+  if (child === root) return true;
+  const prefix = root.endsWith(api.sep) ? root : `${root}${api.sep}`;
+  return child.startsWith(prefix);
 }
 
 /** A repo-relative directory prefix, or null when the entry is not one. */
 function freePath(value) {
   if (typeof value !== "string") return null;
   const raw = value.trim();
-  if (raw === "" || isAbsolute(raw)) return null;
-  const segments = raw.split("/").filter((segment) => segment !== "" && segment !== ".");
+  if (raw === "" || posix.isAbsolute(raw) || win32.isAbsolute(raw)) return null;
+  const segments = raw.split(/[/\\]+/).filter((segment) => segment !== "" && segment !== ".");
   if (segments.length === 0 || segments.includes("..")) return null;
   return segments.join("/");
 }
@@ -124,45 +148,47 @@ function freePath(value) {
  * @returns {{armed: boolean, source: "scope"|"page"|"none", free: string[],
  *   problem: string|null}}
  */
-export function guardScope({ root, exists, readFile = null }) {
-  const scopePath = join(root, WORKTREE_SCOPE_FILE);
+export function guardScope({ root, exists, readFile = null, platform = process.platform }) {
+  const api = pathApi(platform);
+  const scopeRel = api.join(...WORKTREE_SCOPE_SEGMENTS);
+  const scopePath = api.join(root, ...WORKTREE_SCOPE_SEGMENTS);
   const invalid = (problem) => ({ armed: false, source: "scope", free: [], problem });
 
   if (exists(scopePath) !== true) {
     const armed =
-      exists(join(root, WORKTREE_RULES_FILE)) === true ||
-      exists(join(root, LEGACY_WORKTREE_RULES_FILE)) === true;
+      exists(api.join(root, ...WORKTREE_RULES_SEGMENTS)) === true ||
+      exists(api.join(root, ...LEGACY_WORKTREE_RULES_SEGMENTS)) === true;
     return { armed, source: armed ? "page" : "none", free: [], problem: null };
   }
-  if (typeof readFile !== "function") return invalid(`${WORKTREE_SCOPE_FILE} is unreadable`);
+  if (typeof readFile !== "function") return invalid(`${scopeRel} is unreadable`);
 
   let text;
   try {
     text = readFile(scopePath);
   } catch {
-    return invalid(`${WORKTREE_SCOPE_FILE} is unreadable`);
+    return invalid(`${scopeRel} is unreadable`);
   }
   let parsed;
   try {
     parsed = JSON.parse(String(text));
   } catch {
-    return invalid(`${WORKTREE_SCOPE_FILE} is not JSON`);
+    return invalid(`${scopeRel} is not JSON`);
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return invalid(`${WORKTREE_SCOPE_FILE} must be an object`);
+    return invalid(`${scopeRel} must be an object`);
   }
   if (typeof parsed.enforce !== "boolean") {
-    return invalid(`${WORKTREE_SCOPE_FILE} needs "enforce": true|false`);
+    return invalid(`${scopeRel} needs "enforce": true|false`);
   }
   const entries = parsed.free === undefined ? [] : parsed.free;
   if (!Array.isArray(entries)) {
-    return invalid(`${WORKTREE_SCOPE_FILE} "free" must be a list of relative paths`);
+    return invalid(`${scopeRel} "free" must be a list of relative paths`);
   }
   const free = [];
   for (const entry of entries) {
     const normalized = freePath(entry);
     if (normalized === null) {
-      return invalid(`${WORKTREE_SCOPE_FILE} "free" names '${String(entry)}', not a repo-relative path`);
+      return invalid(`${scopeRel} "free" names '${String(entry)}', not a repo-relative path`);
     }
     free.push(normalized);
   }
@@ -170,22 +196,63 @@ export function guardScope({ root, exists, readFile = null }) {
 }
 
 /** A path the guard lets through even inside the primary checkout. */
-function exempt(root, path, free = []) {
-  const absolutePath = resolve(path);
+function exempt(root, path, free = [], platform = process.platform) {
+  const api = pathApi(platform);
+  const absolutePath = api.resolve(path);
   // The scope file is checked before every prefix: an exempt path or a free
   // prefix that covered it would let a guarded session rewrite its own scope
   // and disarm the guard. Rule pages stay in EXEMPT_PATHS; this file does not.
-  if (absolutePath === resolve(root, WORKTREE_SCOPE_FILE)) return false;
-  for (const name of EXEMPT_PATHS) {
-    if (absolutePath === resolve(root, name)) return true;
+  if (pathsEqual(absolutePath, api.resolve(root, ...WORKTREE_SCOPE_SEGMENTS), platform)) return false;
+  for (const segments of EXEMPT_PATH_SEGMENTS) {
+    if (pathsEqual(absolutePath, api.resolve(root, ...segments), platform)) return true;
   }
-  for (const name of EXEMPT_PREFIXES) {
-    if (within(absolutePath, resolve(root, name))) return true;
+  for (const segments of EXEMPT_PREFIX_SEGMENTS) {
+    if (within(absolutePath, api.resolve(root, ...segments), platform)) return true;
   }
   for (const name of free) {
-    if (within(absolutePath, resolve(root, name))) return true;
+    if (within(absolutePath, api.resolve(root, ...name.split("/")), platform)) return true;
   }
   return false;
+}
+
+/**
+ * Inspect path-like arguments of a shell command: collect absolute paths and
+ * detect whether any non-flag relative path argument is also present (so
+ * `copy C:\tmp\a.txt src\a.txt` in a protected cwd is not mistaken for an
+ * outside-only command).
+ *
+ * @param {string} command
+ * @param {string} platform
+ * @returns {{absolutePaths: string[], hasRelativeTarget: boolean}}
+ */
+function inspectShellTargets(command, platform) {
+  const api = pathApi(platform);
+  const isWin = platform === "win32";
+  const isAbs = (token) => (isWin ? /^(?:[A-Za-z]:[/\\]|\\\\)/.test(token) : api.isAbsolute(token));
+  const isFlag = (token) =>
+    token.startsWith("-") || (isWin && /^\/[A-Za-z0-9:?+-]+$/.test(token));
+
+  // Tokenize respecting single/double quotes.
+  const tokens = [];
+  for (const match of command.matchAll(/"([^"]*)"|'([^']*)'|([^\s;&|<>]+)/g)) {
+    const raw = match[1] ?? match[2] ?? match[3] ?? "";
+    if (raw !== "") tokens.push(raw);
+  }
+
+  const absolutePaths = [];
+  let hasRelativeTarget = false;
+  // Index 0 is the command verb; inspect its arguments.
+  for (let index = 1; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (isAbs(token)) {
+      absolutePaths.push(token);
+      continue;
+    }
+    if (!isFlag(token)) {
+      hasRelativeTarget = true;
+    }
+  }
+  return { absolutePaths, hasRelativeTarget };
 }
 
 /**
@@ -297,7 +364,8 @@ export function decideGuard({
   run,
   exists,
   readFile = null,
-  realpath = (path) => resolve(String(path)),
+  platform = process.platform,
+  realpath = (path) => pathApi(platform).resolve(String(path)),
 }) {
   if (!GUARD_RUNTIMES.includes(runtime)) {
     return allow(`unknown runtime '${runtime}'`);
@@ -305,10 +373,13 @@ export function decideGuard({
   const action = normalizeAction(runtime, payload);
   if (action === null) return allow("not a write action");
 
-  const baseCwd = physical(cwd, realpath);
+  const api = pathApi(platform);
+  const baseCwd = physical(cwd, realpath, platform);
   const top = run("git", ["-C", baseCwd, "rev-parse", "--show-toplevel"]);
   if (top === null || top.status !== 0) return allow("not a git checkout");
-  const root = physical(String(top.stdout ?? "").trim(), realpath);
+  const rootRaw = String(top.stdout ?? "").trim();
+  if (rootRaw === "") return allow("no checkout root");
+  const root = physical(rootRaw, realpath, platform);
   if (root === "") return allow("no checkout root");
 
   // A linked worktree is the isolated place the rule asks for.
@@ -319,13 +390,16 @@ export function decideGuard({
     commonDir !== null &&
     gitDir.status === 0 &&
     commonDir.status === 0 &&
-    physical(resolve(baseCwd, String(gitDir.stdout ?? "").trim()), realpath) !==
-      physical(resolve(baseCwd, String(commonDir.stdout ?? "").trim()), realpath)
+    !pathsEqual(
+      physical(api.resolve(baseCwd, String(gitDir.stdout ?? "").trim()), realpath, platform),
+      physical(api.resolve(baseCwd, String(commonDir.stdout ?? "").trim()), realpath, platform),
+      platform,
+    )
   ) {
     return allow("already in a linked worktree");
   }
 
-  const scope = guardScope({ root, exists, readFile });
+  const scope = guardScope({ root, exists, readFile, platform });
   if (!scope.armed) {
     if (scope.problem !== null) return allow(scope.problem);
     if (scope.source === "scope") return allow("the project's worktree scope disarms the guard");
@@ -342,40 +416,47 @@ export function decideGuard({
 
   if (action.kind === "edit") {
     for (const path of action.paths) {
-      const target = physical(absolute(baseCwd, path), realpath);
-      if (within(target, root) && !exempt(root, target, scope.free)) {
+      const target = physical(absolute(baseCwd, path, platform), realpath, platform);
+      if (within(target, root, platform) && !exempt(root, target, scope.free, platform)) {
         return deny(denyReason({ root, target }), target);
       }
     }
     return allow("outside the protected checkout");
   }
 
-  if (WRITE_COMMAND.test(action.command)) {
+  if (isWriteCommand(action.command)) {
     // A write-like command is denied when its cwd is inside the protected
     // checkout, unless every absolute path it names is exempt. A relative path
     // can only resolve under cwd, so cwd decides. A free-zone cwd licenses
     // relative writes only: an absolute path into the protected area is still
     // denied.
-    const inCheckout = within(baseCwd, root);
-    const protectedCwd = inCheckout && !exempt(root, baseCwd, scope.free);
-    const absolutePaths = [...action.command.matchAll(/(?:^|\s)(\/[^\s;&|]+)/g)].map((match) =>
-      physical(match[1], realpath),
-    );
+    const inCheckout = within(baseCwd, root, platform);
+    const protectedCwd = inCheckout && !exempt(root, baseCwd, scope.free, platform);
+    const { absolutePaths: rawAbsPaths, hasRelativeTarget } = inspectShellTargets(action.command, platform);
+    const absolutePaths = rawAbsPaths.map((candidate) => physical(candidate, realpath, platform));
     // The scope-file rule the edit arm follows: an absolute path that resolves
     // to it is denied from any cwd, and a free cwd does not license a relative
     // write named after it. Best-effort, like the rest of the shell arm.
-    const scopeTarget = resolve(root, WORKTREE_SCOPE_FILE);
-    if (absolutePaths.some((path) => path === scopeTarget)) {
+    const scopeTarget = api.resolve(root, ...WORKTREE_SCOPE_SEGMENTS);
+    if (absolutePaths.some((path) => pathsEqual(path, scopeTarget, platform))) {
       return deny(denyReason({ root, target: scopeTarget }), scopeTarget);
     }
-    if (inCheckout && !protectedCwd && action.command.includes(basename(WORKTREE_SCOPE_FILE))) {
+    const scopeName = WORKTREE_SCOPE_SEGMENTS[WORKTREE_SCOPE_SEGMENTS.length - 1];
+    if (
+      inCheckout &&
+      !protectedCwd &&
+      normalizePathForCompare(action.command, platform).includes(
+        normalizePathForCompare(scopeName, platform),
+      )
+    ) {
       return deny(denyReason({ root, target: scopeTarget }), scopeTarget);
     }
     const outsideOnly =
+      !hasRelativeTarget &&
       absolutePaths.length > 0 &&
-      absolutePaths.every((path) => !within(path, root) || exempt(root, path, scope.free));
+      absolutePaths.every((path) => !within(path, root, platform) || exempt(root, path, scope.free, platform));
     const protectedAbsolute = absolutePaths.some(
-      (path) => within(path, root) && !exempt(root, path, scope.free),
+      (path) => within(path, root, platform) && !exempt(root, path, scope.free, platform),
     );
     if ((protectedCwd && !outsideOnly) || (inCheckout && !protectedCwd && protectedAbsolute)) {
       return deny(denyReason({ root, target: action.command }), action.command);

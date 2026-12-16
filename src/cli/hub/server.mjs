@@ -857,6 +857,11 @@ export function createHubServer(input) {
       send(session, { op: "ping", ok: true, pid: process.pid, port });
       return;
     }
+    if (record?.op === "shutdown") {
+      send(session, { op: "shutdown", ok: true, pid: process.pid });
+      void stop();
+      return;
+    }
     if (record?.op === "follow") {
       session.kind = "follow";
       session.project = isNonEmptyString(record.project) ? record.project : null;

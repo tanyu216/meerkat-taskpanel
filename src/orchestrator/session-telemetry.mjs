@@ -19,6 +19,7 @@ import {
   closeAnalyticsMeta,
   createBoardSession,
   NATIVE_SESSION_META_BRANCH,
+  NATIVE_SESSION_META_CAN_SUPPLEMENT,
   NATIVE_SESSION_META_CWD,
   NATIVE_SESSION_META_ID,
 } from "./board-session.mjs";
@@ -643,6 +644,12 @@ export function createSessionTelemetry(deps) {
         : roundOf(row);
     const nativeSessionId = nativeSessionIdOf(entry);
     const telemetry = prepareBoardTelemetry(entry, job);
+    const canSupplement = typeof entry.handle?.capabilities?.supplement === "function";
+    const baseMeta = nativeSessionMeta(entry, nativeSessionId) ?? {};
+    const registerMeta = {
+      ...baseMeta,
+      [NATIVE_SESSION_META_CAN_SUPPLEMENT]: canSupplement ? "true" : "false",
+    };
     const registered = boardSession.register({
       card: row?.card ?? entry.worker?.card ?? null,
       seg,
@@ -654,13 +661,24 @@ export function createSessionTelemetry(deps) {
       generation: entry.worker?.generation ?? 1,
       planMode: entry.worker?.planMode ?? "fresh",
       carry: entry.worker?.resumeState ?? null,
-      meta: nativeSessionMeta(entry, nativeSessionId),
+      requestedModel: entry.worker?.requestedModel ?? row?.requested_model ?? null,
+      routingRuleId: entry.worker?.routingRuleId ?? row?.routing_rule_id ?? null,
+      routingReason: entry.worker?.routingReason ?? row?.routing_reason ?? null,
+      meta: registerMeta,
       telemetry: telemetryForBoard(telemetry),
     });
     if (registered.ok === true) {
+      const wireSession = registered.data?.session ?? null;
+      const boardSessionId =
+        typeof wireSession?.id === "string" && wireSession.id !== "" ? wireSession.id : null;
+      const rawGen = Number(wireSession?.dispatch_gen);
+      const boardDispatchGen = Number.isInteger(rawGen) && rawGen >= 1 ? rawGen : 1;
       entry.boardSession = {
         seg,
         status: SESSION_STATUS.RUNNING,
+        boardSessionId,
+        boardDispatchGen,
+        canSupplement,
         nativeSessionId,
         models: telemetry?.models?.join("|") ?? "",
         runtimeVersion: telemetry?.runtimeVersion ?? null,
@@ -774,7 +792,7 @@ export function createSessionTelemetry(deps) {
           : `${taskId}|${boardSegmentOf(entry)}|${ownerKind}|${owner}`,
       );
     }
-    const current = await boardSession.reconcile({ loopId: boardSession.loopId, liveKeys, deadline });
+    const current = await boardSession.reconcile({ loopId: boardSession.loopId, liveKeys, deadline, now });
 
     const marker = join(stateDir, STATE_FILES.legacyLoopIds);
     const legacy = readJsonFile(marker, null);
@@ -788,7 +806,7 @@ export function createSessionTelemetry(deps) {
         log,
         isAlive,
       });
-      const outcome = await previous.reconcile({ loopId: previous.loopId, liveKeys, deadline });
+      const outcome = await previous.reconcile({ loopId: previous.loopId, liveKeys, deadline, now });
       if (outcome.ok !== true) legacyOk = false;
     }
     if (legacyOk && dirs.length > 0) {

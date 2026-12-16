@@ -473,10 +473,32 @@ export async function stopHub(pointer, paths, options = {}) {
     return hubGone(pid, paths);
   };
 
-  if (!signal("SIGTERM") || (await waitGone(timeoutMs))) {
-    return { stopped: true, pid, reason: "stopped", signal: "SIGTERM" };
-  }
-  if (platform !== "win32") {
+  // Windows has no graceful POSIX SIGTERM (`process.kill` calls
+  // `TerminateProcess`), so try the authenticated loopback control socket
+  // (`{ op: "shutdown" }`) first and escalate to force-kill only on timeout or
+  // when the hub cannot be reached (e.g., an incompatible HUB_PROTOCOL).
+  if (platform === "win32") {
+    if (typeof pointer?.port === "number" && typeof pointer?.token === "string") {
+      try {
+        await hubCall(pointer, pointer.token, { op: "shutdown" }, {
+          timeoutMs: Math.min(timeoutMs, HELLO_TIMEOUT_MS),
+          match: (record) => record?.op === "shutdown",
+        });
+      } catch {
+        // Incompatible protocol generation or unresponsive socket — fall through.
+      }
+      if (await waitGone(timeoutMs)) {
+        return { stopped: true, pid, reason: "stopped", signal: "shutdown" };
+      }
+      log(`events hub: pid ${pid} did not stop gracefully after shutdown request; terminating`);
+    }
+    if (!signal("SIGTERM") || (await waitGone(killTimeoutMs))) {
+      return { stopped: true, pid, reason: "stopped", signal: "SIGTERM" };
+    }
+  } else {
+    if (!signal("SIGTERM") || (await waitGone(timeoutMs))) {
+      return { stopped: true, pid, reason: "stopped", signal: "SIGTERM" };
+    }
     log(`events hub: pid ${pid} ignored SIGTERM; sending SIGKILL`);
     if (!signal("SIGKILL") || (await waitGone(killTimeoutMs))) {
       return { stopped: true, pid, reason: "stopped", signal: "SIGKILL" };
@@ -492,7 +514,7 @@ export async function stopHub(pointer, paths, options = {}) {
     },
     hint: {
       fix: platform === "win32"
-        ? `stop pid ${pid} with taskkill, or from Task Manager`
+        ? `stop pid ${pid} with taskkill /PID ${pid} /F, or from Task Manager`
         : `stop pid ${pid} by hand (kill -9 ${pid}) and remove ${paths.owner}`,
     },
   });
@@ -541,6 +563,7 @@ export async function ensureHub(input) {
     env = process.env,
     waitTimeoutMs = HUB_START_TIMEOUT_MS,
     log = () => {},
+    spawnFn = spawn,
   } = input;
 
   if (typeof url !== "string" || url === "") {
@@ -643,8 +666,9 @@ export async function ensureHub(input) {
   let logFd = null;
   try {
     logFd = openSync(paths.log, "a", 0o600);
-    const child = spawn(process.execPath, args, {
+    const child = spawnFn(process.execPath, args, {
       detached: true,
+      windowsHide: true,
       stdio: ["ignore", logFd, logFd],
       env: childEnv,
       cwd: process.cwd(),

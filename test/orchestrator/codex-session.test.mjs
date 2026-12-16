@@ -9,7 +9,8 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rmSyncSafe, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -152,14 +153,12 @@ rl.on("line", (line) => {
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "tp-codex-session-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSyncSafe(dir));
   const app = join(dir, "app");
   const api = join(dir, "api");
   mkdirSync(app, { recursive: true });
   mkdirSync(api, { recursive: true });
-  const bin = join(dir, "fake-codex.mjs");
-  writeFileSync(bin, FAKE, "utf8");
-  chmodSync(bin, 0o755);
+  const bin = writeFakeCli(dir, "fake-codex.mjs", FAKE);
   return {
     dir,
     app,
@@ -213,7 +212,7 @@ describe("codex session params", () => {
 
   it("carries the role skill as developer instructions, with its directory", (t) => {
     const dir = mkdtempSync(join(tmpdir(), "tp-codex-skill-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    t.after(() => rmSyncSafe(dir));
     const skill = join(dir, "SKILL.md");
     writeFileSync(skill, "---\nname: jobs\n---\n\nYou are Jobs.\n", "utf8");
     const instructions = skillDeveloperInstructions(skill);
@@ -241,7 +240,7 @@ describe("codex session params", () => {
 
   it("appends the card system prompt after the role skill, and alone when there is no skill", (t) => {
     const dir = mkdtempSync(join(tmpdir(), "tp-codex-skill-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    t.after(() => rmSyncSafe(dir));
     const skill = join(dir, "SKILL.md");
     writeFileSync(skill, "---\nname: jobs\n---\n\nYou are Jobs.\n", "utf8");
     const instructions = skillDeveloperInstructions(skill, "CARD CONTEXT");
@@ -483,11 +482,10 @@ describe("codex resident session", () => {
 
   it("marks a rejected thread/resume as a resume failure", async (t) => {
     const f = fixture(t);
-    const failBin = join(f.dir, "fail-codex.mjs");
-    writeFileSync(
-      failBin,
-      `#!/usr/bin/env node
-import { createInterface } from "node:readline";
+    const failBin = writeFakeCli(
+      f.dir,
+      "fail-codex.mjs",
+      `import { createInterface } from "node:readline";
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
@@ -511,11 +509,8 @@ rl.on("line", (line) => {
     return;
   }
   if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
-});
-`,
-      "utf8",
+});`,
     );
-    chmodSync(failBin, 0o755);
     const pool = createCodexPool({ opts: {}, bin: failBin, log: f.log });
     t.after(() => pool.close());
     const resumed = pool.openSession({ cwd: f.app, sessionId: "th-old", role: "worker" });
@@ -605,11 +600,10 @@ describe("codex session telemetry — the skill evidence (TP-0419)", () => {
 describe("codex session — BM-10 tool-aware semantic watchdog", () => {
   it("suppresses idle budget while a commandExecution item is in flight and converges true idle hangs", async (t) => {
     const f = fixture(t);
-    const bin = join(f.dir, "fake-codex-watchdog");
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env node
-      import { createInterface } from "node:readline";
+    const bin = writeFakeCli(
+      f.dir,
+      "fake-codex-watchdog",
+      `import { createInterface } from "node:readline";
       const rl = createInterface({ input: process.stdin });
       const send = (obj) => console.log(JSON.stringify(obj));
       rl.on("line", (line) => {
@@ -630,11 +624,8 @@ describe("codex session — BM-10 tool-aware semantic watchdog", () => {
           return;
         }
         if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
-      });
-      `,
-      "utf8",
+      });`,
     );
-    chmodSync(bin, 0o755);
 
     const pool = createCodexPool({ opts: {}, bin, log: f.log });
     t.after(() => pool.close());
@@ -667,8 +658,12 @@ describe("codex session capabilities — BM-11 fail-closed contract and tri-stat
     const poolOk = createCodexPool({ opts: {}, bin: f.bin, log: f.log });
     t.after(() => poolOk.close());
     const resumedOk = poolOk.openSession({ cwd: f.app, sessionId: "th-existing", role: "worker" });
-    assert.equal(resumedOk.capabilities.supplement, null);
-    assert.equal((await invokeSupplement(resumedOk, { text: "steer" })).supported, false);
+    assert.equal(typeof resumedOk.capabilities.supplement, "function");
+    // Before any turn is in flight, supplement fails closed as session_closed.
+    const idleSup = await invokeSupplement(resumedOk, { text: "steer" });
+    assert.equal(idleSup.ok, false);
+    assert.equal(idleSup.supported, true);
+    assert.equal(idleSup.reason, "session_closed");
 
     const okOutcome = await resumedOk.send("hello", { timeoutMs: 5000 });
     assert.equal(okOutcome.ok, true, okOutcome.error);
@@ -708,22 +703,18 @@ describe("codex session capabilities — BM-11 fail-closed contract and tri-stat
     assert.notEqual(vUnknown.checked, vOk.checked);
 
     // 3. Unable to determine (unknown): initialize RPC error (not thread/resume!)
-    const initFailBin = join(f.dir, "init-fail-codex.mjs");
-    writeFileSync(
-      initFailBin,
-      `#!/usr/bin/env node
-import { createInterface } from "node:readline";
+    const initFailBin = writeFakeCli(
+      f.dir,
+      "init-fail-codex.mjs",
+      `import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   const msg = JSON.parse(line);
   if (msg.method === "initialize") {
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "init refused" } }) + "\\n");
   }
-});
-`,
-      "utf8",
+});`,
     );
-    chmodSync(initFailBin, 0o755);
     const poolInitFail = createCodexPool({ opts: {}, bin: initFailBin, log: f.log });
     t.after(() => poolInitFail.close());
     const resumedInitFail = poolInitFail.openSession({ cwd: f.app, sessionId: "th-existing", role: "worker" });
@@ -735,11 +726,10 @@ rl.on("line", (line) => {
     assert.equal(vInitFail.checked, false);
 
     // 4. Positively rejected: thread/resume returns server JSON-RPC error
-    const rejectBin = join(f.dir, "reject-codex.mjs");
-    writeFileSync(
-      rejectBin,
-      `#!/usr/bin/env node
-import { createInterface } from "node:readline";
+    const rejectBin = writeFakeCli(
+      f.dir,
+      "reject-codex.mjs",
+      `import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   const msg = JSON.parse(line);
@@ -748,11 +738,8 @@ rl.on("line", (line) => {
   } else if (msg.method === "thread/resume") {
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "thread not found" } }) + "\\n");
   }
-});
-`,
-      "utf8",
+});`,
     );
-    chmodSync(rejectBin, 0o755);
     const poolReject = createCodexPool({ opts: {}, bin: rejectBin, log: f.log });
     t.after(() => poolReject.close());
     const resumedReject = poolReject.openSession({ cwd: f.app, sessionId: "th-gone", role: "worker" });
@@ -766,5 +753,174 @@ rl.on("line", (line) => {
     assert.equal(vRej.checked, true);
     assert.equal(vRej.rejected, true);
     assert.equal(vRej.reason, CAPABILITY_REASON.RESUME_RPC_REJECTED);
+  });
+
+  it("injects model into thread/start and thread/resume params and drops invalid ids (ADR 0055)", async (t) => {
+    assert.equal(threadStartParams({ cwd: "/app", model: "o3" }).model, "o3");
+    assert.equal(threadResumeParams({ cwd: "/app", threadId: "th-1", model: "gpt-5.3-codex" }).model, "gpt-5.3-codex");
+    assert.equal(Object.hasOwn(threadStartParams({ cwd: "/app", model: "--bad" }), "model"), false);
+
+    const f = fixture(t);
+    const pool = createCodexPool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => pool.close());
+    const fresh = pool.openSession({ cwd: f.app, role: "worker", model: "o3" });
+    assert.equal((await fresh.send("hello", { timeoutMs: 5000 })).ok, true);
+    const resumed = pool.openSession({ cwd: f.app, sessionId: fresh.sessionId, role: "worker", model: "gpt-5.3-codex" });
+    assert.equal((await resumed.send("again", { timeoutMs: 5000 })).ok, true);
+
+    const calls = readFileSync(f.threads, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const startCall = calls.find((c) => c.method === "thread/start");
+    const resumeCall = calls.find((c) => c.method === "thread/resume");
+    assert.equal(startCall?.params?.model, "o3");
+    assert.equal(resumeCall?.params?.model, "gpt-5.3-codex");
+  });
+});
+
+describe("codex session — TP-0800 sessions cleanup, idle server eviction, crash rebuild, and grandchild reaping", () => {
+  function isPidAlive(pid) {
+    if (!Number.isInteger(pid) || pid <= 1) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return err?.code === "EPERM";
+    }
+  }
+
+  it("drops pool.size on session.close() and evicts only the idle app-server per agentEnv", async (t) => {
+    const f = fixture(t);
+    const pool = createCodexPool({
+      opts: { closeStdinGraceMs: 80, closeTermGraceMs: 80, closeKillGraceMs: 1000 },
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "codex" }),
+    });
+    t.after(() => pool.close());
+
+    const rev1 = pool.openSession({ cwd: f.app, role: "reviewer", agentEnv: { TASKCTL_AGENT: "Reviewer" } });
+    const rev2 = pool.openSession({ cwd: f.api, role: "reviewer", agentEnv: { TASKCTL_AGENT: "Reviewer" } });
+    const dev1 = pool.openSession({ cwd: f.app, role: "worker", agentEnv: { TASKCTL_AGENT: "Developer" } });
+    for (const s of [rev1, rev2, dev1]) {
+      assert.equal((await s.send("hello", { timeoutMs: 5000 })).ok, true);
+    }
+
+    const revPid = rev1.pid;
+    const devPid = dev1.pid;
+    assert.equal(rev2.pid, revPid);
+    assert.notEqual(revPid, devPid);
+    assert.equal(pool.size, 3);
+    assert.deepEqual([...pool.pids].sort((a, b) => a - b), [revPid, devPid].sort((a, b) => a - b));
+
+    // Close one of two Reviewer sessions -> Reviewer server stays alive.
+    await rev1.close();
+    assert.equal(pool.size, 2);
+    assert.equal(isPidAlive(revPid), true);
+    assert.equal((await rev2.send("still alive", { timeoutMs: 5000 })).ok, true);
+
+    // Close Developer's only session -> Developer server is evicted while Reviewer server remains alive.
+    await dev1.close();
+    assert.equal(pool.size, 1);
+    assert.deepEqual(pool.pids, [revPid]);
+    assert.equal(isPidAlive(devPid), false, "idle Developer app-server must be evicted and terminated");
+    assert.equal(isPidAlive(revPid), true, "active Reviewer app-server must stay alive");
+
+    // Close last Reviewer session -> Reviewer server is evicted too.
+    await rev2.close();
+    assert.equal(pool.size, 0);
+    assert.deepEqual(pool.pids, []);
+    assert.equal(isPidAlive(revPid), false, "idle Reviewer app-server must be evicted when its last session closes");
+  });
+
+  it("removes crashed app-server from cache so the same agentEnv rebuilds cleanly and reaps grandchildren on POSIX", async (t) => {
+    const f = fixture(t);
+    const crashBin = writeFakeCli(
+      f.dir,
+      "crash-codex.mjs",
+      `import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const rl = createInterface({ input: process.stdin });
+let seq = 1;
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { userAgent: "fake" } });
+  }
+  if (msg.method === "thread/start") {
+    const id = "th-" + (seq++);
+    return send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id, sessionId: id } } });
+  }
+  if (msg.method === "turn/start") {
+    const threadId = msg.params.threadId;
+    const text = String(msg.params?.input?.[0]?.text ?? "");
+    send({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: "turn-1", status: "inProgress" } } });
+    if (text === "CRASH") {
+      process.exit(1);
+    }
+    let delta = "pid:" + process.pid;
+    if (text === "SPAWN_GC") {
+      const gc = spawn(process.execPath, ["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);'], {
+        stdio: "ignore",
+      });
+      delta = String(gc.pid);
+    }
+    send({ jsonrpc: "2.0", method: "item/agentMessage/delta", params: { threadId, turnId: "turn-1", delta } });
+    send({ jsonrpc: "2.0", method: "turn/completed", params: { threadId, turn: { id: "turn-1", status: "completed", error: null } } });
+    return;
+  }
+  if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+});`,
+    );
+
+    const pool = createCodexPool({
+      opts: { closeStdinGraceMs: 80, closeTermGraceMs: 80, closeKillGraceMs: 1000 },
+      bin: crashBin,
+      log: f.log,
+    });
+    t.after(() => pool.close());
+
+    const s1 = pool.openSession({ cwd: f.app, role: "worker", agentEnv: { TASKCTL_AGENT: "Developer" } });
+    const ok1 = await s1.send("hello", { timeoutMs: 5000 });
+    assert.equal(ok1.ok, true);
+    const oldPid = s1.pid;
+
+    // Crash app-server -> dead entry removed from servers Map and sessions cleared.
+    const crashed = await s1.send("CRASH", { timeoutMs: 5000 });
+    assert.equal(crashed.ok, false);
+    assert.equal(pool.size, 0);
+    assert.deepEqual(pool.pids, []);
+
+    // Next openSession with identical agentEnv must spawn a fresh healthy app-server.
+    const s2 = pool.openSession({ cwd: f.app, role: "worker", agentEnv: { TASKCTL_AGENT: "Developer" } });
+    const ok2 = await s2.send("hello", { timeoutMs: 5000 });
+    assert.equal(ok2.ok, true, `rebuilt codex app-server should succeed: ${ok2.error}`);
+    const newPid = s2.pid;
+    assert.notEqual(newPid, oldPid);
+    assert.equal(ok2.result, `pid:${newPid}`);
+
+    // On POSIX, a stubborn grandchild spawned by the app-server must be reaped on idle server eviction.
+    let gcPid = null;
+    if (process.platform !== "win32") {
+      const gcOut = await s2.send("SPAWN_GC", { timeoutMs: 5000 });
+      assert.equal(gcOut.ok, true);
+      gcPid = Number(gcOut.result);
+      assert.equal(isPidAlive(gcPid), true);
+      t.after(() => {
+        try {
+          if (gcPid) process.kill(gcPid, "SIGKILL");
+        } catch {}
+      });
+    }
+
+    await s2.close();
+    assert.equal(pool.size, 0);
+    assert.deepEqual(pool.pids, []);
+    assert.equal(isPidAlive(newPid), false);
+    if (gcPid !== null) {
+      assert.equal(isPidAlive(gcPid), false, "grandchild spawned by codex app-server must not escape to PID 1");
+    }
   });
 });

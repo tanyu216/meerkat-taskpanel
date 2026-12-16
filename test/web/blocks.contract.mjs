@@ -171,6 +171,10 @@ export const DOMAINS = Object.freeze({
   WAITING_TAB: Object.freeze(["all", "question", "blocked", "acceptance"]),
   /** B27 (TP-0661) — the single named wait-age ladder: fresh ≤12h, warn >12h, stale >72h. */
   WAITING_AGE: Object.freeze(["fresh", "warn", "stale"]),
+  /** B28 (TP-0747 / TP-0750) — Agents view sub-tabs (`overview` | `routing`). */
+  AGENTS_TAB: Object.freeze(["overview", "routing"]),
+  /** B28.3 (TP-0747 / TP-0750) — the four loop platforms reporting to the model catalog. */
+  ROUTING_PLATFORM: Object.freeze(["claude", "codex", "pi", "antigravity"]),
   /** `html[data-theme]` — what the stylesheet reads. Note the different vocabulary. */
   THEME_DOC: Object.freeze(["meerkat-taskpanel", "dark", "auto"]),
   /** Toast kinds (B14). */
@@ -1006,10 +1010,15 @@ const BLOCKS = [
       "[data-filter-kind-summary]",
       "[data-filter-kind-text]",
       "[data-filter-kind-option]",
+      // TP-0823 — stalled quick-filter & abnormal count pill.
+      "[data-filter-stall]",
+      "[data-filter-stall-text]",
       "[data-filter-clear]",
       "[data-filter-count]",
     ],
-    states: [],
+    states: [
+      "[data-filter-stall-count]",
+    ],
     rules: [
       { kind: "count", selector: "[data-filters]", equals: 1 },
       // R15 ② — `[data-filter-clear]` is no longer the document's only one: the
@@ -1424,6 +1433,9 @@ const BLOCKS = [
       "[data-card-progress]",
       "[data-card-progress-text]",
       "[data-card-progress-meter]",
+      // TP-0823 — card stall badge (present only while `task.stall` is active).
+      "[data-card-stall]",
+      "[data-card-stall-label]",
     ],
     rules: [
       { kind: "identical-hookset", selector: "[data-card]", when: "board view" },
@@ -1521,7 +1533,11 @@ const BLOCKS = [
       // the cursor reaches the total; the hidden toggle is a DOM-leg assertion).
       "[data-list-more]",
     ],
-    states: [],
+    states: [
+      // TP-0823 — list row stall badge (present only while `task.stall` is active).
+      "[data-list-stall]",
+      "[data-list-stall-label]",
+    ],
     rules: [
       { kind: "count", selector: "[data-list]", equals: 1, when: "list view" },
       { kind: "count", selector: "[data-list-more]", equals: 1, when: "list view" },
@@ -1646,16 +1662,22 @@ const BLOCKS = [
       "[data-detail-live]",
       "[data-detail-live-dot]",
       "[data-detail-live-label]",
-      // TP-0392 — the loop's stall marker in its two seats: the head badge and
-      // the Details notice. Both are data-driven (`task.stall`), like the live
-      // badge; the bundle scan below proves the literals survive the compile,
-      // and the browser leg proves they render on the marked card only.
+      // TP-0392 / TP-0823 — the loop's stall marker in the drawer header: badge
+      // beside Live and persistent action banner below the title (above tabs).
       "[data-detail-stall-badge]",
       "[data-detail-stall-badge-label]",
       "[data-detail-stall]",
       "[data-detail-stall-reason]",
+      "[data-detail-stall-kind]",
+      "[data-detail-stall-duration]",
+      "[data-detail-stall-count]",
+      "[data-detail-stall-code]",
+      "[data-detail-stall-project-dir]",
       "[data-detail-stall-paths]",
       "[data-detail-stall-next]",
+      "[data-detail-stall-command-row]",
+      "[data-detail-stall-command]",
+      "[data-detail-stall-copy]",
       // TP-0075 ① — the kind badge on the identifier/status row. The word is a
       // catalogue seat (never colour-only); the attribute carries the vocabulary.
       "[data-detail-kind]",
@@ -2695,6 +2717,9 @@ const BLOCKS = [
       "[data-session-workspace]",
       "[data-session-workspace-dir]",
       "[data-session-workspace-branch]",
+      // TP-0747 / TP-0750 — dispatch-time LLM routing provenance badge inside `dd[data-session-model]`.
+      "[data-session-routing]",
+      "[data-routing-rule-id]",
     ],
     states: [],
     rules: [
@@ -2748,6 +2773,16 @@ const BLOCKS = [
           "rendered only when the loop recorded it in `meta` and each copyable. A row " +
           "that records neither shows no block at all — no placeholder. The browser " +
           "never runs git; both values are the loop's own observations.",
+      },
+      {
+        kind: "manual",
+        note:
+          "TP-0747 / TP-0750 — LLM routing provenance inside `dd[data-session-model]`. " +
+          "Keeps the four-row `[data-session-telemetry]` structure unchanged; when a " +
+          "session carries `requested_model` or `routing_rule_id`, `dd[data-session-model]` " +
+          "renders a secondary mono tag `[data-session-routing][data-routing-rule-id]` " +
+          "whose `title` states `requested_model`, matched rule rank/id and `routing_reason`, " +
+          "while unmatched or no-telemetry rows keep existing rendering unchanged (`design/fidelity-llm-routing.md`).",
       },
     ],
   },
@@ -3450,14 +3485,67 @@ const BLOCKS = [
       "[data-agents-run-id]",
       "[data-agents-run-cost]",
       "[data-agents-run-started]",
+      // TP-0747 / TP-0750 — B28.3 Routing rules sub-tab, 4-platform model catalog,
+      // ordered rule ledger, model combobox, fallback tail row, and atomic save bar.
+      "[data-agents-tabs]",
+      "[data-agents-tab]",
+      "[data-agents-panel]",
+      "[data-routing-platforms]",
+      "[data-routing-platform]",
+      "[data-routing-platform-count]",
+      "[data-routing-rules]",
+      "[data-routing-rule]",
+      "[data-routing-rank]",
+      "[data-routing-enabled]",
+      "[data-routing-roles]",
+      "[data-routing-kinds]",
+      "[data-routing-prompt]",
+      "[data-routing-target-kind]",
+      "[data-routing-model-combo]",
+      "[data-routing-target-model]",
+      "[data-routing-model-menu]",
+      "[data-routing-move-up]",
+      "[data-routing-move-down]",
+      "[data-routing-delete]",
+      "[data-routing-add]",
+      "[data-routing-empty]",
+      "[data-routing-empty-actions]",
+      "[data-routing-bootstrap]",
+      "[data-routing-empty-add]",
+      "[data-routing-bootstrap-pending]",
+      "[data-routing-bootstrap-cancel]",
+      "[data-routing-bootstrap-error]",
+      "[data-routing-default]",
+      "[data-routing-bar]",
+      "[data-routing-draft-state]",
+      "[data-routing-error]",
+      "[data-routing-discard]",
+      "[data-routing-save]",
     ],
     states: [
       "[data-agents-now]",
       "[data-agents-runs-role]",
       "[data-agents-run-group]",
+      "[data-agents-active-tab]",
+      "[data-routing-available]",
+      "[data-routing-rule-enabled]",
+      "[data-routing-scoped]",
+      "[data-routing-dirty]",
+      "[data-routing-bootstrap-state]",
     ],
     rules: [
       { kind: "count", selector: "[data-agents-view]", equals: 1 },
+      { kind: "count", selector: "[data-agents-tabs]", within: "[data-agents-head]", equals: 1 },
+      { kind: "count", selector: "[data-agents-tab]", within: "[data-agents-tabs]", equals: 2 },
+      { kind: "order", selector: "[data-agents-tab]", attribute: "data-agents-tab", equals: DOMAINS.AGENTS_TAB },
+      { kind: "count", selector: "[data-agents-panel]", within: "[data-agents-view]", equals: 2 },
+      { kind: "order", selector: "[data-agents-panel]", attribute: "data-agents-panel", equals: DOMAINS.AGENTS_TAB },
+      { kind: "count", selector: "[data-routing-platforms]", equals: 1 },
+      { kind: "count", selector: "[data-routing-platform]", within: "[data-routing-platforms]", equals: 4 },
+      { kind: "order", selector: "[data-routing-platform]", attribute: "data-routing-platform", equals: DOMAINS.ROUTING_PLATFORM },
+      { kind: "count", selector: "[data-routing-default]", equals: 1 },
+      { kind: "count", selector: "[data-routing-bar]", equals: 1 },
+      { kind: "count", selector: "[data-routing-save]", within: "[data-routing-bar]", equals: 1 },
       { kind: "count", selector: "[data-agents-select]", within: "[data-agents-row]", equals: 1 },
       // The five decided metrics — 7-day turns, outcome, duration p50/p90,
       // cost, last active — are the domain, not the demo's shape.
@@ -3473,6 +3561,17 @@ const BLOCKS = [
       {
         kind: "manual",
         note: "The run rows reuse the drawer session segment's materials (platform badge, session id, outcome, duration, cost, started) in row form with a shared head grid; the empty state is press-reachable (the demo's linus holds no runs in the window).",
+      },
+      {
+        kind: "manual",
+        note:
+          "TP-0747 / TP-0750 / TP-0751 — B28.3 Routing rules sub-tab (`design/fidelity-llm-routing.md`, ADR 0055). " +
+          "Interactive contract (tab sync with `?tab=routing`, unavailable platform em-dash rendering, " +
+          "optional Role/Kind capsules, dynamic prompt placeholder & SQLite-mirrored validation, " +
+          "platform-filtered & custom-ID model combobox with Escape/outside-click dismiss, reorder/delete/discard, " +
+          "atomic `PUT /api/v1/llm-routing` save, SSE `llm_routing.updated` clean/dirty sync, and empty-state " +
+          "one-click bootstrap idle/pending/reload/cancel/completed/failed flow) " +
+          "is verified in `test/web/blocks.dom.test.mjs` (`web/scripts/llm-routing-dom.mjs`).",
       },
     ],
   },
@@ -3704,14 +3803,14 @@ const CONSISTENCY_ITEMS = [
 export const STALE_PROSE_COUNTS = Object.freeze([
   Object.freeze({
     claim: "252 `data-i18n*` hooks",
-    measured: 1027,
-    detail: "668 `data-i18n` + 221 `-arg` + 97 `-aria-label` + 32 `-title` + 9 `-placeholder` (re-pinned by TP-0661 global waiting desk)",
+    measured: 1125,
+    detail: "711 `data-i18n` + 227 `-arg` + 130 `-aria-label` + 42 `-title` + 15 `-placeholder` (re-pinned by TP-0751 B28 empty-state bootstrap)",
     verdict: "stale",
   }),
   Object.freeze({
     claim: "198 catalogue keys",
-    measured: 372,
-    detail: "en = 372 and zh = 372, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
+    measured: 421,
+    detail: "en = 421 and zh = 421, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
     verdict: "stale",
   }),
   Object.freeze({

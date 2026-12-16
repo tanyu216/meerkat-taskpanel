@@ -26,10 +26,10 @@
  * `taskctl` installed globally (nvm's global bin sits in node's directory) would shadow
  * the per-agent shim and write the wrong actor identity, so the shim wins over it.
  *
- * This module is the **single definition** of that recipe. The installer's bash side
- * (`scripts/install/_common.sh`) and its JS side (`taskd-guard.mjs`, and the dry-run
- * cron preview in `supervisor.mjs`) both read their value from here — through the CLI
- * below or through the imported function — so the two can differ only by a bug in this
+ * This module is the **single definition** of that recipe. The installer orchestrator
+ * (`scripts/install/lib/orchestrator.mjs`), `taskd-guard.mjs`, and the dry-run
+ * cron preview in `supervisor.mjs` all read their value from here — through the CLI
+ * below or through the imported function — so callers can differ only by a bug in this
  * file, never by drift between two hand-kept copies.
  *
  * Node builtins only; no network, no dependencies.
@@ -39,12 +39,12 @@
  *   node scripts/install/lib/unit-path.mjs path --scheduler launchd [--cli-dir <dir>] [--shim-dir <dir>]
  */
 
-import { dirname, resolve } from "node:path";
+import { delimiter, dirname, resolve } from "node:path";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /**
- * What each scheduler gives a unit that carries no `PATH` of its own — its documented
+ * What each POSIX scheduler gives a unit that carries no `PATH` of its own — its documented
  * default, used as the **suffix** so the directories we prepend never narrow it.
  *
  * Only the head of this string is load-bearing (our two directories); the tail exists so
@@ -59,33 +59,80 @@ export const SCHEDULER_DEFAULT_PATH = Object.freeze({
 });
 
 /**
- * The `PATH` a unit runs with: `[dir(agent shim), dir(agent CLI), dir(node)]` —
- * deduplicated, in that order — followed by the scheduler's documented default.
+ * Return the `PATH` separator for `platform`, delegating to `path.delimiter`
+ * when targeting the host platform.
  *
- * `shimDir` and `cliDir` are optional: an install whose agent CLI is not on `PATH`
+ * @param {string} [platform]
+ * @returns {string}
+ */
+export function pathDelimiterFor(platform = process.platform) {
+  if (platform === process.platform) return delimiter;
+  return platform === "win32" ? ";" : ":";
+}
+
+/**
+ * Return the baseline system `PATH` suffix for `platform`.
+ *
+ * @param {string} [platform]
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string}
+ */
+export function defaultPathForPlatform(platform = process.platform, env = process.env) {
+  if (platform === "darwin") return SCHEDULER_DEFAULT_PATH.launchd;
+  if (platform === "linux") return SCHEDULER_DEFAULT_PATH.systemd;
+  if (platform === "win32") {
+    const sysRoot = String(env.SystemRoot || env.WINDIR || "C:\\Windows").replace(/[\\/]+$/, "");
+    return [
+      `${sysRoot}\\System32`,
+      sysRoot,
+      `${sysRoot}\\System32\\Wbem`,
+      `${sysRoot}\\System32\\WindowsPowerShell\\v1.0\\`,
+    ].join(pathDelimiterFor("win32"));
+  }
+  return SCHEDULER_DEFAULT_PATH.cron;
+}
+
+/**
+ * The `PATH` a unit runs with: `[dir(agent shim), ...dir(agent CLI), dir(node)]` —
+ * deduplicated, in that order — followed by the scheduler's (or platform's) documented default.
+ *
+ * `shimDir`, `cliDir`, and `cliDirs` are optional: an install whose agent CLI is not on `PATH`
  * still gets a usable `PATH` for the interpreter and the shim, and says so out loud
- * rather than pretending (see `_common.sh::export_tp_env`). `nodeDir` is the only
- * required input, which is why the taskd guard — a service that never derives another
- * executable — can call this with one argument and keep its rendered bytes exactly as
- * they were.
+ * rather than pretending. `nodeDir` is the only required input, which is why the taskd
+ * guard — a service that never derives another executable — can call this with one
+ * argument and keep its rendered bytes exactly as they were.
  *
  * @param {string} nodeDir directory holding `node` (absolute)
- * @param {{cliDir?: string, shimDir?: string, scheduler?: keyof typeof SCHEDULER_DEFAULT_PATH}} [options]
+ * @param {{cliDir?: string, cliDirs?: readonly string[], shimDir?: string, scheduler?: keyof typeof SCHEDULER_DEFAULT_PATH | "windows", platform?: string, env?: NodeJS.ProcessEnv}} [options]
  * @returns {string}
  */
 export function unitPath(nodeDir, options = {}) {
-  const { cliDir, shimDir, scheduler = "launchd" } = options;
-  // `Object.hasOwn`, not a truthiness/undefined test: a bare lookup answers for the
-  // prototype chain too, so `--scheduler constructor` would otherwise render
-  // `function Object() { … }` as a "default" instead of being refused.
-  if (!Object.hasOwn(SCHEDULER_DEFAULT_PATH, scheduler)) {
-    throw new Error(`unitPath: unknown scheduler '${scheduler}' (expected ${Object.keys(SCHEDULER_DEFAULT_PATH).join("|")})`);
+  const { cliDir, cliDirs, shimDir, platform = process.platform, env = process.env } = options;
+  const scheduler = options.scheduler ?? (platform === "win32" ? "windows" : "launchd");
+  let defaults;
+  let sep;
+  if (scheduler === "windows") {
+    defaults = defaultPathForPlatform("win32", env);
+    sep = pathDelimiterFor("win32");
+  } else {
+    // `Object.hasOwn`, not a truthiness/undefined test: a bare lookup answers for the
+    // prototype chain too, so `--scheduler constructor` would otherwise render
+    // `function Object() { … }` as a "default" instead of being refused.
+    if (!Object.hasOwn(SCHEDULER_DEFAULT_PATH, scheduler)) {
+      throw new Error(
+        `unitPath: unknown scheduler '${scheduler}' (expected ${[...Object.keys(SCHEDULER_DEFAULT_PATH), "windows"].join("|")})`,
+      );
+    }
+    defaults = SCHEDULER_DEFAULT_PATH[scheduler];
+    sep = pathDelimiterFor(platform === "win32" ? "linux" : platform);
   }
-  const defaults = SCHEDULER_DEFAULT_PATH[scheduler];
+  const extraCliDirs = Array.isArray(cliDirs) ? cliDirs : [];
   // A `Set` deduplicates and keeps insertion order, so a machine where the agent CLI and
   // node share a directory (nvm puts its global bin there) gets one entry, not two.
-  const dirs = [...new Set([shimDir, cliDir, nodeDir].filter((dir) => typeof dir === "string" && dir !== ""))];
-  return [...dirs, defaults].join(":");
+  const dirs = [
+    ...new Set([shimDir, cliDir, ...extraCliDirs, nodeDir].filter((dir) => typeof dir === "string" && dir !== "")),
+  ];
+  return [...dirs, defaults].join(sep);
 }
 
 const USAGE = `Usage: node scripts/install/lib/unit-path.mjs <what> [options]
@@ -93,10 +140,11 @@ const USAGE = `Usage: node scripts/install/lib/unit-path.mjs <what> [options]
   node                      print the absolute interpreter that rendered this file
   path --scheduler <name>   print the unit PATH for that scheduler
        [--shim-dir <dir>]   the agent shim's directory (head of the PATH)
-       [--cli-dir <dir>]    the agent CLI's directory
+       [--cli-dir <dir>]    an agent CLI's directory (repeatable)
        [--node-dir <dir>]   node's directory (defaults to this interpreter's)
+       [--platform <name>]  target platform (defaults to process.platform)
 
-<name> is one of ${Object.keys(SCHEDULER_DEFAULT_PATH).join(", ")}.
+<name> is one of ${[...Object.keys(SCHEDULER_DEFAULT_PATH), "windows"].join(", ")}.
 `;
 
 /** Canonical (symlink-free) path, so a symlinked checkout still self-dispatches. */
@@ -119,14 +167,15 @@ function main(argv) {
     return what === undefined ? 2 : 0;
   }
 
-  const opts = {};
+  const opts = { cliDirs: [] };
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     const value = () => rest[++i];
     if (arg === "--scheduler") opts.scheduler = value();
     else if (arg === "--shim-dir") opts.shimDir = value();
-    else if (arg === "--cli-dir") opts.cliDir = value();
+    else if (arg === "--cli-dir") opts.cliDirs.push(value());
     else if (arg === "--node-dir") opts.nodeDir = value();
+    else if (arg === "--platform") opts.platform = value();
     else {
       process.stderr.write(`unit-path: unknown option: ${arg}\n`);
       return 2;
@@ -144,7 +193,9 @@ function main(argv) {
       return 2;
     }
     try {
-      process.stdout.write(`${unitPath(nodeDir, { cliDir: opts.cliDir, shimDir: opts.shimDir, scheduler: opts.scheduler })}\n`);
+      process.stdout.write(
+        `${unitPath(nodeDir, { cliDirs: opts.cliDirs, shimDir: opts.shimDir, scheduler: opts.scheduler, platform: opts.platform })}\n`,
+      );
     } catch (error) {
       process.stderr.write(`unit-path: ${error.message}\n`);
       return 2;

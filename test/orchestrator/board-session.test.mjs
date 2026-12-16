@@ -14,6 +14,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
+
 import {
   BOARD_SESSION_META_KIND,
   closeAnalyticsMeta,
@@ -217,6 +219,98 @@ describe("board session writer", () => {
     assert.equal(result.skipped, 4);
     assert.deepEqual(closed[0], [
       "session", "close", "t-dead", "--seg", "worker", "--owner", "Linus", "--failed",
+    ]);
+  });
+
+  it("reconciles running rows on terminal cards past grace even when resident pool pid is alive (TP-0806)", () => {
+    const nowMs = Date.parse("2026-12-14T08:00:00.000Z");
+    const pastGraceTs = "2026-12-14T07:58:00.000Z";
+    const insideGraceTs = "2026-12-14T07:59:50.000Z";
+    const closed = [];
+    const issueLookups = [];
+    const rows = [
+      {
+        task_id: "t-done-old",
+        seg: "worker",
+        owner: "Developer",
+        owner_kind: "claude",
+        pid: 222,
+        ts: pastGraceTs,
+        meta: { loop: loopId, kind: BOARD_SESSION_META_KIND },
+      },
+      {
+        task_id: "t-canceled-old",
+        seg: "reviewer",
+        owner: "Reviewer",
+        owner_kind: "claude",
+        pid: 222,
+        ts: pastGraceTs,
+        meta: { loop: loopId, kind: BOARD_SESSION_META_KIND },
+      },
+      {
+        task_id: "t-done-fresh",
+        seg: "worker",
+        owner: "Developer",
+        owner_kind: "claude",
+        pid: 222,
+        ts: insideGraceTs,
+        meta: { loop: loopId, kind: BOARD_SESSION_META_KIND },
+      },
+      {
+        task_id: "t-active-old",
+        seg: "worker",
+        owner: "Developer",
+        owner_kind: "claude",
+        pid: 222,
+        ts: pastGraceTs,
+        meta: { loop: loopId, kind: BOARD_SESSION_META_KIND },
+      },
+      {
+        task_id: "t-unreadable-old",
+        seg: "worker",
+        owner: "Developer",
+        owner_kind: "claude",
+        pid: 222,
+        ts: pastGraceTs,
+        meta: { loop: loopId, kind: BOARD_SESSION_META_KIND },
+      },
+    ];
+    const statuses = {
+      "t-done-old": "done",
+      "t-canceled-old": "canceled",
+      "t-done-fresh": "done",
+      "t-active-old": "in_progress",
+    };
+    const { run } = recorder((args) => {
+      if (args[0] === "session" && args[1] === "list") return { ok: true, data: { sessions: rows } };
+      if (args[0] === "issue" && args[1] === "get") {
+        issueLookups.push(args[2]);
+        const st = statuses[args[2]];
+        if (!st) return { ok: false, error: "board unreachable" };
+        return { ok: true, data: { task: { id: args[2], status: st } } };
+      }
+      closed.push(args);
+      return { ok: true, data: {} };
+    });
+    const board = createBoardSession({
+      opts: { state },
+      run,
+      log: () => {},
+      isAlive: (pid) => pid === 222,
+    });
+    const result = board.reconcile({
+      liveKeys: new Set(),
+      deadline: nowMs + 60_000,
+      now: () => nowMs,
+      graceMs: 30_000,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.closed, 2, "only done and canceled rows past grace are closed");
+    assert.equal(result.skipped, 3, "inside-grace, in_progress, and unreadable rows stay skipped");
+    assert.equal(issueLookups.includes("t-done-fresh"), false, "inside-grace row skips issue lookup");
+    assert.deepEqual(closed, [
+      ["session", "close", "t-done-old", "--seg", "worker", "--owner", "Developer", "--owner-kind", "claude"],
+      ["session", "close", "t-canceled-old", "--seg", "reviewer", "--owner", "Reviewer", "--owner-kind", "claude"],
     ]);
   });
 
@@ -485,7 +579,7 @@ describe("board session writer — settle analytics (TP-0611)", () => {
 describe("board session row — written from the pool's runtime events (TP-0480)", () => {
   function fixture(t) {
     const dir = mkdtempSync(join(tmpdir(), "tp-board-session-pool-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    t.after(() => rmSyncSafe(dir));
     const app = join(dir, "app");
     mkdirSync(app, { recursive: true });
     return { dir, app };
@@ -714,7 +808,7 @@ describe("board session row — written from the pool's runtime events (TP-0480)
 describe("board session row — the workspace branch (TP-0500)", () => {
   function fixture(t) {
     const dir = mkdtempSync(join(tmpdir(), "tp-board-workspace-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    t.after(() => rmSyncSafe(dir));
     const app = join(dir, "app");
     mkdirSync(app, { recursive: true });
     return { dir, app };
@@ -860,5 +954,24 @@ describe("board session row — the workspace branch (TP-0500)", () => {
     assert.equal(setOf("T-1").cwd, f.app, "the row names the directory it runs in");
     assert.equal(setOf("T-2").branch, undefined, "a card in the shared tree records no branch");
     await pool.stop();
+  });
+
+  it("forwards --requested-model, --routing-rule-id and --routing-reason on register (ADR 0055)", () => {
+    const { run, calls } = recorder();
+    const board = createBoardSession({ opts: { state }, run });
+    const res = board.register({
+      card: "TP-749",
+      seg: "worker",
+      owner: "Linus",
+      ownerKind: "codex",
+      requestedModel: "o3",
+      routingRuleId: "r-arch",
+      routingReason: "Matched SQLite locking rule",
+    });
+    assert.equal(res.ok, true);
+    const args = calls[0].args;
+    assert.equal(args[args.indexOf("--requested-model") + 1], "o3");
+    assert.equal(args[args.indexOf("--routing-rule-id") + 1], "r-arch");
+    assert.equal(args[args.indexOf("--routing-reason") + 1], "Matched SQLite locking rule");
   });
 });

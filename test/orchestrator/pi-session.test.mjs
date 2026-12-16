@@ -8,7 +8,8 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { rmSyncSafe, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -164,12 +165,10 @@ rl.on("line", (line) => {
 
 function fixture(t, source = FAKE) {
   const dir = mkdtempSync(join(tmpdir(), "tp-pi-session-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSyncSafe(dir));
   const project = join(dir, "project");
   mkdirSync(project, { recursive: true });
-  const bin = join(dir, "fake-pi.mjs");
-  writeFileSync(bin, source, "utf8");
-  chmodSync(bin, 0o755);
+  const bin = writeFakeCli(dir, "fake-pi.mjs", source);
   return {
     dir,
     project,
@@ -218,7 +217,7 @@ describe("pi session args", () => {
 
   it("appends the role skill file and its directory to the system prompt", (t) => {
     const dir = mkdtempSync(join(tmpdir(), "tp-pi-skill-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    t.after(() => rmSyncSafe(dir));
     const skill = join(dir, "SKILL.md");
     writeFileSync(skill, "---\nname: jobs\n---\n\nYou are Jobs.\n", "utf8");
     const args = sessionArgs({ opts: {}, role: "worker", skillPath: skill });
@@ -235,7 +234,7 @@ describe("pi session args", () => {
 
   it("appends the card system prompt as one more system prompt", (t) => {
     const dir = mkdtempSync(join(tmpdir(), "tp-pi-skill-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    t.after(() => rmSyncSafe(dir));
     const skill = join(dir, "SKILL.md");
     writeFileSync(skill, "# Jobs\n", "utf8");
     const args = sessionArgs({ opts: {}, role: "worker", skillPath: skill, systemPrompt: "CARD CONTEXT" });
@@ -352,11 +351,10 @@ describe("pi resident session", () => {
 
   it("marks a resumed turn that exits before settling", async (t) => {
     const f = fixture(t);
-    const bin = join(f.dir, "fail-pi.mjs");
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env node
-import { createInterface } from "node:readline";
+    const bin = writeFakeCli(
+      f.dir,
+      "fail-pi.mjs",
+      `import { createInterface } from "node:readline";
 const args = process.argv.slice(2);
 const at = args.indexOf("--session-id");
 const sid = at === -1 ? "pi-fresh" : args[at + 1];
@@ -372,11 +370,8 @@ rl.on("line", (line) => {
     send({ id: msg.id, type: "response", command: "prompt", success: true, data: {} });
     process.exit(1);
   }
-});
-`,
-      "utf8",
+});`,
     );
-    chmodSync(bin, 0o755);
     const pool = createPiPool({ opts: {}, bin, log: () => {}, home: f.dir });
     t.after(() => pool.close());
     const resumed = pool.openSession({ cwd: f.project, sessionId: "pi-old", role: "worker" });
@@ -482,11 +477,10 @@ describe("pi session telemetry — the skill evidence (TP-0419)", () => {
 describe("pi session — BM-10 tool-aware semantic watchdog", () => {
   it("suppresses idle budget between tool_execution_start and tool_execution_end and converges true idle hangs", async (t) => {
     const f = fixture(t);
-    const bin = join(f.dir, "fake-pi-watchdog");
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env node
-      import { createInterface } from "node:readline";
+    const bin = writeFakeCli(
+      f.dir,
+      "fake-pi-watchdog",
+      `import { createInterface } from "node:readline";
       const rl = createInterface({ input: process.stdin });
       const send = (obj) => console.log(JSON.stringify(obj));
       rl.on("line", (line) => {
@@ -508,11 +502,8 @@ describe("pi session — BM-10 tool-aware semantic watchdog", () => {
             }, 260);
           }
         }
-      });
-      `,
-      "utf8",
+      });`,
     );
-    chmodSync(bin, 0o755);
 
     const pool = createPiPool({ opts: {}, bin, log: f.log });
     t.after(() => pool.close());
@@ -547,12 +538,15 @@ describe("pi session capabilities — BM-11 opt-in undetectable resumeRejected a
     assert.equal(pool.declaredCapabilities.resumeRejectionUndetectable, true);
     assert.equal(pool.declaredCapabilities.resumeRejected, false);
     assert.equal(pool.declaredCapabilities.terminalObserved, true);
-    assert.equal(pool.declaredCapabilities.supplement, false);
+    assert.equal(pool.declaredCapabilities.supplement, true);
 
     const handle = pool.openSession({ cwd: f.project, sessionId: "pi-saved-1", role: "worker" });
     assert.equal(handle.capabilities.resumeRejected, null);
-    assert.equal(handle.capabilities.supplement, null);
-    assert.equal((await invokeSupplement(handle, { text: "steer" })).supported, false);
+    assert.equal(typeof handle.capabilities.supplement, "function");
+    const idleSup = await invokeSupplement(handle, { text: "steer" });
+    assert.equal(idleSup.ok, false);
+    assert.equal(idleSup.supported, true);
+    assert.equal(idleSup.reason, "session_closed");
 
     const outcome = await handle.send("hello", { timeoutMs: 5000 });
     assert.equal(outcome.ok, true, outcome.error);
@@ -573,5 +567,20 @@ describe("pi session capabilities — BM-11 opt-in undetectable resumeRejected a
     assert.equal(hung.timedOut, true);
     assert.equal(hung.terminalObserved, false);
     assert.equal(invokeTerminalObserved(handle).observed, false);
+  });
+
+  it("injects --model on session open when a valid model id is requested and rejects flags (ADR 0055)", async (t) => {
+    const argsWithModel = sessionArgs({ role: "worker", model: "anthropic/claude-sonnet-4-6" });
+    assert.equal(argsWithModel[argsWithModel.indexOf("--model") + 1], "anthropic/claude-sonnet-4-6");
+    assert.equal(sessionArgs({ role: "worker", model: "-bad" }).includes("--model"), false);
+
+    const f = fixture(t);
+    const pool = createPiPool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker", model: "anthropic/claude-sonnet-4-6" });
+    const res = await handle.send("hello", { timeoutMs: 5000 });
+    assert.equal(res.ok, true);
+    const argv = JSON.parse(readFileSync(join(f.dir, "argv.jsonl"), "utf8").trim().split("\n")[0]);
+    assert.equal(argv[argv.indexOf("--model") + 1], "anthropic/claude-sonnet-4-6");
   });
 });

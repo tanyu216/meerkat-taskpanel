@@ -27,8 +27,9 @@ export const SCRUB_KEYS = Object.freeze([]);
 export function scrubEnv(env = process.env) {
   const copy = {};
   for (const [key, value] of Object.entries(env)) {
-    if (SCRUB_KEYS.includes(key)) continue;
-    if (SCRUB_PREFIXES.some((prefix) => key.startsWith(prefix))) continue;
+    const upper = key.toUpperCase();
+    if (SCRUB_KEYS.some((k) => k.toUpperCase() === upper)) continue;
+    if (SCRUB_PREFIXES.some((prefix) => upper.startsWith(prefix))) continue;
     copy[key] = value;
   }
   return copy;

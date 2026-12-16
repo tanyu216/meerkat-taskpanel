@@ -43,6 +43,7 @@ import { mergeById } from "../lib/board-merge.js";
 import { taskQuery } from "../lib/task-query.js";
 import { cardKind, isEvolution } from "../lib/evolution.js";
 import { currentReviewRoundOf } from "../lib/review.js";
+import { isStalled, stallNeedsHuman } from "../lib/stall.js";
 
 export { authorLabel, cardBadgeOf, isAgentKind, kindLabel, platformForActor, platformOfKind };
 import { safeFileName } from "../lib/attachments.js";
@@ -245,7 +246,7 @@ export const board = reactive({
   error: null,
   revision: 0,
   connection: "closed",
-  filters: { search: "", assignee: "all", priority: "all", status: "all", kind: "all", label: "all" },
+  filters: { search: "", assignee: "all", priority: "all", status: "all", kind: "all", label: "all", stall: "all" },
   selectedRef: null,
   drawerState: "closed",
   detail: null,
@@ -463,6 +464,29 @@ export function writeKindFilter(value) {
 }
 
 /**
+ * TP-0823 — the stall quick-filter's closed domain: `all` (resting), `stalled`
+ * (any card carrying `task.stall`), or `needs_human` (stalled cards requiring
+ * human intervention).
+ */
+export const STALL_FILTER_VALUES = Object.freeze(["all", "stalled", "needs_human"]);
+
+/** The stall filter's current value, with anything unknown read as `all`. */
+export function stallFilterValue() {
+  const value = board.filters.stall;
+  return STALL_FILTER_VALUES.includes(value) ? value : "all";
+}
+
+/** Single writer for the stall quick-filter. @param {string} value */
+export function writeStallFilter(value) {
+  board.filters.stall = STALL_FILTER_VALUES.includes(value) ? value : "all";
+}
+
+/** Toggle the stalled quick-filter on/off from the FiltersBar pill. */
+export function toggleStallFilter() {
+  writeStallFilter(stallFilterValue() === "all" ? "stalled" : "all");
+}
+
+/**
  * The one reset behind **both** Clear buttons — the bar's (B04) and the
  * no-results block's (B12). Every field the bar can set goes back to its
  * resting value here, so a new filter cannot be cleared by one surface and left
@@ -478,6 +502,7 @@ export function resetFilters() {
   writeStatusFilter([]);
   writeKindFilter("all");
   board.filters.label = "all";
+  writeStallFilter("all");
 }
 
 /** The bar's conditions, as `lib/task-query.js` names them. */
@@ -586,46 +611,87 @@ function passesAssignee(task) {
   return actorMatches(assigneeFilterValue(), task?.assignee?.display_name ?? "", task?.assignee?.kind, ME);
 }
 
+/** Does this card pass the stall quick-filter? @param {object} task */
+export function passesStall(task) {
+  const value = stallFilterValue();
+  if (value === "all") return true;
+  if (!isStalled(task)) return false;
+  return value === "needs_human" ? stallNeedsHuman(task.stall) : true;
+}
+
+/**
+ * All currently stalled cards in the current project. Prefers the full
+ * non-terminal `activeTasks` snapshot once loaded so stalled cards past page 1
+ * are still counted and reachable; falls back to `board.tasks` before it lands
+ * or in store unit tests.
+ */
+export const projectStalledTasks = computed(() => {
+  const source = board.activeLoaded ? board.activeTasks : board.tasks;
+  return source.filter((task) => isStalled(task));
+});
+
+/** Total stalled cards in the current project. */
+export const stalledCount = computed(() => projectStalledTasks.value.length);
+
+/** Stalled cards in the current project that require human intervention. */
+export const stalledHumanCount = computed(
+  () => projectStalledTasks.value.filter((task) => stallNeedsHuman(task.stall)).length,
+);
+
+/**
+ * Shared client-side board filter predicate used by both `visibleTasks` and the
+ * list view when client-only filters (such as `stall`) are active.
+ *
+ * @param {object} task
+ */
+export function matchesBoardFilters(task) {
+  const { search, priority, label } = board.filters;
+  const needle = search.trim().toLowerCase();
+  const byStatus = statusFilterValues();
+  if (!matchesSearch(task, needle)) return false;
+  // One predicate for the board, the activity feed and the waiting queue
+  // (`lib/assignee-filter.js`): an **unassigned** card is in neither the human
+  // row nor the agent row, and since 0023 a kind is a platform — so `agent`
+  // means "not the human", never "the literal string `agent`".
+  if (!passesAssignee(task)) return false;
+  if (priority !== "all" && priorityOf(task) !== priority) return false;
+  /* R11 ① — multiple choice is **OR** (a card passes when it is in *any* chosen
+   * status), and it is ANDed with the clauses above. The comparison is against
+   * the card's own **stage** — the value `[data-card][data-status]` carries —
+   * so the list shows the same cards the board's
+   * `in_progress` / `in_review` columns show, M1's `awaiting` overlay included. */
+  if (byStatus.length && !byStatus.includes(stageOf(task))) return false;
+  if (!passesKind(task)) return false;
+  if (label !== "all" && !(task.labels ?? []).some((l) => l.toLowerCase() === label.toLowerCase())) return false;
+  if (!passesStall(task)) return false;
+  return true;
+}
+
 /**
  * The cards the board shows: the loaded pages narrowed by the bar's conditions.
  * There is no second, hidden dimension — the Kind control's `all` is every
  * loaded card, review cards included (TP-0261). The server applies the same
  * conditions when it cuts each page; this client pass is what makes a filter
- * press take effect before the re-read lands.
+ * press take effect before the re-read lands. When the stall filter is active,
+ * reads from the full non-terminal `activeTasks` snapshot once loaded so
+ * stalled cards past page 1 surface immediately.
  */
 export const visibleTasks = computed(() => {
-  const { search, priority, label } = board.filters;
-  const needle = search.trim().toLowerCase();
-  const byStatus = statusFilterValues();
-  return board.tasks.filter((task) => {
-    if (!matchesSearch(task, needle)) return false;
-    // One predicate for the board, the activity feed and the waiting queue
-    // (`lib/assignee-filter.js`): an **unassigned** card is in neither the human
-    // row nor the agent row, and since 0023 a kind is a platform — so `agent`
-    // means "not the human", never "the literal string `agent`".
-    if (!passesAssignee(task)) return false;
-    if (priority !== "all" && priorityOf(task) !== priority) return false;
-    /* R11 ① — multiple choice is **OR** (a card passes when it is in *any* chosen
-     * status), and it is ANDed with the clauses above. The comparison is against
-     * the card's own **stage** — the value `[data-card][data-status]` carries —
-     * so the list shows the same cards the board's
-     * `in_progress` / `in_review` columns show, M1's `awaiting` overlay included. */
-    if (byStatus.length && !byStatus.includes(stageOf(task))) return false;
-    if (!passesKind(task)) return false;
-    if (label !== "all" && !(task.labels ?? []).some((l) => l.toLowerCase() === label.toLowerCase())) return false;
-    return true;
-  });
+  const source = stallFilterValue() !== "all" && board.activeLoaded ? board.activeTasks : board.tasks;
+  return source.filter(matchesBoardFilters);
 });
 
-export const columns = computed(() =>
-  COLUMN_STATUSES.map((status) => {
+export const columns = computed(() => {
+  const stallFiltered = stallFilterValue() !== "all";
+  return COLUMN_STATUSES.map((status) => {
     // Bucketed by **stage**, so an `awaiting` card is listed under
     // `in_progress` — it never left its column (design §3.1/§8-08).
     const tasks = visibleTasks.value.filter((task) => stageOf(task) === status);
     const page = columnPages[status];
-    // A store test (or an older server) may hand the board rows without
-    // totals: the loaded page is then the honest count, never a smaller 0.
-    const total = Math.max(page.total, tasks.length);
+    // When client-filtering by stall, the column total is the matched subset.
+    // Otherwise a store test (or an older server) may hand the board rows
+    // without totals: the loaded page is then the honest count, never a smaller 0.
+    const total = stallFiltered ? tasks.length : Math.max(page.total, tasks.length);
     return {
       status,
       tasks,
@@ -633,11 +699,11 @@ export const columns = computed(() =>
       loaded: page.loaded,
       loadingMore: page.loadingMore,
       /** Is there another page for this column? */
-      hasMore: page.loaded && page.offset < total,
+      hasMore: !stallFiltered && page.loaded && page.offset < total,
       error: page.error,
     };
-  }),
-);
+  });
+});
 
 /** The cards the board is holding (the loaded pages). */
 export const totalVisible = computed(() => visibleTasks.value.length);
@@ -824,6 +890,7 @@ export const activeFilterCount = computed(() => {
     status !== "all",
     kind !== "all",
     label !== "all",
+    stallFilterValue() !== "all",
   ].filter(Boolean).length;
 });
 
@@ -1564,6 +1631,26 @@ async function announceIntake(id) {
   }
 }
 
+export async function createSupplement(ref, payload) {
+  try {
+    const data = await api.createSupplement(ref, payload);
+    if (board.detail && board.detail.task?.identifier === ref) {
+      const fresh = await api.taskSupplements(ref).catch(() => null);
+      if (fresh && board.detail && board.detail.task?.identifier === ref) {
+        board.detail = {
+          ...board.detail,
+          supplements: fresh.supplements ?? [],
+          activeRun: fresh.active_run ?? null,
+        };
+      }
+    }
+    return data;
+  } catch (err) {
+    pushToast(t(errorTextKey(err), ref), "danger");
+    throw err;
+  }
+}
+
 export async function addComment(ref, body) {
   try {
     const data = await api.addComment(ref, { body, kind: COMMENT_KIND.DISCUSS });
@@ -1947,7 +2034,7 @@ export async function openDetail(identifier, { tab, focus } = {}) {
     // direct collections (`comments`, `reports`, `relations`, `sessions`,
     // `attachments`). Only the audit trail stays a separate read: it is an
     // unbounded stream and no item payload carries it.
-    const [taskData, activities, reviews] = await Promise.all([
+    const [taskData, activities, reviews, supplementData] = await Promise.all([
       // The drawer reads its 200-row trail; the item route's default is the
       // list-shaped 50.
       api.task(identifier, { comment_limit: DETAIL_COMMENT_LIMIT }),
@@ -1959,6 +2046,8 @@ export async function openDetail(identifier, { tab, focus } = {}) {
       // the panel falls back to the loaded board reading rather than claiming
       // the card has no reviews.
       api.tasks({ review_of: identifier, limit: 200 }).catch(() => null),
+      // 0019 / BM-12 — mid-run supplements and live active_run steering metadata.
+      api.taskSupplements(identifier).catch(() => ({ supplements: [], active_run: null })),
     ]);
     if (!current()) return;
     // TP-0352 — the evolution ledger's verdict authority is this round's review
@@ -1986,6 +2075,8 @@ export async function openDetail(identifier, { tab, focus } = {}) {
       relations: taskData.relations ?? {},
       activities: activities.activities ?? [],
       sessions: taskData.sessions ?? [],
+      supplements: supplementData?.supplements ?? [],
+      activeRun: supplementData?.active_run ?? null,
       reports: taskData.reports ?? [],
       reviewReport,
       reviews: reviews === null ? null : (reviews.tasks ?? []),
@@ -2088,6 +2179,10 @@ async function refreshDetail(wanted, taskId) {
   });
   read("sessions", () => api.taskSessions(identifier), (data) => {
     patch.sessions = data.sessions ?? [];
+  });
+  read("supplements", () => api.taskSupplements(identifier), (data) => {
+    patch.supplements = data.supplements ?? [];
+    patch.activeRun = data.active_run ?? null;
   });
   read("reports", () => api.taskReports(identifier), (data) => {
     patch.reports = data.reports ?? [];

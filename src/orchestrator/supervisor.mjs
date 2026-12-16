@@ -29,8 +29,10 @@ import { CLI_EXIT, DIRECTOR_SKILL_NAME, VERSION } from "../foundation/constants.
 import { readJsonFile, writeJsonFile } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { statePathsForDir, STOP_DRAIN_MS } from "../foundation/loop-state.mjs";
+import { watchShutdownControl } from "../foundation/shutdown-control.mjs";
 
 import { beginBootHealth } from "./boot-health.mjs";
+import { createSupervisorConfigManager } from "./config-reload.mjs";
 import * as passesEntry from "./passes.mjs";
 import { runSession } from "./session.mjs";
 import * as subscribeEntry from "./subscribe.mjs";
@@ -123,21 +125,38 @@ async function runPingOnce(opts, env, log) {
  * @returns {Promise<number>}
  */
 export async function runDaemon(opts, env, log, hooks = {}) {
-  const { continueEnabled } = resolveLoopConfig(opts, env);
+  const baseEnv = hooks.processEnv ?? opts?.rawEnv ?? env;
+  let { continueEnabled: currentContinueEnabled } = resolveLoopConfig(opts, baseEnv);
+  let currentPingInterval = opts.pingInterval;
+  let currentContinueInterval = opts.continueInterval;
+  let stopping = false;
+  let inFlight = null;
+  let pingTimer = null;
+  let continueTimer = null;
   const exit = typeof hooks.exit === "function" ? hooks.exit : (code) => process.exit(code);
-  const runContinue =
-    typeof hooks.runContinue === "function" ? hooks.runContinue : () => runContinueOnce(opts, env);
   const drainMs = Number.isFinite(hooks.drainMs) && hooks.drainMs >= 0 ? hooks.drainMs : STOP_DRAIN_MS;
+
+  let configWatch = { stop: () => {}, sharedEnv: () => env };
+  const runContinue =
+    typeof hooks.runContinue === "function"
+      ? () => hooks.runContinue(opts, configWatch.sharedEnv())
+      : () => runContinueOnce(opts, configWatch.sharedEnv());
+
   log(
-    `scheduler: ping every ${opts.pingInterval}s; continue every ${opts.continueInterval}s ` +
-      `(${continueEnabled ? "enabled" : "disabled"})${opts.dryRun ? " (dry-run)" : ""}`,
+    `scheduler: ping every ${currentPingInterval}s; continue every ${currentContinueInterval}s ` +
+      `(${currentContinueEnabled ? "enabled" : "disabled"})${opts.dryRun ? " (dry-run)" : ""}`,
   );
 
   let firstTickDone = false;
   const ping = () => {
     // The probe is awaited inside the pass; the timer only needs to know the
     // tick happened, and its own failure is already logged by `runPingOnce`.
-    runPingOnce(opts, env, log)
+    const runPing =
+      typeof hooks.runPing === "function"
+        ? () => hooks.runPing(opts, configWatch.sharedEnv(), log)
+        : () => runPingOnce(opts, configWatch.sharedEnv(), log);
+    Promise.resolve()
+      .then(() => runPing())
       .catch((err) => log(`ping error: ${err.message}`, { level: "error" }))
       .finally(() => {
         // The daemon ran: a later crash is not a failed boot and is never delayed.
@@ -147,33 +166,84 @@ export async function runDaemon(opts, env, log, hooks = {}) {
         }
       });
   };
+  const armPingTimer = () => {
+    if (pingTimer !== null) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+    if (!stopping) {
+      pingTimer = setInterval(ping, Math.max(1, currentPingInterval) * 1000);
+    }
+  };
+  const runContinueTick = () => {
+    // A signalled daemon accepts no new tick; the one already running is
+    // drained (bounded) by the shutdown below.
+    if (stopping || inFlight !== null) return;
+    inFlight = runContinue()
+      .catch((err) => log(`continue error: ${err.message}`, { level: "error" }))
+      .finally(() => {
+        inFlight = null;
+      });
+  };
+  const armContinueTimer = () => {
+    if (continueTimer !== null) {
+      clearInterval(continueTimer);
+      continueTimer = null;
+    }
+    if (!stopping && currentContinueEnabled) {
+      continueTimer = setInterval(runContinueTick, Math.max(1, currentContinueInterval) * 1000);
+    }
+  };
+
+  configWatch = createSupervisorConfigManager({
+    opts,
+    env,
+    processEnv: hooks.processEnv,
+    log,
+    intervalMs: hooks.configWatchIntervalMs ?? opts?.configWatchIntervalMs,
+    onKindReload: ({ opts: updated, loopConfig }) => {
+      if (stopping) return;
+      if (updated.pingInterval !== currentPingInterval) {
+        currentPingInterval = updated.pingInterval;
+        armPingTimer();
+        log(`scheduler: rescheduled ping timer to every ${currentPingInterval}s`);
+      }
+      if (
+        loopConfig.continueEnabled !== currentContinueEnabled ||
+        updated.continueInterval !== currentContinueInterval
+      ) {
+        currentContinueEnabled = loopConfig.continueEnabled;
+        currentContinueInterval = updated.continueInterval;
+        armContinueTimer();
+        log(
+          `scheduler: rescheduled continue timer to every ${currentContinueInterval}s ` +
+            `(${currentContinueEnabled ? "enabled" : "disabled"})`,
+        );
+      }
+    },
+  });
+
   // The liveness clock runs immediately; the judgment clock waits one cadence,
   // mirroring the units' RunAtLoad=false.
   ping();
-  const pingTimer = setInterval(ping, Math.max(1, opts.pingInterval) * 1000);
+  armPingTimer();
+  armContinueTimer();
 
-  let stopping = false;
-  let inFlight = null;
-  let continueTimer = null;
-  if (continueEnabled) {
-    continueTimer = setInterval(() => {
-      // A signalled daemon accepts no new tick; the one already running is
-      // drained (bounded) by the shutdown below.
-      if (stopping || inFlight !== null) return;
-      inFlight = runContinue()
-        .catch((err) => log(`continue error: ${err.message}`, { level: "error" }))
-        .finally(() => {
-          inFlight = null;
-        });
-    }, Math.max(1, opts.continueInterval) * 1000);
-  }
-
+  let stopShutdownWatch = () => {};
   let shutdownPromise = null;
   const shutdown = () =>
     (shutdownPromise ??= (async () => {
       stopping = true;
-      clearInterval(pingTimer);
-      if (continueTimer !== null) clearInterval(continueTimer);
+      configWatch.stop();
+      stopShutdownWatch();
+      if (pingTimer !== null) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+      }
+      if (continueTimer !== null) {
+        clearInterval(continueTimer);
+        continueTimer = null;
+      }
       const drained = await drainInFlight(inFlight, drainMs);
       if (!drained) {
         log(`scheduler: an in-flight continue outlived ${drainMs}ms — exiting anyway`, {
@@ -195,6 +265,17 @@ export async function runDaemon(opts, env, log, hooks = {}) {
     }
     await shutdown();
     return 0;
+  }
+  const stateDir = typeof opts.state === "string" && opts.state !== "" ? dirname(opts.state) : null;
+  if (stateDir !== null) {
+    const control = watchShutdownControl({
+      dir: stateDir,
+      name: "supervisor",
+      pid: process.pid,
+      ...(hooks.shutdownPollMs === undefined ? {} : { pollMs: hooks.shutdownPollMs }),
+      onShutdown: () => void shutdown(),
+    });
+    stopShutdownWatch = control.stop;
   }
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
@@ -233,7 +314,8 @@ export async function main(argv, env = process.env, io = {}) {
     writeErr(`supervisor: ${error.message}\n`);
     return CLI_EXIT.VALIDATION;  }
 
-  const log = createLogger(opts);
+  const processEnv = io.processEnv ?? env;
+  const log = createLogger(opts, processEnv);
 
   // One startup line per discovered role: installation location is the routing,
   // and a role stranded on a kind whose CLI cannot start must be visible before
@@ -303,18 +385,32 @@ export async function main(argv, env = process.env, io = {}) {
         log("mode: bare --once runs the legacy poll pass; new units use --ping-only/--continue-only");
         return passesEntry.runPollOnce(opts, env);
       case "subscribe":
-        return await finish(await subscribeEntry.runOnce(opts, env, { log, onFirstTick }));
+        return await finish(await subscribeEntry.runOnce(opts, env, { log, onFirstTick, processEnv }));
       case "session": {
-        // The resident pool is long-lived. A signal closes it cleanly; the
-        // service manager is responsible for restarting the process.
+        // The resident pool is long-lived. A signal (POSIX) or shutdown control
+        // file (Windows) closes it cleanly; the service manager is responsible
+        // for restarting the process.
         const controller = new AbortController();
         const abort = () => controller.abort();
         process.once("SIGTERM", abort);
         process.once("SIGINT", abort);
-        return await finish(await runSession(opts, { log, signal: controller.signal, onFirstTick }));
+        const stateDir = typeof opts.state === "string" && opts.state !== "" ? dirname(opts.state) : null;
+        const control =
+          stateDir !== null
+            ? watchShutdownControl({ dir: stateDir, name: "session", pid: process.pid, onShutdown: abort })
+            : null;
+        try {
+          return await finish(
+            await runSession(opts, { log, signal: controller.signal, onFirstTick, syncModels: true, env, processEnv }),
+          );
+        } finally {
+          control?.stop();
+          process.removeListener("SIGTERM", abort);
+          process.removeListener("SIGINT", abort);
+        }
       }
       default:
-        return await finish(await runDaemon(opts, env, log, { onFirstTick }));
+        return await finish(await runDaemon(opts, env, log, { onFirstTick, processEnv }));
     }
   } catch (err) {
     // An escaped throw is a failed boot too. The dispatcher will render it and

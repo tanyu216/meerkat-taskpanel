@@ -30,6 +30,7 @@ silently.
 |---|---|
 | Frontend | Vue **3.5** + Vite **8**, Tailwind CSS **4** + daisyUI **5**, built only; no router or state library — a hand-rolled store (`web/src/stores/`) and a hand-rolled route (`web/src/lib/route.js`) |
 | Backend | Node **>= 22** (`package.json` `engines`), ESM, **zero runtime dependencies**, npm; two processes — `taskd` (long-running) and `taskctl` (one shot, starts `taskd` on demand) |
+| Platforms | Native **macOS**, **Linux**, and **Windows** (Node >= 22, pure-Node installer, CRLF `.cmd` wrappers on Windows, `launchd` / `systemd`+`cron` / `schtasks` service managers, cooperative `<name>.shutdown` control file on Windows), plus **WSL2** on the Linux path; support matrix owned by [`docs/ops/install.md`](ops/install.md#platform-support-matrix) |
 | Persistence | SQLite through `node:sqlite`, no ORM and no migration tool; append-only SQL under `src/core/storage/migrations/`, applied at startup; data directory `.data/` (override `TASKD_DATA_DIR`), backup by copying the database file while the writer is stopped |
 | Container / build | `node:22-bookworm-slim`, multi-stage (`webbuild` → runtime), non-root `node`, no network at build (offline `npm ci` from `web/.vendor/npm-cache`), compose at `docker/docker-compose.yml` with the healthcheck; **no image `HEALTHCHECK`** — the image's default command is the one-shot CLI, so a probe there would report red on a healthy tree; the service probe belongs to compose |
 | Contracts | Code-first snapshots (`test/fixtures/contract/api.snapshot.json`, `cli.snapshot.json`); `/api/v1` path versioning; no OpenAPI document; environment surface inventoried in `.env.example` |
@@ -89,7 +90,7 @@ the inventory.
 | TS-26 | A key the application reads but the inventory omits is a defect; a key the inventory lists that nothing reads is dead configuration. | `test/contract/config-keys.test.mjs` |
 | TS-27 | One loader (`src/foundation/env-config.mjs`) and one load order: flag → process environment → per-kind file → shared `.env` → built-in default. A module that reads the environment directly is a second source of truth. | review + `test/install/env-seed.test.mjs` |
 | TS-28 | Startup validates the resolved values and fails loudly on an unknown or malformed key; no required key falls back silently. | `src/foundation/env-config.mjs`, `test/**` |
-| TS-29 | Hot reload is a policy, not a side effect: a running `taskd` stats the install-root `.env` (and the token file it serves) once a second and re-applies a change through the same setters a panel save and a rotate use — the live state lands where a restart would put it, and the reload is the one mechanism. The four process-location keys (`TASKD_HOST`, `TASKD_PORT`, `TASKD_DATA_DIR`, `TASKD_DB`) are the recorded exceptions and stay restart-required; an invalid edit or a vanished file declines the whole reload, keeps the last applied values and logs `config_reload_failed`. There is no `LOG_FORMAT` key — the format is fixed logfmt. | review + `test/server/config-watch.test.mjs` |
+| TS-29 | Hot reload is a policy, not a side effect: `taskd` and long-lived supervisor processes (`pool`, `subscribe`, `run` daemon) share `src/foundation/config-watch.mjs` (1-second stat polling, never `fs.watch`). `taskd` watches the install-root `.env` and served token file; long-lived supervisor processes watch both `.env.<actor-kind>` and shared `.env` (`TASKD_LOG_LEVEL`, `TASKD_LOG_MAX_BYTES`, `TASKD_LOG_KEEP`, `TASKD_URL`), re-resolving with `flag > env > file > default` precedence and leaving in-flight turns untouched. Process-location keys (`TASKD_HOST`, `TASKD_PORT`, `TASKD_DATA_DIR`, `TASKD_DB` for `taskd`; `MEERKAT_TASKPANEL_STATE_DIR`, `MEERKAT_TASKPANEL_REPO` for the supervisor, which warn via `config_restart_required` without blocking other keys) stay restart-required. An invalid edit, unknown namespaced key, or vanished file declines the whole reload atomically, keeps the last applied values and logs `config_reload_failed`; an absent-at-start file takes effect automatically once created. There is no `LOG_FORMAT` key — the format is fixed logfmt. | review + `test/foundation/config-watch.test.mjs`, `test/server/config-watch.test.mjs`, `test/orchestrator/config-reload.test.mjs` |
 | TS-30 | The env file is gitignored; a token file is `0600`; a real secret never appears in `.env.example`, a log or a response. | `test/scaffold.test.mjs`, review |
 
 ## Logging
@@ -112,6 +113,16 @@ One logger, `src/foundation/log.mjs`; the operator's contract is
 | TS-36 | Mocks sit only at an external boundary (HTTP, the database, a spawned process) — never at an internal module. | review |
 | TS-37 | Migrations are append-only: never edit or delete a committed file, add a new number. | `scripts/verify/migrations.mjs` |
 | TS-38 | A verification that only runs on the host is not the gate: `design/` is dropped from the image, so design-derived tests self-skip in the container and that skip is not a pass. | review + `docs/maintenance/docker.md` |
+
+**Three-platform CI matrix** (`.github/workflows/check.yml`, `.github/workflows/release.yml`):
+
+| Runner | Role | What runs |
+|---|---|---|
+| `ubuntu-latest` | Authoritative full gate (TS-34 / TS-35) | Node 22 static & contract gates, Node 24 full suite + 80 % coverage floor, Docker offline `web/dist` build + container e2e, security scan (`security-scan.yml`), release build + Linux container published smoke |
+| `macos-latest` | Lightweight native verification | Pure-Node installer self-test (`scripts/install/test.mjs`), offline `tarball-install.mjs`, core cross-platform suite (`scripts/verify/cross-platform-tests.mjs`), and native published-package smoke in `release.yml` |
+| `windows-latest` | Lightweight native verification | Same native checks as `macos-latest` under native Windows (no bash required), verifying `.cmd` wrappers, Windows path handling, Task Scheduler unit generation, and cooperative shutdown |
+
+`ci-success` in `check.yml` aggregates `cross-platform` alongside the Linux gates, and `release.yml` gates `publish` on `cross-platform` and `release` on all three `smoke` runners.
 
 ## Security toolchain
 

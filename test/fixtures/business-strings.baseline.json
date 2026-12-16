@@ -1,10 +1,10 @@
 {
-  "generated": "2026-12-07",
+  "generated": "2026-12-13",
   "counts": [
     {
       "value": "assignee",
       "file": "src/cli/commands/issue.mjs",
-      "count": 13
+      "count": 9
     },
     {
       "value": "assignee",
@@ -39,7 +39,7 @@
     {
       "value": "assignee",
       "file": "web/src/components/detail/DetailDrawer.vue",
-      "count": 2
+      "count": 1
     },
     {
       "value": "assignee",
@@ -120,16 +120,6 @@
       "value": "closed",
       "file": "src/cli/hub/stream.mjs",
       "count": 1
-    },
-    {
-      "value": "closed",
-      "file": "web/src/components/detail/DetailDrawer.vue",
-      "count": 1
-    },
-    {
-      "value": "closed",
-      "file": "web/src/components/review/AccessPanel.vue",
-      "count": 2
     },
     {
       "value": "closed",
@@ -249,7 +239,7 @@
     {
       "value": "inline",
       "file": "src/orchestrator/session.mjs",
-      "count": 3
+      "count": 1
     },
     {
       "value": "label_gc",
@@ -434,11 +424,6 @@
     {
       "value": "running",
       "file": "src/orchestrator/worker-session.mjs",
-      "count": 1
-    },
-    {
-      "value": "running",
-      "file": "web/src/components/shell/Sidebar.vue",
       "count": 1
     },
     {

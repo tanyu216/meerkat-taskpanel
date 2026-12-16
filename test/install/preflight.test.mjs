@@ -21,7 +21,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodPosix, createDirLink, skipOnWindows } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { dirname, join, resolve } from "node:path";
@@ -184,11 +185,12 @@ describe("install.sh preflight — fails before any write (BM-18)", () => {
    * with the supervisor inert and every writable location in the sandbox.
    */
   function runInstall(args, env = {}) {
-    return spawnSync("bash", [join(ROOT, "install.sh"), ...args], {
+    return spawnSync(process.execPath, [join(ROOT, "scripts", "install", "cli.mjs"), ...args], {
       cwd: ROOT,
       encoding: "utf8",
       env: {
         ...process.env,
+        MEERKAT_TASKPANEL_INVOKED_VIA: "install.sh",
         MEERKAT_TASKPANEL_SUPERVISOR: "none",
         MEERKAT_TASKPANEL_SKIP_HUB_STOP: "1",
         ...env,
@@ -216,7 +218,7 @@ describe("install.sh preflight — fails before any write (BM-18)", () => {
       assert.match(run.stderr, /TASKD_PORT/);
       // Nothing was written: no skill tree, and the env file the run was given
       // carries only what it carried before — the seed never ran.
-      assert.equal(spawnSync("bash", ["-c", `[ ! -e "$1" ]`, "_", join(home, ".claude")]).status, 0, "no skills were installed");
+      assert.equal(existsSync(join(home, ".claude")), false, "no skills were installed");
       assert.equal(readFileSync(envFile, "utf8"), seededEnv, "the .env seed never ran");
     } finally {
       foreign.close();
@@ -235,7 +237,7 @@ describe("install.sh preflight — fails before any write (BM-18)", () => {
     assert.match(run.stderr, /preflight/);
     assert.match(run.stderr, /not a directory/);
     assert.match(run.stderr, /--prefix/);
-    assert.equal(spawnSync("bash", ["-c", `[ ! -e "$1" ]`, "_", envFile]).status, 0, "the .env seed never ran");
+    assert.equal(existsSync(envFile), false, "the .env seed never ran");
   });
 
   it("a file blocking an ancestor of a skill directory (e.g. antigravity) refuses before any write", () => {
@@ -249,11 +251,12 @@ describe("install.sh preflight — fails before any write (BM-18)", () => {
     assert.notEqual(run.status, 0);
     assert.match(run.stderr, /preflight/);
     assert.match(run.stderr, /not a directory/);
-    assert.match(run.stderr, /\.gemini\/config/);
-    assert.equal(spawnSync("bash", ["-c", `[ ! -e "$1" ]`, "_", envFile]).status, 0, "the .env seed never ran");
+    assert.match(run.stderr, /\.gemini[/\\]config/);
+    assert.equal(existsSync(envFile), false, "the .env seed never ran");
   });
 
   it("an unwritable prefix refuses the run before anything is written", (t) => {
+    if (skipOnWindows(t)) return;
     if (process.getuid?.() === 0) {
       t.skip("root bypasses POSIX mode 0555");
       return;
@@ -262,7 +265,7 @@ describe("install.sh preflight — fails before any write (BM-18)", () => {
     const envFile = join(makeTempDir(), ".env");
     const locked = join(home, "locked-home");
     mkdirSync(locked, { recursive: true });
-    chmodSync(locked, 0o555);
+    chmodPosix(locked, 0o555);
     try {
       const run = runInstall(["--target", "claude", "--prefix", locked, "--yes"], {
         MEERKAT_TASKPANEL_ENV_FILE: envFile,
@@ -270,9 +273,9 @@ describe("install.sh preflight — fails before any write (BM-18)", () => {
       assert.notEqual(run.status, 0);
       assert.match(run.stderr, /preflight/);
       assert.match(run.stderr, /not writable|writable/);
-      assert.equal(spawnSync("bash", ["-c", `[ ! -e "$1" ]`, "_", envFile]).status, 0, "the .env seed never ran");
+      assert.equal(existsSync(envFile), false, "the .env seed never ran");
     } finally {
-      chmodSync(locked, 0o755);
+      chmodPosix(locked, 0o755);
     }
   });
 
@@ -297,15 +300,16 @@ describe("install.sh preflight — fails before any write (BM-18)", () => {
     mkdirSync(join(destRepo, "scripts"), { recursive: true });
     cpSync(join(ROOT, "install.sh"), join(destRepo, "install.sh"));
     cpSync(join(ROOT, "scripts", "install"), join(destRepo, "scripts", "install"), { recursive: true });
-    symlinkSync(join(ROOT, "skills"), join(destRepo, "skills"));
-    symlinkSync(join(ROOT, "src"), join(destRepo, "src"));
-    symlinkSync(join(ROOT, "package.json"), join(destRepo, "package.json"));
+    createDirLink(join(ROOT, "skills"), join(destRepo, "skills"));
+    createDirLink(join(ROOT, "src"), join(destRepo, "src"));
+    cpSync(join(ROOT, "package.json"), join(destRepo, "package.json"));
     return destRepo;
   }
 
   function cleanConfigEnv(overrides = {}) {
     const env = {
       ...process.env,
+      MEERKAT_TASKPANEL_INVOKED_VIA: "install.sh",
       MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
       MEERKAT_TASKPANEL_SKIP_HUB_STOP: "1",
       MEERKAT_TASKPANEL_SUPERVISOR: "none",
@@ -320,6 +324,7 @@ describe("install.sh preflight — fails before any write (BM-18)", () => {
   }
 
   it("does not false-refuse when the checkout's grandparent is read-only (shallow /app or ~/repo)", (t) => {
+    if (skipOnWindows(t)) return;
     if (process.getuid?.() === 0) {
       t.skip("root bypasses POSIX mode 0555");
       return;
@@ -329,9 +334,9 @@ describe("install.sh preflight — fails before any write (BM-18)", () => {
     const repo = makeCheckoutCopy(join(grandparent, "parent", "repo"));
     const home = makeTempDir();
     const envFile = join(makeTempDir(), ".env");
-    chmodSync(grandparent, 0o555);
+    chmodPosix(grandparent, 0o555);
     try {
-      const run = spawnSync("bash", [join(repo, "install.sh"), "--target", "claude", "--prefix", home, "--yes"], {
+      const run = spawnSync(process.execPath, [join(repo, "scripts", "install", "cli.mjs"), "--target", "claude", "--prefix", home, "--yes"], {
         cwd: repo,
         encoding: "utf8",
         env: cleanConfigEnv({ MEERKAT_TASKPANEL_ENV_FILE: envFile }),
@@ -340,11 +345,12 @@ describe("install.sh preflight — fails before any write (BM-18)", () => {
       assert.equal(existsSync(join(home, ".claude", "skills", "meerkat-cli", "SKILL.md")), true);
       assert.equal(existsSync(join(repo, ".env.claude")), true, "per-kind config lands in the repo root");
     } finally {
-      chmodSync(grandparent, 0o755);
+      chmodPosix(grandparent, 0o755);
     }
   });
 
   it("refuses a read-only config root before any write even when its grandparent is writable", (t) => {
+    if (skipOnWindows(t)) return;
     if (process.getuid?.() === 0) {
       t.skip("root bypasses POSIX mode 0555");
       return;
@@ -353,9 +359,9 @@ describe("install.sh preflight — fails before any write (BM-18)", () => {
     const repo = makeCheckoutCopy(join(outer, "writable-grandparent", "parent", "repo"));
     const home = makeTempDir();
     const envFile = join(makeTempDir(), ".env");
-    chmodSync(repo, 0o555);
+    chmodPosix(repo, 0o555);
     try {
-      const run = spawnSync("bash", [join(repo, "install.sh"), "--target", "claude", "--prefix", home, "--yes"], {
+      const run = spawnSync(process.execPath, [join(repo, "scripts", "install", "cli.mjs"), "--target", "claude", "--prefix", home, "--yes"], {
         cwd: outer,
         encoding: "utf8",
         env: cleanConfigEnv({ MEERKAT_TASKPANEL_ENV_FILE: envFile }),
@@ -367,7 +373,7 @@ describe("install.sh preflight — fails before any write (BM-18)", () => {
       assert.equal(existsSync(join(home, ".claude")), false, "no skills were installed");
       assert.equal(existsSync(envFile), false, "the .env seed never ran");
     } finally {
-      chmodSync(repo, 0o755);
+      chmodPosix(repo, 0o755);
     }
   });
 

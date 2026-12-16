@@ -161,6 +161,10 @@
       "http": 409
     },
     {
+      "code": "IMMUTABLE_RECORD",
+      "http": 409
+    },
+    {
       "code": "INTAKE_NOT_FOUND",
       "http": 404
     },
@@ -191,6 +195,10 @@
     {
       "code": "NOT_FOUND",
       "http": 404
+    },
+    {
+      "code": "NO_INFLIGHT_RUN",
+      "http": 409
     },
     {
       "code": "PROJECT_DIR_MISSING",
@@ -305,6 +313,14 @@
       "http": 409
     },
     {
+      "code": "ROUTING_BOOTSTRAP_NOT_FOUND",
+      "http": 404
+    },
+    {
+      "code": "ROUTING_RULES_NOT_EMPTY",
+      "http": 409
+    },
+    {
       "code": "RUNTIME_POINTER_TOKEN_LEAK",
       "http": 500
     },
@@ -315,6 +331,10 @@
     {
       "code": "SELF_REFERENCE",
       "http": 422
+    },
+    {
+      "code": "SESSION_CLOSE_FAILED",
+      "http": 500
     },
     {
       "code": "SESSION_DUPLICATE",
@@ -339,6 +359,18 @@
     {
       "code": "SSE_LIMIT_REACHED",
       "http": 503
+    },
+    {
+      "code": "SUPPLEMENT_CAP_REACHED",
+      "http": 409
+    },
+    {
+      "code": "SUPPLEMENT_SELF_STEER_FORBIDDEN",
+      "http": 403
+    },
+    {
+      "code": "SUPPLEMENT_UNSUPPORTED",
+      "http": 422
     },
     {
       "code": "TERMINAL_STATE",
@@ -694,6 +726,325 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/llm-routing",
+      "request": {
+        "body": null,
+        "query": {
+          "additionalProperties": true,
+          "properties": {
+            "actor_kind": {
+              "enum": [
+                "antigravity",
+                "claude",
+                "codex",
+                "pi"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/llm-routing",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "rules": {
+              "items": {
+                "additionalProperties": true,
+                "properties": {
+                  "condition_prompt": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "match_kinds": {
+                    "items": {
+                      "enum": [
+                        "epic",
+                        "evolution",
+                        "review",
+                        "task"
+                      ],
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "match_labels": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "match_roles": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "target_actor_kind": {
+                    "enum": [
+                      "antigravity",
+                      "auto",
+                      "claude",
+                      "codex",
+                      "pi"
+                    ],
+                    "type": "string"
+                  },
+                  "target_model": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "target_model"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "rules"
+          ],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/llm-routing/bootstrap",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "lang": {
+              "enum": [
+                "en",
+                "zh"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/llm-routing/bootstrap/:id/cancel",
+      "request": {
+        "body": null,
+        "query": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/llm-routing/bootstrap/:id/complete",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "rules": {
+              "items": {
+                "additionalProperties": true,
+                "properties": {
+                  "condition_prompt": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "match_kinds": {
+                    "items": {
+                      "enum": [
+                        "epic",
+                        "evolution",
+                        "review",
+                        "task"
+                      ],
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "match_labels": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "match_roles": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "target_actor_kind": {
+                    "enum": [
+                      "antigravity",
+                      "auto",
+                      "claude",
+                      "codex",
+                      "pi"
+                    ],
+                    "type": "string"
+                  },
+                  "target_model": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "target_model"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "rules"
+          ],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/llm-routing/bootstrap/:id/fail",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/llm-routing/bootstraps",
+      "request": {
+        "body": null,
+        "query": {
+          "additionalProperties": true,
+          "properties": {
+            "limit": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "canceled",
+                "completed",
+                "failed",
+                "pending"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/llm-routing/models",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "actor_kind": {
+              "enum": [
+                "antigravity",
+                "claude",
+                "codex",
+                "pi"
+              ],
+              "type": "string"
+            },
+            "models": {
+              "items": {
+                "additionalProperties": true,
+                "properties": {
+                  "actor_kind": {
+                    "enum": [
+                      "antigravity",
+                      "claude",
+                      "codex",
+                      "pi"
+                    ],
+                    "type": "string"
+                  },
+                  "available": {
+                    "type": "boolean"
+                  },
+                  "display_name": {
+                    "type": "string"
+                  },
+                  "is_default": {
+                    "type": "boolean"
+                  },
+                  "model_id": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "enum": [
+                      "builtin",
+                      "cli_probe",
+                      "config",
+                      "observed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "model_id",
+                  "source"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "models"
+          ],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/projects",
       "request": {
         "body": null,
@@ -890,6 +1241,58 @@
           "required": [],
           "type": "object"
         }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/supplements/:id",
+      "request": {
+        "body": null,
+        "query": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/supplements/:id/receipt",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "attempted": {
+              "type": "boolean"
+            },
+            "dispatch_gen": {
+              "type": "integer"
+            },
+            "error": {
+              "type": "string"
+            },
+            "reason": {
+              "enum": [
+                "capability_unsupported",
+                "rejected_by_runtime",
+                "run_ended",
+                "session_closed",
+                "stale_dispatch",
+                "timeout",
+                "transport_error",
+                "turn_not_ready"
+              ],
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "delivered",
+                "failed",
+                "retryable"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "query": null
       }
     },
     {
@@ -1785,6 +2188,15 @@
             "pid": {
               "type": "integer"
             },
+            "requested_model": {
+              "type": "string"
+            },
+            "routing_reason": {
+              "type": "string"
+            },
+            "routing_rule_id": {
+              "type": "string"
+            },
             "seg": {
               "type": "string"
             },
@@ -2132,6 +2544,64 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/tasks/:ref/supplements",
+      "request": {
+        "body": null,
+        "query": {
+          "additionalProperties": true,
+          "properties": {
+            "dispatch_gen": {
+              "type": "string"
+            },
+            "limit": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "delivered",
+                "failed",
+                "pending",
+                "retryable"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tasks/:ref/supplements",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "expected_dispatch_gen": {
+              "type": "integer"
+            },
+            "expected_session_id": {
+              "type": "string"
+            },
+            "idem": {
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/tasks/candidates",
       "request": {
         "body": null,
@@ -2245,6 +2715,19 @@
   "wire": [
     {
       "fields": {
+        "can_supplement": "boolean",
+        "dispatch_gen": "number",
+        "limit": "number",
+        "owner": "string",
+        "owner_kind": "string",
+        "seg": "string",
+        "session_id": "string",
+        "used": "number"
+      },
+      "shape": "active_run"
+    },
+    {
+      "fields": {
         "actor_id": "string",
         "actor_kind": "string",
         "changes": "object",
@@ -2325,6 +2808,51 @@
     },
     {
       "fields": {
+        "actor_kind": "string",
+        "available": "boolean",
+        "display_name": "string",
+        "is_default": "boolean",
+        "model_id": "string",
+        "source": "string",
+        "updated_at": "string"
+      },
+      "shape": "llm_kind_model"
+    },
+    {
+      "fields": {
+        "created_at": "string",
+        "created_by": "string",
+        "created_kind": "string",
+        "generated_rules": "array",
+        "id": "string",
+        "lang": "string",
+        "last_error": "string",
+        "settled_at": "string",
+        "settled_by": "string",
+        "settled_by_kind": "string",
+        "status": "string"
+      },
+      "shape": "llm_routing_bootstrap"
+    },
+    {
+      "fields": {
+        "condition_prompt": "string",
+        "created_at": "string",
+        "enabled": "boolean",
+        "id": "string",
+        "match_kinds": "array",
+        "match_labels": "array",
+        "match_roles": "array",
+        "name": "string",
+        "rank": "number",
+        "target_actor_kind": "string",
+        "target_model": "string",
+        "updated_at": "string"
+      },
+      "shape": "llm_routing_rule"
+    },
+    {
+      "fields": {
         "archived_at": "string",
         "created_at": "string",
         "id": "string",
@@ -2379,6 +2907,7 @@
     },
     {
       "fields": {
+        "dispatch_gen": "number",
         "goal": "string",
         "id": "string",
         "meta": "object",
@@ -2386,10 +2915,15 @@
         "owner_kind": "string",
         "phase": "string",
         "pid": "number",
+        "requested_model": "string",
+        "routing_reason": "string",
+        "routing_rule_id": "string",
         "seg": "string",
         "session_id": "string",
         "status": "string",
         "task_id": "string",
+        "task_identifier": "string",
+        "task_title": "string",
         "telemetry": "object",
         "ts": "string"
       },
@@ -2471,6 +3005,36 @@
         "version": "number"
       },
       "shape": "sla_config"
+    },
+    {
+      "fields": {
+        "attempts": "number",
+        "author": "object",
+        "author_id": "string",
+        "author_kind": "string",
+        "body": "string",
+        "created_at": "string",
+        "delivered_at": "string",
+        "dispatch_gen": "number",
+        "error_detail": "string",
+        "failure_reason": "string",
+        "id": "string",
+        "idem": "string",
+        "seq": "number",
+        "session_id": "string",
+        "status": "string",
+        "task_id": "string",
+        "updated_at": "string"
+      },
+      "shape": "supplement"
+    },
+    {
+      "fields": {
+        "display_name": "string",
+        "id": "string",
+        "kind": "string"
+      },
+      "shape": "supplement.author"
     },
     {
       "fields": {
@@ -2561,6 +3125,19 @@
         "kind": "null"
       },
       "shape": "task.reporter"
+    },
+    {
+      "fields": {
+        "count": "number",
+        "hold_code": "string",
+        "needs_human": "boolean",
+        "next_action": "string",
+        "paths": "array",
+        "project_dir": "string",
+        "reason": "string",
+        "since": "string"
+      },
+      "shape": "task.stall"
     },
     {
       "fields": {

@@ -18,10 +18,11 @@
  * an id that is not a safe file name before it ever joins anything.
  */
 
-import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 
 import { ACTIVITY_EVENT, ATTACHMENT_KIND } from "../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
+import { renameSyncWithRetry } from "../../foundation/fs-atomic.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
 import { actorOf } from "./context.mjs";
 
@@ -139,7 +140,7 @@ export function storeAttachmentContent(ctx, { attachment, path, body, actor: raw
           },
           createdAt: now,
         });
-        renameSync(staged, path);
+        renameSyncWithRetry(staged, path);
       },
       { op: "attachments.setSize" },
     );
@@ -195,7 +196,7 @@ export function removeAttachment(ctx, { attachment, path, actor: rawActor }) {
       ctx.db,
       () => {
         if (!stagedBytes && existsSync(path)) {
-          renameSync(path, staged);
+          renameSyncWithRetry(path, staged);
           stagedBytes = true;
         }
         if (!ctx.repos.attachments.remove(attachment.id)) {
@@ -223,7 +224,7 @@ export function removeAttachment(ctx, { attachment, path, actor: rawActor }) {
   } catch (err) {
     if (stagedBytes) {
       try {
-        renameSync(staged, path);
+        renameSyncWithRetry(staged, path);
       } catch {
         /* the row is intact; the bytes' exact name matters less than the throw */
       }

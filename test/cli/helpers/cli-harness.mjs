@@ -23,6 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { baseEnv as cleanBaseEnv } from "../../helpers/base-env.mjs";
+import { stopChildGracefully } from "../../helpers/cross-platform.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 export const CLI = join(ROOT, "src", "cli", "index.mjs");
@@ -30,6 +31,26 @@ export const CLI = join(ROOT, "src", "cli", "index.mjs");
 export const SERVER = join(ROOT, "src", "server", "main.mjs");
 
 const tempDirs = [];
+const liveChildren = new Set();
+let exitHookRegistered = false;
+
+function trackChild(child) {
+  liveChildren.add(child);
+  child.once("exit", () => liveChildren.delete(child));
+  if (!exitHookRegistered) {
+    exitHookRegistered = true;
+    process.on("exit", () => {
+      for (const proc of liveChildren) {
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+      liveChildren.clear();
+    });
+  }
+}
 
 /** A temp dir removed by `cleanupTempDirs()` in an `after` hook. */
 export function makeTempDir(prefix = "meerkat-taskpanel-cli-") {
@@ -43,7 +64,7 @@ export function cleanupTempDirs() {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     try {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     } catch {
       /* best effort */
     }
@@ -102,6 +123,7 @@ export async function startTaskd(options = {}) {
   };
 
   const child = spawn(process.execPath, [SERVER], { env, stdio: "ignore", detached: false });
+  trackChild(child);
   const ready = await waitUntil(() => pointerIsHealthy(pointerPath), {
     timeoutMs: options.waitMs ?? 10_000,
   });
@@ -122,7 +144,7 @@ export async function startTaskd(options = {}) {
     token,
     child,
     async close() {
-      await stopProcess(child);
+      await stopProcess(child, { shutdownDir: dataDir, shutdownName: "taskd" });
       return { pointerRemoved: existsSync(pointerPath) === false };
     },
   };
@@ -142,14 +164,9 @@ async function pointerIsHealthy(pointerPath) {
   }
 }
 
-/** SIGTERM, wait, then SIGKILL if it will not go. */
-export async function stopProcess(child, { timeoutMs = 5_000 } = {}) {
-  if (child === null || child === undefined || child.exitCode !== null) return;
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-  child.kill("SIGTERM");
-  const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
-  await exited;
-  clearTimeout(timer);
+/** Stop a spawned daemon cleanly across POSIX (SIGTERM) and Windows (control file). */
+export async function stopProcess(child, options = {}) {
+  await stopChildGracefully(child, options);
 }
 
 /** The token `taskd` generated, read straight off the file. */
@@ -189,7 +206,10 @@ export function runCli(args, options = {}) {
     args.some(
       (arg) =>
         typeof arg === "string" &&
-        (arg === "--as-human" || arg === "--actor-kind" || arg.startsWith("--actor-kind=")),
+        (arg === "--as-human" ||
+          arg === "--as-director" ||
+          arg === "--actor-kind" ||
+          arg.startsWith("--actor-kind=")),
     ) ||
     (typeof options.env?.TASKCTL_ACTOR_KIND === "string" && options.env.TASKCTL_ACTOR_KIND.trim() !== "");
   const identity =

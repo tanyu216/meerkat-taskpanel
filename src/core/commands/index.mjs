@@ -12,11 +12,13 @@ import * as comments from "./comments.mjs";
 import * as dictionary from "./dictionary.mjs";
 import * as intake from "./intake.mjs";
 import * as labels from "./labels.mjs";
+import * as llmRouting from "./llm-routing.mjs";
 import * as projects from "./projects.mjs";
 import * as relations from "./relations.mjs";
 import * as reports from "./reports.mjs";
 import * as rollup from "./rollup.mjs";
 import * as sla from "./sla.mjs";
+import * as supplements from "./supplements.mjs";
 import * as tasks from "./tasks.mjs";
 import * as workflow from "./workflow.mjs";
 import { withCommandLogging } from "./logging.mjs";
@@ -110,10 +112,27 @@ export function createCommands(ctx) {
     // Internal housekeeping, like the label GC: the daemon's reaper calls it.
     reapDeadSessions: (input) => agentSessions.reapDeadSessions(ctx, input),
 
+    // run steering supplements (0019 / BM-12 / ADR 0056) ---------------------
+    createSupplement: (input) => supplements.createSupplement(ctx, input),
+    listSupplements: (input) => supplements.listSupplements(ctx, input),
+    getSupplement: (input) => supplements.getSupplement(ctx, input),
+    recordSupplementReceipt: (input) => supplements.recordSupplementReceipt(ctx, input),
+
     // attachments (the write half; reads stay on the repository) -------------
     addAttachment: (input) => attachments.addAttachment(ctx, input),
     storeAttachmentContent: (input) => attachments.storeAttachmentContent(ctx, input),
     removeAttachment: (input) => attachments.removeAttachment(ctx, input),
+
+    // LLM routing rules & model catalog (0017 / 0018 / ADR 0055) -------------
+    getLlmRouting: (input) => llmRouting.getLlmRouting(ctx, input),
+    setLlmRoutingRules: (input) => llmRouting.setLlmRoutingRules(ctx, input),
+    syncLlmKindModels: (input) => llmRouting.syncLlmKindModels(ctx, input),
+    createLlmRoutingBootstrap: (input) => llmRouting.createLlmRoutingBootstrap(ctx, input),
+    getLlmRoutingBootstrap: (input) => llmRouting.getLlmRoutingBootstrap(ctx, input),
+    listLlmRoutingBootstraps: (filter) => llmRouting.listLlmRoutingBootstraps(ctx, filter),
+    completeLlmRoutingBootstrap: (input) => llmRouting.completeLlmRoutingBootstrap(ctx, input),
+    failLlmRoutingBootstrap: (input) => llmRouting.failLlmRoutingBootstrap(ctx, input),
+    cancelLlmRoutingBootstrap: (input) => llmRouting.cancelLlmRoutingBootstrap(ctx, input),
   };
   return withCommandLogging(commands, ctx.logger);
 }

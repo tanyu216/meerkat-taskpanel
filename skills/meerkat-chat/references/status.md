@@ -10,11 +10,11 @@ One read usually answers several questions. Never ask the human for a fact the b
 | They ask | Read | Then say |
 |---|---|---|
 | progress / status of a card | `taskctl issue get <ref> --json` (carries comments, reports, relations and sessions) | `status` · assignee · last activity · what is left · the next act |
-| what is open | `taskctl issue list --status todo --status in_progress --status awaiting --status blocked --status in_review --json` | group by status, name the human-owned ones first |
+| what is open | `taskctl issue list --active --json` (add `--status backlog` if drafts matter) | group by status, name the human-owned ones first |
 | who is on it / since when | the same `issue get` | `assignee`, `claimed_by_actor`, `heartbeat_at`, `status_changed_at`, `delivery_round` |
 | why is it blocked | the same `issue get` + `relation list <ref> --json` | `blocked_reason`, the open `blocked_by` predecessors |
 | what happened | `comment list <ref> --json`, `report list <ref> --json` | the trail and the current-round report, not a retelling |
-| how many finished | `issue list --status done --json` (and `canceled` separately) | count locally; there is no stats command |
+| how many finished | `taskctl issue list --counts --limit 0 --json` (scope with `--project <id>` as needed) | read `data.counts` — exact SQL totals without `--limit` truncation |
 | find a card by id or title | `issue get <ref> --json`; otherwise filter `issue list --json` | no server-side search exists |
 
 Summarise, do not dump. A useful progress answer is five lines: **status**, **who**, **what was

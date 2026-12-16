@@ -42,6 +42,15 @@ import {
   HUMAN_KIND as WEB_HUMAN_KIND,
   INTAKE_STATUS,
   INTAKE_STATUSES,
+  LLM_MODEL_ACTOR_KINDS,
+  LLM_MODEL_SOURCE,
+  LLM_MODEL_SOURCES,
+  LLM_ROUTING_BOOTSTRAP_LANG,
+  LLM_ROUTING_BOOTSTRAP_LANGS,
+  LLM_ROUTING_BOOTSTRAP_STATUS,
+  LLM_ROUTING_BOOTSTRAP_STATUSES,
+  LLM_ROUTING_TARGET_AUTO,
+  LLM_ROUTING_TARGET_KINDS,
   NON_TERMINAL_STATUSES,
   PRIORITIES as WEB_PRIORITIES,
   PRIORITY,
@@ -51,6 +60,10 @@ import {
   SESSION_STATUSES,
   STATUS as WEB_STATUS,
   STATUSES as WEB_STATUSES,
+  SUPPLEMENT_FAILURE_REASON,
+  SUPPLEMENT_FAILURE_REASONS,
+  SUPPLEMENT_STATUS,
+  SUPPLEMENT_STATUSES,
   TASK_KIND,
   TASK_KINDS,
   TERMINAL_STATUSES as WEB_TERMINAL_STATUSES,
@@ -118,6 +131,8 @@ describe("web/enums.drift — the browser's copies of the board's closed sets", 
     ["acceptance statuses", ACCEPTANCE_STATUS, boardVocabulary.ACCEPTANCE_STATUS],
     ["intake statuses", INTAKE_STATUS, boardVocabulary.INTAKE_STATUS],
     ["activity events", ACTIVITY_EVENT, boardVocabulary.ACTIVITY_EVENT],
+    ["supplement statuses", SUPPLEMENT_STATUS, boardVocabulary.SUPPLEMENT_STATUS],
+    ["supplement failure reasons", SUPPLEMENT_FAILURE_REASON, boardVocabulary.SUPPLEMENT_FAILURE_REASON],
   ]) {
     it(`mirrors the ${label}, name for name`, () => {
       assert.deepEqual({ ...webValue }, { ...domainValue });
@@ -134,6 +149,8 @@ describe("web/enums.drift — the browser's copies of the board's closed sets", 
       [ACCEPTANCE_STATUSES, ACCEPTANCE_STATUS],
       [INTAKE_STATUSES, INTAKE_STATUS],
       [ACTIVITY_EVENTS, ACTIVITY_EVENT],
+      [SUPPLEMENT_STATUSES, SUPPLEMENT_STATUS],
+      [SUPPLEMENT_FAILURE_REASONS, SUPPLEMENT_FAILURE_REASON],
     ]) {
       assert.deepEqual([...values], Object.values(object));
     }
@@ -154,5 +171,17 @@ describe("web/enums.drift — the browser's copies of the board's closed sets", 
 
   it("names the evolution evaluation word the domain stores", () => {
     assert.equal(WEB_EVOLUTION_EVALUATION_REVIEW, EVOLUTION_EVALUATION_REVIEW);
+  });
+
+  it("mirrors the LLM routing vocabularies (0017 / ADR 0055)", () => {
+    assert.deepEqual({ ...LLM_MODEL_SOURCE }, { ...boardVocabulary.LLM_MODEL_SOURCE });
+    assert.deepEqual([...LLM_MODEL_SOURCES], [...boardVocabulary.LLM_MODEL_SOURCES]);
+    assert.deepEqual([...LLM_MODEL_ACTOR_KINDS], [...boardVocabulary.LLM_MODEL_ACTOR_KINDS]);
+    assert.equal(LLM_ROUTING_TARGET_AUTO, boardVocabulary.LLM_ROUTING_TARGET_AUTO);
+    assert.deepEqual([...LLM_ROUTING_TARGET_KINDS], [...boardVocabulary.LLM_ROUTING_TARGET_KINDS]);
+    assert.deepEqual(LLM_ROUTING_BOOTSTRAP_STATUS, boardVocabulary.LLM_ROUTING_BOOTSTRAP_STATUS);
+    assert.deepEqual([...LLM_ROUTING_BOOTSTRAP_STATUSES], [...boardVocabulary.LLM_ROUTING_BOOTSTRAP_STATUSES]);
+    assert.deepEqual(LLM_ROUTING_BOOTSTRAP_LANG, boardVocabulary.LLM_ROUTING_BOOTSTRAP_LANG);
+    assert.deepEqual([...LLM_ROUTING_BOOTSTRAP_LANGS], [...boardVocabulary.LLM_ROUTING_BOOTSTRAP_LANGS]);
   });
 });

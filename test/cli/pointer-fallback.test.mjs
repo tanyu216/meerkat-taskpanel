@@ -28,6 +28,7 @@ import test, { after, describe, it } from "node:test";
 
 import { ensureBoard, probeHealth, readPointer } from "../../src/foundation/transport/runtime.mjs";
 import { resolveRuntimePointerPath } from "../../src/foundation/runtime-locator.mjs";
+import { requestGracefulShutdown } from "../../src/foundation/shutdown-control.mjs";
 import {
   baseEnv,
   cleanupTempDirs,
@@ -61,8 +62,15 @@ function writePointerAt(path, pointer) {
  */
 function slotChildEnv(home, extra = {}) {
   const env = baseEnv();
-  delete env.XDG_STATE_HOME;
+  for (const key of Object.keys(env)) {
+    if (/^(?:XDG_STATE_HOME|LOCALAPPDATA|HOME|USERPROFILE)$/i.test(key)) {
+      delete env[key];
+    }
+  }
   env.HOME = home;
+  env.USERPROFILE = home;
+  env.LOCALAPPDATA = "";
+  env.XDG_STATE_HOME = "";
   env.TASKD_RUNTIME_POINTER = "";
   return { ...env, ...extra };
 }
@@ -304,18 +312,11 @@ async function startUnhealthyBoard() {
 async function stopSpawned(started) {
   const pid = started?.pointer?.pid;
   if (typeof pid !== "number") return;
-  try {
-    process.kill(pid, "SIGTERM");
-  } catch {
-    /* already gone */
-  }
-  await waitUntil(() => {
-    try {
-      process.kill(pid, 0);
-      return false;
-    } catch {
-      return true;
-    }
+  await requestGracefulShutdown({
+    dir: started?.pointer?.dataDir ?? null,
+    name: "taskd",
+    pid,
+    timeoutMs: 5_000,
   });
 }
 

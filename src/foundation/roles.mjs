@@ -9,13 +9,14 @@
  *
  *   1. an explicit `--roles-dir` / `MEERKAT_TASKPANEL_ROLES_DIR` (a directory of
  *      role directories) replaces the scanned set;
- *   2. otherwise `<home>/<agent-dir>/skills/* /role.json` for claude, codex and pi.
+ *   2. otherwise `<home>/<agent-dir>/skills/* /role.json` for every loop kind
+ *      (`claude`, `codex`, `pi`, `antigravity`).
  *
- * **Installation location is the routing.** Each hit records the kind that
- * carries the skill, so a role installed only on codex runs on codex. When a role
- * is installed on several kinds the supervisor's primary kind wins, then the
- * fixed order claude → codex → pi. The record keeps `installedOn` so a later
- * dispatch can fall back to another kind that carries the same role.
+ * Each hit records the kind that carries the skill in `installedOn` and stores
+ * that kind's carrier files and config in `variants[kind]` (ADR 0052). Actual
+ * execution routing is governed by LLM routing rules (ADR 0055) and per-card
+ * `assignee_kind`, falling back to primary kind then `MEERKAT_TASKPANEL_AGENT_KIND_ORDER`
+ * across `installedOn`.
  *
  * Decision authority is **not** part of the role layer. The director skill is
  * discovered by its `SKILL.md`; its own references stay the skill's business, and
@@ -45,6 +46,7 @@ import {
 import { AGENT_DIRS } from "./agent-paths.mjs";
 import { ROLE_LANE } from "./board-vocabulary.mjs";
 import { DIRECTOR_SKILL_NAME } from "./constants.mjs";
+import { normalizePathForCompare } from "./fs-atomic.mjs";
 
 /** The marker every role skill carries; anything else is not a role. */
 const ROLE_SCHEMA = "meerkat-role";
@@ -200,6 +202,25 @@ function safeRelative(rel, extensions = [".md"]) {
 }
 
 /**
+ * Whether `realTarget` sits inside `realRoot` (or equals it), applying
+ * case-insensitive comparison on `win32`/`darwin` while blocking sibling
+ * prefix escapes (`/root2` vs `/root`).
+ *
+ * @param {string} realRoot
+ * @param {string} realTarget
+ * @param {{platform?: string, sep?: string}} [options]
+ * @returns {boolean}
+ */
+export function isPathInsideRoot(realRoot, realTarget, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const pathSep = options.sep ?? (platform === "win32" ? "\\" : "/");
+  const targetKey = normalizePathForCompare(realTarget, platform);
+  const rootKey = normalizePathForCompare(realRoot, platform);
+  const prefix = rootKey.endsWith(pathSep) ? rootKey : rootKey + pathSep;
+  return targetKey === rootKey || targetKey.startsWith(prefix);
+}
+
+/**
  * Resolve a file inside `root`, refusing absolute paths, traversal and symlink
  * escapes. Returns the canonical absolute path, or `null`.
  */
@@ -215,7 +236,7 @@ function resolveInside(root, rel, extensions) {
   } catch {
     return null;
   }
-  if (realTarget !== realRoot && !realTarget.startsWith(realRoot + sep)) return null;
+  if (!isPathInsideRoot(realRoot, realTarget)) return null;
   return realTarget;
 }
 
@@ -636,7 +657,7 @@ export function skillFingerprint(skillDir) {
     }
   };
   walk(skillDir, "");
-  files.sort((a, b) => a.rel.localeCompare(b.rel));
+  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
   const hash = createHash("sha256");
   for (const file of files) {
     hash.update(file.rel);

@@ -1,10 +1,12 @@
 /**
- * The installer's record reconciliation.
+ * Role placement, read-only `roles.json` handling, and legacy cross-platform
+ * role split upgrade detection (TP-0760).
  *
- * Disk is the routing truth. The record is read only: it restores a recorded
- * carrier that vanished from disk (when that kind is in `--target`), and it is
- * reported when it disagrees. It never widens `--target`, never overrides a
- * disk carrier, and is never written by the installer.
+ * Role skills now install across every loop platform in `--target` so install
+ * location no longer decides routing. `roles.json` remains read-only for the
+ * installer, `--target` bounds all writes, and upgrading from a legacy
+ * cross-platform role split with no LLM routing rules configured emits a clear
+ * pointer to B28 one-click routing initialization (TP-0751).
  *
  * Run with: node --test
  */
@@ -12,6 +14,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after, describe, it } from "node:test";
 
 import { createInstallHarness } from "./helpers/install-harness.mjs";
@@ -46,30 +49,70 @@ const role = (id, agent, installedOn, recordedOn) => ({
   recorded_on: recordedOn,
 });
 
-describe("install.sh: the install record", () => {
-  it("restores a recorded carrier that vanished from disk when its kind is in --target", () => {
+function plantRoleDir(home, agentDir, roleName) {
+  const dir = join(home, agentDir, "skills", roleName);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "SKILL.md"), `# ${roleName}\n`, "utf8");
+}
+
+function seedBoardDb(dbPath, rules = []) {
+  mkdirSync(join(dbPath, ".."), { recursive: true });
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS llm_routing_rules (
+        id TEXT PRIMARY KEY,
+        rank INTEGER NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        name TEXT NOT NULL DEFAULT '',
+        match_roles_json TEXT NOT NULL DEFAULT '[]',
+        match_kinds_json TEXT NOT NULL DEFAULT '[]',
+        condition_prompt TEXT NOT NULL DEFAULT '',
+        target_actor_kind TEXT NOT NULL,
+        target_model TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+    const insert = db.prepare(`
+      INSERT INTO llm_routing_rules (
+        id, rank, enabled, name, match_roles_json, match_kinds_json,
+        condition_prompt, target_actor_kind, target_model, created_at, updated_at
+      ) VALUES (?, ?, 1, ?, '[]', '[]', '', ?, ?, '2026-12-11T00:00:00.000Z', '2026-12-11T00:00:00.000Z')
+    `);
+    for (const [rank, entry] of rules.entries()) {
+      insert.run(entry.id, rank, entry.name ?? entry.id, entry.targetActorKind, entry.targetModel);
+    }
+  } finally {
+    db.close();
+  }
+}
+
+describe("install.sh: all-platform role placement & read-only roles.json", () => {
+  it("installs all role skills onto --target kinds without ever writing roles.json", () => {
     const home = makeTempDir();
     const { file, body } = seedRecord(home, [role("developer", "Developer", [], ["codex"])]);
 
     const run = runInstall(["--target", "codex", "--no-server", "--prefix", home]);
     assert.equal(run.status, 0, run.stderr);
-    assert.ok(existsSync(join(home, ".codex", "skills", "developer", "SKILL.md")), "the record restored jobs");
-    assert.match(run.stdout, /developer->codex\(restored\)/);
+    for (const roleName of ["developer", "tester", "reviewer", "worker"]) {
+      assert.ok(existsSync(join(home, ".codex", "skills", roleName, "SKILL.md")), `${roleName} installed on codex`);
+    }
     assert.equal(readFileSync(file, "utf8"), body, "the installer never writes the record");
   });
 
-  it("reports a recorded kind outside --target and does not write there", () => {
+  it("never writes outside --target even when roles.json records another kind", () => {
     const home = makeTempDir();
     seedRecord(home, [role("developer", "Developer", [], ["codex"])]);
 
     const run = runInstall(["--target", "claude", "--no-server", "--prefix", home, "--dry-run"]);
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stderr, /developer is recorded on codex, which is not in --target/);
-    assert.equal(run.stdout.includes(join(home, ".codex", "skills", "developer")), false);
+    assert.ok(run.stdout.includes(join(home, ".claude", "skills", "developer")), "claude receives developer");
+    assert.equal(run.stdout.includes(join(home, ".codex", "skills", "developer")), false, "codex is outside --target");
     assert.equal(existsSync(join(home, ".codex")), false);
   });
 
-  it("lets disk win over a conflicting record and reports both directions", () => {
+  it("installs all role skills across every loop kind under --target all regardless of prior single-kind record", () => {
     const home = makeTempDir();
     assert.equal(
       runInstall(["--target", "claude", "--no-server", "--prefix", home]).status,
@@ -79,22 +122,18 @@ describe("install.sh: the install record", () => {
 
     const run = runInstall(["--target", "all", "--no-server", "--prefix", home]);
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stderr, /developer is recorded on codex but not on disk — disk wins/);
-    assert.match(run.stderr, /developer is installed on claude but not recorded — disk wins/);
-    assert.ok(existsSync(join(home, ".claude", "skills", "developer", "SKILL.md")), "the disk carrier stays");
-    assert.equal(existsSync(join(home, ".codex", "skills", "developer")), false, "the record does not add a carrier");
-    assert.equal(readFileSync(file, "utf8"), body);
+    for (const agentDir of [".claude", ".codex", ".agents", ".gemini/config"]) {
+      for (const roleName of ["developer", "tester", "reviewer", "worker"]) {
+        assert.ok(
+          existsSync(join(home, agentDir, "skills", roleName, "SKILL.md")),
+          `${roleName} installed on ${agentDir}`,
+        );
+      }
+    }
+    assert.equal(readFileSync(file, "utf8"), body, "roles.json remains untouched");
   });
 
-  it("keeps the pre-record behavior: an unrecorded new role defaults to the primary kind", () => {
-    const home = makeTempDir();
-    const run = runInstall(["--target", "codex", "--no-server", "--prefix", home]);
-    assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /developer->codex\(new\)/);
-    assert.ok(existsSync(join(home, ".codex", "skills", "developer", "SKILL.md")));
-  });
-
-  it("falls back to disk discovery when the record is malformed", () => {
+  it("falls back cleanly when roles.json is malformed", () => {
     const home = makeTempDir();
     writeFileSync(recordFile(home), "{not json", "utf8");
 
@@ -102,52 +141,6 @@ describe("install.sh: the install record", () => {
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stderr, /the role record .* is unreadable/);
     assert.ok(existsSync(join(home, ".claude", "skills", "developer", "SKILL.md")));
-  });
-
-  it("a dry run reports the restore and writes nothing", () => {
-    const home = makeTempDir();
-    seedRecord(home, [role("developer", "Developer", [], ["codex"])]);
-
-    const run = runInstall(["--target", "codex", "--no-server", "--prefix", home, "--dry-run"]);
-    assert.equal(run.status, 0, run.stderr);
-    assert.ok(run.stdout.includes(join(home, ".codex", "skills", "developer")), "the restore is previewed");
-    assert.equal(existsSync(join(home, ".codex")), false);
-  });
-
-  it("does not call a recorded multi-kind carrier unrecorded", () => {
-    const home = makeTempDir();
-    assert.equal(
-      runInstall(["--target", "all", "--no-server", "--prefix", home]).status,
-      0,
-    );
-    // A role copied (not removed) onto two kinds is recorded on both.
-    seedRecord(home, [role("developer", "Developer", ["claude", "codex"], ["claude", "codex"])]);
-
-    const run = runInstall(["--target", "all", "--no-server", "--prefix", home]);
-    assert.equal(run.status, 0, run.stderr);
-    assert.doesNotMatch(
-      run.stderr,
-      /developer is installed on claude but not recorded/,
-      "claude is recorded; the comma list must be split into kinds",
-    );
-    assert.match(
-      run.stderr,
-      /developer is recorded on codex but not on disk/,
-      "codex has no disk carrier and is still reported",
-    );
-  });
-
-  it("reports an unrecorded disk carrier when the record is present but empty", () => {
-    const home = makeTempDir();
-    assert.equal(
-      runInstall(["--target", "claude", "--no-server", "--prefix", home]).status,
-      0,
-    );
-    seedRecord(home, [role("developer", "Developer", ["claude"], [])]);
-
-    const run = runInstall(["--target", "claude", "--no-server", "--prefix", home]);
-    assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stderr, /developer is installed on claude but not recorded — disk wins/);
   });
 
   it("automatically removes retired skill directories (meerkat-director, jobs, linus, turing) on upgrade", () => {
@@ -166,5 +159,61 @@ describe("install.sh: the install record", () => {
     for (const active of ["director", "developer", "tester", "worker", "reviewer"]) {
       assert.ok(existsSync(join(skillsDir, active, "SKILL.md")), `${active} is installed`);
     }
+  });
+});
+
+describe("install.sh: legacy cross-platform role split upgrade detection (TP-0760)", () => {
+  it("guides the user to B28 one-click routing initialization when a prior cross-platform role split exists and no board DB/rules exist", () => {
+    const home = makeTempDir();
+    plantRoleDir(home, ".claude", "developer");
+    plantRoleDir(home, ".gemini/config", "worker");
+    plantRoleDir(home, ".gemini/config", "reviewer");
+
+    const run = runInstall(["--target", "all", "--no-server", "--prefix", home]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stderr, /cross-platform role split/i);
+    assert.match(run.stderr, /developer->claude/);
+    assert.match(run.stderr, /reviewer->antigravity/);
+    assert.match(run.stderr, /worker->antigravity/);
+    assert.match(run.stderr, /B28/);
+    assert.match(run.stderr, /Agents -> Routing rules/);
+  });
+
+  it("guides the user to B28 when board.sqlite exists with 0 llm_routing_rules rows", () => {
+    const home = makeTempDir();
+    plantRoleDir(home, ".claude", "developer");
+    plantRoleDir(home, ".codex", "reviewer");
+    const dbPath = join(home, ".meerkat-taskpanel", ".data", "board.sqlite");
+    seedBoardDb(dbPath, []);
+
+    const run = runInstall(["--target", "all", "--no-server", "--prefix", home]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stderr, /cross-platform role split/i);
+    assert.match(run.stderr, /B28/);
+  });
+
+  it("stays silent when board.sqlite already has LLM routing rules configured", () => {
+    const home = makeTempDir();
+    plantRoleDir(home, ".claude", "developer");
+    plantRoleDir(home, ".codex", "reviewer");
+    const dbPath = join(home, ".meerkat-taskpanel", ".data", "board.sqlite");
+    seedBoardDb(dbPath, [
+      { id: "rule-dev", targetActorKind: "claude", targetModel: "claude-opus-4-6" },
+    ]);
+
+    const run = runInstall(["--target", "all", "--no-server", "--prefix", home]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.doesNotMatch(run.stderr, /cross-platform role split/i);
+  });
+
+  it("stays silent on a fresh install and on an idempotent re-run after full all-platform install", () => {
+    const home = makeTempDir();
+    const first = runInstall(["--target", "all", "--no-server", "--prefix", home]);
+    assert.equal(first.status, 0, first.stderr);
+    assert.doesNotMatch(first.stderr, /cross-platform role split/i, "fresh install has no prior split");
+
+    const second = runInstall(["--target", "all", "--no-server", "--prefix", home]);
+    assert.equal(second.status, 0, second.stderr);
+    assert.doesNotMatch(second.stderr, /cross-platform role split/i, "uniform all-platform re-run has no split");
   });
 });

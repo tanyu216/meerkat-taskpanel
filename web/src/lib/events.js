@@ -138,6 +138,20 @@ export function invalidatesAgentsSummary(event) {
   return AGENTS_INVALIDATING_EVENTS.has(event);
 }
 
+/**
+ * 0017 / ADR 0055 — true iff the activity frame signals a routing rules or
+ * per-platform model catalog change (`llm_routing.updated`).
+ *
+ * @param {string|null|undefined} event
+ * @returns {boolean}
+ */
+export function invalidatesLlmRouting(event) {
+  return (
+    event === ACTIVITY_EVENT.LLM_ROUTING_UPDATED ||
+    event === ACTIVITY_EVENT.LLM_ROUTING_BOOTSTRAP_REQUESTED
+  );
+}
+
 /** Every event the UI understands, for the unknown-event warning. */
 const KNOWN_EVENTS = new Set([
   ...TASK_REFRESH_EVENTS,
@@ -159,6 +173,13 @@ const KNOWN_EVENTS = new Set([
   ACTIVITY_EVENT.INTAKE_REQUESTED,
   ACTIVITY_EVENT.INTAKE_CONSUMED,
   ACTIVITY_EVENT.INTAKE_FAILED,
+  // 0017 / 0018 / ADR 0055 — LLM routing rules, model catalog, or bootstrap updates
+  // (task-less; does not trigger a full kanban board reload).
+  ACTIVITY_EVENT.LLM_ROUTING_UPDATED,
+  ACTIVITY_EVENT.LLM_ROUTING_BOOTSTRAP_REQUESTED,
+  // 0019 / BM-12 — mid-run supplements and delivery receipts refresh the open drawer.
+  ACTIVITY_EVENT.SUPPLEMENT_REQUESTED,
+  ACTIVITY_EVENT.SUPPLEMENT_RECEIPT,
 ]);
 
 /** @param {string|null|undefined} event */
@@ -190,7 +211,10 @@ export function detailRefetch(activity) {
       return ["relations", "activities"];
     case ACTIVITY_EVENT.SESSION_REGISTERED:
     case ACTIVITY_EVENT.SESSION_CLOSED:
-      return ["sessions", "activities"];
+      return ["sessions", "supplements", "activities"];
+    case ACTIVITY_EVENT.SUPPLEMENT_REQUESTED:
+    case ACTIVITY_EVENT.SUPPLEMENT_RECEIPT:
+      return ["supplements", "activities"];
     case ACTIVITY_EVENT.REPORT_WRITTEN:
       return ["reports", "activities"];
     case ACTIVITY_EVENT.TASK_DELIVERED:

@@ -408,10 +408,10 @@ describe("card queue", () => {
     assert.equal(readCards(dir).value.cards[0].status, "failed");
   });
 
-  // A terminal row is kept for 24h, and a new handoff for the same card gets the
-  // same deterministic id once the old row is terminal (`enqueueCard`). A
-  // requeue must move the one live row — not resurrect and inflate the history.
-  it("does not inflate or resurrect a terminal row that shares a live row's id", (t) => {
+  // TP-0806 — re-enqueueing after a terminal row replaces the old terminal row
+  // so `<card>-<role>` keeps a single row with monotonic `dispatch_gen`, while
+  // legacy duplicate rows on disk still never resurrect or inflate history.
+  it("replaces a terminal row on re-enqueue and keeps legacy terminal duplicates untouched", (t) => {
     const dir = dirFor(t);
     enqueueCard(dir, card("T-1"));
     const [first] = claimCards(dir, { claimedBy: "/work/app", limit: 1 }).cards;
@@ -419,11 +419,35 @@ describe("card queue", () => {
     assert.equal(readCards(dir).value.cards[0].status, "failed");
 
     enqueueCard(dir, card("T-1"));
-    assert.equal(readCards(dir).value.cards.length, 2, "a terminal row does not coalesce");
+    const afterReenqueue = readCards(dir).value.cards;
+    assert.equal(afterReenqueue.length, 1, "re-enqueue replaces the terminal row instead of duplicating");
+    assert.equal(afterReenqueue[0].status, "pending");
+    assert.equal(afterReenqueue[0].attempts, 0);
+    assert.equal(afterReenqueue[0].dispatch_gen, 1, "monotonic dispatch_gen watermark survives replacement");
 
+    // Legacy queue file already carrying a historical failed row + a live row with the same id:
+    // requeueCards must move only the live row without inflating the failed history or flagging staleIds.
     const [second] = claimCards(dir, { claimedBy: "/work/app", limit: 1 }).cards;
-    const result = requeueCards(dir, [second.id], { maxAttempts: 3 });
-    assert.deepEqual({ requeued: result.requeued, failed: result.failed }, { requeued: 1, failed: 0 });
+    assert.equal(second.dispatch_gen, 2);
+    const file = join(dir, "cards.queue.json");
+    const legacy = JSON.parse(readFileSync(file, "utf8"));
+    legacy.cards.unshift({
+      ...first,
+      status: "failed",
+      attempts: 1,
+      dispatchedAt: "2026-01-01T00:00:00.000Z",
+    });
+    writeFileSync(file, JSON.stringify(legacy), "utf8");
+
+    const result = requeueCards(dir, [second.id], {
+      maxAttempts: 3,
+      expectedGeneration: second.dispatch_gen,
+      expectedDispatchedAt: second.dispatchedAt,
+    });
+    assert.deepEqual(
+      { requeued: result.requeued, failed: result.failed, staleIds: result.staleIds },
+      { requeued: 1, failed: 0, staleIds: [] },
+    );
 
     const rows = readCards(dir).value.cards;
     const terminal = rows.filter((entry) => entry.status === "failed");
@@ -434,19 +458,48 @@ describe("card queue", () => {
     assert.equal(live[0].attempts, 1, "only the live row was requeued");
   });
 
-  it("does not rewrite a terminal row when a later handoff completes", (t) => {
+  it("replaces a done row on re-enqueue and returns updatedIds without false staleIds on legacy duplicates", (t) => {
     const dir = dirFor(t);
     enqueueCard(dir, card("T-1"));
-    const [first] = claimCards(dir, { claimedBy: "/work/app", limit: 1 }).cards;
-    completeCards(dir, [first.id], { now: "2026-01-01T00:00:00.000Z" });
+    const [first] = claimCards(dir, { claimedBy: "/work/app", limit: 1, now: "2026-01-01T00:00:00.000Z" }).cards;
+    const done1 = completeCards(dir, [first.id], {
+      now: "2026-01-01T00:01:00.000Z",
+      expectedGeneration: first.dispatch_gen,
+      expectedDispatchedAt: first.dispatchedAt,
+    });
+    assert.equal(done1.updated, 1);
+    assert.deepEqual(done1.updatedIds, [first.id]);
+    assert.deepEqual(done1.staleIds, []);
 
     enqueueCard(dir, card("T-1"));
-    const [second] = claimCards(dir, { claimedBy: "/work/app", limit: 1 }).cards;
-    completeCards(dir, [second.id], { now: "2026-01-02T00:00:00.000Z" });
+    assert.equal(readCards(dir).value.cards.length, 1, "re-enqueueing after done keeps one row");
+    const [second] = claimCards(dir, { claimedBy: "/work/app", limit: 1, now: "2026-01-02T00:00:00.000Z" }).cards;
+    assert.equal(second.dispatch_gen, 2);
+
+    // Seed a legacy historical done row with the same id to prove completeCards does not
+    // touch the historical row or report a false-positive staleId when the live row completes.
+    const file = join(dir, "cards.queue.json");
+    const legacy = JSON.parse(readFileSync(file, "utf8"));
+    legacy.cards.unshift({
+      ...first,
+      status: "done",
+      completedAt: "2026-01-01T00:01:00.000Z",
+    });
+    writeFileSync(file, JSON.stringify(legacy), "utf8");
+
+    const done2 = completeCards(dir, [second.id], {
+      now: "2026-01-02T00:01:00.000Z",
+      expectedGeneration: second.dispatch_gen,
+      expectedDispatchedAt: second.dispatchedAt,
+    });
+    assert.equal(done2.ok, true);
+    assert.equal(done2.updated, 1);
+    assert.deepEqual(done2.updatedIds, [second.id]);
+    assert.deepEqual(done2.staleIds, [], "historical duplicate must not pollute staleIds");
 
     const [oldRow, newRow] = readCards(dir).value.cards;
-    assert.equal(oldRow.completedAt, "2026-01-01T00:00:00.000Z", "the first completion is history");
-    assert.equal(newRow.completedAt, "2026-01-02T00:00:00.000Z");
+    assert.equal(oldRow.completedAt, "2026-01-01T00:01:00.000Z", "the first completion is untouched");
+    assert.equal(newRow.completedAt, "2026-01-02T00:01:00.000Z");
   });
 
   it("recovers a processing card whose owner pid is gone", (t) => {
@@ -645,14 +698,38 @@ describe("card queue interrupted rows (TP-0125)", () => {
     assert.equal(live.recoveries, 0);
   });
 
-  it("a new handoff for the same card is a fresh pending row", (t) => {
+  it("a new handoff for the same card replaces the interrupted row with a single fresh pending row", (t) => {
     const dir = dirFor(t);
     const row = claimedRow(dir);
     completeCards(dir, [row.id], { status: "interrupted" });
     enqueueCard(dir, { card: "T-1", role: "worker", agent: "alice", target_dir: "/work/app", round: 2 });
     const rows = readCards(dir).value.cards;
-    assert.equal(rows.length, 2, "the terminal history is kept; the new attempt is a new row");
-    assert.deepEqual(rows.map((entry) => entry.status).sort(), ["interrupted", "pending"]);
+    assert.equal(rows.length, 1, "the interrupted row is replaced so <card>-<role> stays unique");
+    assert.equal(rows[0].status, "pending");
+    assert.equal(rows[0].round, 2);
+    assert.equal(rows[0].dispatch_gen, 1, "generation watermark is preserved across replacement");
+  });
+
+  it("preserves questionDispatches count when a terminal question row is replaced by re-enqueue", (t) => {
+    const dir = dirFor(t);
+    const qRow = {
+      id: "question:T-1:q-9",
+      card: "T-1",
+      queue_kind: "question",
+      role: "question",
+      question_id: "q-9",
+      dispatch_key: "q-9",
+    };
+    enqueueCard(dir, qRow);
+    const [first] = claimCards(dir, { claimedBy: "/work/app", queueKind: "question", limit: 1 }).cards;
+    completeCards(dir, [first.id]);
+    assert.equal(questionDispatches(dir, "q-9"), 1);
+
+    enqueueCard(dir, qRow);
+    const rows = readCards(dir).value.cards;
+    assert.equal(rows.length, 1, "completed question row is replaced in place");
+    assert.equal(rows[0].status, "pending");
+    assert.equal(questionDispatches(dir, "q-9"), 2, "prior completed dispatch still counts against the bound");
   });
 
   it("is dropped by the ordinary retention prune", (t) => {

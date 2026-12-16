@@ -398,6 +398,10 @@ export function fixtureApi() {
         since: "2026-10-01T00:00:00Z",
         next_action: "commit, stash or clean the listed paths in the target checkout; the next tick retries",
         paths: [" M README.md"],
+        project_dir: "/repo/taskpanel",
+        hold_code: "WORKSPACE_TARGET_BUSY",
+        count: 4,
+        needs_human: true,
       },
     }),
     // M1 · the 「等你回复」card. Its status is the overlay, so it is *listed* under
@@ -656,6 +660,9 @@ export function fixtureApi() {
       },
       {
         id: "sess-1", task_id: "td_TD_1", seg: "2", owner: "linus", owner_kind: "claude", session_id: "sess_claude_01HQ18W7T4M2", phase: "review", pid: null, status: "closed", goal: "review the drawer ordering", ts: minutes(60),
+        requested_model: "claude-opus-4-6",
+        routing_rule_id: "rule_02",
+        routing_reason: "Matched SQLite trigger and concurrency lock complexity",
         telemetry: {
           usage_session: "claude-native-1",
           model: "deepseek-flash",
@@ -676,6 +683,27 @@ export function fixtureApi() {
           token_source: "runtime-report",
           runtime_version: "2.1.292",
         },
+      },
+    ],
+    // TP-0750 — TD-3 carries a no-telemetry session row to prove routing fields
+    // alone never materialize an empty telemetry skeleton.
+    td_TD_3: [
+      {
+        id: "sess-no-tel",
+        task_id: "td_TD_3",
+        seg: "1",
+        owner: "jobs",
+        owner_kind: "codex",
+        session_id: "sess_codex_notel",
+        phase: "worker",
+        pid: null,
+        status: "closed",
+        goal: "no telemetry row",
+        ts: minutes(90),
+        requested_model: "gpt-5.3-codex",
+        routing_rule_id: "rule_01",
+        routing_reason: "Matched Kind = review pre-filter",
+        telemetry: null,
       },
     ],
   };
@@ -935,6 +963,76 @@ export function fixtureApi() {
       allow_list: { enabled: false, cidrs: ["192.168.0.0/16", "10.0.0.0/8"] },
       source: "file",
     },
+    // B28.3 (TP-0747 / TP-0750) — canonical 4-platform model catalog & 3 initial
+    // routing rules matching `design/fidelity-llm-routing.md` §5.
+    llmRouting: {
+      rules: [
+        {
+          id: "rule_01",
+          rank: 0,
+          enabled: true,
+          name: "",
+          match_roles: [],
+          match_kinds: ["review"],
+          match_labels: [],
+          condition_prompt: "",
+          target_actor_kind: "codex",
+          target_model: "gpt-5.3-codex",
+          created_at: "2026-12-10T10:00:00Z",
+          updated_at: "2026-12-10T10:00:00Z",
+        },
+        {
+          id: "rule_02",
+          rank: 1,
+          enabled: true,
+          name: "",
+          match_roles: ["linus"],
+          match_kinds: ["task"],
+          match_labels: [],
+          condition_prompt:
+            "Tasks touching SQLite triggers, concurrency locks, state-machine invariants, or cross-module architecture.",
+          target_actor_kind: "claude",
+          target_model: "claude-opus-4-6",
+          created_at: "2026-12-10T10:01:00Z",
+          updated_at: "2026-12-10T10:01:00Z",
+        },
+        {
+          id: "rule_03",
+          rank: 2,
+          enabled: false,
+          name: "",
+          match_roles: [],
+          match_kinds: [],
+          match_labels: [],
+          condition_prompt: "Routine UI copy tweaks, i18n updates, or minor spacing adjustments.",
+          target_actor_kind: "auto",
+          target_model: "claude-sonnet-4-6",
+          created_at: "2026-12-10T10:02:00Z",
+          updated_at: "2026-12-10T10:02:00Z",
+        },
+      ],
+      models_by_kind: {
+        claude: [
+          { actor_kind: "claude", model_id: "claude-opus-4-6", display_name: "claude-opus-4-6", is_default: false, source: "config", available: true },
+          { actor_kind: "claude", model_id: "claude-sonnet-4-6", display_name: "claude-sonnet-4-6", is_default: true, source: "observed", available: true },
+          { actor_kind: "claude", model_id: "claude-haiku-4-5", display_name: "claude-haiku-4-5", is_default: false, source: "builtin", available: true },
+          { actor_kind: "claude", model_id: "opusplan", display_name: "opusplan", is_default: false, source: "builtin", available: true },
+        ],
+        codex: [
+          { actor_kind: "codex", model_id: "gpt-5.3-codex", display_name: "gpt-5.3-codex", is_default: true, source: "cli_probe", available: true },
+          { actor_kind: "codex", model_id: "gpt-5.2-codex", display_name: "gpt-5.2-codex", is_default: false, source: "cli_probe", available: true },
+          { actor_kind: "codex", model_id: "gpt-5.1-codex-mini", display_name: "gpt-5.1-codex-mini", is_default: false, source: "cli_probe", available: true },
+        ],
+        pi: [
+          { actor_kind: "pi", model_id: "claude-sonnet-4-6", display_name: "claude-sonnet-4-6", is_default: false, source: "cli_probe", available: true },
+          { actor_kind: "pi", model_id: "gemini-2.5-pro", display_name: "gemini-2.5-pro", is_default: true, source: "cli_probe", available: true },
+          { actor_kind: "pi", model_id: "deepseek-r1", display_name: "deepseek-r1", is_default: false, source: "cli_probe", available: true },
+        ],
+        antigravity: [],
+      },
+      limits: { max_rules: 64, max_condition_chars: 1000 },
+      bootstrap: null,
+    },
   };
 }
 
@@ -1177,6 +1275,170 @@ export function startServer() {
         created_at: new Date().toISOString(),
       });
       return ok({ closed: task !== undefined });
+    }
+    // TP-0750 — harness-only control route to simulate an external CLI/Supervisor
+    // update to routing rules or platform models and emit SSE `llm_routing.updated`.
+    if (req.method === "POST" && path === "/__control/llm-routing-push") {
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => {
+        let body = {};
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        } catch {
+          body = {};
+        }
+        if (Array.isArray(body.rules)) {
+          data.llmRouting.rules = body.rules.map((rule, idx) => ({ ...rule, rank: idx }));
+        }
+        if (body.models_by_kind && typeof body.models_by_kind === "object") {
+          data.llmRouting.models_by_kind = { ...data.llmRouting.models_by_kind, ...body.models_by_kind };
+        }
+        if (Object.hasOwn(body, "bootstrap")) {
+          data.llmRouting.bootstrap = body.bootstrap;
+        }
+        broadcast({
+          id: `act-llm-routing-${sseRevision + 1}`,
+          task_id: null,
+          actor_kind: "system",
+          actor_id: "supervisor",
+          event: "llm_routing.updated",
+          changes: { rule_count: data.llmRouting.rules.length },
+          created_at: new Date().toISOString(),
+        });
+        ok(data.llmRouting);
+      });
+      return;
+    }
+    // TP-0751 — empty-state one-click routing bootstrap endpoints (`0018`).
+    if (req.method === "POST" && path === "/api/v1/llm-routing/bootstrap") {
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => {
+        let body = {};
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        } catch {
+          body = {};
+        }
+        if (data.llmRouting.rules.length > 0) {
+          res.writeHead(409, { "content-type": "application/json; charset=utf-8" });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: {
+                code: "ROUTING_RULES_NOT_EMPTY",
+                message: "Routing rules already exist.",
+                http: 409,
+                details: { field: "rules" },
+                hint: null,
+              },
+            }),
+          );
+          return;
+        }
+        if (data.llmRouting.bootstrap?.status === "pending") {
+          return ok({ created: false, bootstrap: data.llmRouting.bootstrap });
+        }
+        const nowIso = new Date().toISOString();
+        const lang = body.lang === "zh" ? "zh" : "en";
+        const row = {
+          id: `boot-${data.writes.length + 1}`,
+          status: "pending",
+          lang,
+          created_by: "Terry",
+          created_kind: "human",
+          created_at: nowIso,
+          settled_at: null,
+          settled_by: null,
+          settled_by_kind: null,
+          generated_rules: [],
+          last_error: null,
+        };
+        data.llmRouting.bootstrap = row;
+        data.writes.push({ verb: "post_llm_routing_bootstrap", id: row.id, lang });
+        broadcast({
+          id: `act-llm-bootstrap-${sseRevision + 1}`,
+          task_id: null,
+          actor_kind: "human",
+          actor_id: "Terry",
+          event: "llm_routing.updated",
+          changes: { scope: "bootstrap", status: "pending", bootstrap_id: row.id },
+          created_at: nowIso,
+        });
+        ok({ created: true, bootstrap: row });
+      });
+      return;
+    }
+    const cancelBootstrapMatch = req.method === "POST" && /^\/api\/v1\/llm-routing\/bootstrap\/([^/]+)\/cancel$/.exec(path);
+    if (cancelBootstrapMatch) {
+      const id = decodeURIComponent(cancelBootstrapMatch[1]);
+      const nowIso = new Date().toISOString();
+      if (data.llmRouting.bootstrap && data.llmRouting.bootstrap.id === id) {
+        data.llmRouting.bootstrap = {
+          ...data.llmRouting.bootstrap,
+          status: "canceled",
+          settled_at: nowIso,
+          settled_by: "Terry",
+          settled_by_kind: "human",
+          last_error: null,
+        };
+      }
+      data.writes.push({ verb: "cancel_llm_routing_bootstrap", id });
+      broadcast({
+        id: `act-llm-bootstrap-cancel-${sseRevision + 1}`,
+        task_id: null,
+        actor_kind: "human",
+        actor_id: "Terry",
+        event: "llm_routing.updated",
+        changes: { scope: "bootstrap", status: "canceled", bootstrap_id: id },
+        created_at: nowIso,
+      });
+      return ok({ bootstrap: data.llmRouting.bootstrap });
+    }
+    // TP-0750 — B28.3 LLM routing rules & model catalog endpoints (`0017` / ADR 0055).
+    if (req.method === "GET" && path === "/api/v1/llm-routing") {
+      return ok(data.llmRouting);
+    }
+    if (req.method === "PUT" && path === "/api/v1/llm-routing") {
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => {
+        let body = {};
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        } catch {
+          body = {};
+        }
+        const incoming = Array.isArray(body.rules) ? body.rules : [];
+        const nowIso = new Date().toISOString();
+        data.llmRouting.rules = incoming.map((rule, index) => ({
+          id: typeof rule.id === "string" && rule.id.trim() !== "" ? rule.id.trim() : `rule_${index + 1}`,
+          rank: index,
+          enabled: rule.enabled !== false,
+          name: typeof rule.name === "string" ? rule.name : "",
+          match_roles: Array.isArray(rule.match_roles) ? rule.match_roles : [],
+          match_kinds: Array.isArray(rule.match_kinds) ? rule.match_kinds : [],
+          match_labels: Array.isArray(rule.match_labels) ? rule.match_labels : [],
+          condition_prompt: typeof rule.condition_prompt === "string" ? rule.condition_prompt : "",
+          target_actor_kind: rule.target_actor_kind ?? "auto",
+          target_model: rule.target_model ?? "",
+          created_at: nowIso,
+          updated_at: nowIso,
+        }));
+        data.writes.push({ verb: "put_llm_routing", count: data.llmRouting.rules.length });
+        broadcast({
+          id: `act-llm-routing-put-${sseRevision + 1}`,
+          task_id: null,
+          actor_kind: "human",
+          actor_id: "Terry",
+          event: "llm_routing.updated",
+          changes: { rule_count: data.llmRouting.rules.length },
+          created_at: nowIso,
+        });
+        ok(data.llmRouting);
+      });
+      return;
     }
     if (path === "/api/v1/projects") return ok({ projects: data.projects, order_debug: data.orderDebug });
     if (path === "/api/v1/tasks") {
@@ -1482,6 +1744,10 @@ export function startServer() {
       const task = data.tasks.find((entry) => entry.identifier === ref || entry.id === ref);
       return ok({ task_id: task?.id ?? ref, attachments: data.attachments[task?.id] ?? [] });
     }
+    const supplementsFor = /^\/api\/v1\/tasks\/([^/]+)\/supplements$/.exec(path);
+    if (supplementsFor && req.method === "GET") {
+      return ok({ supplements: [], active_run: null });
+    }
     // TP-0612 / TP-0614 — 7d role observability summary & board-wide sessions.
     // Matched ahead of `/api/v1/tasks/:ref` so `sessions` is never read as a ref.
     if (req.method === "GET" && path === "/api/v1/tasks/sessions/summary") {
@@ -1496,9 +1762,16 @@ export function startServer() {
     if (req.method === "GET" && path === "/api/v1/sessions") {
       const owner = url.searchParams.get("owner");
       const status = url.searchParams.get("status");
-      const list = data.boardSessions.filter(
-        (row) => (!owner || row.owner === owner) && (!status || row.status === status),
-      );
+      const list = data.boardSessions
+        .filter((row) => (!owner || row.owner === owner) && (!status || row.status === status))
+        .map((row) => {
+          const task = data.tasks.find((entry) => entry.id === row.task_id);
+          return {
+            ...row,
+            task_identifier: row.task_identifier ?? task?.identifier ?? null,
+            task_title: row.task_title ?? task?.title ?? null,
+          };
+        });
       return ok({ sessions: list });
     }
     // v4 — the drawer's session trail and report family. Both are scoped to the
@@ -2336,6 +2609,71 @@ export async function run() {
       if (!condition) stallFailures.push(detail);
     };
     try {
+      // TP-0823 — card badge + filter pill visibility on the board.
+      const boardStallBefore = await page.evaluate(() => {
+        const card = (id) =>
+          [...document.querySelectorAll("[data-board] [data-card]")].find(
+            (el) => el.getAttribute("data-identifier") === id,
+          );
+        const td9 = card("TD-9");
+        const td6 = card("TD-6");
+        const td9Badge = td9?.querySelector("[data-card-stall]");
+        const filterBtn = document.querySelector("[data-filter-stall]");
+        return {
+          totalCards: document.querySelectorAll("[data-board] [data-card]").length,
+          td9Label: td9Badge?.querySelector("[data-card-stall-label]")?.textContent?.trim() ?? null,
+          td9Title: td9Badge?.getAttribute("title") ?? null,
+          td6HasBadge: td6?.querySelector("[data-card-stall]") !== null,
+          filterCount: filterBtn?.querySelector("[data-filter-stall-count]")?.textContent?.trim() ?? null,
+          filterPressed: filterBtn?.getAttribute("aria-pressed") ?? null,
+        };
+      });
+      stallCheck(
+        boardStallBefore.td9Label === "Landing paused",
+        `TD-9 card badge reads ${JSON.stringify(boardStallBefore.td9Label)}, expected "Landing paused"`,
+      );
+      stallCheck(
+        /1 file/.test(boardStallBefore.td9Title ?? "") && /4 retries/.test(boardStallBefore.td9Title ?? ""),
+        `TD-9 card stall tooltip reads ${JSON.stringify(boardStallBefore.td9Title)}, expected file count and retry count`,
+      );
+      stallCheck(!boardStallBefore.td6HasBadge, "clean card TD-6 rendered a [data-card-stall] badge");
+      stallCheck(
+        boardStallBefore.filterCount === "1" && boardStallBefore.filterPressed === "false",
+        `[data-filter-stall] initial state count=${boardStallBefore.filterCount} pressed=${boardStallBefore.filterPressed}`,
+      );
+
+      // Toggle [data-filter-stall] on -> only TD-9 remains; toggle off -> all cards return.
+      const filtersWereHidden = await page.evaluate(
+        () => document.querySelector("[data-filters]")?.hasAttribute("hidden") ?? false,
+      );
+      if (filtersWereHidden) {
+        await page.click("[data-filter-toggle]");
+        await page.waitForTimeout(100);
+      }
+      await page.click("[data-filter-stall]");
+      await page.waitForTimeout(150);
+      const boardStallFiltered = await page.evaluate(() => ({
+        ids: [...document.querySelectorAll("[data-board] [data-card]")].map((el) => el.getAttribute("data-identifier")),
+        pressed: document.querySelector("[data-filter-stall]")?.getAttribute("aria-pressed") ?? null,
+      }));
+      stallCheck(
+        JSON.stringify(boardStallFiltered.ids) === JSON.stringify(["TD-9"]) && boardStallFiltered.pressed === "true",
+        `[data-filter-stall] filtered cards=${JSON.stringify(boardStallFiltered.ids)} pressed=${boardStallFiltered.pressed}`,
+      );
+      await page.click("[data-filter-stall]");
+      await page.waitForTimeout(150);
+      const boardStallRestored = await page.evaluate(
+        () => document.querySelectorAll("[data-board] [data-card]").length,
+      );
+      stallCheck(
+        boardStallRestored === boardStallBefore.totalCards,
+        `toggling [data-filter-stall] off left ${boardStallRestored} cards, expected ${boardStallBefore.totalCards}`,
+      );
+      if (filtersWereHidden) {
+        await page.click("[data-filter-toggle]");
+        await page.waitForTimeout(100);
+      }
+
       await page.evaluate(() => {
         const card = [...document.querySelectorAll("[data-card]")].find(
           (el) => el.getAttribute("data-identifier") === "TD-9",
@@ -2352,7 +2690,14 @@ export async function run() {
         const badge = document.querySelector("[data-detail-drawer] [data-detail-stall-badge]");
         return {
           present: box !== null,
+          inHeader: box?.closest(".td-drawer-head") !== null,
+          inDetailsPanel: box?.closest('[data-detail-panel="details"]') !== null,
           reason: box?.querySelector("[data-detail-stall-reason]")?.textContent?.trim() ?? null,
+          kind: box?.querySelector("[data-detail-stall-kind]")?.textContent?.trim() ?? null,
+          duration: box?.querySelector("[data-detail-stall-duration]")?.textContent?.trim() ?? null,
+          count: box?.querySelector("[data-detail-stall-count]")?.textContent?.trim() ?? null,
+          code: box?.querySelector("[data-detail-stall-code]")?.textContent?.trim() ?? null,
+          projectDir: box?.querySelector("[data-detail-stall-project-dir]")?.textContent?.trim() ?? null,
           // Verbatim: a porcelain line keeps its two status columns (" M …"),
           // and the notice repeats the record exactly rather than re-formatting
           // the evidence.
@@ -2360,22 +2705,51 @@ export async function run() {
             (el) => el.textContent,
           ),
           next: box?.querySelector("[data-detail-stall-next]")?.textContent?.trim() ?? null,
+          command: box?.querySelector("[data-detail-stall-command]")?.textContent?.trim() ?? null,
+          hasCopy: box?.querySelector("[data-detail-stall-copy]") !== null,
           badge: badge?.querySelector("[data-detail-stall-badge-label]")?.textContent?.trim() ?? null,
           ariaLabel: badge?.getAttribute("aria-label") ?? null,
         };
       });
       stallCheck(stallNotice.present, "TD-9's drawer carries no [data-detail-stall] notice");
       stallCheck(
+        stallNotice.inHeader && !stallNotice.inDetailsPanel,
+        "TD-9's [data-detail-stall] banner must live in .td-drawer-head, not inside the Details tab",
+      );
+      stallCheck(
         stallNotice.reason === "Landing paused",
         `the stall reason reads ${JSON.stringify(stallNotice.reason)}, expected "Landing paused"`,
+      );
+      stallCheck(
+        stallNotice.kind === "Needs action",
+        `the stall intervention tag reads ${JSON.stringify(stallNotice.kind)}, expected "Needs action"`,
+      );
+      stallCheck(Boolean(stallNotice.duration), "the stall banner omitted elapsed duration");
+      stallCheck(
+        stallNotice.count === "4 retries",
+        `the stall retry count reads ${JSON.stringify(stallNotice.count)}, expected "4 retries"`,
+      );
+      stallCheck(
+        stallNotice.code === "WORKSPACE_TARGET_BUSY",
+        `the stall hold code reads ${JSON.stringify(stallNotice.code)}, expected "WORKSPACE_TARGET_BUSY"`,
+      );
+      stallCheck(
+        (stallNotice.projectDir ?? "").includes("/repo/taskpanel"),
+        `the stall project_dir reads ${JSON.stringify(stallNotice.projectDir)}, expected /repo/taskpanel`,
       );
       stallCheck(
         JSON.stringify(stallNotice.paths) === JSON.stringify([" M README.md"]),
         `the stall paths are ${JSON.stringify(stallNotice.paths)}, expected [" M README.md"]`,
       );
       stallCheck(
-        /commit, stash or clean/.test(stallNotice.next ?? ""),
-        `the next step reads ${JSON.stringify(stallNotice.next)}, expected the loop's sentence`,
+        /commit, stash or clean/.test(stallNotice.next ?? "") &&
+          /integration branch/i.test(stallNotice.next ?? "") &&
+          /Do not manually move/i.test(stallNotice.next ?? ""),
+        `the next step reads ${JSON.stringify(stallNotice.next)}, expected localized WORKSPACE_TARGET_BUSY guidance`,
+      );
+      stallCheck(
+        stallNotice.command === "cd /repo/taskpanel && git status" && stallNotice.hasCopy,
+        `the stall command reads ${JSON.stringify(stallNotice.command)} (copy=${stallNotice.hasCopy})`,
       );
       stallCheck(
         stallNotice.badge === "Stalled",
@@ -2385,6 +2759,46 @@ export async function run() {
         stallNotice.ariaLabel === "Stalled",
         `the head badge's aria-label is ${JSON.stringify(stallNotice.ariaLabel)}, expected "Stalled"`,
       );
+
+      // Switching to the Activity tab keeps the header stall banner visible.
+      await page.click('[data-detail-drawer] [data-detail-tab="activity"]');
+      await page.waitForTimeout(100);
+      const stallOnActivityTab = await page.evaluate(() => {
+        const box = document.querySelector("[data-detail-drawer] [data-detail-stall]");
+        return {
+          painted: !!box && box.getClientRects().length > 0,
+          activeTab: document.querySelector('[data-detail-drawer] [data-detail-tab][aria-selected="true"]')?.getAttribute("data-detail-tab") ?? null,
+        };
+      });
+      stallCheck(
+        stallOnActivityTab.activeTab === "activity" && stallOnActivityTab.painted,
+        `[data-detail-stall] must stay visible on the Activity tab (tab=${stallOnActivityTab.activeTab}, painted=${stallOnActivityTab.painted})`,
+      );
+
+      // Language switch (zh) updates drawer banner, card badge, and filter pill live; then restore en.
+      await page.evaluate(() => document.querySelector('[data-lang-option="zh"]')?.click());
+      await page.waitForTimeout(120);
+      const stallZh = await page.evaluate(() => ({
+        reason: document.querySelector("[data-detail-drawer] [data-detail-stall-reason]")?.textContent?.trim() ?? null,
+        kind: document.querySelector("[data-detail-drawer] [data-detail-stall-kind]")?.textContent?.trim() ?? null,
+        next: document.querySelector("[data-detail-drawer] [data-detail-stall-next]")?.textContent?.trim() ?? null,
+        cardLabel: document.querySelector('[data-board] [data-card][data-identifier="TD-9"] [data-card-stall-label]')?.textContent?.trim() ?? null,
+        filterText: document.querySelector("[data-filter-stall-text]")?.textContent?.trim() ?? null,
+      }));
+      stallCheck(
+        stallZh.reason === "落地暂停" && stallZh.kind === "需人工介入",
+        `zh stall header reads reason=${JSON.stringify(stallZh.reason)} kind=${JSON.stringify(stallZh.kind)}`,
+      );
+      stallCheck(
+        /非合入分支/.test(stallZh.next ?? "") && /请勿手动移动卡片状态/.test(stallZh.next ?? ""),
+        `zh guidance reads ${JSON.stringify(stallZh.next)}`,
+      );
+      stallCheck(
+        stallZh.cardLabel === "落地暂停" && stallZh.filterText === "已卡住",
+        `zh board stall reads card=${JSON.stringify(stallZh.cardLabel)} filter=${JSON.stringify(stallZh.filterText)}`,
+      );
+      await page.evaluate(() => document.querySelector('[data-lang-option="en"]')?.click());
+      await page.waitForTimeout(120);
 
       // The subtraction: an unmarked card has neither marker.
       await page.evaluate(() => {
@@ -2426,6 +2840,24 @@ export async function run() {
         laterTopBorder: topBorders.at(1) ?? null,
       };
     });
+    // TP-0823 — list row stall badge visibility on TD-9 (and absent on TD-6).
+    const listStall = await page.evaluate(() => {
+      const row = (id) =>
+        [...document.querySelectorAll("[data-list-rows] [data-list-row]")].find(
+          (el) => el.getAttribute("data-identifier") === id,
+        );
+      const td9Badge = row("TD-9")?.querySelector("[data-list-stall]");
+      return {
+        td9Label: td9Badge?.querySelector("[data-list-stall-label]")?.textContent?.trim() ?? null,
+        td9Title: td9Badge?.getAttribute("title") ?? null,
+        td6HasBadge: row("TD-6")?.querySelector("[data-list-stall]") !== null,
+      };
+    });
+    stallCheck(
+      listStall.td9Label === "Landing paused" && /1 file/.test(listStall.td9Title ?? ""),
+      `list view TD-9 stall badge reads label=${JSON.stringify(listStall.td9Label)} title=${JSON.stringify(listStall.td9Title)}`,
+    );
+    stallCheck(!listStall.td6HasBadge, "list view clean row TD-6 rendered a [data-list-stall] badge");
 
     /* TP-0094 — the list is a **server-paged** reading of its own.
      *
@@ -5850,8 +6282,10 @@ export async function run() {
       return {
         fieldTag: field?.tagName ?? null,
         projectTag: project?.tagName ?? null,
-        projectValue: project?.value ?? null,
-        optionCount: project ? project.options.length : 0,
+        projectDismiss: project?.hasAttribute("data-dismiss-on-outside") ?? false,
+        projectValue: project?.getAttribute("data-create-task-project-value") ?? null,
+        optionCount: project ? project.querySelectorAll("[data-ui-select-option]").length : 0,
+        selectedCount: project ? project.querySelectorAll('[data-ui-select-option][aria-selected="true"]').length : 0,
         submitDisabled: submit?.disabled ?? null,
         examples: document.querySelectorAll("[data-create-task] [data-create-task-example]").length,
         twoCol: document.querySelectorAll("[data-create-task] [data-create-two-col]").length,
@@ -5864,9 +6298,29 @@ export async function run() {
       };
     });
     composerCheck(composerState.fieldTag === "TEXTAREA", `the description is a <${composerState.fieldTag}>, not a textarea`);
-    composerCheck(composerState.projectTag === "SELECT" && composerState.optionCount > 0, `the project control is ${composerState.projectTag} with ${composerState.optionCount} options`);
+    composerCheck(
+      composerState.projectTag === "DETAILS" && composerState.projectDismiss && composerState.optionCount > 0 && composerState.selectedCount === 1,
+      `the project control is ${composerState.projectTag} (dismiss=${composerState.projectDismiss}) with ${composerState.optionCount} options and ${composerState.selectedCount} aria-selected`,
+    );
     composerCheck(composerState.projectValue !== null && composerState.projectValue !== "", "the composer opened with no project selected");
     composerCheck(composerState.submitDisabled === true, "an empty box leaves the submit enabled");
+
+    // TP-0780 — opening the project UiSelect and pressing Escape closes only the dropdown, leaving the dialog open
+    await page.click("[data-create-task] [data-create-task-project] > summary");
+    await page.waitForTimeout(80);
+    const projectDropdownOpened = await page.evaluate(
+      () => document.querySelector("[data-create-task] [data-create-task-project]")?.hasAttribute("open") ?? false,
+    );
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(80);
+    const afterProjectEsc = await page.evaluate(() => ({
+      dropdownOpen: document.querySelector("[data-create-task] [data-create-task-project]")?.hasAttribute("open") ?? false,
+      dialogHidden: document.querySelector("[data-create-task]")?.hidden ?? true,
+    }));
+    composerCheck(
+      projectDropdownOpened === true && afterProjectEsc.dropdownOpen === false && afterProjectEsc.dialogHidden === false,
+      `project UiSelect Escape must close dropdown without closing dialog, got opened=${projectDropdownOpened} after=${JSON.stringify(afterProjectEsc)}`,
+    );
     composerCheck(composerState.examples === 3, `found ${composerState.examples} example chips, expected 3`);
     composerCheck(composerState.twoCol === 0, "the old two-column routing form is still rendered");
     composerCheck(composerState.titleField === 1, `the composer has ${composerState.titleField} title seats, expected 1`);
@@ -6415,6 +6869,8 @@ export async function run() {
         // TP-0234 — the bar's fifth field, Kind.
         "[data-filter-kind]",
         "[data-filter-label]",
+        // TP-0823 — stalled quick-filter & abnormal count entry.
+        "[data-filter-stall]",
         "[data-filter-clear]",
         "[data-filter-count]",
       ];
@@ -6785,7 +7241,7 @@ export async function run() {
       const childHook = (el) => {
         for (const hook of ["data-filter-assignee", "data-filter-priority",
           "data-filter-status", "data-filter-kind", "data-filter-label",
-          "data-filter-clear", "data-filter-count"]) {
+          "data-filter-stall", "data-filter-clear", "data-filter-count"]) {
           if (el.hasAttribute(hook)) return hook;
         }
         return el.tagName.toLowerCase();
@@ -7090,7 +7546,7 @@ export async function run() {
     r11Check(restR11.pressedOptions.length === 1 && restR11.pressedOptions[0] === "all", `at rest aria-pressed=${restR11.pressedOptions.join(",")}`);
     r11Check(restR11.statusDismiss === true, "[data-filter-status] must join the light-dismiss membership");
     r11Check(
-      JSON.stringify(restR11.barOrder) === JSON.stringify(["data-filter-assignee", "data-filter-priority", "data-filter-status", "data-filter-kind", "data-filter-label", "data-filter-clear", "data-filter-count"]),
+      JSON.stringify(restR11.barOrder) === JSON.stringify(["data-filter-assignee", "data-filter-priority", "data-filter-status", "data-filter-kind", "data-filter-label", "data-filter-stall", "data-filter-clear", "data-filter-count"]),
       `bar order ${restR11.barOrder.join(" · ")}`,
     );
     // R13 修订 A1/A2 — the roster items, one name button each, no `x` at all.
@@ -10362,6 +10818,7 @@ export async function run() {
           emptyText: document.querySelector("[data-agents-runs-empty] .td-empty-title")?.textContent?.trim() ?? "",
           tableHidden: hidden("[data-agents-runs-body]"),
           runCount: document.querySelectorAll("[data-agents-run]").length,
+          runIds: [...document.querySelectorAll("[data-agents-run-id]")].map((el) => el.textContent?.trim() ?? ""),
           runOwners: [...document.querySelectorAll("[data-agents-run-owner]")].map((el) => el.textContent?.trim() ?? ""),
           runOutcomes: [...document.querySelectorAll("[data-agents-run]")].map((el) => attr(el, "data-run-outcome")),
           runCosts: [...document.querySelectorAll("[data-agents-run-cost]")].map((el) => ({
@@ -10399,6 +10856,10 @@ export async function run() {
       b28Check(
         ["jobs", "elon", "assistant"].every((name) => b28Overview.runOwners.includes(name)),
         `B28 C1: overview run owners ${JSON.stringify(b28Overview.runOwners)}`,
+      );
+      b28Check(
+        ["TD-5", "TD-10"].every((ref) => b28Overview.runIds.includes(ref)),
+        `B28 C1: runs must display readable task identifiers (including done TD-10), got ${JSON.stringify(b28Overview.runIds)}`,
       );
       b28Check(b28Overview.chipHidden === true, "B28 C1: scope chip must stay hidden on overview");
       b28Check(b28Overview.rowCount >= 4, `B28 C1: roster row count ${b28Overview.rowCount}`);
@@ -10502,6 +10963,418 @@ export async function run() {
       await page.waitForTimeout(150);
     } catch (err) {
       b28Failures.push(`B28 Agents view leg could not run: ${err.message}`);
+    }
+
+    /* TP-0779 · UI primitives patrol — every visible `svg.td-icon` across key
+       surfaces stays inside the 10px–28px icon envelope (catching unsized SVG
+       regressions like `AccessPanel.vue:243`), and focused `.td-input` /
+       `.td-textarea` fields never show daisyUI's 2px solid focus outline. */
+    const uiPrimitivesFailures = [];
+    const uiPrimitivesCheck = (ok, message) => { if (!ok) uiPrimitivesFailures.push(message); };
+    let uiPrimitivesIconsChecked = 0;
+    let uiPrimitivesFieldsChecked = 0;
+    let uiPrimitivesTooltipsChecked = 0;
+    try {
+      const auditVisibleIcons = async (surface) => {
+        const icons = await page.evaluate(() =>
+          [...document.querySelectorAll("svg.td-icon")]
+            .filter((el) => {
+              if (el.closest("[hidden]")) return false;
+              const cs = getComputedStyle(el);
+              if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0) return false;
+              return el.getClientRects().length > 0;
+            })
+            .map((el) => {
+              const r = el.getBoundingClientRect();
+              const host = el.closest("[data-modal-close],[data-access-close],[data-detail-close],[data-nav-item],[data-filter-toggle],[data-column-add]") ?? el.parentElement;
+              const hook = host ? [...host.attributes].find((a) => a.name.startsWith("data-"))?.name ?? host.tagName.toLowerCase() : "unknown";
+              return {
+                w: Math.round(r.width * 10) / 10,
+                h: Math.round(r.height * 10) / 10,
+                cls: el.getAttribute("class") ?? "",
+                hook,
+              };
+            }),
+        );
+        uiPrimitivesIconsChecked += icons.length;
+        uiPrimitivesCheck(icons.length > 0, `UI primitives (${surface}): expected visible svg.td-icon elements`);
+        for (const icon of icons) {
+          uiPrimitivesCheck(
+            icon.w >= 10 && icon.w <= 28 && icon.h >= 10 && icon.h <= 28,
+            `UI primitives (${surface}): svg.td-icon under ${icon.hook} (${icon.cls}) measured ${icon.w}×${icon.h}px, expected 10–28px`,
+          );
+        }
+      };
+
+      const auditFormFocus = async (selector, label) => {
+        await page.focus(selector);
+        const st = await page.evaluate((sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return null;
+          const cs = getComputedStyle(el);
+          return {
+            outlineStyle: cs.outlineStyle,
+            outlineWidth: parseFloat(cs.outlineWidth) || 0,
+            boxShadow: cs.boxShadow,
+          };
+        }, selector);
+        uiPrimitivesFieldsChecked += 1;
+        uiPrimitivesCheck(st !== null, `UI primitives (${label}): ${selector} not found`);
+        if (st) {
+          const hasDaisyOutline = st.outlineStyle === "solid" && st.outlineWidth >= 2;
+          uiPrimitivesCheck(
+            !hasDaisyOutline && st.outlineStyle === "none" && /0px 0px 0px 3px/.test(st.boxShadow),
+            `UI primitives (${label}): ${selector} focused with outline=${st.outlineWidth}px ${st.outlineStyle}, boxShadow=${st.boxShadow}; expected outline:none + 3px halo`,
+          );
+        }
+      };
+
+      // 1. Board + TopBar search + FiltersBar menu search inputs + zero native <select>
+      const nativeSelectCount = await page.evaluate(() => document.querySelectorAll("select").length);
+      uiPrimitivesCheck(nativeSelectCount === 0, `UI primitives (board): expected 0 native <select> elements, found ${nativeSelectCount}`);
+      await auditVisibleIcons("board");
+      await auditFormFocus("[data-search-input]", "topbar search");
+      const filtersWasHidden = await page.evaluate(() => document.querySelector("[data-filters]")?.hasAttribute("hidden") ?? false);
+      if (filtersWasHidden) {
+        await page.click("[data-filter-toggle]");
+        await page.waitForTimeout(80);
+      }
+      await page.$eval("[data-filter-assignee]", (el) => { el.open = true; });
+      await page.waitForTimeout(50);
+      await auditFormFocus("[data-filter-assignee-search]", "filters assignee search");
+      await page.$eval("[data-filter-assignee]", (el) => { el.open = false; });
+
+      await page.$eval("[data-filter-label]", (el) => { el.open = true; });
+      await page.waitForTimeout(50);
+      await auditFormFocus("[data-filter-label-search]", "filters label search");
+      await page.$eval("[data-filter-label]", (el) => { el.open = false; });
+
+      // 2. Create Task modal — close icon + textarea & project UiSelect trigger focus
+      await page.click("[data-new-task]");
+      await page.waitForTimeout(80);
+      await auditVisibleIcons("create-task modal");
+      await auditFormFocus("[data-create-task-text]", "create-task textarea");
+      await auditFormFocus("[data-create-task-project] > summary", "create-task project UiSelect");
+      await page.click("[data-create-task] [data-modal-close]");
+      await page.waitForTimeout(80);
+
+      // 3. Create Project modal — close icon + name/prefix inputs focus
+      await page.$eval("[data-project-switcher]", (el) => { el.open = true; });
+      await page.$eval("[data-project-new]", (el) => el.click());
+      await page.waitForTimeout(80);
+      await auditVisibleIcons("create-project modal");
+      await auditFormFocus("[data-create-project-name]", "create-project name");
+      await auditFormFocus("[data-create-project-prefix]", "create-project prefix");
+      await page.click("[data-create-project] [data-modal-close]");
+      await page.waitForTimeout(80);
+
+      // 4. Access Panel — close icon (16×16 default) + CIDR input focus
+      await page.click("[data-access-open]");
+      await page.waitForSelector('[data-access-panel][data-access-loaded="true"][data-state="open"]', { timeout: 5_000 });
+      await page.waitForTimeout(220);
+      await auditVisibleIcons("access panel");
+      const hasCidrInput = await page.evaluate(() => document.querySelector("[data-access-panel] [data-cidr-value]") !== null);
+      if (hasCidrInput) {
+        await auditFormFocus("[data-access-panel] [data-cidr-value]", "access CIDR input");
+      }
+      await page.click("[data-access-close]");
+      await page.waitForTimeout(240);
+
+      // 5. Detail Drawer — ComboField (.td-input-flat + 3px halo + useFloatingMenu Escape/outside-click),
+      //    comment textarea, and terminal reopen UiModal (Escape closes modal without closing drawer)
+      await page.evaluate(() => document.querySelector('[data-card][data-identifier="TD-1"]')?.click());
+      await page.waitForTimeout(250);
+      await auditVisibleIcons("detail drawer");
+      await auditFormFocus("[data-assignee-input]", "drawer assignee ComboField");
+      await auditFormFocus("[data-detail-label-input]", "drawer labels ComboField");
+      // Escape closes open ComboField menu via useFloatingMenu without closing the drawer
+      const labelExpandedBeforeEsc = await page.evaluate(
+        () => document.querySelector("[data-detail-label-input]")?.getAttribute("aria-expanded") ?? null,
+      );
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(60);
+      const afterComboEsc = await page.evaluate(() => ({
+        expanded: document.querySelector("[data-detail-label-input]")?.getAttribute("aria-expanded") ?? null,
+        drawerState: document.querySelector("[data-detail-drawer]")?.getAttribute("data-state") ?? null,
+      }));
+      uiPrimitivesCheck(
+        labelExpandedBeforeEsc === "true" && afterComboEsc.expanded === "false" && afterComboEsc.drawerState === "open",
+        `UI primitives (ComboField Escape): expected menu to close without closing drawer, got before=${labelExpandedBeforeEsc} after=${JSON.stringify(afterComboEsc)}`,
+      );
+      // Outside click closes DetailDrawer status floating menu via useFloatingMenu
+      await page.click("[data-detail-status]");
+      await page.waitForTimeout(50);
+      const statusOpened = await page.evaluate(() => document.querySelector("[data-detail-status]")?.getAttribute("aria-expanded") ?? null);
+      await page.click("[data-detail-title]");
+      await page.waitForTimeout(50);
+      const statusClosed = await page.evaluate(() => document.querySelector("[data-detail-status]")?.getAttribute("aria-expanded") ?? null);
+      uiPrimitivesCheck(
+        statusOpened === "true" && statusClosed === "false",
+        `UI primitives (drawer status menu outside-click): expected true -> false, got ${statusOpened} -> ${statusClosed}`,
+      );
+      await page.click('[data-detail-tab="activity"]');
+      await page.waitForTimeout(80);
+      await auditFormFocus("[data-comment-input]", "drawer comment textarea");
+      await page.evaluate(() => document.querySelector("[data-detail-close]")?.click());
+      await page.waitForTimeout(180);
+
+      await page.evaluate(() => document.querySelector('[data-card][data-identifier="TD-12"]')?.click());
+      await page.waitForTimeout(250);
+      await page.evaluate(() => document.querySelector("[data-detail-reopen]")?.click());
+      await page.waitForTimeout(80);
+      await auditVisibleIcons("drawer reopen modal");
+      const reopenModalShape = await page.evaluate(() => {
+        const panel = document.querySelector("[data-detail-reopen-panel]");
+        return {
+          inScrim: Boolean(panel?.closest(".td-modal-scrim")),
+          hasPanelClass: Boolean(panel?.classList.contains("td-modal-panel")),
+          hasCloseBtn: Boolean(panel?.querySelector("[data-modal-close].td-iconbtn svg.td-icon")),
+        };
+      });
+      uiPrimitivesCheck(
+        reopenModalShape.inScrim && reopenModalShape.hasPanelClass && reopenModalShape.hasCloseBtn,
+        `UI primitives (drawer reopen UiModal): expected UiModal shell, got ${JSON.stringify(reopenModalShape)}`,
+      );
+      await auditFormFocus("[data-detail-reopen-reason]", "drawer reopen textarea");
+      await page.evaluate(() => {
+        const el = document.querySelector("[data-detail-reopen-reason]");
+        if (!el) return;
+        el.value = "short";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await page.waitForTimeout(30);
+      const reopenAriaShort = await page.evaluate(() => document.querySelector("[data-detail-reopen-reason]")?.getAttribute("aria-invalid") ?? null);
+      await page.evaluate(() => {
+        const el = document.querySelector("[data-detail-reopen-reason]");
+        if (!el) return;
+        el.value = "enough detail to reopen this card";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await page.waitForTimeout(30);
+      const reopenAriaValid = await page.evaluate(() => document.querySelector("[data-detail-reopen-reason]")?.getAttribute("aria-invalid") ?? null);
+      uiPrimitivesCheck(
+        reopenAriaShort === "true" && reopenAriaValid === "false",
+        `UI primitives (drawer reopen): expected aria-invalid "true" on short text and "false" on valid text, got ${JSON.stringify({ reopenAriaShort, reopenAriaValid })}`,
+      );
+      // Escape closes the reopen UiModal without dismissing the underlying drawer
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(80);
+      const afterReopenEsc = await page.evaluate(() => ({
+        panelPresent: document.querySelector("[data-detail-reopen-panel]") !== null,
+        drawerState: document.querySelector("[data-detail-drawer]")?.getAttribute("data-state") ?? null,
+      }));
+      uiPrimitivesCheck(
+        afterReopenEsc.panelPresent === false && afterReopenEsc.drawerState === "open",
+        `UI primitives (drawer reopen UiModal Escape): expected modal closed & drawer open, got ${JSON.stringify(afterReopenEsc)}`,
+      );
+      // Backdrop scrim click also closes the reopen UiModal without dismissing the underlying drawer
+      await page.evaluate(() => document.querySelector("[data-detail-reopen]")?.click());
+      await page.waitForTimeout(80);
+      await page.mouse.click(12, 12);
+      await page.waitForTimeout(80);
+      const afterReopenScrim = await page.evaluate(() => ({
+        panelPresent: document.querySelector("[data-detail-reopen-panel]") !== null,
+        drawerState: document.querySelector("[data-detail-drawer]")?.getAttribute("data-state") ?? null,
+      }));
+      uiPrimitivesCheck(
+        afterReopenScrim.panelPresent === false && afterReopenScrim.drawerState === "open",
+        `UI primitives (drawer reopen UiModal scrim click): expected modal closed & drawer open, got ${JSON.stringify(afterReopenScrim)}`,
+      );
+      await page.evaluate(() => document.querySelector("[data-detail-close]")?.click());
+      await page.waitForTimeout(180);
+
+      // 6. Activity View — icon sweep + menu search input focus
+      await page.evaluate(() => document.querySelector('[data-nav-item="activity"]')?.click());
+      await page.waitForTimeout(250);
+      await auditVisibleIcons("activity view");
+      await page.$eval('[data-activity-filter="assignee"]', (el) => { el.open = true; });
+      await page.waitForTimeout(60);
+      await auditFormFocus('[data-activity-filter="assignee"] [data-activity-filter-search]', "activity assignee search");
+      await page.$eval('[data-activity-filter="assignee"]', (el) => { el.open = false; });
+      await page.evaluate(() => document.querySelector('[data-nav-item="board"]')?.click());
+      await page.waitForTimeout(150);
+
+      // 7. TP-0787 · daisyUI `.tooltip` direction, zero viewport horizontal overflow,
+      //    and live `en` / `zh` `data-tip` + `data-i18n-title` synchronization.
+      const auditTooltipSurface = async (surface, checks) => {
+        const res = await page.evaluate((items) => {
+          const de = document.documentElement;
+          const restOverflow = de.scrollWidth - de.clientWidth;
+          const sidebar = document.querySelector("[data-sidebar]");
+          const sidebarRestOverflow = sidebar ? sidebar.scrollWidth - sidebar.clientWidth : 0;
+          const out = [];
+          for (const item of items) {
+            const el = document.querySelector(item.selector);
+            if (!el) {
+              out.push({ selector: item.selector, found: false });
+              continue;
+            }
+            const hasTip = (el.getAttribute("data-tip") ?? "").trim().length > 0;
+            const hasNativeTitle = el.hasAttribute("title");
+            const missingClasses = ["tooltip", ...(item.classes ?? [])].filter((c) => !el.classList.contains(c));
+            el.classList.add("tooltip-open");
+            const before = getComputedStyle(el, "::before");
+            const openOverflow = de.scrollWidth - de.clientWidth;
+            const visible = before.display !== "none" && before.opacity === "1" && before.content !== "none" && before.content !== '""';
+            const i18nTitle = el.getAttribute("data-i18n-title");
+            const dataTip = el.getAttribute("data-tip") ?? "";
+            el.classList.remove("tooltip-open");
+            out.push({
+              selector: item.selector,
+              found: true,
+              hasTip,
+              hasNativeTitle,
+              missingClasses,
+              visible,
+              openOverflow,
+              i18nTitle,
+              dataTip,
+            });
+          }
+          return { restOverflow, sidebarRestOverflow, out };
+        }, checks);
+
+        uiPrimitivesCheck(
+          res.restOverflow <= 1,
+          `TP-0787 (${surface}): document overflowed horizontally at rest by ${res.restOverflow}px`,
+        );
+        uiPrimitivesCheck(
+          res.sidebarRestOverflow <= 1,
+          `TP-0787 (${surface}): sidebar overflowed horizontally at rest by ${res.sidebarRestOverflow}px`,
+        );
+        for (const row of res.out) {
+          uiPrimitivesTooltipsChecked += 1;
+          uiPrimitivesCheck(row.found, `TP-0787 (${surface}): missing tooltip trigger ${row.selector}`);
+          if (!row.found) continue;
+          uiPrimitivesCheck(
+            row.hasTip && !row.hasNativeTitle && row.missingClasses.length === 0,
+            `TP-0787 (${surface}): ${row.selector} invalid tooltip markup (hasTip=${row.hasTip}, hasNativeTitle=${row.hasNativeTitle}, missing=${JSON.stringify(row.missingClasses)})`,
+          );
+          uiPrimitivesCheck(
+            row.visible,
+            `TP-0787 (${surface}): ${row.selector} .tooltip-open ::before did not become visible`,
+          );
+          uiPrimitivesCheck(
+            row.openOverflow <= 1,
+            `TP-0787 (${surface}): opening tooltip on ${row.selector} caused viewport horizontal overflow of ${row.openOverflow}px`,
+          );
+        }
+        return res.out;
+      };
+
+      const boardTooltipChecks = [
+        { selector: "[data-filter-toggle]", classes: ["tooltip-bottom"] },
+        { selector: "[data-revision-label]", classes: ["tooltip-bottom", "tooltip-end"] },
+        { selector: "[data-theme-switch]", classes: ["tooltip-top", "tooltip-start"] },
+        { selector: "[data-lang-select]", classes: ["tooltip-top"] },
+        { selector: "[data-access-open]", classes: ["tooltip-top", "tooltip-end"] },
+        { selector: "[data-column-add]", classes: ["tooltip-bottom"] },
+      ];
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.waitForTimeout(100);
+      const boardTipsEn = await auditTooltipSurface("board@1440 en", boardTooltipChecks);
+
+      // Access panel tooltips (non-clipping CIDR + token + modal close)
+      await page.click("[data-access-open]");
+      await page.waitForSelector('[data-access-panel][data-access-loaded="true"][data-state="open"]', { timeout: 5_000 });
+      await page.waitForTimeout(220);
+      await auditTooltipSurface("access-panel@1440", [
+        { selector: "[data-access-close]", classes: ["tooltip-left"] },
+        { selector: "[data-cidr-add]", classes: ["tooltip-left"] },
+        { selector: "[data-token-reveal]", classes: ["tooltip-left"] },
+        { selector: "[data-token-copy]", classes: ["tooltip-left"] },
+        { selector: "[data-token-reset]", classes: ["tooltip-left"] },
+      ]);
+      await page.click("[data-access-close]");
+      await page.waitForTimeout(220);
+
+      // Detail drawer header & description edit tooltips
+      await page.evaluate(() => document.querySelector('[data-card][data-identifier="TD-1"]')?.click());
+      await page.waitForTimeout(220);
+      await auditTooltipSurface("detail-drawer@1440", [
+        { selector: "[data-detail-close]", classes: ["tooltip-left"] },
+        { selector: "[data-detail-description-edit]", classes: ["tooltip-left"] },
+      ]);
+      await page.evaluate(() => document.querySelector("[data-detail-close]")?.click());
+      await page.waitForTimeout(180);
+
+      // Routing rules row action tooltips + `data-i18n-title` sync across en ↔ zh
+      await page.evaluate(() => document.querySelector('[data-nav-item="agents"]')?.click());
+      await page.waitForTimeout(200);
+      await page.evaluate(() => document.querySelector('[data-agents-tab="routing"]')?.click());
+      await page.waitForTimeout(220);
+      const routingTooltipChecks = [
+        { selector: "[data-routing-move-up]", classes: ["tooltip-left"] },
+        { selector: "[data-routing-move-down]", classes: ["tooltip-left"] },
+        { selector: "[data-routing-delete]", classes: ["tooltip-left"] },
+      ];
+      const routingTipsEn = await auditTooltipSurface("routing@1440 en", routingTooltipChecks);
+      for (const row of routingTipsEn) {
+        uiPrimitivesCheck(
+          Boolean(row.i18nTitle) && row.dataTip.length > 0,
+          `TP-0787 (routing en): ${row.selector} must keep data-i18n-title synced with data-tip, got ${JSON.stringify({ i18nTitle: row.i18nTitle, dataTip: row.dataTip })}`,
+        );
+      }
+
+      // Switch to zh and confirm live `data-tip` updates on both Routing and Board surfaces
+      await page.click("[data-lang-select]");
+      await page.waitForTimeout(60);
+      await page.evaluate(() => document.querySelector('[data-lang-option="zh"]')?.click());
+      await page.waitForTimeout(150);
+      const routingTipsZh = await auditTooltipSurface("routing@1440 zh", routingTooltipChecks);
+      for (let idx = 0; idx < routingTooltipChecks.length; idx += 1) {
+        const enTip = routingTipsEn[idx]?.dataTip ?? "";
+        const zhTip = routingTipsZh[idx]?.dataTip ?? "";
+        uiPrimitivesCheck(
+          enTip !== "" && zhTip !== "" && zhTip !== enTip && /[\u4e00-\u9fff]/.test(zhTip),
+          `TP-0787 (routing en->zh): ${routingTooltipChecks[idx].selector} data-tip did not translate (${JSON.stringify(enTip)} -> ${JSON.stringify(zhTip)})`,
+        );
+      }
+
+      await page.evaluate(() => document.querySelector('[data-nav-item="board"]')?.click());
+      await page.waitForTimeout(150);
+      const boardTipsZh = await auditTooltipSurface("board@1440 zh", boardTooltipChecks);
+      for (let idx = 0; idx < boardTooltipChecks.length; idx += 1) {
+        const enTip = boardTipsEn[idx]?.dataTip ?? "";
+        const zhTip = boardTipsZh[idx]?.dataTip ?? "";
+        uiPrimitivesCheck(
+          enTip !== "" && zhTip !== "" && zhTip !== enTip && /[\u4e00-\u9fff]/.test(zhTip),
+          `TP-0787 (board en->zh): ${boardTooltipChecks[idx].selector} data-tip did not translate (${JSON.stringify(enTip)} -> ${JSON.stringify(zhTip)})`,
+        );
+      }
+
+      // Rail & mobile viewports (980px / 430px): zero horizontal overflow when tooltips open & unclipped sidebar
+      for (const width of [980, 430]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.waitForTimeout(120);
+        await auditTooltipSurface(`board@${width} zh`, [
+          { selector: "[data-filter-toggle]", classes: ["tooltip-bottom"] },
+          { selector: "[data-revision-label]", classes: ["tooltip-bottom", "tooltip-end"] },
+          { selector: "[data-theme-switch]", classes: ["tooltip-top", "tooltip-start"] },
+          { selector: "[data-lang-select]", classes: ["tooltip-top"] },
+          { selector: "[data-access-open]", classes: ["tooltip-top", "tooltip-end"] },
+        ]);
+        const sidebarOverflow = await page.evaluate(() => getComputedStyle(document.querySelector("[data-sidebar]")).overflowX);
+        uiPrimitivesCheck(
+          sidebarOverflow === "visible",
+          `TP-0787 (rail@${width}): [data-sidebar] overflowX=${sidebarOverflow}, expected visible so footer tooltips are never clipped`,
+        );
+      }
+
+      // Restore en & desktop viewport cleanly
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.waitForTimeout(80);
+      await page.click("[data-lang-select]");
+      await page.waitForTimeout(60);
+      await page.evaluate(() => document.querySelector('[data-lang-option="en"]')?.click());
+      await page.waitForTimeout(150);
+      const restoredFilterTip = await page.evaluate(() => document.querySelector("[data-filter-toggle]")?.getAttribute("data-tip") ?? "");
+      uiPrimitivesCheck(
+        restoredFilterTip === boardTipsEn[0]?.dataTip,
+        `TP-0787 (zh->en restore): [data-filter-toggle] data-tip=${JSON.stringify(restoredFilterTip)}, expected ${JSON.stringify(boardTipsEn[0]?.dataTip)}`,
+      );
+    } catch (err) {
+      uiPrimitivesFailures.push(`UI primitives patrol could not run: ${err.message}`);
     }
 
     const results = [
@@ -10609,6 +11482,12 @@ export async function run() {
       drawerAssigneeBadge: { failures: drawerBadgeFailures, platform: platformSnapshot, generic: genericSnapshot, human: humanSnapshot },
       listPaging: { failures: listPagingFailures },
       b28: { failures: b28Failures },
+      uiPrimitives: {
+        failures: uiPrimitivesFailures,
+        iconsChecked: uiPrimitivesIconsChecked,
+        fieldsChecked: uiPrimitivesFieldsChecked,
+        tooltipsChecked: uiPrimitivesTooltipsChecked,
+      },
       geometry,
       notMeasured,
       counts: { rules: results.length, failed: failures.length, notMeasured: notMeasured.length, ...geometry },
@@ -10894,6 +11773,14 @@ if (isEntryPoint) run().then(
             "5-metric strip + claude-only cost, shared-grid runs table, clickable linus empty state, zh parity and deep link all pass",
         );
       }
+      if (report.uiPrimitives.failures.length > 0) {
+        console.log(`TP-0779/TP-0787 (UI primitives & tooltips) — ${report.uiPrimitives.failures.length} failed:`);
+        for (const failure of report.uiPrimitives.failures) console.log(`  ✗ ${failure}`);
+      } else {
+        console.log(
+          `TP-0779/TP-0787 (UI primitives & tooltips) — ${report.uiPrimitives.iconsChecked} visible svg.td-icon measurements (10–28px), ${report.uiPrimitives.fieldsChecked} focused form fields, and ${report.uiPrimitives.tooltipsChecked} daisyUI .tooltip direction/i18n/overflow checks all pass`,
+        );
+      }
     }
     const interactionOk =
       report.interactions.drawerOpened &&
@@ -10944,6 +11831,7 @@ if (isEntryPoint) run().then(
       report.drawerAssigneeBadge.failures.length === 0 &&
       report.listPaging.failures.length === 0 &&
       report.b28.failures.length === 0 &&
+      report.uiPrimitives.failures.length === 0 &&
       interactionOk;
     process.exit(ok ? 0 : 1);
   },

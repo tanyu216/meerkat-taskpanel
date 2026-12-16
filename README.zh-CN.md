@@ -206,15 +206,31 @@ meerkat-taskpanel/
 ### 安装
 
 ```bash
-# 一条命令：server + taskctl + 每个 agent 平台的 skill
+# 一条命令：server + taskctl + 每个 agent 平台的 skill（macOS / Linux / Windows 通用）
 npx meerkat-taskpanel
 
-# 或从源码 checkout 安装
-bash install.sh --target all
+# 或从源码 checkout 安装（跨平台纯 Node.js；install.sh 为 POSIX 兼容薄转发壳）
+node scripts/install/cli.mjs --target all
 bash install.sh --target claude,server,pi
 ```
 
-在终端里运行，会进入一个逐项询问的交互向导；加 `--yes` 则全部接受默认值、不再提问。安装器把运行时放到 `~/.meerkat-taskpanel/`：`src/`、构建好的 `web/dist`、`bin/taskd`、`bin/taskctl`、一份 `.env`、`.data` 下的看板数据库，以及 `loop/`（loop 的队列、会话记录、锁与对话记录）。把 `~/.meerkat-taskpanel/bin` 加进 `PATH` 即可。
+在终端里运行，会进入一个逐项询问的交互向导；加 `--yes` 则全部接受默认值、不再提问。安装器把运行时放到 `~/.meerkat-taskpanel/`：`src/`、构建好的 `web/dist`、`bin/taskd`（Windows 为 `bin\taskd.cmd`）、`bin/taskctl`（Windows 为 `bin\taskctl.cmd`）、一份 `.env`、`.data` 下的看板数据库，以及 `loop/`（loop 的队列、会话记录、锁与对话记录）。把 `~/.meerkat-taskpanel/bin`（Windows 为 `%USERPROFILE%\.meerkat-taskpanel\bin`）加进 `PATH` 即可。
+
+#### 三平台支持矩阵
+
+| 平台 | 安装入口 | 启动器与 shim | 后台调度管理器（`--scheduler`） | 优雅停机机制 | CI 真机验证 |
+|---|---|---|---|---|---|
+| **macOS** | `npx meerkat-taskpanel` / `node scripts/install/cli.mjs` / `bash install.sh` | POSIX 脚本（`bin/taskd`、`bin/taskctl`、`<agent>/bin/taskctl`） | `launchd`（默认）· `cron` | `SIGTERM` / `SIGINT` | `macos-latest` 轻量真机（安装器自测、`tarball-install`、核心跨平台单测、发布冒烟） |
+| **Linux** | `npx meerkat-taskpanel` / `node scripts/install/cli.mjs` / `bash install.sh` | POSIX 脚本（`bin/taskd`、`bin/taskctl`、`<agent>/bin/taskctl`） | `systemd --user`（默认）· `cron` | `SIGTERM` / `SIGINT` | `ubuntu-latest` 权威全量门禁（Node 22/24、80% 覆盖率、Docker e2e、Web DOM、发布冒烟） |
+| **Windows（原生）** | `npx meerkat-taskpanel` / `node scripts/install/cli.mjs` | CRLF `.cmd` 包装器（`bin\taskd.cmd`、`bin\taskctl.cmd`、`<agent>\bin\taskctl.cmd`） | Windows 任务计划程序（`schtasks`，默认） | 协作式 `<name>.shutdown` 控制文件 | `windows-latest` 轻量真机（安装器自测、`tarball-install`、核心跨平台单测、发布冒烟） |
+| **Windows（WSL2）** | 标准 Linux 路径（`npx meerkat-taskpanel` / `bash install.sh`） | POSIX 脚本 | `systemd --user` · `cron` | `SIGTERM` / `SIGINT` | 随 Linux 门禁覆盖 |
+
+#### Windows（原生与 WSL2）
+
+- **原生 Windows（PowerShell / cmd）**：只需 Node >= 22，无需 `bash` 或 Git Bash。直接运行 `npx meerkat-taskpanel`（或在源码目录运行 `node scripts/install/cli.mjs --target all`）。安装器会自动生成 `.cmd` 包装器（`taskd.cmd`、`taskctl.cmd` 及各 agent 平台的 `taskctl.cmd` shim），Claude 的 `SessionStart` hook 改由 Node 执行（`meerkat-taskpanel-session-start.mjs`），后台守护与定时调度接入 Windows 任务计划程序（`schtasks`，`--scheduler schtasks`）并支持协作式 `<name>.shutdown` 优雅排空，`--link` 使用目录联接（junction，失败时自动降级拷贝）。请将 `%USERPROFILE%\.meerkat-taskpanel\bin` 加入用户 `PATH`。
+- **WSL2**：沿用标准 Linux 路径安装（`npx meerkat-taskpanel` 或 `bash install.sh`）。建议将 `~/.meerkat-taskpanel/.data/` 与项目代码放在 WSL2 Linux 文件系统（如 `~/` 下）而非 `/mnt/c`，以保证 SQLite WAL 锁与文件监听的稳定性与性能。
+
+详情见 [`docs/ops/install.md`](docs/ops/install.md#platform-support-matrix)。
 
 | Agent 平台 | `--target` | Skill 落点 | Bundle |
 |---|---|---|---|
@@ -277,7 +293,7 @@ TP-0123 做到哪一步了？
 ## 跨 agent 平台调度
 
 ```text
-        每台机器一套 supervisor（launchd / systemd / cron）
+        每台机器一套 supervisor（launchd / systemd / cron / schtasks）
              ping 60s · tick 600s · subscribe（事件驱动的提前 tick）
                                 │
                                 ▼
@@ -318,17 +334,21 @@ TP-0123 做到哪一步了？
 需要 **Node >= 22**（`node:sqlite` 时代）。引擎为运行时零依赖、无需网络 —— `src/` 下全部只用 Node 内置模块。唯一例外是 `web/`（Vue 3 + Vite + Tailwind + daisyUI），其构建期 devDependencies 由镜像从随仓库提交的 `web/.vendor/npm-cache` 离线安装，产物不会进入运行时。
 
 ```bash
-node --test                          # 运行冒烟 / 契约测试
-node scripts/verify/manifests.mjs    # 校验插件清单
-node scripts/verify/skill.mjs        # 校验看板 skill 的 SKILL.md frontmatter
-node scripts/build.mjs               # 产出 dist/
+node scripts/verify/cross-platform-tests.mjs   # 运行核心跨平台单测集（macOS / Linux / Windows 通用）
+node scripts/install/test.mjs                  # 运行安装器自测（纯 Node.js，无需 bash）
+node scripts/verify/manifests.mjs              # 校验插件清单
+node scripts/verify/skill.mjs                  # 校验看板 skill 的 SKILL.md frontmatter
+npm run test:coverage                          # 80% 行/分支/函数覆盖率门禁（跨平台脚本封装）
+node scripts/build.mjs                         # 产出 dist/
 ```
 
-或一次跑完：
+或一次跑完本地完整校验：
 
 ```bash
 npm run check
 ```
+
+跨平台本地开发、离线前端构建与守护进程运维说明见 [`docs/maintenance/development.md`](docs/maintenance/development.md)。
 
 **想贡献？** 先读 [CONTRIBUTING.md](CONTRIBUTING.md) —— 它讲清了容器门禁（`npm run verify:docker`）、PR 流程，以及 CI 强制执行的约定。贡献按 MIT 许可提交。
 
@@ -340,13 +360,13 @@ npm run check
 |---|---|---|
 | **引擎** | `src/core/` —— 领域模型、SQLite 存储与迁移、状态机、下沉到数据库触发器的各项不变量、`openBoard()` | *已落地* |
 | **CLI 与本地服务** | `src/cli/` —— `taskctl` 命令面，以及 CLI 自动启动的回环 `taskd` | *已落地* |
-| **安装器** | `install.sh` + `scripts/install/<actor-kind>.sh` —— claude / codex / pi 三个 agent 平台目标，外加 `server` 运行时；幂等且合并式写入 | *已落地* |
+| **安装器** | `scripts/install/cli.mjs`（macOS / Linux / Windows 纯 Node.js）+ `install.sh` 兼容转发壳 —— claude / codex / pi / antigravity 平台目标，外加 `server` 运行时；幂等且合并式写入 | *已落地* |
 | **md 导出** | `src/core/storage/md/` —— `taskctl export md` 为每张卡写一份规范 markdown | *已落地* |
 | **看板 API 与前端** | `src/server/` —— 完整的看板 HTTP API 及其 SSE 流；`web/` —— 构建到 `web/dist` 的 Vue 3 看板 | *已落地* |
 | **supervisor + director** | `skills/meerkat-director/` 与五个角色 skill —— 外部 supervisor：60 秒 ping、600 秒确定性 tick（SLA 巡检 → workflow → poll）、多平台会话池与 director 专用决策会话；只通过 `taskctl` 驱动看板 | *已落地* |
 | **对话台** | `skills/meerkat-chat/` —— 人的实时视图：进展、awaiting 问题、待验收、看板健康与异常卡分诊；以 `--as-human` 原样记录人的话 | *已落地* |
 | **LLM 路由规则** | 在 UI 中编辑大模型路由规则，按任务特征（如类型、角色、优先级等）自动切换使用的 LLM —— 可用模型由 CLI 按 agent 类型分别上报，不同 agent 支持的模型集合各不相同 | *（规划中）* |
-| **运行中引导** | 在 Agent 运行中途进行引导 —— 回复可以直接落入当前轮次而非下一轮：消息持久化为补充行并附带按次运行的回执（已送达 / 失败 / 可重试），Agent 绝不会自我引导，单次运行最多接受几条 | *（规划中）* |
+| **运行中引导** | 在 Agent 运行中途进行引导 —— 回复可以直接落入当前轮次而非下一轮：消息持久化为补充行并附带按次运行的回执（已送达 / 失败 / 可重试），Agent 绝不会自我引导，单次运行最多接受几条（`docs/adr/0056-run-steering.md`） | *已落地* |
 | **Autopilots** | 定时建卡 —— cron 触发器配合 runbook 提示词与指派角色，每次触发向现有队列提交一张真实卡片：容忍离线（卡片持久化直到 loop 认领）且幂等（租约与唯一槽位防止重复触发；逾期触发直接放弃），调度状态保存在数据库中 | *（规划中）* |
 | **预览环境** | 仓库在 `environments.toml` 中声明运行方式（start / ready / stop / TTL）；Agent 拉起受管预览并分配独立端口段 —— 就绪探针、跨重启保留的 TTL 生命周期限制 —— 卡片携带 URL、脱敏日志尾部与崩溃摘录，让评审 UI 改动变成点开一个链接 | *（规划中）* |
 | **Epic 与 evolution 视图** | 容器的可视化视图 —— epic 层级与子卡状态/进度汇总，以及 evolution 的轮次线：每个交付轮次的 plan → execute → evaluate、综合评审与各轮达成的决策 —— 让容器工作同时按子卡与轮次聚合 | *（规划中）* |

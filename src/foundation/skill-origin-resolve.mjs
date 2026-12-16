@@ -20,10 +20,11 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { rmSyncWithRetry } from "./fs-atomic.mjs";
 import { skillFingerprint } from "./roles.mjs";
 import { SKILL_ORIGIN_TYPES } from "./skill-origin.mjs";
 
@@ -55,6 +56,8 @@ export function resolveGitOrigin(origin, deps = {}) {
 
   const args = [
     "-c", "advice.detachedHead=false",
+    "-c", "core.autocrlf=false",
+    "-c", "core.eol=lf",
     "clone",
     "--quiet",
     "--depth", "1",
@@ -69,19 +72,19 @@ export function resolveGitOrigin(origin, deps = {}) {
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   });
   if (run.error !== undefined && run.error !== null) {
-    rmSync(root, { recursive: true, force: true });
+    rmSyncWithRetry(root);
     return { ok: false, reason: `git is unavailable (${run.error.code ?? run.error.message})` };
   }
   if (run.status !== 0) {
     const detail = (run.stderr ?? "").trim().split("\n").slice(-1)[0] ?? "";
-    rmSync(root, { recursive: true, force: true });
+    rmSyncWithRetry(root);
     return { ok: false, reason: `the origin did not resolve: ${detail || `git exited ${run.status}`}` };
   }
 
   const dir = typeof origin.path === "string" && origin.path !== "" ? join(root, origin.path) : root;
   const hash = skillFingerprint(dir);
   if (hash === null) {
-    rmSync(root, { recursive: true, force: true });
+    rmSyncWithRetry(root);
     return { ok: false, reason: `the recorded path does not exist or carries no content: ${origin.path ?? "(repo root)"}` };
   }
   return { ok: true, hash, root, dir };

@@ -14,6 +14,7 @@ import { after, describe, it } from "node:test";
 
 import { hubPaths, writeJsonFile } from "../../src/cli/hub/runtime.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
+import { skipOnWindows } from "../helpers/cross-platform.mjs";
 
 const TOKEN = "td_install_hub";
 /** The harness bypasses the step by default; every case that tests it clears it. */
@@ -119,7 +120,8 @@ describe("install.sh: the local event hub", () => {
     assert.match(result.stdout, /hub: no local event hub is running/);
   });
 
-  it("stops the hub that is still running the replaced code", async () => {
+  it("stops the hub that is still running the replaced code", async (t) => {
+    if (skipOnWindows(t, "fake hub sleeper relies on POSIX SIGTERM handler")) return;
     const health = await startHealthServer();
     const hubDir = harness.makeTempDir();
     const home = harness.makeTempDir();
@@ -131,14 +133,14 @@ describe("install.sh: the local event hub", () => {
     const sleeper = `
       const { rmSync } = require("node:fs");
       process.on("SIGTERM", () => {
-        for (const file of process.env.TP_CLEANUP.split(":")) rmSync(file, { force: true });
+        for (const file of JSON.parse(process.env.TP_CLEANUP)) rmSync(file, { force: true });
         process.exit(0);
       });
       setInterval(() => {}, 1000);
     `;
     const child = spawn(process.execPath, ["-e", sleeper], {
       stdio: "ignore",
-      env: { ...process.env, TP_CLEANUP: `${paths.pointer}:${paths.owner}` },
+      env: { ...process.env, TP_CLEANUP: JSON.stringify([paths.pointer, paths.owner]) },
     });
     children.push(child);
 

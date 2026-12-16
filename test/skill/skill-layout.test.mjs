@@ -280,4 +280,64 @@ describe("board skill: the split tree", () => {
     }
     assert.equal(basename(SKILL_MD), "SKILL.md");
   });
+
+  it("resolves every relative markdown link and heading fragment across the skill", () => {
+    const broken = [];
+    for (const file of markdownFiles(SKILL)) {
+      const text = read(file);
+      for (const match of text.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+        const target = match[1];
+        if (/^(https?:|mailto:)/.test(target)) continue;
+        const [pathPart, fragment] = target.split("#");
+        const dest = pathPart ? resolve(dirname(file), pathPart) : file;
+        if (!existsSync(dest) || !statSync(dest).isFile()) {
+          broken.push(`${relative(SKILL, file)} -> ${target} (not a file)`);
+          continue;
+        }
+        if (fragment && dest.endsWith(".md") && !headings(read(dest)).has(fragment)) {
+          broken.push(`${relative(SKILL, file)} -> ${target} (missing heading #${fragment})`);
+        }
+      }
+    }
+    assert.deepEqual(broken, [], "every relative link in meerkat-cli must resolve to a file and valid heading");
+  });
+
+  it("aligns evidence[n] anchor rules, ADR 0017 session exits, and current CLI verbs", () => {
+    const execute = read(join(SCENARIOS, "execute.md"));
+    const wait = read(join(SCENARIOS, "wait.md"));
+    const issueCli = read(join(SKILL, "references/cli/issue.md"));
+    const opsCli = read(join(SKILL, "references/cli/ops.md"));
+    const delivery = read(join(SKILL, "references/lifecycle/delivery.md"));
+    const review = read(join(SKILL, "references/lifecycle/review.md"));
+
+    // Evidence anchors apply to both `auto` and `human` cards; only `off` is exempt.
+    assert.doesNotMatch(execute, /On an `agent` card/i, "retired `agent` acceptance mode is gone");
+    assert.doesNotMatch(issueCli, /On an \*\*`agent`\*\* card/i, "retired `agent` acceptance mode is gone");
+    assert.doesNotMatch(issueCli, /`off` or `human` card is not held/i, "`human` cards require evidence anchors");
+    assert.doesNotMatch(delivery, /`off` or `human` card keeps the lighter/i, "`human` cards require evidence anchors");
+
+    // ADR 0017: a release or human answer leaves the claim cycle and starts a fresh worker.
+    assert.doesNotMatch(wait, /resumes the session when the answer lands/i, "ADR 0017: answer starts a fresh worker");
+    assert.doesNotMatch(issueCli, /a human answer resumes the session by id/i, "ADR 0017: human answer starts a fresh worker");
+    assert.doesNotMatch(issueCli, /resumes the session when the release lands/i, "ADR 0017: release starts a fresh worker");
+
+    // Atomic issue verbs are documented in cli/issue.md; `board` replaced `status` in cli/ops.md.
+    for (const verb of ["issue hold", "issue release", "issue settle"]) {
+      assert.ok(issueCli.includes(verb), `cli/issue.md documents ${verb}`);
+    }
+    assert.doesNotMatch(opsCli, /^\| `status` \|/m, "cli/ops.md uses `board`, not retired `status`");
+    assert.match(opsCli, /^\| `board` \|/m, "cli/ops.md documents `board`");
+
+    // No phantom reviewer reference or duplicate wording in review.md.
+    assert.doesNotMatch(review, /epic-rollup\.md/, "no phantom reviewer/references/scenarios/epic-rollup.md");
+    assert.doesNotMatch(review, /role skill's\s+the `reviewer` role skill/, "no duplicate phrasing in review.md");
+  });
+
+  it("ships evals.json covering core meerkat-cli workflows", () => {
+    const evalsPath = join(SKILL, "evals/evals.json");
+    assert.ok(existsSync(evalsPath), "skills/meerkat-cli/evals/evals.json must exist");
+    const parsed = JSON.parse(read(evalsPath));
+    assert.equal(parsed.skill_name, "meerkat-cli");
+    assert.ok(Array.isArray(parsed.evals) && parsed.evals.length >= 4, "at least 4 eval cases");
+  });
 });

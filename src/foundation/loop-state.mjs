@@ -95,6 +95,13 @@ export const STATE_FILES = Object.freeze({
   // row, written before the row walks terminal, consumed by the
   // 补交付 (redelivery) drain.
   deliveries: "deliveries",
+  // TP-0804 / BM-12 · the cross-process run-steering mailbox (`orchestrator/
+  // supplements.mjs`). One file per pending/retryable supplement id.
+  supplements: "supplements",
+  // TP-0749 / ADR 0055 · Gate 4 bounded LRU semantic-routing decision cache.
+  llmRoutesCache: "llm-routes.cache.json",
+  // TP-0749 / ADR 0055 · per-platform CLI model discovery hash/snapshot cache.
+  modelCatalogCache: "model-catalog.cache.json",
 });
 
 /**
@@ -186,6 +193,13 @@ export const STALE_CLAIM_FALLBACK_MS = 2 * 60 * 60_000;
  * recovery inside the card's stated promise and well below the pool heartbeat.
  */
 export const DEAD_ROW_SCAN_MS = 1_000;
+
+/**
+ * How often the resident pool scans for leaked or untracked orphaned agent
+ * child processes (TP-0799). Infrequent enough to keep OS inspection negligible
+ * and frequent enough to bound any orphan accumulation to one minute.
+ */
+export const ORPHAN_SCAN_MS = 60_000;
 
 /**
  * The grace an outside authority gives a wedged start before it acts. The

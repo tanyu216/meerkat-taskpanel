@@ -120,7 +120,7 @@ function onDrop(event) {
            the icon set) and the one header cell whose metrics were not the
            design's. `.td-col-add` states the box; `.td-icon`/`.td-icon-sm` are the
            same brand pair the nav glyphs wear. -->
-      <button type="button" class="td-iconbtn td-col-add" data-column-add :aria-label="$t('column.add', $t(`status.${column.status}`))" :title="$t('column.add', $t(`status.${column.status}`))" @click="emit('add', column.status)">
+      <button type="button" class="btn btn-ghost btn-square td-iconbtn td-col-add tooltip tooltip-bottom" data-column-add :aria-label="$t('column.add', $t(`status.${column.status}`))" :data-tip="$t('column.add', $t(`status.${column.status}`))" @click="emit('add', column.status)">
         <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M12 5v14M5 12h14" />
         </svg>

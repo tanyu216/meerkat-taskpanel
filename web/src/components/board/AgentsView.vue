@@ -27,13 +27,18 @@ import {
   loadAllRuns,
   loadRoleRuns,
   replaceAgentsQuery,
+  setAgentsTab,
   setSelectedRole,
 } from "../../stores/agents.js";
-import { board } from "../../stores/board.js";
+import { board, openDetail } from "../../stores/board.js";
+import { llmRouting, loadLlmRouting } from "../../stores/llm-routing.js";
 import { view } from "../../stores/ui.js";
+
+import RoutingRulesPanel from "./RoutingRulesPanel.vue";
 
 const shown = computed(() => view.value === "agents");
 const selectedRole = computed(() => agents.selectedRole);
+const activeTab = computed(() => agents.activeTab);
 
 const roster = computed(() => deriveAgentRoster(board));
 
@@ -47,6 +52,12 @@ const workloadSource = computed(() => {
   return board.tasks;
 });
 
+const routingTasks = computed(() => [
+  ...(board.tasks ?? []),
+  ...(board.activeTasks ?? []),
+  ...(board.inboxTasks ?? []),
+]);
+
 const pulse = computed(() =>
   buildAgentsPulse(roster.value, agents.entries, workloadSource.value, {
     window: agents.window,
@@ -55,10 +66,21 @@ const pulse = computed(() =>
   }),
 );
 
+const tasksById = computed(() => {
+  const map = new Map();
+  for (const task of board.inboxTasks ?? []) {
+    if (task?.id) map.set(task.id, task);
+  }
+  for (const task of board.tasks ?? []) {
+    if (task?.id && !map.has(task.id)) map.set(task.id, task);
+  }
+  return map;
+});
+
 const selectedRuns = computed(() => {
   const role = selectedRole.value;
   const source = role !== null ? (agents.runsByRole[role] ?? []) : agents.allRuns;
-  return buildRunRows(source, { since: agents.since, limit: 50 });
+  return buildRunRows(source, { since: agents.since, limit: 50, tasksById: tasksById.value });
 });
 
 const selectedRunsLoaded = computed(() => {
@@ -72,20 +94,23 @@ const runsLoadingNow = computed(() =>
 
 const loadingNow = computed(
   () =>
-    (agents.loading && !agents.loaded) ||
-    (runsLoadingNow.value && !selectedRunsLoaded.value),
+    activeTab.value === "routing"
+      ? llmRouting.loading && !llmRouting.loaded
+      : (agents.loading && !agents.loaded) ||
+        (runsLoadingNow.value && !selectedRunsLoaded.value),
 );
 
-const showTable = computed(() => shown.value && selectedRuns.value.length > 0);
+const overviewShown = computed(() => shown.value && activeTab.value === "overview");
+const showTable = computed(() => overviewShown.value && selectedRuns.value.length > 0);
 const showEmpty = computed(
   () =>
-    shown.value &&
+    overviewShown.value &&
     !runsLoadingNow.value &&
     selectedRunsLoaded.value &&
     selectedRuns.value.length === 0,
 );
 
-/** Fetch the 7d summary and runs (scoped role or all roles) whenever the view opens. */
+/** Fetch the 7d summary, runs, and routing snapshot whenever the view opens. */
 watch(
   shown,
   (isShown) => {
@@ -93,9 +118,18 @@ watch(
     void loadAgentsSummary();
     if (selectedRole.value !== null) void loadRoleRuns(selectedRole.value);
     else void loadAllRuns();
+    if (activeTab.value === "routing" || !llmRouting.loaded || llmRouting.stale) {
+      void loadLlmRouting({ silent: llmRouting.loaded });
+    }
   },
   { immediate: true },
 );
+
+/** Refresh routing rules & model catalog whenever switching into the Routing rules tab. */
+watch(activeTab, (tab) => {
+  if (!shown.value || tab !== "routing") return;
+  void loadLlmRouting({ silent: llmRouting.loaded });
+});
 
 /** Fetch recent runs whenever role selection changes while on the Agents view. */
 watch(selectedRole, (role) => {
@@ -103,6 +137,12 @@ watch(selectedRole, (role) => {
   if (role !== null) void loadRoleRuns(role);
   else void loadAllRuns();
 });
+
+/** Switch between Overview and Routing rules sub-tabs (`?tab=routing`). */
+function onSelectTab(tab) {
+  setAgentsTab(tab);
+  replaceAgentsQuery();
+}
 
 /** Select a role inside the view (idempotent on repeat press; updates `?role=`). */
 function onSelectRole(name) {
@@ -121,6 +161,7 @@ function onClearRole() {
   <section
     class="td-agents-view"
     data-agents-view
+    :data-agents-active-tab="activeTab"
     :data-agents-role="selectedRole || undefined"
     :data-view-loading="loadingNow ? 'true' : 'false'"
     :aria-busy="loadingNow ? 'true' : 'false'"
@@ -131,7 +172,33 @@ function onClearRole() {
         <h1 class="td-agents-title" data-agents-title data-i18n="agents.title">{{ $t("agents.title") }}</h1>
         <p class="td-agents-sub" data-i18n="agents.subtitle">{{ $t("agents.subtitle") }}</p>
       </div>
+      <div
+        class="tabs tabs-box td-tabs td-agents-tabs"
+        data-agents-tabs
+        role="group"
+        data-i18n-aria-label="agents.tabs.label"
+        :aria-label="$t('agents.tabs.label')"
+      >
+        <button
+          type="button"
+          class="tab td-tab"
+          data-agents-tab="overview"
+          :aria-pressed="String(activeTab === 'overview')"
+          data-i18n="agents.tab.overview"
+          @click="onSelectTab('overview')"
+        >{{ $t("agents.tab.overview") }}</button>
+        <button
+          type="button"
+          class="tab td-tab"
+          data-agents-tab="routing"
+          :aria-pressed="String(activeTab === 'routing')"
+          data-i18n="agents.tab.routing"
+          @click="onSelectTab('routing')"
+        >{{ $t("agents.tab.routing") }}</button>
+      </div>
     </header>
+
+    <div class="td-agents-panel" data-agents-panel="overview" :hidden="activeTab !== 'overview'">
 
     <!-- B28.0 · 7-day Fleet Pulse strip: active roles, turns & completion bar,
          board-wide agent workload, and Claude-reported cost & window. -->
@@ -390,7 +457,7 @@ function onClearRole() {
 
       <div class="td-agents-runs-table" data-agents-runs-body :hidden="!showTable">
         <div class="td-agents-run-head" data-agents-runs-columns>
-          <span data-i18n="session.id">{{ $t("session.id") }}</span>
+          <span data-i18n="agents.runs.col.task">{{ $t("agents.runs.col.task") }}</span>
           <span data-i18n="agents.metric.outcome">{{ $t("agents.metric.outcome") }}</span>
           <span data-i18n="agents.metric.duration">{{ $t("agents.metric.duration") }}</span>
           <span data-i18n="agents.metric.cost">{{ $t("agents.metric.cost") }}</span>
@@ -409,7 +476,21 @@ function onClearRole() {
             <span class="td-agents-run-id">
               <span class="badge badge-xs td-agent-badge" :data-agent-platform="run.platform">{{ run.platform }}</span>
               <span v-if="run.owner" class="td-agents-run-owner td-mono" data-agents-run-owner>{{ run.owner }}</span>
-              <span class="td-copy td-mono" data-agents-run-id :title="run.sessionId">{{ run.sessionId }}</span>
+              <button
+                v-if="run.taskIdentifier"
+                type="button"
+                class="td-agents-run-task"
+                data-agents-run-task
+                @click="openDetail(run.taskIdentifier)"
+              >
+                <span
+                  class="td-agents-run-task-id td-mono"
+                  data-agents-run-id
+                  :title="`${run.taskIdentifier}${run.sessionId ? ` · session ${run.sessionId}` : ''}`"
+                >{{ run.taskDisplay }}</span>
+                <span v-if="run.taskTitle" class="td-agents-run-task-title" :title="run.taskTitle">{{ run.taskTitle }}</span>
+              </button>
+              <span v-else class="td-copy td-mono" data-agents-run-id :title="run.sessionId">{{ run.sessionId }}</span>
             </span>
 
             <span class="td-agents-run-outcome" :data-run-outcome="run.outcome">
@@ -461,5 +542,10 @@ function onClearRole() {
         </div>
       </div>
     </section>
+    </div>
+
+    <div class="td-agents-panel td-routing-panel" data-agents-panel="routing" :hidden="activeTab !== 'routing'">
+      <RoutingRulesPanel :roster="roster" :board-labels="board.labels" :tasks="routingTasks" />
+    </div>
   </section>
 </template>

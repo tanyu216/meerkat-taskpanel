@@ -23,6 +23,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, describe, it } from "node:test";
 
+import { rmSyncSafe, stopChildGracefully } from "../helpers/cross-platform.mjs";
+
 import { spawnDirLockHolder } from "../helpers/dir-lock-holder.mjs";
 import { TASK_GC_META_FILE } from "../../src/foundation/card-brief.mjs";
 import { transcriptFile, WORKER_TRANSCRIPT_DIR } from "../../src/orchestrator/worker-session.mjs";
@@ -35,7 +37,7 @@ const YOUNG = NOW - 60_000;
 
 const tempDirs = [];
 after(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 function makeBoard() {
@@ -97,10 +99,9 @@ describe("runtime-gc — lock liveness (item 1)", () => {
       assert.equal(counts.kept_locked, 1);
       assert.equal(counts.reclaimed, 0);
     } finally {
-      child.kill("SIGKILL");
+      await stopChildGracefully(child, { signal: "SIGKILL" });
     }
     // The kernel has released the lock; the next sweep round sees the truth.
-    await new Promise((r) => setTimeout(r, 300));
     const counts = sweep(board, { tasks: [{ identifier: "TP-0002", status: "done" }] });
     assert.equal(existsSync(dir), false, "a dead holder's dir is reclaimed next round");
     assert.equal(counts.reclaimed, 1);

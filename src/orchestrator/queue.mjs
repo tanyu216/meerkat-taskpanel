@@ -300,6 +300,10 @@ function normaliseRow(row, id = undefined) {
     // (actor_kind, …): two kinds in one pool must never collide, and a role
     // migrated to another kind must never resume the old kind's native session.
     actor_kind: row.actor_kind ?? null,
+    // ADR 0055 — dispatch-time LLM routing provenance.
+    requested_model: nonEmptySessionId(row.requested_model),
+    routing_rule_id: nonEmptySessionId(row.routing_rule_id),
+    routing_reason: nonEmptySessionId(row.routing_reason),
     // Every handoff row names its own card session, review or worker.
     worker_key: row.worker_key ?? null,
     // The subscriber maps an event's UUID back to this row; keep the shape
@@ -361,6 +365,22 @@ export function enqueueCard(stateDir, card) {
   );
 }
 
+/** Whether a terminal row duplicates the row being enqueued (TP-0806). */
+function matchesTerminalDuplicate(entry, key, nextId, isQuestion) {
+  if (!isTerminalCard(entry)) return false;
+  if (cardKey(entry) === key) return true;
+  return !isQuestion && nextId !== "" && String(entry.id) === nextId;
+}
+
+/** Sum the director dispatch count already spent by removed terminal question rows. */
+function sumRowDispatches(rows) {
+  let total = 0;
+  for (const row of rows) {
+    total += Number(row?.prior_dispatches ?? 0) + Math.max(1, Number(row?.attempts ?? 0));
+  }
+  return total;
+}
+
 function enqueueCardUnlocked(stateDir, card) {
   const read = readCards(stateDir);
   if (read.error !== null) return { ok: false, coalesced: false, error: read.error };
@@ -370,6 +390,7 @@ function enqueueCardUnlocked(stateDir, card) {
     (entry) => cardKey(entry) === key && (entry.status === QUEUE_STATUS.PENDING || entry.status === QUEUE_STATUS.PROCESSING),
   );
   if (existing !== undefined) {
+    const isQuestion = String(existing.queue_kind ?? "") === QUEUE_KIND.QUESTION;
     const sameRound = rowRound(existing) === rowRound(card);
     const sameTarget = String(existing.target_dir ?? "") === String(card.target_dir ?? "");
     if (sameRound && sameTarget) {
@@ -423,13 +444,29 @@ function enqueueCardUnlocked(stateDir, card) {
     }
     // A pending row for an older round/tree is superseded in place: one row per
     // (card, role), so the round bump cannot be swallowed by the coalescer.
+    const removed = [];
+    value.cards = value.cards.filter((entry) => {
+      if (matchesTerminalDuplicate(entry, key, String(existing.id ?? ""), isQuestion)) {
+        removed.push(entry);
+        return false;
+      }
+      return true;
+    });
     const index = value.cards.indexOf(existing);
-    const preservedGen = Math.max(Number(existing.dispatch_gen ?? 0), Number(card.dispatch_gen ?? 0));
+    const preservedGen = Math.max(
+      Number(existing.dispatch_gen ?? 0),
+      Number(card.dispatch_gen ?? 0),
+      ...removed.map((entry) => Number(entry.dispatch_gen ?? 0)),
+    );
+    const priorDispatches = isQuestion
+      ? Number(existing.prior_dispatches ?? 0) + sumRowDispatches(removed)
+      : 0;
     value.cards[index] = {
       ...normaliseRow(card, existing.id),
       dispatch_gen: preservedGen,
       attempts: 0,
       lastError: `superseded by round ${rowRound(card)}`,
+      ...(priorDispatches > 0 ? { prior_dispatches: priorDispatches } : {}),
     };
     const written = writeCards(stateDir, value);
     return { ok: written.ok, coalesced: false, replaced: true, superseded: false, error: written.error };
@@ -439,7 +476,29 @@ function enqueueCardUnlocked(stateDir, card) {
   // vocabularies must not be confused, and a caller that passes a candidate
   // projection would otherwise smuggle one in.
   const { kind: _boardKind, ...row } = card ?? {};
-  value.cards.push(normaliseRow(row));
+  const next = normaliseRow(row);
+  const isQuestion = String(next.queue_kind ?? "") === QUEUE_KIND.QUESTION;
+  // TP-0806 — replace any terminal row sharing this key / id so `<card>-<role>`
+  // never accumulates duplicate rows in `cards.queue.json`, while preserving
+  // the monotonic `dispatch_gen` watermark (BM-08) and question dispatch count.
+  const removed = [];
+  value.cards = value.cards.filter((entry) => {
+    if (matchesTerminalDuplicate(entry, key, String(next.id ?? ""), isQuestion)) {
+      removed.push(entry);
+      return false;
+    }
+    return true;
+  });
+  if (removed.length > 0) {
+    next.dispatch_gen = Math.max(
+      Number(next.dispatch_gen ?? 0),
+      ...removed.map((entry) => Number(entry.dispatch_gen ?? 0)),
+    );
+    if (isQuestion) {
+      next.prior_dispatches = Number(next.prior_dispatches ?? 0) + sumRowDispatches(removed);
+    }
+  }
+  value.cards.push(next);
   const written = writeCards(stateDir, value);
   return { ok: written.ok, coalesced: false, replaced: false, superseded: false, error: written.error };
 }
@@ -851,7 +910,8 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
   let resumed = 0;
   let failed = 0;
   const failedIds = [];
-  const staleIds = [];
+  const mutatedIds = new Set();
+  const rawStaleIds = [];
   for (const entry of value.cards) {
     if (!wanted.has(String(entry.id))) continue;
     const recoveries = Number(entry.recoveries ?? 0) + 1;
@@ -863,7 +923,7 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
       expectedDispatchedAt: options.expectedDispatchedAt,
     });
     if (!guard.ok) {
-      if (guard.reason === "stale_dispatch") staleIds.push(String(entry.id));
+      if (guard.reason === "stale_dispatch") rawStaleIds.push(String(entry.id));
       continue;
     }
     const existingSid = nonEmptySessionId(entry.session_id);
@@ -885,6 +945,7 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
     entry.claimedByPid = null;
     entry.lastError = options.error ?? null;
     entry.failure_reason = options.failureReason ?? null;
+    mutatedIds.add(String(entry.id));
     if (walksTerminal) {
       // A crash is not a delivery failure, but a card that crashes this many
       // times is a loop: stop replaying it and let the caller hold the card.
@@ -903,6 +964,7 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
       resumed += 1;
     }
   }
+  const staleIds = [...new Set(rawStaleIds)].filter((id) => !mutatedIds.has(id));
   if (resumed === 0 && failed === 0) {
     return { ok: true, resumed: 0, failed: 0, failedIds: [], staleIds, error: null };
   }
@@ -1003,7 +1065,7 @@ export function rowDispatches(stateDir, key) {
     if (String(card.queue_kind ?? "") !== QUEUE_KIND.QUESTION) continue;
     const rowKey = String(card.dispatch_key ?? card.question_id ?? "");
     if (rowKey !== String(key ?? "")) continue;
-    used += Math.max(1, Number(card.attempts ?? 0));
+    used += Number(card.prior_dispatches ?? 0) + Math.max(1, Number(card.attempts ?? 0));
   }
   return used;
 }
@@ -1058,7 +1120,7 @@ function retireLegacyDispatchedUnlocked(stateDir) {
  * @param {{status?: "done"|"failed"|"interrupted", error?: string|null, failureReason?: string|null, now?: string, delivery?: object|null}} [options]
  */
 export function completeCards(stateDir, ids, options = {}) {
-  return locked(stateDir, { ok: false, updated: 0, staleIds: [], error: null }, () =>
+  return locked(stateDir, { ok: false, updated: 0, updatedIds: [], staleIds: [], error: null }, () =>
     completeCardsUnlocked(stateDir, ids, options),
   );
 }
@@ -1066,13 +1128,15 @@ export function completeCards(stateDir, ids, options = {}) {
 function completeCardsUnlocked(stateDir, ids, options = {}) {
   const wanted = new Set(ids.map(String));
   const read = readCards(stateDir);
-  if (read.error !== null) return { ok: false, updated: 0, staleIds: [], error: read.error };
+  if (read.error !== null) return { ok: false, updated: 0, updatedIds: [], staleIds: [], error: read.error };
   const value = read.value;
   const now = options.now ?? new Date().toISOString();
   const targetStatus = options.status ?? QUEUE_STATUS.DONE;
   let deliveryError = null;
   let updated = 0;
-  const staleIds = [];
+  const updatedIds = [];
+  const updatedSet = new Set();
+  const rawStaleIds = [];
   for (const entry of value.cards) {
     if (!wanted.has(String(entry.id))) continue;
     const guard = checkQueueCas(entry, targetStatus, {
@@ -1081,7 +1145,7 @@ function completeCardsUnlocked(stateDir, ids, options = {}) {
       expectedDispatchedAt: options.expectedDispatchedAt,
     });
     if (!guard.ok) {
-      if (guard.reason === "stale_dispatch") staleIds.push(String(entry.id));
+      if (guard.reason === "stale_dispatch") rawStaleIds.push(String(entry.id));
       continue;
     }
     const witness = writeRowDeliveryRecord(stateDir, entry, options.delivery, now, Number(entry.attempts ?? 0));
@@ -1096,13 +1160,21 @@ function completeCardsUnlocked(stateDir, ids, options = {}) {
     entry.failure_reason = options.failureReason ?? null;
     entry.completedAt = now;
     updated += 1;
+    const entryId = String(entry.id);
+    if (!updatedSet.has(entryId)) {
+      updatedSet.add(entryId);
+      updatedIds.push(entryId);
+    }
   }
+  // TP-0806 — a row whose own live entry matched the fence and updated is not
+  // stale, even if a legacy duplicate terminal row with the same id failed CAS.
+  const staleIds = [...new Set(rawStaleIds)].filter((id) => !updatedSet.has(id));
   if (updated === 0) {
-    return { ok: deliveryError === null, updated: 0, staleIds, error: deliveryError };
+    return { ok: deliveryError === null, updated: 0, updatedIds: [], staleIds, error: deliveryError };
   }
   const written = writeCards(stateDir, value);
-  if (written.ok !== true) return { ok: false, updated: 0, staleIds, error: written.error };
-  return { ok: deliveryError === null, updated, staleIds, error: deliveryError };
+  if (written.ok !== true) return { ok: false, updated: 0, updatedIds: [], staleIds, error: written.error };
+  return { ok: deliveryError === null, updated, updatedIds, staleIds, error: deliveryError };
 }
 
 /** Terminal rows older than this are dropped; history lives on the board. */
@@ -1194,7 +1266,8 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
   let requeued = 0;
   let failed = 0;
   const failedIds = [];
-  const staleIds = [];
+  const mutatedIds = new Set();
+  const rawStaleIds = [];
   const attemptsById = {};
   let deliveryError = null;
   for (const entry of value.cards) {
@@ -1208,7 +1281,7 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
       expectedDispatchedAt: options.expectedDispatchedAt,
     });
     if (!guard.ok) {
-      if (guard.reason === "stale_dispatch") staleIds.push(String(entry.id));
+      if (guard.reason === "stale_dispatch") rawStaleIds.push(String(entry.id));
       continue;
     }
     if (walksTerminal && delivery !== null) {
@@ -1243,6 +1316,7 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
     entry.lastError = options.error ?? null;
     entry.failure_reason = options.failureReason ?? null;
     entry.retry_at = options.retryAt ?? null;
+    mutatedIds.add(String(entry.id));
     if (walksTerminal) {
       entry.status = QUEUE_STATUS.FAILED;
       failed += 1;
@@ -1258,6 +1332,7 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
       requeued += 1;
     }
   }
+  const staleIds = [...new Set(rawStaleIds)].filter((id) => !mutatedIds.has(id));
   if (requeued === 0 && failed === 0) {
     return {
       ok: deliveryError === null,

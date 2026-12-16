@@ -12,6 +12,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -24,7 +25,9 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { DIRECTOR_SKILL_NAME } from "../../src/foundation/constants.mjs";
+import { createFileLinkOrSkip } from "../helpers/cross-platform.mjs";
 import {
+  isPathInsideRoot,
   loadRoles,
   renderRoutingTable,
   roleVariant,
@@ -36,11 +39,11 @@ import {
   supportsSkillOpener,
 } from "../../src/foundation/roles.mjs";
 
-/** A temp home with claude/codex/pi skill trees. */
+/** A temp home with claude/codex/pi/antigravity skill trees. */
 function fixture() {
   const base = mkdtempSync(join(tmpdir(), "tp-roles-"));
   const home = join(base, "home");
-  const kinds = { claude: ".claude", codex: ".codex", pi: ".agents" };
+  const kinds = { claude: ".claude", codex: ".codex", pi: ".agents", antigravity: ".gemini/config" };
   for (const dir of Object.values(kinds)) {
     mkdirSync(join(home, dir, "skills"), { recursive: true });
   }
@@ -112,7 +115,7 @@ describe("loadRoles — discovery", () => {
       assert.equal(role.id, "turing");
       assert.equal(role.platform, "codex");
       assert.deepEqual(role.installedOn, ["codex"]);
-      assert.match(role.workflow, /\.codex\/skills\/turing\/SKILL\.md$/);
+      assert.match(role.workflow, /\.codex[/\\]skills[/\\]turing[/\\]SKILL\.md$/);
     } finally {
       f.cleanup();
     }
@@ -198,8 +201,8 @@ describe("loadRoles — discovery", () => {
       writeRole(f, "codex", "jobs");
       const result = loadRoles({ home: f.home, primaryKind: "claude" });
       const role = result.roles[0];
-      assert.match(roleVariant(role, "claude").workflow, /\.claude\/skills\/jobs\/SKILL\.md$/);
-      assert.match(roleVariant(role, "codex").workflow, /\.codex\/skills\/jobs\/SKILL\.md$/);
+      assert.match(roleVariant(role, "claude").workflow, /\.claude[/\\]skills[/\\]jobs[/\\]SKILL\.md$/);
+      assert.match(roleVariant(role, "codex").workflow, /\.codex[/\\]skills[/\\]jobs[/\\]SKILL\.md$/);
       // An unknown kind falls back to the role's own (primary) files.
       assert.equal(roleVariant(role, "pi").workflow, role.workflow);
     } finally {
@@ -241,6 +244,33 @@ describe("loadRoles — discovery", () => {
       const fallback = roleVariant(role, "antigravity");
       assert.equal(fallback.nativeAgent, "claude-linus");
       assert.equal(fallback.systemPrompt, "Claude prompt for Linus.");
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  it("discovers all four loop platforms (claude, codex, pi, antigravity) when roles are installed across all of them", () => {
+    const f = fixture();
+    try {
+      for (const kind of ["claude", "codex", "pi", "antigravity"]) {
+        writeRole(f, kind, "developer", { agent: "Developer" });
+        writeRole(f, kind, "tester", { agent: "Tester" });
+        writeRole(f, kind, "worker", { agent: "Worker" });
+        writeRole(f, kind, "reviewer", { agent: "Reviewer", lanes: ["reviewer"], default_reviewer: true });
+      }
+      const result = loadRoles({ home: f.home, primaryKind: "claude" });
+      assert.equal(result.ok, true);
+      assert.deepEqual(result.warnings, []);
+      assert.deepEqual(
+        result.roles.map((r) => r.id).sort(),
+        ["developer", "reviewer", "tester", "worker"],
+      );
+      for (const role of result.roles) {
+        assert.deepEqual(role.installedOn, ["claude", "codex", "pi", "antigravity"]);
+        for (const kind of ["claude", "codex", "pi", "antigravity"]) {
+          assert.ok(role.variants[kind]?.workflow, `${role.id} must have a variant for ${kind}`);
+        }
+      }
     } finally {
       f.cleanup();
     }
@@ -297,13 +327,13 @@ describe("loadRoles — fail-soft validation", () => {
     }
   });
 
-  it("refuses a self-check that escapes the skill directory through a symlink", () => {
+  it("refuses a self-check that escapes the skill directory through a symlink", (t) => {
     const f = fixture();
     try {
       const dir = writeRole(f, "claude", "jobs", { self_check: "references/check.md" });
       const outside = join(f.base, "outside.md");
       writeFileSync(outside, "# outside\n", "utf8");
-      symlinkSync(outside, join(dir, "references", "check.md"));
+      if (!createFileLinkOrSkip(t, outside, join(dir, "references", "check.md"))) return;
       const result = loadRoles({ home: f.home, primaryKind: "claude" });
       assert.equal(result.roles.length, 1);
       assert.equal(result.roles[0].selfCheck, null);
@@ -365,7 +395,7 @@ describe("loadRoles — reviewer handoff", () => {
       writeHandoff(dir);
       const result = loadRoles({ home: f.home, primaryKind: "claude" });
       assert.equal(result.roles.length, 1);
-      assert.match(result.roles[0].reviewerHandoff, /\/references\/reviewer-handoff\.md$/);
+      assert.match(result.roles[0].reviewerHandoff, /[/\\]references[/\\]reviewer-handoff\.md$/);
       assert.equal(warning(result), undefined);
     } finally {
       f.cleanup();
@@ -399,7 +429,7 @@ describe("loadRoles — reviewer handoff", () => {
       });
       writeHandoff(dir);
       const result = loadRoles({ home: f.home, primaryKind: "claude" });
-      assert.match(result.roles[0].reviewerHandoff, /\/references\/reviewer-handoff\.md$/);
+      assert.match(result.roles[0].reviewerHandoff, /[/\\]references[/\\]reviewer-handoff\.md$/);
       assert.match(
         warning(result) ?? "",
         /reviewer_prompt is not read; rename it to reviewer_handoff/,
@@ -638,5 +668,63 @@ describe("skill fingerprint", () => {
     } finally {
       f.cleanup();
     }
+  });
+
+  it("hashes files in deterministic UTF-16 code-point order rather than locale order", () => {
+    const f = fixture();
+    try {
+      const dir = join(f.base, "codepoint-skill");
+      mkdirSync(dir, { recursive: true });
+      // In UTF-16 code-point order: "B.md" (0x42) < "_a.md" (0x5F) < "a.md" (0x61).
+      // en-US localeCompare sorts "_a.md", "a.md", "B.md" differently.
+      writeFileSync(join(dir, "a.md"), "alpha\n", "utf8");
+      writeFileSync(join(dir, "B.md"), "beta\n", "utf8");
+      writeFileSync(join(dir, "_a.md"), "under\n", "utf8");
+
+      const expected = createHash("sha256");
+      for (const [rel, body] of [
+        ["B.md", "beta\n"],
+        ["_a.md", "under\n"],
+        ["a.md", "alpha\n"],
+      ]) {
+        expected.update(rel);
+        expected.update("\0");
+        expected.update(body);
+        expected.update("\0");
+      }
+
+      assert.equal(skillFingerprint(dir), expected.digest("hex"));
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  it("compares resolved role paths case-insensitively on win32/darwin and rejects sibling escapes", () => {
+    assert.equal(
+      isPathInsideRoot("C:\\Users\\tester\\Skills\\dev", "c:\\users\\tester\\skills\\dev\\SKILL.md", {
+        platform: "win32",
+      }),
+      true,
+    );
+    assert.equal(
+      isPathInsideRoot("C:\\Users\\tester\\Skills\\dev", "C:\\Users\\tester\\Skills\\dev2\\SKILL.md", {
+        platform: "win32",
+      }),
+      false,
+    );
+    assert.equal(
+      isPathInsideRoot("/tmp/Skills/dev", "/tmp/skills/dev/SKILL.md", {
+        platform: "darwin",
+        sep: "/",
+      }),
+      true,
+    );
+    assert.equal(
+      isPathInsideRoot("/tmp/Skills/dev", "/tmp/skills/dev/SKILL.md", {
+        platform: "linux",
+        sep: "/",
+      }),
+      false,
+    );
   });
 });

@@ -19,28 +19,37 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import {
   CLI_MAX_OUTPUT_BYTES,
   CLI_TIMEOUT_MS,
+  ENV_FILE_ENV,
   EVENT_STREAM_LINE,
+  LOG_KEEP_DEFAULT,
+  LOG_KEEP_ENV,
+  LOG_LEVEL_ENV,
+  LOG_MAX_BYTES_DEFAULT,
+  LOG_MAX_BYTES_ENV,
   UNKNOWN_VALUE,
   URL_ENV,
 } from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
+import { loadEnvFile } from "../foundation/env-config.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
+import { renameSyncWithRetry } from "../foundation/fs-atomic.mjs";
 import { STOP_DRAIN_MS, wedgeKillAction } from "../foundation/loop-state.mjs";
+import { resolveEnvFilePath } from "../foundation/runtime-locator.mjs";
 import { probeHealth } from "../foundation/transport/autostart.mjs";
 import { readPointer } from "../foundation/transport/runtime.mjs";
 import {
   createFileSink,
   createLogger as createFoundationLogger,
+  envPositiveInt,
   levelFromEnv,
   stderrSink,
 } from "../foundation/log.mjs";
@@ -123,7 +132,7 @@ export function saveRegistry(path, registry) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(registry, null, 2)}\n`);
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 // ---------------------------------------------------------------------------
@@ -154,7 +163,7 @@ export function saveSubscribeState(path, state) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 /**
@@ -189,7 +198,17 @@ export function cliInvocation(opts, agent, args, { actorKind = null } = {}) {
   // `cliEnv` is the caller's own additions (never a CLI flag): the doctor uses it
   // to forbid autostart, so an inspection cannot start a board as a side effect.
   // The token is applied last — a caller may not shadow it by accident.
-  const env = { ...process.env, ...(opts.cliEnv ?? {}) };
+  const env = { ...process.env };
+  const cliEnv = opts.cliEnv ?? {};
+  if (process.platform === "win32") {
+    const overrideUpper = new Set(Object.keys(cliEnv).map((k) => k.toUpperCase()));
+    for (const key of Object.keys(env)) {
+      if (overrideUpper.has(key.toUpperCase()) && !Object.hasOwn(cliEnv, key)) {
+        delete env[key];
+      }
+    }
+  }
+  Object.assign(env, cliEnv);
   if (opts.token) env.TASKD_TOKEN = opts.token;
   return { argv, env };
 }
@@ -269,9 +288,10 @@ export function runCli(opts, agent, args, { input = null, actorKind = null } = {
  * @param {{actorKind?: string|null, timeoutMs?: number|null}} [options]
  * @returns {Promise<ReturnType<typeof parseCliResult>>}
  */
-export function runCliAsync(opts, agent, args, { actorKind = null, timeoutMs = null } = {}) {
+export function runCliAsync(opts, agent, args, { input = null, actorKind = null, timeoutMs = null } = {}) {
   const { argv, env } = cliInvocation(opts, agent, args, { actorKind });
   const bound = Number(timeoutMs ?? opts.cliTimeoutMs ?? CLI_TIMEOUT_MS);
+  const hasInput = input !== null && input !== undefined;
   return new Promise((resolveRun) => {
     let settled = false;
     let timer = null;
@@ -285,10 +305,14 @@ export function runCliAsync(opts, agent, args, { actorKind = null, timeoutMs = n
     };
     let child;
     try {
-      child = spawn(process.execPath, argv, { stdio: ["ignore", "pipe", "pipe"], env });
+      child = spawn(process.execPath, argv, { stdio: [hasInput ? "pipe" : "ignore", "pipe", "pipe"], env });
     } catch (err) {
       finish({ ok: false, error: err.message });
       return;
+    }
+    if (hasInput && child.stdin) {
+      child.stdin.on("error", () => {});
+      child.stdin.end(String(input));
     }
     child.stdout?.setEncoding("utf8");
     child.stderr?.setEncoding("utf8");
@@ -374,12 +398,29 @@ export function streamCli(opts, agent, args, hooks = {}) {
     let stderrTail = "";
     let terminal = null;
     let settled = false;
+    let terminating = false;
     let killTimer = null;
 
-    function onAbort() {
-      child.kill("SIGTERM");
-      killTimer = setTimeout(() => child.kill("SIGKILL"), Math.max(1, killGraceMs));
+    function terminateChild() {
+      if (terminating || settled) return;
+      terminating = true;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // Already exited.
+      }
+      killTimer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }, Math.max(1, killGraceMs));
       if (typeof killTimer.unref === "function") killTimer.unref();
+    }
+
+    function onAbort() {
+      terminateChild();
     }
 
     const finish = (outcome) => {
@@ -426,6 +467,7 @@ export function streamCli(opts, agent, args, hooks = {}) {
 
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk) => {
+      if (terminating) return;
       pending += chunk;
       stdoutTail = `${stdoutTail}${chunk}`.slice(-65_536);
       if (pending.length > maxLineBytes) {
@@ -434,7 +476,7 @@ export function streamCli(opts, agent, args, hooks = {}) {
           error: { code: ERROR_CODE.CLI_IO, message: `a stream line exceeded ${maxLineBytes} bytes` },
         };
         pending = "";
-        child.kill("SIGTERM");
+        terminateChild();
         return;
       }
       let newline = pending.indexOf("\n");
@@ -542,7 +584,7 @@ export function saveLastOk(path, { mechanism, at, actor = null, periodSeconds = 
     tmp,
     `${JSON.stringify({ mechanism, last_ok: at, mechanism_actor: actor, cadence_period_min: periodSeconds === null ? null : periodSeconds / 60 }, null, 2)}\n`,
   );
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 /** The peer's last-successful-run marker, with the cadence it declares. */
@@ -596,11 +638,63 @@ export function readPeerLastOk(path) {
  * @param {{log: string, dryRun?: boolean, logLevel?: string, actorKind?: string}} opts
  * @returns {((line: string, meta?: {level?: string, event?: string, [field: string]: unknown}) => void) & {close: () => void}}
  */
-export function createLogger(opts) {
-  const level = opts.logLevel ?? levelFromEnv(process.env).level;
-  const file = opts.dryRun ? null : createFileSink({ path: opts.log });
+/**
+ * Locate the shared `.env` file for a supervisor process, or `null` when bare
+ * options carry no path/repo locator (tests that construct minimal `opts`).
+ *
+ * Precedence mirrors `taskctl`: `--env-file` (`opts.envFile`) >
+ * `MEERKAT_TASKPANEL_ENV_FILE` > `<opts.repo>/.env`.
+ *
+ * @param {object} [opts]
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string|null}
+ */
+export function resolveSharedEnvPath(opts = {}, env = process.env) {
+  if (typeof opts?.envFile === "string" && opts.envFile.trim() !== "") {
+    return resolve(opts.envFile.trim());
+  }
+  const envOverride = env?.[ENV_FILE_ENV];
+  if (typeof envOverride === "string" && envOverride.trim() !== "") {
+    return resolve(envOverride.trim());
+  }
+  if (typeof opts?.repo === "string" && opts.repo.trim() !== "") {
+    return resolveEnvFilePath({ root: opts.repo.trim(), env });
+  }
+  return null;
+}
+
+/**
+ * Best-effort read of the shared `.env` merged under `env` for initial logger
+ * setup. Never throws: logging must not fail a caller on a bad or absent file.
+ *
+ * @param {object} [opts]
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {NodeJS.ProcessEnv}
+ */
+function effectiveSharedEnvForLogger(opts = {}, env = process.env) {
+  const sharedFile = resolveSharedEnvPath(opts, env);
+  if (sharedFile === null) return env ?? {};
+  try {
+    const loaded = loadEnvFile({
+      env: { ...(env ?? {}), [ENV_FILE_ENV]: sharedFile },
+    });
+    return loaded.env;
+  } catch {
+    return env ?? {};
+  }
+}
+
+export function createLogger(opts, env = process.env) {
+  const effectiveEnv = effectiveSharedEnvForLogger(opts, env);
+  const levelInfo =
+    opts.logLevel !== undefined
+      ? { level: opts.logLevel, valid: true, raw: null }
+      : levelFromEnv(effectiveEnv);
+  const maxBytes = envPositiveInt(effectiveEnv[LOG_MAX_BYTES_ENV], LOG_MAX_BYTES_DEFAULT);
+  const keep = envPositiveInt(effectiveEnv[LOG_KEEP_ENV], LOG_KEEP_DEFAULT);
+  const file = opts.dryRun ? null : createFileSink({ path: opts.log, maxBytes, keep });
   const base = createFoundationLogger({
-    level,
+    level: levelInfo.level,
     component: "supervisor",
     // One file holds every actor kind's lines, so each line names its kind.
     // `unknown` keeps the field shaped for a caller that has no parsed opts.
@@ -621,7 +715,23 @@ export function createLogger(opts) {
       message: String(line),
     });
   };
+  log.setLevel = (next) => base.setLevel(next);
+  log.setSinkParams = (params) => file?.setParams?.(params);
+  log.sinkParams = () => file?.params?.() ?? null;
+  Object.defineProperty(log, "level", {
+    get: () => base.level,
+    enumerable: true,
+  });
+  log.sinks = base.sinks;
   log.close = () => base.close();
+  if (!levelInfo.valid) {
+    log(`invalid ${LOG_LEVEL_ENV}=${levelInfo.raw}; using ${levelInfo.level}`, {
+      level: "warn",
+      event: "log_level_invalid",
+      value: levelInfo.raw,
+      fallback: levelInfo.level,
+    });
+  }
   return log;
 }
 
@@ -743,8 +853,10 @@ export function boardProbeUrl({ opts = {}, env = process.env, pointer = readPoin
   if (typeof opts?.url === "string" && opts.url.trim() !== "") return opts.url.trim();
   const configured = env?.[URL_ENV];
   if (typeof configured === "string" && configured.trim() !== "") return configured.trim();
+  const fromShared = opts?.sharedEnv?.[URL_ENV];
+  if (typeof fromShared === "string" && fromShared.trim() !== "") return fromShared.trim();
   try {
-    const found = pointer({ env });
+    const found = pointer({ env: opts?.sharedEnv ?? env });
     return typeof found?.url === "string" && found.url.trim() !== "" ? found.url.trim() : null;
   } catch {
     return null;
@@ -1001,7 +1113,7 @@ export function recordContinuePid(path, pid, startedAt, token = null) {
   const owner = token ?? existing?.token ?? null;
   if (owner !== null) holder.token = owner;
   writeFileSync(tmp, `${JSON.stringify(holder, null, 2)}\n`);
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 /**

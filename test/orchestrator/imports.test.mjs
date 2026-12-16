@@ -6,7 +6,7 @@
  */
 
 import assert from "node:assert/strict";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
@@ -59,7 +59,7 @@ describe("orchestrator — the moved loop body", () => {
         if (!specifier.startsWith(".")) continue;
         const target = resolve(dirname(file), specifier);
         for (const surface of forbidden) {
-          if (target === surface || target.startsWith(`${surface}/`)) {
+          if (target === surface || target.startsWith(`${surface}${sep}`)) {
             offenders.push(`${relative(ROOT, file)} → ${specifier}`);
           }
         }

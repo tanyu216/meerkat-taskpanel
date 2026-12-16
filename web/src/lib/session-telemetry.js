@@ -313,6 +313,45 @@ export function telemetryDurationView(telemetry, row = {}) {
 }
 
 /**
+ * B16 routing provenance badge inside `dd[data-session-model]` (0017 / ADR 0055 / TP-0750).
+ *
+ * Strictly separate from runtime-reported `telemetry.model` / `telemetry.models`:
+ * returns `null` when a session carries neither `requested_model` nor `routing_rule_id`
+ * so unmatched sessions render with zero extra DOM.
+ *
+ * @param {object} session a wire session row
+ * @param {{ruleRankById?: Map<string, number>|Record<string, number>|null}} [options]
+ * @returns {{ruleId: string, labelArg: string, title: string}|null}
+ */
+export function telemetryRoutingView(session, options = {}) {
+  const requestedModel = firstOf(session?.requested_model);
+  const routingRuleId = firstOf(session?.routing_rule_id);
+  const routingReason = firstOf(session?.routing_reason);
+  if (requestedModel === null && routingRuleId === null) return null;
+
+  const rankSource = options.ruleRankById ?? null;
+  let rank = null;
+  if (routingRuleId !== null && rankSource !== null) {
+    const rawRank =
+      rankSource instanceof Map ? rankSource.get(routingRuleId) : rankSource[routingRuleId];
+    if (Number.isInteger(rawRank) && rawRank > 0) rank = rawRank;
+  }
+
+  const ruleRef = rank !== null ? `#${rank}` : routingRuleId;
+  const labelArg = ruleRef ?? requestedModel;
+  const titleParts = [];
+  if (requestedModel !== null) titleParts.push(`Requested: ${requestedModel}`);
+  if (ruleRef !== null) titleParts.push(`Rule ${ruleRef}`);
+  if (routingReason !== null) titleParts.push(routingReason);
+
+  return {
+    ruleId: routingRuleId ?? "",
+    labelArg,
+    title: titleParts.join(" · "),
+  };
+}
+
+/**
  * Everything one session row's strip needs, or `null` when the row carries no
  * telemetry — the drawer then draws nothing at all (no empty skeleton).
  *
@@ -320,8 +359,8 @@ export function telemetryDurationView(telemetry, row = {}) {
  * its seat (the drawer renders `—`), so the definition list is stable.
  *
  * @param {object} session a wire session row
- * @param {{now?: number}} [options]
- * @returns {{model: object|null, tokens: object|null, skills: object|null, duration: object|null}|null}
+ * @param {{now?: number, ruleRankById?: Map<string, number>|Record<string, number>|null}} [options]
+ * @returns {{model: object|null, routing: object|null, tokens: object|null, skills: object|null, duration: object|null}|null}
  */
 export function sessionTelemetryView(session, options = {}) {
   const telemetry = session?.telemetry;
@@ -335,5 +374,6 @@ export function sessionTelemetryView(session, options = {}) {
     now: options.now,
   });
   if (model === null && tokens === null && skills === null && duration === null) return null;
-  return { model, tokens, skills, duration };
+  const routing = telemetryRoutingView(session, { ruleRankById: options.ruleRankById ?? null });
+  return { model, routing, tokens, skills, duration };
 }

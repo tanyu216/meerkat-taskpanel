@@ -15,6 +15,7 @@ import { join } from "node:path";
 
 import { BLOCKED_REASON } from "../foundation/board-vocabulary.mjs";
 import { DIRECTOR_ACTOR_ID, DIRECTOR_SKILL_NAME } from "../foundation/constants.mjs";
+import { isAbsoluteForPlatform } from "../foundation/fs-atomic.mjs";
 import { QUEUE_KIND, QUEUE_STATUS, SESSION_DEFAULTS } from "../foundation/loop-state.mjs";
 import { loadRoles, skillFingerprint, skillLoadMode } from "../foundation/roles.mjs";
 import { buildDirectorSystemPrompt, buildQuestionPrompt } from "../foundation/scheduling.mjs";
@@ -74,6 +75,7 @@ export function createQuestionLane(deps) {
     poolMax,
     now = Date.now,
     log = () => {},
+    exists = existsSync,
     cpuGatePaused,
     ensureSession,
     closeEntry,
@@ -90,13 +92,26 @@ export function createQuestionLane(deps) {
     parkCard,
   } = deps;
 
+  const readProjectConcurrency =
+    typeof projectConcurrency === "function"
+      ? projectConcurrency
+      : projectConcurrency !== undefined
+        ? () => Number(projectConcurrency)
+        : () => Number(opts?.projectConcurrency ?? SESSION_DEFAULTS.projectConcurrency);
+  const readPoolMax =
+    typeof poolMax === "function"
+      ? poolMax
+      : poolMax !== undefined
+        ? () => Number(poolMax)
+        : () => Number(opts?.sessionPoolMax ?? SESSION_DEFAULTS.poolMax);
+
   /** Answer the question lane: one project-session turn per directory. */
   async function routeQuestions(rows) {
     if (cpuGatePaused(rows.length)) return 0;
     const groups = new Map();
     for (const row of rows) {
       const dir = String(row.target_dir ?? "");
-      if (dir === "" || !dir.startsWith("/") || !existsSync(dir)) {
+      if (dir === "" || !isAbsoluteForPlatform(dir, opts?.platform) || !exists(dir)) {
         completeCards(stateDir, [row.id], {
           status: QUEUE_STATUS.FAILED,
           error: "target_dir missing or not absolute",
@@ -117,13 +132,15 @@ export function createQuestionLane(deps) {
     for (const [dir, cards] of groups) {
       const project = String(cards[0]?.project ?? cards[0]?.project_dir ?? dir);
       const projectLive = processingByProject.get(project) ?? 0;
-      if (projectConcurrency > 0 && projectLive >= projectConcurrency) {
+      const currentProjectConcurrency = readProjectConcurrency();
+      if (currentProjectConcurrency > 0 && projectLive >= currentProjectConcurrency) {
         log(`session: ${project} is at its project cap — leaving ${cards.length} decision row(s) pending`);
         continue;
       }
       const laneSessions = [...sessions.keys()].filter((key) => !isWorkerKey(key)).length;
-      if (!sessions.has(dir) && poolMax > 0 && laneSessions >= poolMax) {
-        log(`session: lane session pool is full (${poolMax}) — leaving ${cards.length} decision row(s) pending`);
+      const currentPoolMax = readPoolMax();
+      if (!sessions.has(dir) && currentPoolMax > 0 && laneSessions >= currentPoolMax) {
+        log(`session: lane session pool is full (${currentPoolMax}) — leaving ${cards.length} decision row(s) pending`);
         continue;
       }
       const roleSet = loadRoles({

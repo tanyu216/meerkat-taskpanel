@@ -66,6 +66,8 @@ export const ERROR_TEXT_KEYS = Object.freeze({
   NOT_FOUND: "error.notFound",
   // 0007 — the intake request a consumer asked for by id.
   INTAKE_NOT_FOUND: "error.intakeNotFound",
+  // 0018 — the one-click routing bootstrap request a consumer asked for by id.
+  ROUTING_BOOTSTRAP_NOT_FOUND: "error.routingBootstrapNotFound",
   DB_BUSY: "error.busy",
   NETWORK: "error.network",
   // T-20261014-212017-4 — the four refusals the drawer's new edit surfaces can
@@ -82,6 +84,11 @@ export const ERROR_TEXT_KEYS = Object.freeze({
   CROSS_PROJECT_RELATION: "error.relationCrossProject",
   ATTACHMENT_TOO_LARGE: "error.attachTooLarge",
   ATTACHMENT_TYPE_UNSUPPORTED: "error.attachType",
+  // 0019 / BM-12 — mid-run steering refusals.
+  NO_INFLIGHT_RUN: "error.noInflightRun",
+  SUPPLEMENT_SELF_STEER_FORBIDDEN: "error.supplementSelfSteer",
+  SUPPLEMENT_CAP_REACHED: "error.supplementCapReached",
+  SUPPLEMENT_UNSUPPORTED: "error.supplementUnsupported",
 });
 
 /**

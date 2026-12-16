@@ -31,6 +31,8 @@ The human-owned queue, already filtered to what is actually unanswered.
     }
   ],
   "pending_acceptance": [{ "ref": "PROJ-0041", "title": "…", "priority": "medium" }],
+  "pending_intake": [{ "id": "…", "project": "PROJ", "created_by": "…", "created_at": "…", "age_ms": 120000, "text": "…" }],
+  "dispatch": { "checked": true, "candidates": 0, "todo": 2, "roots": [{ "ref": "PROJ-0010", "status": "blocked" }] },
   "errors": []
 }
 ```
@@ -70,11 +72,20 @@ The human-owned queue, already filtered to what is actually unanswered.
     operator records the result and releases the card.
   - an `in_review` card whose acceptance landing keeps failing because the project checkout is
     dirty (`WORKSPACE_TARGET_DIRTY` under `checkout`, `WORKSPACE_TARGET_BUSY` under the default
-    `integration` strategy): `status: "in_review"`, a non-null `question` naming the
-    target directory and the dirty files, plus `code`, `project_dir`, `dirty[]`, `count` and
-    `age_ms` measured from the hold's `first_at`. Clean the checkout — the next loop tick
-    merges and the row clears. **Do not move the card**: a board move bumps the delivery round
+    `integration` strategy) or hit a merge conflict: `status: "in_review"`, a non-null `question`
+    naming the target directory and files, plus `code`, `project_dir`, `dirty[]`, `conflicts[]`,
+    `count` and `age_ms` measured from the hold's `first_at`. Clean the checkout — the next loop
+    tick merges and the row clears. **Do not move the card**: a board move bumps the delivery round
     and orphans the report the pending acceptance is bound to.
+- `kind: "evolution-confirm"` — a `backlog` evolution draft waiting for a person to freeze its
+  goal and criteria; carries an `evolution` facts object. Show the goal and every criterion
+  verbatim, then follow [`edit.md`](edit.md#confirm-an-evolution-draft).
+- `kind: "evolution-stopped"` — a `todo` evolution the director stopped at a checkpoint round;
+  carries `evolution`. Report its rationale and do not resume it on your own.
+- `pending_intake[]` — descriptions submitted via intake that the decision lane has not settled
+  yet (`id`, `project`, `created_by`, `created_at`, `age_ms`, truncated `text`). Read-only status;
+  never a question to answer and never part of watch mode.
+- `dispatch` — why the poll has nothing to dispatch (`checked`, `candidates`, `todo`, `roots[]`).
 - `age_ms` is how long the question has waited (working time in the SLA sense is the
   board's, not this field). `answered_pending_release: true` means a later human comment
   exists but the card is still `in_progress` — the **director owes the release**; do not
@@ -183,7 +194,7 @@ Stuck (needs you):
 - PROJ-0044 (blocked, blocked_clarify, 2 hours) — an open question only you can answer.
 
 Worth a look:
-- PROJ-0038 heartbeat stopped 41 minutes ago (assignee=linus); the loop's stale recovery owns it, I did not touch it.
+- PROJ-0038 heartbeat stopped 41 minutes ago (assignee=developer); the loop's stale recovery owns it, I did not touch it.
 - PROJ-0035 is done, but lane/PROJ-0035-fix-rail is not merged into dev.
 ```
 

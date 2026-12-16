@@ -15,6 +15,7 @@ import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
 
 import { ROLE_CATALOG_SCHEMA } from "../../src/foundation/role-catalog.mjs";
+import { homeOf } from "../../src/cli/commands/role.mjs";
 import { cleanupTempDirs, dataOf, runCli } from "./helpers/cli-harness.mjs";
 
 after(cleanupTempDirs);
@@ -309,5 +310,13 @@ describe("cli/role — sync", () => {
     const after = JSON.parse(readFileSync(join(dir, "roles.json"), "utf8"));
     assert.deepEqual(after.roles[0].recorded_on, []);
     assert.equal(after.record, null);
+  });
+
+  it("homeOf falls back from --home to HOME, USERPROFILE, and os.homedir()", () => {
+    assert.equal(homeOf({ flags: { home: " /explicit " }, env: { HOME: "/h" } }), "/explicit");
+    assert.equal(homeOf({ flags: {}, env: { HOME: "/home/tester", USERPROFILE: "C:\\Users\\tester" } }), "/home/tester");
+    assert.equal(homeOf({ flags: {}, env: { USERPROFILE: "C:\\Users\\tester" } }), "C:\\Users\\tester");
+    assert.equal(typeof homeOf({ flags: {}, env: {} }), "string");
+    assert.ok(homeOf({ flags: {}, env: {} }).length > 0);
   });
 });

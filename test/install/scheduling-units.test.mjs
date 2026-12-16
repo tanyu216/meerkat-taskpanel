@@ -17,11 +17,14 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
+import { loadRoles } from "../../src/foundation/roles.mjs";
+import { IS_POSIX, IS_WINDOWS, mergeEnv, prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
+import { buildNotificationSpec, dispatchNotification } from "../../scripts/install/templates/notify.mjs";
 
 const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarness({
   prefix: "meerkat-taskpanel-sched-",
@@ -32,14 +35,11 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 after(cleanup);
 
 function makeFakeCli(binDir, name) {
-  const dest = join(binDir, name);
-  writeFileSync(dest, `#!/usr/bin/env bash\nexit 0\n`, "utf8");
-  chmodSync(dest, 0o755);
-  return dest;
+  return writeFakeCli(binDir, name, "process.exit(0);");
 }
 
 function installEnv(home, bin) {
-  return { ...process.env, MEERKAT_TASKPANEL_TARGET_HOME: home, PATH: `${bin}:${process.env.PATH}` };
+  return mergeEnv(process.env, { MEERKAT_TASKPANEL_TARGET_HOME: home, PATH: prependPath(bin) });
 }
 
 // The taskd keepalive guard is skipped: it loads a real OS unit on install, and these
@@ -62,6 +62,10 @@ function scheduledPaths(home, agentDir, kind) {
     subscribeService: join(base, "scheduling", "systemd", "meerkat-taskpanel-subscribe.service"),
     sessionService: join(base, "scheduling", "systemd", "meerkat-taskpanel-session.service"),
     cron: join(base, "scheduling", "cron", "meerkat-taskpanel.cron"),
+    pingSchtasks: join(base, "scheduling", "schtasks", "meerkat-taskpanel-ping.xml"),
+    continueSchtasks: join(base, "scheduling", "schtasks", "meerkat-taskpanel-continue.xml"),
+    subscribeSchtasks: join(base, "scheduling", "schtasks", "meerkat-taskpanel-subscribe.xml"),
+    sessionSchtasks: join(base, "scheduling", "schtasks", "meerkat-taskpanel-session.xml"),
   };
 }
 
@@ -77,7 +81,7 @@ describe("install.sh: scheduling units", () => {
     makeFakeCli(bin, "claude");
     const run = runInstall(
       ["--target", "claude", "--prefix", home, "--dry-run"],
-      { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      mergeEnv(process.env, { PATH: prependPath(bin) }),
     );
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /scheduling[\\/]launchd[\\/]com\.meerkat-taskpanel\.ping\.plist/);
@@ -186,7 +190,69 @@ describe("install.sh: scheduling units", () => {
     assert.ok(!cron.includes("--patrol-only"));
     assert.doesNotMatch(cron, /supervisor\.mjs/, "the retired executor must not be named");
 
-    // The unit carries the loop's *writer* identity: launchd/systemd/cron start
+    // Windows Task Scheduler (schtasks) — user-mode XML templates (no UAC, IgnoreNew,
+    // battery-safe, hidden window; RegistrationTrigger + LogonTrigger for periodic clocks).
+    const pingSchtasks = readFileSync(paths.pingSchtasks, "utf8");
+    const continueSchtasks = readFileSync(paths.continueSchtasks, "utf8");
+    const subscribeSchtasks = readFileSync(paths.subscribeSchtasks, "utf8");
+    const sessionSchtasks = readFileSync(paths.sessionSchtasks, "utf8");
+
+    for (const [name, xml] of [
+      ["pingSchtasks", pingSchtasks],
+      ["continueSchtasks", continueSchtasks],
+      ["subscribeSchtasks", subscribeSchtasks],
+      ["sessionSchtasks", sessionSchtasks],
+    ]) {
+      assert.match(xml, /<LogonType>InteractiveToken<\/LogonType>/, `${name} runs interactively in user mode`);
+      assert.match(xml, /<RunLevel>LeastPrivilege<\/RunLevel>/, `${name} requires no UAC elevation`);
+      assert.match(xml, /<MultipleInstancesPolicy>IgnoreNew<\/MultipleInstancesPolicy>/, `${name} prevents overlaps`);
+      assert.match(xml, /<DisallowStartIfOnBatteries>false<\/DisallowStartIfOnBatteries>/, `${name} starts on battery`);
+      assert.match(xml, /<StopIfGoingOnBatteries>false<\/StopIfGoingOnBatteries>/, `${name} continues on battery`);
+      assert.match(xml, /<Hidden>true<\/Hidden>/, `${name} runs hidden without flashing a console`);
+      assert.ok(xml.includes(`<WorkingDirectory>${configDir}</WorkingDirectory>`), `${name} sets WorkingDirectory`);
+      assert.ok(xml.includes(cliPath), `${name} names the CLI entry`);
+      assert.ok(xml.includes(logPath), `${name} carries the shared log path`);
+      assert.ok(xml.includes(stateDir), `${name} carries the state dir`);
+    }
+
+    // Long-lived schtasks daemons: unbounded execution time + RestartOnFailure.
+    for (const [name, xml] of [
+      ["sessionSchtasks", sessionSchtasks],
+      ["subscribeSchtasks", subscribeSchtasks],
+    ]) {
+      assert.match(xml, /<LogonTrigger>\s*<Enabled>true<\/Enabled>\s*<\/LogonTrigger>/, `${name} starts at logon`);
+      assert.match(xml, /<ExecutionTimeLimit>PT0S<\/ExecutionTimeLimit>/, `${name} has no execution time cap`);
+      assert.match(xml, /<RestartOnFailure>\s*<Interval>PT1M<\/Interval>\s*<Count>999<\/Count>\s*<\/RestartOnFailure>/, `${name} restarts on failure`);
+    }
+    assert.match(sessionSchtasks, / pool --actor-kind claude --agent alice/);
+    assert.ok(sessionSchtasks.includes(`--notify "${notifierPath}"`), "sessionSchtasks carries the notifier");
+    assert.match(subscribeSchtasks, / subscribe --actor-kind claude --agent alice/);
+    assert.ok(!subscribeSchtasks.includes("--notify"), "subscribeSchtasks carries no notifier");
+
+    // Periodic schtasks clocks: RegistrationTrigger (immediate in current session) + LogonTrigger.
+    for (const [name, xml, interval, limit] of [
+      ["pingSchtasks", pingSchtasks, "PT1M", "PT5M"],
+      ["continueSchtasks", continueSchtasks, "PT10M", "PT10M"],
+    ]) {
+      assert.match(
+        xml,
+        new RegExp(`<RegistrationTrigger>[\\s\\S]*?<Enabled>true</Enabled>[\\s\\S]*?<Repetition>[\\s\\S]*?<Interval>${interval}</Interval>[\\s\\S]*?<StopAtDurationEnd>false</StopAtDurationEnd>[\\s\\S]*?</Repetition>[\\s\\S]*?</RegistrationTrigger>`),
+        `${name} activates periodic repetition immediately on registration`,
+      );
+      assert.match(
+        xml,
+        new RegExp(`<LogonTrigger>[\\s\\S]*?<Enabled>true</Enabled>[\\s\\S]*?<Repetition>[\\s\\S]*?<Interval>${interval}</Interval>[\\s\\S]*?<StopAtDurationEnd>false</StopAtDurationEnd>[\\s\\S]*?</Repetition>[\\s\\S]*?</LogonTrigger>`),
+        `${name} activates periodic repetition on future logons`,
+      );
+      assert.match(xml, new RegExp(`<ExecutionTimeLimit>${limit}</ExecutionTimeLimit>`), `${name} bounds one-shot run`);
+      assert.doesNotMatch(xml, /<RestartOnFailure>/, `${name} is a periodic clock, not a restart daemon`);
+    }
+    assert.match(pingSchtasks, / run --ping-once --actor-kind claude --agent alice/);
+    assert.ok(!pingSchtasks.includes("--notify"), "pingSchtasks carries no notifier");
+    assert.match(continueSchtasks, / run --continue-once --actor-kind claude --agent alice/);
+    assert.ok(continueSchtasks.includes(`--notify "${notifierPath}"`), "continueSchtasks carries the notifier");
+
+    // The unit carries the loop's *writer* identity: launchd/systemd/cron/schtasks start
     // with a minimal environment, so without `--agent` the writes would fall back
     // to the OS user. The claimable set is discovered separately.
     for (const [name, body] of [
@@ -199,6 +265,10 @@ describe("install.sh: scheduling units", () => {
       ["subscribeService", subscribeService],
       ["sessionService", sessionService],
       ["cron", cron],
+      ["pingSchtasks", pingSchtasks],
+      ["continueSchtasks", continueSchtasks],
+      ["subscribeSchtasks", subscribeSchtasks],
+      ["sessionSchtasks", sessionSchtasks],
     ]) {
       assert.match(body, /--agent[\s\S]{0,40}?alice/, `${name} must carry the writer identity`);
     }
@@ -220,10 +290,12 @@ describe("install.sh: scheduling units", () => {
     const notifier = readFileSync(notifierPath, "utf8");
     assert.ok(!notifier.includes("{{"), "the notifier must be fully rendered");
     assert.ok(
-      notifier.includes(join(configDir, "logs", "alerts.log")),
+      notifier.includes(JSON.stringify(join(configDir, "logs", "alerts.log"))),
       "the notifier appends to the config root's alerts.log",
     );
-    assert.ok(statSync(notifierPath).mode & 0o111, "the notifier must be executable (a unit runs it by path)");
+    if (IS_POSIX) {
+      assert.ok(statSync(notifierPath).mode & 0o111, "the notifier must be executable (a unit runs it by path)");
+    }
 
     // The loop's state directory exists even though no body is copied into it.
     assert.ok(existsSync(stateDir), "the state directory must exist after install");
@@ -240,6 +312,7 @@ describe("install.sh: scheduling units", () => {
 
     // The exact load command is printed, not run.
     assert.match(run.stdout + run.stderr, /launchctl|systemctl|crontab/);
+    assert.match(run.stdout + run.stderr, /schtasks \/Create/);
   });
 
   it("the rendered notifier delivers the alert and always exits 0", () => {
@@ -268,6 +341,64 @@ describe("install.sh: scheduling units", () => {
       readFileSync(join(configDir, "logs", "alerts.log"), "utf8").includes("not json at all"),
       "even unreadable input is appended before the exit",
     );
+  });
+
+  it("dispatches desktop notifications by platform (darwin, linux, win32) and degrades silently when unavailable", () => {
+    const mac = buildNotificationSpec("darwin", { title: "sla_breach", body: "card TP-1 overdue" });
+    assert.equal(mac.command, "/usr/bin/osascript");
+    assert.equal(mac.args[0], "-e");
+    assert.match(mac.args[1], /display notification "card TP-1 overdue" with title "Meerkat" subtitle "sla_breach"/);
+
+    const linux = buildNotificationSpec("linux", { title: "sla_breach", body: "card TP-1 overdue" });
+    assert.equal(linux.command, "notify-send");
+    assert.deepEqual(linux.args, ["--app-name=Meerkat", "--", "Meerkat: sla_breach", "card TP-1 overdue"]);
+
+    const win = buildNotificationSpec("win32", { title: "sla <breach>", body: "card & alert", env: { PATH: "C:\\Windows" } });
+    assert.equal(win.command, "powershell.exe");
+    assert.ok(win.args.includes("-NoProfile"));
+    assert.ok(win.args.includes("-WindowStyle"));
+    assert.equal(win.options.windowsHide, true);
+    assert.equal(win.options.env.MEERKAT_NOTIFY_TITLE, "sla <breach>");
+    assert.equal(win.options.env.MEERKAT_NOTIFY_BODY, "card & alert");
+    assert.match(win.args.at(-1), /ToastNotificationManager/);
+    assert.match(win.args.at(-1), /SecurityElement\]::Escape/);
+
+    assert.equal(buildNotificationSpec("freebsd", { title: "t", body: "b" }), null);
+
+    // Mocked spawn confirms dispatch on all 3 platforms and silent degradation on error/ENOENT.
+    const seen = [];
+    for (const platform of ["darwin", "linux", "win32"]) {
+      const ok = dispatchNotification({
+        platform,
+        title: "t",
+        body: "b",
+        spawn: (command, args, options) => {
+          seen.push({ platform, command, args, options });
+          return { status: 0, error: null };
+        },
+      });
+      assert.equal(ok.dispatched, true, platform);
+    }
+    assert.deepEqual(seen.map((s) => s.command), ["/usr/bin/osascript", "notify-send", "powershell.exe"]);
+
+    const missing = dispatchNotification({
+      platform: "linux",
+      title: "t",
+      body: "b",
+      spawn: () => ({ status: null, error: Object.assign(new Error("ENOENT"), { code: "ENOENT" }) }),
+    });
+    assert.equal(missing.dispatched, false);
+
+    const throwing = dispatchNotification({
+      platform: "win32",
+      title: "t",
+      body: "b",
+      spawn: () => {
+        throw new Error("powershell unavailable");
+      },
+    });
+    assert.equal(throwing.dispatched, false);
+    assert.equal(dispatchNotification({ platform: "freebsd", title: "t", body: "b" }).dispatched, false);
   });
 
   it("orders the taskd guard between the server and the agent kind's units (TP-0549)", () => {
@@ -385,13 +516,14 @@ describe("install.sh: scheduling units", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The team skills: the primary agent kind by default
+// The team skills: all loop platforms get interactive skills & all role skills;
+// `director` remains primary-kind only (TP-0760).
 //
-// The loop is a skill of its own (T-20261012-163500-loopdecouple-b). `meerkat-director`,
-// `meerkat-chat`, `meerkat-setup` and every role skill go to the **primary** kind — the
-// first claude|codex|pi in normalized --target order, the same rule --supervisor=enable
-// uses. A role already installed on another kind is refreshed there on upgrade; a role
-// whose only home is outside --target is reported, never written cross-target.
+// `meerkat-chat`, `meerkat-setup`, `coding-init` and every role skill
+// (`developer`, `tester`, `reviewer`, `worker`) install on every loop kind in
+// `--target` (`claude`, `codex`, `pi`, `antigravity`), with native agent
+// definitions generated on `claude`, `codex` and `pi`. Only `director` stays on
+// the primary kind. Install location no longer decides routing.
 //
 // The skill carries decisions, not an execution body: `taskctl run` is the body.
 // ---------------------------------------------------------------------------
@@ -401,6 +533,14 @@ const LOOP_KINDS = [
   ["claude", ".claude", "claude"],
   ["codex", ".codex", "codex"],
   ["pi", ".agents", "pi"],
+  ["antigravity", ".gemini/config", "agy"],
+];
+
+/** Native agent definition paths for kinds that support them. */
+const NATIVE_AGENT_LOCATIONS = [
+  ["claude", ".claude/agents", "md"],
+  ["codex", ".codex/agents", "toml"],
+  ["pi", ".pi/agent/agents", "md"],
 ];
 
 /** A PATH carrying a fake CLI for every loop kind, so an --target all run is quiet. */
@@ -411,6 +551,7 @@ function allKindsEnv(home) {
 }
 
 describe("install.sh: the team skills' distribution", () => {
+  const INTERACTIVE_SKILLS = ["meerkat-chat", "meerkat-setup", "coding-init"];
   const ROLE_SKILLS = ["developer", "tester", "reviewer", "worker"];
   for (const [kind, agentDir, cli] of LOOP_KINDS) {
     it(`installs the team skills for ${kind}`, () => {
@@ -451,17 +592,16 @@ describe("install.sh: the team skills' distribution", () => {
         `${kind}: no execution body may be copied into the agent directory`,
       );
       assert.ok(
-        existsSync(join(home, agentDir, "bin", "taskctl")),
+        existsSync(join(home, agentDir, "bin", IS_WINDOWS ? "taskctl.cmd" : "taskctl")),
         `${kind}: the taskctl shim must land`,
       );
 
-      // meerkat-setup follows the primary kind now: a single-kind run makes that kind primary.
       const setup = join(home, agentDir, "skills", "meerkat-setup");
-      assert.ok(existsSync(setup), `${kind}: meerkat-setup follows the primary kind`);
+      assert.ok(existsSync(setup), `${kind}: meerkat-setup must land`);
       assert.ok(existsSync(join(setup, "scripts", "detect.mjs")), `${kind}: the setup scripts must land`);
       assert.ok(existsSync(join(setup, "evals", "evals.json")), `${kind}: the setup evals must land`);
       const codingInit = join(home, agentDir, "skills", "coding-init");
-      assert.ok(existsSync(join(codingInit, "SKILL.md")), `${kind}: coding-init follows the primary kind`);
+      assert.ok(existsSync(join(codingInit, "SKILL.md")), `${kind}: coding-init must land`);
       assert.ok(
         existsSync(join(codingInit, "scripts", "security-tools.mjs")),
         `${kind}: the coding-init toolchain check must land`,
@@ -474,41 +614,63 @@ describe("install.sh: the team skills' distribution", () => {
     });
   }
 
-  it("--target all installs the team skills on the primary kind only", () => {
+  it("--target all installs interactive skills, all role skills and native definitions across all loop kinds, with director primary-only", () => {
     const home = makeTempDir();
     const run = runInstall(["--target", "all", "--no-server", "--prefix", home], allKindsEnv(home));
     assert.equal(run.status, 0, run.stderr);
 
     assert.match(run.stdout, /install\.sh: primary agent kind: claude/);
     assert.match(run.stdout, /install\.sh: roles:/);
-    for (const skill of ["director", "meerkat-chat", "meerkat-setup", "coding-init", ...ROLE_SKILLS]) {
-      assert.ok(
-        existsSync(join(home, ".claude", "skills", skill, "SKILL.md")),
-        `.claude must carry ${skill}`,
+
+    // director lands on primaryKind (claude) only.
+    assert.ok(existsSync(join(home, ".claude", "skills", "director", "SKILL.md")), ".claude must carry director");
+    for (const [, agentDir] of LOOP_KINDS.filter(([kind]) => kind !== "claude")) {
+      assert.equal(
+        existsSync(join(home, agentDir, "skills", "director")),
+        false,
+        `${agentDir} must not receive director: only primaryKind gets director`,
       );
-      for (const agentDir of [".codex", ".agents"]) {
-        assert.equal(
-          existsSync(join(home, agentDir, "skills", skill)),
-          false,
-          `${agentDir} must not receive ${skill}: only the primary kind gets the team`,
+    }
+
+    // Board skill, interactive skills and all 4 role skills land on every loop kind.
+    for (const [kind, agentDir] of LOOP_KINDS) {
+      for (const skill of ["meerkat-cli", ...INTERACTIVE_SKILLS, ...ROLE_SKILLS]) {
+        assert.ok(
+          existsSync(join(home, agentDir, "skills", skill, "SKILL.md")),
+          `${kind} (${agentDir}) must carry ${skill}`,
         );
       }
     }
-    assert.ok(
-      existsSync(join(home, ".claude", "agents", "developer.md")),
-      "native agent definitions follow the primary kind",
-    );
-    assert.equal(existsSync(join(home, ".codex", "agents")), false);
-    assert.equal(existsSync(join(home, ".pi", "agent", "agents")), false);
 
-    // The board skill still lands on every install target.
-    for (const agentDir of [".claude", ".codex", ".agents"]) {
-      assert.ok(existsSync(join(home, agentDir, "skills", "meerkat-cli", "SKILL.md")), `${agentDir} board`);
+    // Native agent definitions for all 4 roles are generated on claude, codex, pi.
+    for (const [kind, nativeDir, ext] of NATIVE_AGENT_LOCATIONS) {
+      for (const role of ROLE_SKILLS) {
+        assert.ok(
+          existsSync(join(home, nativeDir, `${role}.${ext}`)),
+          `${kind} must carry native agent definition ${role}.${ext}`,
+        );
+      }
     }
+
+    // loadRoles() discovers all 4 roles with installedOn covering every installed loop platform.
+    const discovered = loadRoles({ home, primaryKind: "claude" });
+    assert.equal(discovered.ok, true);
+    assert.deepEqual(
+      discovered.roles.map((r) => r.id).sort(),
+      [...ROLE_SKILLS].sort(),
+    );
+    for (const role of discovered.roles) {
+      assert.deepEqual(
+        role.installedOn,
+        ["claude", "codex", "pi", "antigravity"],
+        `role ${role.id} installedOn must cover all 4 loop platforms`,
+      );
+    }
+
     assert.equal(existsSync(join(home, ".openclaw")), false, ".openclaw is not an install target");
   });
 
-  it("--target codex,pi makes codex the primary kind", () => {
+  it("--target codex,pi makes codex the primary kind and installs interactive + role skills on both", () => {
     const home = makeTempDir();
     const run = runInstall(
       ["--target", "codex,pi", "--no-server", "--prefix", home],
@@ -517,35 +679,81 @@ describe("install.sh: the team skills' distribution", () => {
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /install\.sh: primary agent kind: codex/);
 
-    for (const skill of ["director", "meerkat-chat", "meerkat-setup", "coding-init", ...ROLE_SKILLS]) {
+    // director lands on primary kind (codex) only.
+    assert.ok(existsSync(join(home, ".codex", "skills", "director", "SKILL.md")), ".codex director");
+    assert.equal(existsSync(join(home, ".agents", "skills", "director")), false, ".agents must not carry director");
+
+    // Interactive skills + all 4 role skills + native definitions land on both codex and pi.
+    for (const skill of [...INTERACTIVE_SKILLS, ...ROLE_SKILLS]) {
       assert.ok(existsSync(join(home, ".codex", "skills", skill, "SKILL.md")), `.codex ${skill}`);
-      assert.equal(existsSync(join(home, ".agents", "skills", skill)), false, `.agents ${skill}`);
+      assert.ok(existsSync(join(home, ".agents", "skills", skill, "SKILL.md")), `.agents ${skill}`);
     }
-    assert.ok(existsSync(join(home, ".codex", "agents", "developer.toml")), "codex native definitions");
+    for (const role of ROLE_SKILLS) {
+      assert.ok(existsSync(join(home, ".codex", "agents", `${role}.toml`)), `codex native ${role}.toml`);
+      assert.ok(existsSync(join(home, ".pi", "agent", "agents", `${role}.md`)), `pi native ${role}.md`);
+    }
+
+    const discovered = loadRoles({ home, primaryKind: "codex" });
+    for (const role of discovered.roles) {
+      assert.deepEqual(role.installedOn, ["codex", "pi"], `role ${role.id} installedOn must match installed targets`);
+    }
+
     assert.equal(existsSync(join(home, ".claude")), false, "claude is not in --target");
+    assert.equal(existsSync(join(home, ".gemini")), false, "antigravity is not in --target");
   });
 
-  it("an upgrade refreshes a role where it is already installed", () => {
+  it("an upgrade keeps existing copies and installs role + interactive skills across all loop kinds in --target", () => {
     const home = makeTempDir();
     const env = allKindsEnv(home);
     assert.equal(runInstall(["--target", "codex", "--no-server", "--prefix", home], env).status, 0);
 
     const again = runInstall(["--target", "all", "--no-server", "--prefix", home], env);
     assert.equal(again.status, 0, again.stderr);
-    assert.match(again.stdout, /already installed: .*\.codex\/skills\/developer/, "the codex copy is kept");
-    assert.ok(existsSync(join(home, ".codex", "skills", "developer", "SKILL.md")));
-    assert.equal(
-      existsSync(join(home, ".claude", "skills", "developer")),
-      false,
-      "no second role copy is created on the primary kind",
-    );
+    assert.match(again.stdout, /already installed: .*\.codex[/\\]skills[/\\]developer/, "the codex copy is kept");
+    for (const [, agentDir] of LOOP_KINDS) {
+      for (const skill of [...INTERACTIVE_SKILLS, ...ROLE_SKILLS]) {
+        assert.ok(
+          existsSync(join(home, agentDir, "skills", skill, "SKILL.md")),
+          `${agentDir} receives ${skill} on --target all upgrade`,
+        );
+      }
+    }
     assert.ok(
       existsSync(join(home, ".claude", "skills", "director", "SKILL.md")),
-      "director still follows the primary kind",
+      "director lands on the primary kind",
     );
+    assert.match(again.stderr, /install\.sh: note: director also exists on codex/);
   });
 
-  it("a newly added role defaults to the primary kind", () => {
+  it("refreshes existing interactive team skills on a non-primary kind, while keeping director primary-only", () => {
+    const home = makeTempDir();
+    const env = allKindsEnv(home);
+    assert.equal(runInstall(["--target", "codex", "--no-server", "--prefix", home], env).status, 0);
+
+    // Plant stale content in codex's copies before switching primary kind to claude.
+    for (const skill of ["director", "meerkat-chat", "meerkat-setup", "coding-init"]) {
+      writeFileSync(join(home, ".codex", "skills", skill, "SKILL.md"), "# stale\n", "utf8");
+    }
+
+    const run = runInstall(["--target", "all", "--no-server", "--force", "--prefix", home], env);
+    assert.equal(run.status, 0, run.stderr);
+    for (const skill of ["meerkat-chat", "meerkat-setup", "coding-init"]) {
+      assert.notEqual(
+        readFileSync(join(home, ".codex", "skills", skill, "SKILL.md"), "utf8"),
+        "# stale\n",
+        `codex's existing ${skill} copy must be refreshed on --force`,
+      );
+    }
+    assert.equal(
+      readFileSync(join(home, ".codex", "skills", "director", "SKILL.md"), "utf8"),
+      "# stale\n",
+      "non-primary director copy is left untouched",
+    );
+    assert.match(run.stderr, /install\.sh: note: director also exists on codex/);
+    assert.doesNotMatch(run.stderr, /meerkat-chat.*also exists on codex/);
+  });
+
+  it("restores missing role skills onto every loop kind in --target on upgrade", () => {
     const home = makeTempDir();
     const env = allKindsEnv(home);
     assert.equal(runInstall(["--target", "codex", "--no-server", "--prefix", home], env).status, 0);
@@ -556,17 +764,17 @@ describe("install.sh: the team skills' distribution", () => {
     const run = runInstall(["--target", "all", "--no-server", "--prefix", home], env);
     assert.equal(run.status, 0, run.stderr);
 
-    assert.ok(existsSync(join(home, ".codex", "skills", "developer", "SKILL.md")), "developer stays on codex");
-    for (const role of ["tester", "reviewer", "worker"]) {
-      assert.ok(
-        existsSync(join(home, ".claude", "skills", role, "SKILL.md")),
-        `${role} defaults to the primary kind`,
-      );
-      assert.equal(existsSync(join(home, ".codex", "skills", role)), false, `${role} is not re-added`);
+    for (const [, agentDir] of LOOP_KINDS) {
+      for (const role of ROLE_SKILLS) {
+        assert.ok(
+          existsSync(join(home, agentDir, "skills", role, "SKILL.md")),
+          `${role} is present on ${agentDir}`,
+        );
+      }
     }
   });
 
-  it("reports a role home outside --target and does not write there", () => {
+  it("reports a role copy outside --target and never writes outside --target", () => {
     const home = makeTempDir();
     const env = allKindsEnv(home);
     assert.equal(runInstall(["--target", "codex", "--no-server", "--prefix", home], env).status, 0);
@@ -576,32 +784,35 @@ describe("install.sh: the team skills' distribution", () => {
       env,
     );
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stderr, /developer lives on codex, which is not in --target/);
+    assert.match(run.stderr, /developer .*codex.*not in --target/);
     assert.equal(run.stdout.includes(join(home, ".codex", "skills", "developer")), false, "no cross-target write");
-    assert.equal(run.stdout.includes(join(home, ".claude", "skills", "developer")), false, "no primary copy either");
+    assert.ok(
+      run.stdout.includes(join(home, ".claude", "skills", "developer")),
+      "claude (in --target) receives developer",
+    );
     assert.ok(
       run.stdout.includes(join(home, ".claude", "skills", "director")),
       "the director is still previewed for the primary kind",
     );
   });
 
-  it("refreshes every copy of a role when all its kinds are in --target", () => {
+  it("refreshes every copy of a role across all loop kinds in --target", () => {
     const home = makeTempDir();
     const env = allKindsEnv(home);
     assert.equal(runInstall(["--target", "claude", "--no-server", "--prefix", home], env).status, 0);
 
-    // A legacy install left a second copy; nothing creates one under the new rules.
-    const legacy = join(home, ".codex", "skills", "developer");
-    mkdirSync(dirname(legacy), { recursive: true });
-    cpSync(join(home, ".claude", "skills", "developer"), legacy, { recursive: true });
+    const codexCopy = join(home, ".codex", "skills", "developer");
+    mkdirSync(dirname(codexCopy), { recursive: true });
+    cpSync(join(home, ".claude", "skills", "developer"), codexCopy, { recursive: true });
 
     const run = runInstall(
       ["--target", "all", "--no-server", "--prefix", home, "--dry-run"],
       env,
     );
     assert.equal(run.status, 0, run.stderr);
-    assert.ok(run.stdout.includes(join(home, ".claude", "skills", "developer")), "claude copy refreshed");
-    assert.ok(run.stdout.includes(join(home, ".codex", "skills", "developer")), "codex copy refreshed");
+    for (const [, agentDir] of LOOP_KINDS) {
+      assert.ok(run.stdout.includes(join(home, agentDir, "skills", "developer")), `${agentDir} copy previewed`);
+    }
   });
 
   it("copies the director and role skills even under --link, which names the board skill only", () => {
@@ -640,7 +851,7 @@ describe("install.sh: the team skills' distribution", () => {
     makeFakeCli(bin, "claude");
     const run = runInstall(
       ["--target", "claude", "--prefix", home, "--dry-run"],
-      { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      mergeEnv(process.env, { PATH: prependPath(bin) }),
     );
     assert.equal(run.status, 0, run.stderr);
     assert.ok(

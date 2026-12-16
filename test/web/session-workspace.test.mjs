@@ -27,7 +27,7 @@ import { sessionWorkspace } from "../../web/src/lib/session-workspace.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../..");
 const SRC = resolve(ROOT, "web/src");
-const DRAWER = resolve(SRC, "components/detail/DetailDrawer.vue");
+const SESSIONS_TAB = resolve(SRC, "components/detail/DetailSessionsTab.vue");
 
 /** Every `.vue` / `.js` file under `web/src`, recursively. */
 function sourceFiles(dir) {
@@ -86,7 +86,7 @@ describe("web/session-workspace — the view", () => {
 
 describe("web/session-workspace — the drawer's rendering", () => {
   /** @type {string} */
-  const drawer = readFileSync(DRAWER, "utf8");
+  const drawer = readFileSync(SESSIONS_TAB, "utf8");
 
   it("feeds every trail row through the view function", () => {
     const detailStore = readFileSync(
@@ -102,7 +102,7 @@ describe("web/session-workspace — the drawer's rendering", () => {
 
   it("renders the block only when the row records a workspace", () => {
     const block = drawer.match(/<dl v-if="row\.workspace"[^>]*data-session-workspace>/);
-    assert.ok(block, "DetailDrawer.vue no longer guards the workspace block on row.workspace");
+    assert.ok(block, "DetailSessionsTab.vue no longer guards the workspace block on row.workspace");
     assert.doesNotMatch(
       drawer,
       /data-session-workspace[^>]*>\s*(—|-|&mdash;)/,

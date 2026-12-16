@@ -30,6 +30,9 @@ import {
   requestInterrupt,
 } from "../../src/orchestrator/interrupts.mjs";
 import { STATE_FILES } from "../../src/foundation/loop-state.mjs";
+import { ERROR_CODE, isDomainError } from "../../src/foundation/errors.mjs";
+import { createPerSessionAdapter, interruptWithSignal } from "../../src/orchestrator/kind-session.mjs";
+import { skipOnWindows, writeFakeCli } from "../helpers/cross-platform.mjs";
 
 function dirFor(t) {
   const dir = mkdtempSync(join(tmpdir(), "tp-interrupts-"));
@@ -79,7 +82,7 @@ describe("orchestrator/interrupts — the request file", () => {
     const dir = dirFor(t);
     const written = requestInterrupt(dir, { card: "REV-0007", from: "in_review", to: "canceled", requestedAt: AT });
     assert.equal(written.ok, true);
-    assert.match(written.file, /card:REV-0007\.json$/);
+    assert.match(written.file, /card_REV-0007\.json$/);
     const index = readInterruptRequestIndex(dir);
     assert.equal(index.byCard.get("REV-0007")?.length, 1);
     assert.equal(index.byTask.size, 0);
@@ -232,5 +235,161 @@ describe("orchestrator/interrupts — the activity predicate", () => {
     assert.deepEqual(CLAIM_HOLDING.slice().sort(), ["awaiting", "blocked", "in_progress", "in_review"]);
     assert.equal(leavesClaimCycle("in_progress", "backlog"), true);
     assert.equal(leavesClaimCycle("in_review", "in_progress"), false);
+  });
+});
+
+describe("orchestrator/interrupts — TP-0799 interruptWithSignal SIGKILL escalation", () => {
+  function isPidAlive(pid) {
+    if (!Number.isInteger(pid) || pid <= 1) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return err?.code === "EPERM";
+    }
+  }
+
+  it("escalates SIGINT -> SIGTERM -> SIGKILL and waits for real OS exit when child ignores SIGINT and SIGTERM", async (t) => {
+    if (skipOnWindows(t, "Windows lacks POSIX SIGINT/SIGTERM trapping")) return;
+    const dir = dirFor(t);
+    const logs = [];
+    const bin = writeFakeCli(
+      dir,
+      "ignore-sigint-sigterm.mjs",
+      `
+      import readline from "node:readline";
+      process.on("SIGINT", () => {});
+      process.on("SIGTERM", () => {});
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.prompt === "warmup") {
+          console.log(JSON.stringify({ type: "done", result: "warm" }));
+        }
+      });
+      setInterval(() => {}, 1000);
+      `,
+    );
+
+    const createPool = createPerSessionAdapter({
+      actorKind: "stubborn-intr",
+      defaultBin: "stubborn-intr",
+      args: () => [],
+      interrupt: interruptWithSignal,
+      send(prompt, ctx) {
+        ctx.writeJson({ prompt });
+      },
+      onLine(msg, ctx) {
+        if (msg.type === "done") ctx.finish({ ok: true, terminal: true, result: msg.result });
+      },
+    });
+
+    const pool = createPool({
+      opts: { interruptGraceMs: 40, closeTermGraceMs: 60, closeKillGraceMs: 1000 },
+      log: (line, meta) => logs.push({ line, meta }),
+      bin,
+    });
+    t.after(() => pool.close().catch(() => {}));
+
+    const session = pool.openSession({ cwd: dir });
+    assert.equal((await session.send("warmup")).ok, true);
+    const pid = session.pid;
+    assert.ok(Number.isInteger(pid) && pid > 1);
+
+    const hangPromise = session.send("hang-forever");
+    await new Promise((r) => setTimeout(r, 30));
+    const intr = await session.interrupt();
+    assert.equal(intr.ok, true);
+    assert.equal(session.exited, true);
+    assert.equal(isPidAlive(pid), false, "child ignoring SIGINT+SIGTERM must be terminated via SIGKILL");
+    assert.ok(logs.some((e) => e.meta?.event === "session_interrupt_sigterm"));
+    assert.ok(logs.some((e) => e.meta?.event === "session_interrupt_sigkill"));
+    const outcome = await hangPromise;
+    assert.equal(outcome.ok, false);
+  });
+
+  it("ignores logical closed=true when exited=false, escalates to SIGKILL, and throws DomainError if still alive", async () => {
+    const signals = [];
+    const logs = [];
+    const stuckCtx = {
+      pid: 888888,
+      label: "claude[/tmp]",
+      closed: true,
+      exited: false,
+      inFlight: true,
+      kill(sig) {
+        signals.push(sig);
+      },
+      log(line, meta) {
+        logs.push({ line, meta });
+      },
+    };
+
+    await assert.rejects(
+      () =>
+        interruptWithSignal(stuckCtx, {
+          platform: "linux",
+          graceMs: 20,
+          termGraceMs: 20,
+          killGraceMs: 20,
+        }),
+      (err) => {
+        assert.equal(isDomainError(err), true);
+        assert.equal(err.code, ERROR_CODE.SESSION_CLOSE_FAILED);
+        assert.equal(err.details.pid, 888888);
+        return true;
+      },
+    );
+    assert.deepEqual(signals, ["SIGINT", "SIGTERM", "SIGKILL"]);
+    assert.ok(logs.some((e) => e.meta?.level === "error" && e.meta?.event === "session_interrupt_failed"));
+
+    // Win32 escalation also reaches SIGKILL and throws DomainError if unexited.
+    const winSignals = [];
+    const winStuckCtx = {
+      pid: 777777,
+      label: "claude[C:\\repo]",
+      closed: false,
+      exited: false,
+      inFlight: false,
+      endStdin() {
+        winSignals.push("endStdin");
+      },
+      kill(sig) {
+        winSignals.push(sig);
+      },
+    };
+    await assert.rejects(
+      () =>
+        interruptWithSignal(winStuckCtx, {
+          platform: "win32",
+          graceMs: 20,
+          termGraceMs: 20,
+          killGraceMs: 20,
+        }),
+      (err) => isDomainError(err) && err.code === ERROR_CODE.SESSION_CLOSE_FAILED,
+    );
+    assert.deepEqual(winSignals, ["endStdin", "SIGTERM", "SIGKILL"]);
+  });
+
+  it("does not escalate to SIGTERM/SIGKILL when a cooperative in-flight turn settles on SIGINT", async () => {
+    const signals = [];
+    const coopCtx = {
+      pid: 555555,
+      closed: false,
+      exited: false,
+      inFlight: true,
+      kill(sig) {
+        signals.push(sig);
+        if (sig === "SIGINT") {
+          setTimeout(() => {
+            coopCtx.inFlight = false;
+          }, 15);
+        }
+      },
+    };
+    const res = await interruptWithSignal(coopCtx, { platform: "linux", graceMs: 200 });
+    assert.equal(res.ok, true);
+    assert.equal(res.method, "sigint");
+    assert.deepEqual(signals, ["SIGINT"]);
   });
 });

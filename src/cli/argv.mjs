@@ -34,6 +34,8 @@ export const BOOLEAN_FLAGS = Object.freeze(
     "help",
     "version",
     "as-human",
+    "as-director",
+    "no-attempt",
     "no-report",
     "force-create",
     "force",
@@ -70,6 +72,7 @@ export const BOOLEAN_FLAGS = Object.freeze(
     "patrol-llm",
     "ping-once",
     "continue-once",
+    "no-cache",
   ]),
 );
 

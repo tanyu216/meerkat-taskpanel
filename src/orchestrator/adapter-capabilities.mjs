@@ -156,17 +156,19 @@ export async function invokeSupplement(handle, input) {
     return {
       ok: false,
       supported: false,
+      retryable: false,
       reason: CAPABILITY_REASON.CAPABILITY_UNSUPPORTED,
     };
   }
   try {
     const res = await fn(input);
     if (res && typeof res === "object" && res.ok === true) {
-      return { ...res, ok: true, supported: true, reason: null };
+      return { ...res, ok: true, supported: true, retryable: false, reason: null };
     }
     return {
       ok: false,
       supported: true,
+      retryable: res?.retryable === true,
       reason:
         typeof res?.reason === "string" && res.reason !== ""
           ? res.reason
@@ -177,6 +179,7 @@ export async function invokeSupplement(handle, input) {
     return {
       ok: false,
       supported: true,
+      retryable: false,
       reason: CAPABILITY_REASON.CAPABILITY_ERROR,
       error: err instanceof Error ? err.message : String(err),
     };

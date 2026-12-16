@@ -20,11 +20,13 @@
  * state so `--supervisor=status` can tell streaming from reconnect-looping.
  */
 
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import { installEntryCrashGuard, registerLongLivedEntry } from "../foundation/crash-guard.mjs";
 import { processStartToken } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
+import { watchShutdownControl } from "../foundation/shutdown-control.mjs";
 import {
   STATUS_AWAITING,
   STATUS_BACKLOG,
@@ -48,11 +50,17 @@ import {
 } from "../foundation/constants.mjs";
 import { CLI_EXIT } from "../foundation/constants.mjs";
 import { ACTIVITY_EVENT, COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
-import { statePathsForDir } from "../foundation/loop-state.mjs";
+import { STATE_FILES, statePathsForDir } from "../foundation/loop-state.mjs";
 import { localProjectIdentities } from "../foundation/project-dir.mjs";
 
 import { beginBootHealth } from "./boot-health.mjs";
+import { createSupervisorConfigManager } from "./config-reload.mjs";
 import { isInterruptActivity, requestInterrupt } from "./interrupts.mjs";
+import {
+  belongsToLoop,
+  enqueueSupplement,
+  isSupplementRequestedActivity,
+} from "./supplements.mjs";
 import { parseArgs, resolveLoopConfig, selectMode, USAGE } from "./options.mjs";
 import { createLogger, saveSubscribeState, streamCli, subscribeStatePath } from "./runtime.mjs";
 import { runContinueOnce } from "./passes.mjs";
@@ -86,6 +94,9 @@ export const DISPATCH_EVENTS = Object.freeze([
   // 0007 — a human's free-text work request is work to discover: the poll pass
   // reads pending intake and hands it to the decision lane.
   ACTIVITY_EVENT.INTAKE_REQUESTED,
+  // 0018 — one-click LLM routing bootstrap requested from an empty rule table:
+  // wake the supervisor so poll collects host agents/roles/models and synthesizes rules.
+  ACTIVITY_EVENT.LLM_ROUTING_BOOTSTRAP_REQUESTED,
 ]);
 
 /**
@@ -129,6 +140,13 @@ export const IGNORED_EVENTS = Object.freeze([
   // the request they settle is no longer pending, so there is nothing to wake.
   ACTIVITY_EVENT.INTAKE_CONSUMED,
   ACTIVITY_EVENT.INTAKE_FAILED,
+  // 0017 / ADR 0055 — routing rules or model catalog updated; next dispatch reads
+  // the fresh table without forcing an immediate continue turn.
+  ACTIVITY_EVENT.LLM_ROUTING_UPDATED,
+  // 0019 / BM-12 — mid-run supplements travel via the local `supplements/` mailbox
+  // to the resident pool; neither event triggers a `continue` dispatch turn.
+  ACTIVITY_EVENT.SUPPLEMENT_REQUESTED,
+  ACTIVITY_EVENT.SUPPLEMENT_RECEIPT,
 ]);
 
 /**
@@ -243,6 +261,11 @@ export function classify(activity, context) {
   // lane, and every other host leaves the request to it.
   if (event === ACTIVITY_EVENT.INTAKE_REQUESTED) {
     return isForLocalProject(changes, context) ? "dispatch" : "ignore";
+  }
+  // 0018 — a routing bootstrap request is a board-wide handoff to the supervisor,
+  // whether triggered by a human in B28 or via `taskctl`, never an echo to suppress.
+  if (event === ACTIVITY_EVENT.LLM_ROUTING_BOOTSTRAP_REQUESTED) {
+    return "dispatch";
   }
   if (isOwnWrite(activity, context)) return "ignore";
   // A new card names its project on `changes`, so the same ownership rule
@@ -428,14 +451,15 @@ export function followArgs(input) {
  * @returns {Promise<number>} exit code
  */
 export async function runSubscribe(opts, env = process.env, deps = {}) {
-  const log = deps.log ?? createLogger(opts);
+  const baseEnv = deps.processEnv ?? opts?.rawEnv ?? env;
+  const log = deps.log ?? createLogger(opts, baseEnv);
   const controller = deps.controller ?? new AbortController();
   const signal = controller.signal;
   const now = deps.now ?? Date.now;
   const sleepFor = deps.sleep ?? ((ms) => sleep(ms, signal));
 
-  const loopConfig = deps.loopConfig ?? resolveLoopConfig(opts, env);
-  const dispatchEnabled =
+  const loopConfig = deps.loopConfig ?? resolveLoopConfig(opts, baseEnv);
+  let dispatchEnabled =
     deps.dispatchEnabled ?? (loopConfig.continueEnabled && loopConfig.eventContinueEnabled);
   if (!dispatchEnabled) {
     log("subscribe: event dispatch is disabled (--continue=no or --event-continue=no)");
@@ -464,11 +488,13 @@ export async function runSubscribe(opts, env = process.env, deps = {}) {
     return map.projects.has(project);
   };
 
+  let configWatch = { stop: () => {}, sharedEnv: () => env };
+
   const scheduler = createDispatchScheduler({
     run:
       deps.runContinue ??
       ((hooks) =>
-        (deps.runContinueOnce ?? runContinueOnce)(opts, env, { ...hooks, requirePool: true })),
+        (deps.runContinueOnce ?? runContinueOnce)(opts, configWatch.sharedEnv(), { ...hooks, requirePool: true })),
     now,
     setTimer: deps.setTimer,
     clearTimer: deps.clearTimer,
@@ -484,6 +510,17 @@ export async function runSubscribe(opts, env = process.env, deps = {}) {
   const stateDir =
     deps.stateDir ??
     (typeof opts.state === "string" && opts.state !== "" ? dirname(opts.state) : null);
+  const localLoopId = (() => {
+    if (typeof deps.loopId === "string" && deps.loopId.trim() !== "") return deps.loopId.trim();
+    if (stateDir === null || stateDir === undefined || stateDir === "") return null;
+    try {
+      const stored = readFileSync(join(stateDir, STATE_FILES.loopId), "utf8").trim();
+      if (stored !== "") return stored;
+    } catch {
+      // Older state dir without loop.id falls back to its resolved path (matches board-session.mjs).
+    }
+    return resolve(stateDir);
+  })();
 
   // What `--supervisor=status` reads. A quiet board produces no events, so the
   // useful liveness facts are "when did we last open a stream" and "are we
@@ -533,6 +570,30 @@ export async function runSubscribe(opts, env = process.env, deps = {}) {
   };
   flushState(true);
 
+  configWatch = createSupervisorConfigManager({
+    opts,
+    env,
+    processEnv: deps.processEnv,
+    log,
+    intervalMs: deps.configWatchIntervalMs ?? opts?.configWatchIntervalMs,
+    onKindReload: ({ loopConfig: reloadedLoop }) => {
+      const nextDispatchEnabled =
+        deps.dispatchEnabled !== undefined
+          ? Boolean(deps.dispatchEnabled)
+          : Boolean(reloadedLoop.continueEnabled && reloadedLoop.eventContinueEnabled);
+      if (nextDispatchEnabled !== dispatchEnabled) {
+        dispatchEnabled = nextDispatchEnabled;
+        state.dispatchEnabled = dispatchEnabled;
+        flushState(true);
+        log(
+          dispatchEnabled
+            ? "subscribe: event dispatch enabled after config reload"
+            : "subscribe: event dispatch disabled after config reload (--continue=no or --event-continue=no)",
+        );
+      }
+    },
+  });
+
   // One connection attempt = one `taskctl events follow` child. It talks to the
   // local event hub, which owns the shared unfiltered board SSE connection (and
   // its reconnect ladder) for every unfiltered consumer on this host. Board discovery, the
@@ -557,103 +618,159 @@ export async function runSubscribe(opts, env = process.env, deps = {}) {
   let backoff = 1000;
   let firstTickDone = false;
 
-  while (!signal.aborted) {
-    let result;
-    try {
-      result = await streamEvents({
-        after: cursor,
-        idleMs: opts.sseIdleMs ?? SSE_SUBSCRIBE_IDLE_MS,
-        signal,
-        onOpen: () => {
-          backoff = 1000;
-          state.connectedAt = new Date(now()).toISOString();
-          state.nextAttemptAt = null;
-          flushState(true);
-          log("subscribe: connected");
-          // The boot worked: the subscriber reached the hub. A later crash is
-          // not a failed boot and is never delayed.
-          if (!firstTickDone) {
-            firstTickDone = true;
-            deps.onFirstTick?.();
-          }
-        },
-        onEvent: ({ id, data }) => {
-          cursor = advanceCursor(cursor, { id });
-          state.lastEventAt = new Date(now()).toISOString();
-          state.lastEventId = cursor;
-          flushState(false);
-          // TP-0125 — a card that left its claim cycle has an orphaned turn in
-          // the pool. The marker is written **unconditionally**: `classify` is
-          // only consulted while dispatch is enabled, and `isOwnWrite` would
-          // suppress the loop's own cancellation — both would leave a turn
-          // running after its card stopped being claimed. It is written before
-          // `scheduler.notify()` so the continue turn sees it; a write failure
-          // is a debug line, never a broken event stream.
-          if (stateDir !== null && stateDir !== undefined && stateDir !== "" && isInterruptActivity(data)) {
-            const written = requestInterrupt(stateDir, {
-              taskId: typeof data.task_id === "string" ? data.task_id : null,
-              card: null,
-              from: data.changes?.from ?? null,
-              to: data.changes?.to ?? null,
-              round: Number.isInteger(data.changes?.deliveryRound) ? data.changes.deliveryRound : null,
-              reason: "claim-cycle exit",
-              requestedBy: "subscribe",
-              requestedAt:
-                typeof data.created_at === "string" && data.created_at !== ""
-                  ? data.created_at
-                  : new Date(now()).toISOString(),
-            });
-            if (!written.ok) {
-              log(`subscribe: could not write an interrupt request: ${written.error}`, { level: "debug" });
+  try {
+    while (!signal.aborted) {
+      let result;
+      try {
+        result = await streamEvents({
+          after: cursor,
+          idleMs: opts.sseIdleMs ?? SSE_SUBSCRIBE_IDLE_MS,
+          signal,
+          onOpen: () => {
+            backoff = 1000;
+            state.connectedAt = new Date(now()).toISOString();
+            state.nextAttemptAt = null;
+            flushState(true);
+            log("subscribe: connected");
+            // The boot worked: the subscriber reached the hub. A later crash is
+            // not a failed boot and is never delayed.
+            if (!firstTickDone) {
+              firstTickDone = true;
+              deps.onFirstTick?.();
             }
-          }
-          if (
-            dispatchEnabled &&
-            classify(data, { agents: opts.agents, isLocalProject }) === "dispatch"
-          ) {
-            scheduler.notify();
-          }
-        },
-      });
-    } catch (err) {
-      result = { reason: "error", error: err instanceof Error ? err : new Error(String(err)) };
-    }
+          },
+          onEvent: ({ id, data }) => {
+            cursor = advanceCursor(cursor, { id });
+            state.lastEventAt = new Date(now()).toISOString();
+            state.lastEventId = cursor;
+            flushState(false);
+            // TP-0125 — a card that left its claim cycle has an orphaned turn in
+            // the pool. The marker is written **unconditionally**: `classify` is
+            // only consulted while dispatch is enabled, and `isOwnWrite` would
+            // suppress the loop's own cancellation — both would leave a turn
+            // running after its card stopped being claimed. It is written before
+            // `scheduler.notify()` so the continue turn sees it; a write failure
+            // is a debug line, never a broken event stream.
+            if (stateDir !== null && stateDir !== undefined && stateDir !== "" && isInterruptActivity(data)) {
+              const written = requestInterrupt(stateDir, {
+                taskId: typeof data.task_id === "string" ? data.task_id : null,
+                card: null,
+                from: data.changes?.from ?? null,
+                to: data.changes?.to ?? null,
+                round: Number.isInteger(data.changes?.deliveryRound) ? data.changes.deliveryRound : null,
+                reason: "claim-cycle exit",
+                requestedBy: "subscribe",
+                requestedAt:
+                  typeof data.created_at === "string" && data.created_at !== ""
+                    ? data.created_at
+                    : new Date(now()).toISOString(),
+              });
+              if (!written.ok) {
+                log(`subscribe: could not write an interrupt request: ${written.error}`, { level: "debug" });
+              }
+            }
+            // BM-12 — a mid-run supplement targets one running session on one host.
+            // Enqueue unconditionally (before `classify`/`isOwnWrite`, because Director
+            // writes are in `BOARD_ACTOR_IDS`), filtered strictly by `loop_id` so a
+            // second host never touches another host's run.
+            if (
+              stateDir !== null &&
+              stateDir !== undefined &&
+              stateDir !== "" &&
+              isSupplementRequestedActivity(data) &&
+              belongsToLoop(data.changes, { loopId: localLoopId, isLocalProject })
+            ) {
+              const enqueued = enqueueSupplement(stateDir, {
+                supplementId: data.changes?.supplement_id ?? null,
+                taskId: typeof data.task_id === "string" ? data.task_id : null,
+                sessionId: data.changes?.session_id ?? null,
+                dispatchGen: data.changes?.dispatch_gen ?? null,
+                seq: data.changes?.seq ?? null,
+                loopId: data.changes?.loop_id ?? null,
+                projectId: data.changes?.project_id ?? null,
+                requestedAt:
+                  typeof data.created_at === "string" && data.created_at !== ""
+                    ? data.created_at
+                    : new Date(now()).toISOString(),
+              });
+              if (!enqueued.ok) {
+                log(`subscribe: could not enqueue supplement mailbox entry: ${enqueued.error}`, { level: "debug" });
+              }
+            }
+            if (
+              dispatchEnabled &&
+              classify(data, { agents: opts.agents, isLocalProject }) === "dispatch"
+            ) {
+              scheduler.notify();
+            }
+          },
+        });
+      } catch (err) {
+        result = { reason: "error", error: err instanceof Error ? err : new Error(String(err)) };
+      }
 
-    if (signal.aborted || result.reason === "aborted") break;
-    if (result.reason === "shutdown") {
-      backoff = 1000;
-      log("subscribe: the board is shutting down; reconnecting");
-    } else if (result.reason === "idle") {
-      log("subscribe: idle timeout; reconnecting");
-    } else if (result.reason === "error") {
-      log(`subscribe: ${result.error?.message ?? "connection failed"}`);
+      if (signal.aborted || result.reason === "aborted") break;
+      if (result.reason === "shutdown") {
+        backoff = 1000;
+        log("subscribe: the board is shutting down; reconnecting");
+      } else if (result.reason === "idle") {
+        log("subscribe: idle timeout; reconnecting");
+      } else if (result.reason === "error") {
+        log(`subscribe: ${result.error?.message ?? "connection failed"}`);
+      }
+      state.reconnects += 1;
+      if (result.reason === "error") {
+        state.lastError = result.error?.message ?? "connection failed";
+        state.lastErrorAt = new Date(now()).toISOString();
+      }
+      state.nextAttemptAt = new Date(now() + backoff).toISOString();
+      flushState(true);
+      await sleepFor(backoff);
+      backoff = nextBackoff(backoff);
     }
-    state.reconnects += 1;
-    if (result.reason === "error") {
-      state.lastError = result.error?.message ?? "connection failed";
-      state.lastErrorAt = new Date(now()).toISOString();
-    }
-    state.nextAttemptAt = new Date(now() + backoff).toISOString();
+  } finally {
+    configWatch.stop();
+    state.nextAttemptAt = null;
     flushState(true);
-    await sleepFor(backoff);
-    backoff = nextBackoff(backoff);
+    scheduler.stop();
   }
-
-  state.nextAttemptAt = null;
-  flushState(true);
-  scheduler.stop();
   return 0;
 }
 
-/** One subscriber process, owning SIGINT/SIGTERM. */
+/** One subscriber process, owning SIGINT/SIGTERM and the Windows shutdown control channel. */
 export async function runOnce(opts, env = process.env, deps = {}) {
   const controller = new AbortController();
   const stop = () => controller.abort();
+  const stateDir =
+    deps.stateDir ??
+    (typeof opts.state === "string" && opts.state !== "" ? dirname(opts.state) : null);
+  const localLoopId = (() => {
+    if (typeof deps.loopId === "string" && deps.loopId.trim() !== "") return deps.loopId.trim();
+    if (stateDir === null || stateDir === undefined || stateDir === "") return null;
+    try {
+      const stored = readFileSync(join(stateDir, STATE_FILES.loopId), "utf8").trim();
+      if (stored !== "") return stored;
+    } catch {
+      // Older state dir without loop.id falls back to its resolved path (matches board-session.mjs).
+    }
+    return resolve(stateDir);
+  })();
+  const control =
+    stateDir !== null && stateDir !== ""
+      ? watchShutdownControl({
+          dir: stateDir,
+          name: "subscribe",
+          pid: process.pid,
+          ...(deps.shutdownPollMs === undefined ? {} : { pollMs: deps.shutdownPollMs }),
+          onShutdown: stop,
+        })
+      : null;
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
   try {
     return await runSubscribe(opts, env, { ...deps, controller });
   } finally {
+    control?.stop();
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
   }
@@ -684,7 +801,8 @@ export async function main(argv, env = process.env, io = {}) {
   // hub is delayed before the service manager restarts it. It also declares its
   // lifetime to the crash guard: the CLI dispatches this entry, and its one-shot
   // stream rule must not exit 0 on a closed reader.
-  const log = createLogger(opts);
+  const processEnv = io.processEnv ?? env;
+  const log = createLogger(opts, processEnv);
   const boot = beginBootHealth({
     path: statePathsForDir(dirname(String(opts.state))).health,
     log,
@@ -692,7 +810,7 @@ export async function main(argv, env = process.env, io = {}) {
   });
   const unregisterLongLived = registerLongLivedEntry();
   try {
-    const code = await runOnce(opts, env, { log, onFirstTick: boot.noteFirstTick });
+    const code = await runOnce(opts, env, { log, onFirstTick: boot.noteFirstTick, processEnv });
     const { delayMs } = boot.settle(code);
     if (delayMs > 0) {
       // `settle` has already logged `crash_loop`; the sleep delays the restart.

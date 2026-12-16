@@ -88,6 +88,8 @@ describe("lane board surface", () => {
       "project dir",
       "relation list",
       "role list",
+      "supplement get",
+      "supplement list",
       // writes — the decision and the release
       "comment add",
       "intake complete",
@@ -98,6 +100,7 @@ describe("lane board surface", () => {
       "issue move",
       "issue update",
       "relation add",
+      "steer",
     ].sort());
   });
 

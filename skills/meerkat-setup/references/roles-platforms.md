@@ -1,9 +1,13 @@
 # Roles across agent platforms
 
-Step 3. A role is a standalone skill; **installation location is the routing**. There is no
-roles root and no platform-mapping config key. The install record in
-`<config root>/roles.json` (`recorded_on`) is a **projection** setup maintains: it is
-reconciled with disk and drift is reported, but it never routes a claim.
+Step 3. A role is a standalone skill; **install location no longer decides routing**. The
+installer installs all standard role skills (`developer`, `tester`, `reviewer`, `worker`) across
+every loop platform in `--target` (`claude`, `codex`, `pi`, `antigravity`) so each platform can
+execute any role and serve as a fallback. Actual platform and model routing is decided by **LLM
+routing rules** (board UI `Agents → Routing rules`, B28, with one-click initialization) and
+per-card `assignee_kind`. There is no roles root and no platform-mapping config key in
+`roles.json`. The install record in `<config root>/roles.json` (`recorded_on`) is a **projection**
+setup maintains: it is reconciled with disk and drift is reported, but it never routes a claim.
 
 ## What detection reports
 
@@ -17,22 +21,24 @@ is a write.
 
 ## The choice
 
-Show each kind's facts. If every role already sits on one available kind and the user asked
-for no move, report that placement as `unchanged` and ask nothing. Otherwise recommend **one
-kind for all roles** — one supervisor per machine, chosen as the kind whose capabilities best
-cover the team. Explain the two options: **one kind for all roles (recommended)** means one
-supervisor and every role claims there; if that kind is unavailable, nothing is claimed.
-**Split across kinds** needs the explicit `--supervisor-actor-kinds`, and more than one
-supervisor risks racing for the same cards; it never happens by default.
+Show each kind's facts. Recommend **keeping role skills installed across all active loop
+platforms and managing platform/model preferences through B28 LLM routing rules** (`Agents →
+Routing rules`, one-click initialization) — still with **one supervisor per machine**. If the
+user's goal is to route a role to a specific platform or model, direct them to B28 LLM routing
+rules or per-card `assignee_kind` rather than moving skill directories around.
 
-Ask **which kinds carry which role skills**. The user may accept the recommendation, name a
-move, or decline and keep one platform. Never assign a role to a platform the user did not
-approve, and say the cost plainly: a role installed on no available kind is **not claimed at
-all**. A kind reported `available: false` has no director skill, so it must not receive a
-role until the team skills are installed.
+If every role already sits on the active platforms and the user asked for no file-level move,
+report that placement as `unchanged` and ask nothing. Only when the user explicitly asks to
+change disk placement, ask **which kinds carry which role skills** and explain the options:
+**all active loop platforms + B28 routing rules (recommended)** vs **restricting/splitting disk
+carriers** (`--supervisor-actor-kinds` still names one primary supervisor; more than one
+supervisor risks racing for the same cards). Never assign or remove a role on a platform the user
+did not approve, and say the cost plainly: a role installed on no available kind is **not claimed
+at all**.
 
-`director`, `meerkat-chat` and `meerkat-setup` follow the primary kind. Do not move
-them; `taskctl role migrate` handles role skills only.
+`director` follows the primary kind and is not moved by this step; `meerkat-chat`,
+`meerkat-setup` and `coding-init` install across every loop kind in `--target`.
+`taskctl role migrate` handles role skills only.
 
 ## Moving a role
 

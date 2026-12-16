@@ -37,11 +37,12 @@ import {
   legacyActivityQuery,
   pathFor,
   readActivityQuery,
+  readAgentsTab,
   routeFor,
 } from "../lib/route.js";
 
 import { activity, applyActivityQuery } from "./activity.js";
-import { applyAgentsRole, setSelectedRole } from "./agents.js";
+import { applyAgentsQuery, setAgentsTab, setSelectedRole } from "./agents.js";
 import { mirrorView, view } from "./ui.js";
 
 /** `history.replaceState` for the reader's normalisations — a no-op without a
@@ -77,10 +78,12 @@ export function navigate(next, paramsOrLocation, locationOrHistory, maybeHistory
   if (next === "activity") {
     query = activityQuery(activity.filters);
   } else if (next === "agents") {
-    // A nav press passes no `role` → clears selection (overview face);
-    // a sidebar roster press passes `{ role: name }` → lands scoped to `name`.
+    // A nav press passes no `role` / `tab` → clears selection to overview face;
+    // a sidebar roster press passes `{ role: name }` → lands on overview scoped to `name`;
+    // `{ tab: "routing" }` lands on the B28.3 routing rules sub-tab.
     const role = setSelectedRole(params.role ?? null);
-    query = agentsQuery(role);
+    const tab = setAgentsTab(params.tab ?? "overview");
+    query = agentsQuery({ role, tab });
   }
   const target = pathFor(next) + query;
   const current = `${location?.pathname ?? ""}${location?.search ?? ""}`;
@@ -132,9 +135,17 @@ export function applyLocation(location = globalThis.location, history = globalTh
     return "activity";
   }
 
+  if (route.alias && readAgentsTab(search) === "routing") {
+    const { role, tab } = applyAgentsQuery(search);
+    const query = agentsQuery({ role, tab });
+    mirrorView("agents");
+    replace(history, pathFor("agents") + query + hash);
+    return "agents";
+  }
+
   mirrorView(route.view);
   if (route.view === "activity") applyActivityQuery(search);
-  if (route.view === "agents") applyAgentsRole(search);
+  if (route.view === "agents") applyAgentsQuery(search);
 
   if (route.canonical !== null) {
     // The feed's and agents' queries are part of their addresses and ride with
@@ -143,7 +154,7 @@ export function applyLocation(location = globalThis.location, history = globalTh
       route.view === "activity"
         ? search
         : route.view === "agents"
-          ? agentsQuery(applyAgentsRole(search))
+          ? agentsQuery(applyAgentsQuery(search))
           : "";
     replace(history, route.canonical + preservedSearch + hash);
   }

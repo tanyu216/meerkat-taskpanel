@@ -47,7 +47,7 @@ const AGENT = "alice";
 
 /** Actor kind → {dot-dir, has detection of which generated forms exist}. */
 const KINDS = {
-  claude: { dir: ".claude", hook: ".claude/hooks/meerkat-taskpanel-session-start.sh", shim: ".claude/bin/taskctl" },
+  claude: { dir: ".claude", hook: ".claude/hooks/meerkat-taskpanel-session-start.mjs", shim: ".claude/bin/taskctl" },
   codex: { dir: ".codex", hook: null, shim: ".codex/bin/taskctl" },
   pi: { dir: ".agents", hook: null, shim: ".agents/bin/taskctl" },
 };
@@ -149,7 +149,7 @@ function freshLog(name) {
 
 function installKind(kind) {
   const res = run(
-    [join(ROOT, "install.sh"), "--target", kind, "--prefix", ctx.home, "--agent-name", AGENT, "--skip-node-check"],
+    [process.execPath, join(ROOT, "scripts", "install", "cli.mjs"), "--target", kind, "--prefix", ctx.home, "--agent-name", AGENT, "--skip-node-check"],
     {
       env: {
         MEERKAT_TASKPANEL_TARGET_HOME: ctx.home,
@@ -161,6 +161,7 @@ function installKind(kind) {
         MEERKAT_TASKPANEL_SUPERVISOR: "none",
         // Agent-only installs keep the per-kind config out of the checkout.
         MEERKAT_TASKPANEL_CONFIG_DIR: join(ctx.home, "kind-config"),
+        MEERKAT_TASKPANEL_ENV_FILE: join(ctx.home, "kind-config", ".env"),
       },
     },
   );
@@ -194,7 +195,7 @@ function checkSessionStart() {
 
   check(section, "lists candidates through the shim (argv + output) and prints the eight rules", () => {
     const log = freshLog("session-start");
-    const res = run(["bash", hookPath], { env: { FAKE_SHIM_LOG: log, FAKE_SHIM_CANDIDATES: "T-1,T-2" } });
+    const res = run([process.execPath, hookPath], { env: { FAKE_SHIM_LOG: log, FAKE_SHIM_CANDIDATES: "T-1,T-2" } });
     if (res.status !== 0) return `exit ${res.status}; stderr=${JSON.stringify(res.stderr)}`;
     const calls = readJsonl(log);
     const want = ["issue", "candidates", "--assignee", AGENT];
@@ -211,7 +212,7 @@ function checkSessionStart() {
 
   check(section, "non-fatal: a failing shim still exits 0", () => {
     const log = freshLog("session-start-fail");
-    const res = run(["bash", hookPath], { env: { FAKE_SHIM_LOG: log, FAKE_SHIM_EXIT: "3" } });
+    const res = run([process.execPath, hookPath], { env: { FAKE_SHIM_LOG: log, FAKE_SHIM_EXIT: "3" } });
     return res.status === 0 ? null : `exit ${res.status} (the hook must never block a session)`;
   }, "shim exit 3 → hook exit 0");
 
@@ -221,7 +222,7 @@ function checkSessionStart() {
     writeFileSync(backup, readFileSync(shimPath));
     rmSync(shimPath);
     try {
-      const res = run(["bash", hookPath]);
+      const res = run([process.execPath, hookPath]);
       if (res.status !== 0) return `exit ${res.status}; stderr=${JSON.stringify(res.stderr)}`;
       if (!/taskctl shim or node not found/.test(res.stdout)) return `fallback text absent: ${JSON.stringify(res.stdout)}`;
       if (!res.stdout.includes(shimPath)) return "fallback did not name the absolute shim path (must be PATH-independent)";

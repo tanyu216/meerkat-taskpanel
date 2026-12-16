@@ -185,15 +185,35 @@ export function legacyActivityQuery(hash) {
 
 /* ----------------------------------------------------------- B28 agents query */
 
+/** The two B28 Agents sub-tabs (`design/fidelity-llm-routing.md` §1.1). */
+export const AGENTS_TABS = Object.freeze(["overview", "routing"]);
+
 /**
- * Format the Agents view's optional `?role=<name>` query (`""` for overview).
+ * Normalize an Agents sub-tab parameter (`"routing"` or `"overview"`).
  *
- * @param {string|null|undefined} role
+ * @param {unknown} tab
+ * @returns {"overview"|"routing"}
+ */
+export function normalizeAgentsTab(tab) {
+  return tab === "routing" ? "routing" : "overview";
+}
+
+/**
+ * Format the Agents view's optional `?role=<name>&tab=routing` query (`""` for default overview).
+ * Accepts either the legacy `role` string/null or `{ role, tab }`.
+ *
+ * @param {string|{role?: string|null, tab?: string|null}|null|undefined} roleOrOptions
  * @returns {string}
  */
-export function agentsQuery(role) {
-  const value = typeof role === "string" ? role.trim() : "";
-  return value === "" ? "" : `?role=${encodeURIComponent(value)}`;
+export function agentsQuery(roleOrOptions) {
+  const isObj = roleOrOptions !== null && typeof roleOrOptions === "object";
+  const rawRole = isObj ? roleOrOptions.role : roleOrOptions;
+  const tab = isObj ? normalizeAgentsTab(roleOrOptions.tab) : "overview";
+  const role = typeof rawRole === "string" ? rawRole.trim() : "";
+  const parts = [];
+  if (role !== "") parts.push(`role=${encodeURIComponent(role)}`);
+  if (tab === "routing") parts.push("tab=routing");
+  return parts.length === 0 ? "" : `?${parts.join("&")}`;
 }
 
 /**
@@ -216,4 +236,37 @@ export function readAgentsRole(source) {
     role = value === "" ? null : value;
   }
   return role;
+}
+
+/**
+ * Parse `?tab=routing|overview` out of a location search string (defaults to `"overview"`).
+ *
+ * @param {unknown} source
+ * @returns {"overview"|"routing"}
+ */
+export function readAgentsTab(source) {
+  const rest = String(source ?? "").replace(/^\?/, "");
+  let tab = "overview";
+  for (const pair of rest.split("&")) {
+    if (pair === "") continue;
+    const eq = pair.indexOf("=");
+    const rawKey = eq === -1 ? pair : pair.slice(0, eq);
+    const rawValue = eq === -1 ? "" : pair.slice(eq + 1);
+    if (decode(rawKey) !== "tab") continue;
+    tab = normalizeAgentsTab(decode(rawValue).trim());
+  }
+  return tab;
+}
+
+/**
+ * Parse both Agents query slots (`role` and `tab`) from a location search string.
+ *
+ * @param {unknown} source
+ * @returns {{role: string|null, tab: "overview"|"routing"}}
+ */
+export function readAgentsQuery(source) {
+  return {
+    role: readAgentsRole(source),
+    tab: readAgentsTab(source),
+  };
 }

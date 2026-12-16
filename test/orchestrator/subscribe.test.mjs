@@ -21,8 +21,10 @@ import {
   createDispatchScheduler,
   followArgs,
   nextBackoff,
+  runOnce,
   runSubscribe,
 } from "../../src/orchestrator/subscribe.mjs";
+import { shutdownControlPath, writeShutdownRequest } from "../../src/foundation/shutdown-control.mjs";
 
 const activity = (event, overrides = {}) => ({
   event,
@@ -489,7 +491,7 @@ describe("loop/subscribe — runtime state", () => {
       log: () => {},
       now: () => clock.t,
       stateDir: "/state",
-      subscribeStatePath: "/state/subscribe.state.json",
+      subscribeStatePath: join("/state", "subscribe.state.json"),
       writeSubscribeState: (path, state) => writes.push({ path, state }),
       streamEvents: async ({ onOpen, onEvent }) => {
         clock.t = 1_000;
@@ -507,7 +509,7 @@ describe("loop/subscribe — runtime state", () => {
       sleep: async () => {},
     });
 
-    assert.equal(writes[0].path, "/state/subscribe.state.json");
+    assert.equal(writes[0].path, join("/state", "subscribe.state.json"));
     assert.equal(writes[0].state.version, 1);
     assert.equal(writes[0].state.pid, process.pid);
     const connected = writes.find((write) => write.state.connectedAt !== null);
@@ -928,5 +930,47 @@ describe("the loop consumes the local event hub", () => {
       "--after",
       "12",
     ]);
+  });
+
+  it("stops runOnce gracefully when a matching shutdown control file arrives", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "tp-subscribe-stop-"));
+    try {
+      const code = await runOnce(
+        { agents: ["linus"], state: join(stateDir, "supervisor.state.json"), sseIdleMs: 1_000 },
+        {},
+        {
+          stateDir,
+          shutdownPollMs: 15,
+          dispatchEnabled: false,
+          loopConfig: { continueEnabled: false, eventContinueEnabled: false },
+          log: () => {},
+          writeSubscribeState: () => {},
+          streamEvents: async ({ signal }) => {
+            writeShutdownRequest(shutdownControlPath(stateDir, "subscribe"), {
+              pid: process.pid,
+              reason: "win32_stop",
+            });
+            await new Promise((resolve) => {
+              if (signal.aborted) return resolve();
+              const keepalive = setTimeout(resolve, 2_000);
+              signal.addEventListener(
+                "abort",
+                () => {
+                  clearTimeout(keepalive);
+                  resolve();
+                },
+                { once: true },
+              );
+            });
+            return { reason: "aborted" };
+          },
+          runContinue: async () => {},
+          sleep: async () => {},
+        },
+      );
+      assert.equal(code, 0);
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+    }
   });
 });

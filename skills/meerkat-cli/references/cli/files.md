@@ -20,7 +20,7 @@ one record per line.
 
 | Command | Purpose |
 |---|---|
-| `relation add …` | Add an edge. For `parent`, **the task you name is the parent**, and only an `epic` may be one. |
+| `relation add …` | Add an edge. For `parent`, **the task you name is the parent**, and only a container (`epic` or `evolution`) may be one (`evolution` parents `task` only). |
 | `relation remove …` | Remove it (the id from `relation list`). |
 | `relation list …` | Edges, children, ancestors, blockers. |
 

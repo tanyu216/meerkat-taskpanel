@@ -8,10 +8,11 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
+import { prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
 const { makeTempDir, runInstall, cleanup } = createInstallHarness({
@@ -22,9 +23,7 @@ after(cleanup);
 
 /** An executable fake agent CLI that does nothing and exits 0. */
 function makeFakeCli(binDir, name) {
-  const dest = join(binDir, name);
-  writeFileSync(dest, "#!/usr/bin/env bash\nexit 0\n", "utf8");
-  chmodSync(dest, 0o755);
+  writeFakeCli(binDir, name, "process.exit(0);");
 }
 
 /**
@@ -33,7 +32,7 @@ function makeFakeCli(binDir, name) {
  */
 function envFor(bin, extra = {}) {
   return {
-    PATH: `${bin}:${process.env.PATH}`,
+    PATH: prependPath(bin),
     MEERKAT_TASKPANEL_CONFIG_DIR: "",
     ...extra,
   };
@@ -120,21 +119,21 @@ describe("per-kind config — the install-time kind order", () => {
     }
   });
 
-  it("--target all writes claude,codex,pi", () => {
+  it("--target all writes claude,codex,pi,antigravity", () => {
     const home = makeTempDir();
     const bin = makeTempDir();
     const programRoot = makeTempDir();
-    for (const name of ["claude", "codex", "pi", "openclaw"]) makeFakeCli(bin, name);
+    for (const name of ["claude", "codex", "pi", "antigravity", "openclaw"]) makeFakeCli(bin, name);
 
     const run = runInstall(
       ["--target", "all", "--no-server", "--prefix", home],
       envFor(bin, { MEERKAT_TASKPANEL_REPO: programRoot }),
     );
     assert.equal(run.status, 0, run.stderr);
-    for (const kind of ["claude", "codex", "pi"]) {
+    for (const kind of ["claude", "codex", "pi", "antigravity"]) {
       assert.match(
         readFileSync(join(programRoot, `.env.${kind}`), "utf8"),
-        /^MEERKAT_TASKPANEL_AGENT_KIND_ORDER=claude,codex,pi$/m,
+        /^MEERKAT_TASKPANEL_AGENT_KIND_ORDER=claude,codex,pi,antigravity$/m,
         `${kind}: the normalized target order is persisted`,
       );
     }
@@ -142,13 +141,13 @@ describe("per-kind config — the install-time kind order", () => {
 
   it("--supervisor-actor-kinds moves the primary to the front", () => {
     const bin = makeTempDir();
-    for (const name of ["claude", "codex", "pi", "openclaw"]) makeFakeCli(bin, name);
+    for (const name of ["claude", "codex", "pi", "antigravity", "openclaw"]) makeFakeCli(bin, name);
     const run = runInstall(
       ["--target", "all", "--no-server", "--dry-run", "--supervisor=enable", "--supervisor-actor-kinds", "codex"],
       envFor(bin),
     );
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /^install\.sh: agent kind order: codex,claude,pi$/m);
+    assert.match(run.stdout, /^install\.sh: agent kind order: codex,claude,pi,antigravity$/m);
   });
 });
 

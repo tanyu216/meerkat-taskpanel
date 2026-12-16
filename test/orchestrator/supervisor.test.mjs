@@ -19,11 +19,13 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
+
+import { mergeEnv, rmSyncSafe, skipOnWindows } from "../helpers/cross-platform.mjs";
 
 import { repoRoot } from "../../src/foundation/runtime-locator.mjs";
 
@@ -1007,6 +1009,8 @@ describe("buildQuestionPrompt (pure)", () => {
     assert.match(text, /--kind note/);
     assert.match(text, /issue move T-1 todo/);
     assert.match(text, /awaiting --awaiting-reason/);
+    assert.match(text, /docs\/agents\/decision-policy\.md/, "checks project decision policy before E1-E5 escalation");
+    assert.match(text, /two or more answers stay defensible/i, "names the facts-first unsure criterion");
     assert.match(text, /never use --as-human/);
     assert.match(text, /Never move a card to done/);
     assert.match(text, /Director skill: \/roles\/meerkat-director\/SKILL\.md/);
@@ -1064,6 +1068,8 @@ describe("buildQuestionPrompt (pure)", () => {
     assert.match(intake, /taskctl issue list --meta intake_request=r-1 --json/);
     assert.match(intake, /--meta intake_request=r-1 --idem "intake\|r-1\|<n>"/);
     assert.match(intake, /--reporter "Terry"/);
+    assert.match(intake, /docs\/agents\/create-card\.md/, "checks project create-card rules for acceptance_mode");
+    assert.match(intake, /--kind evolution --status backlog/, "routes universal/multi-round outcomes to a backlog evolution draft");
     assert.match(intake, /taskctl intake complete r-1 --created <refs>/);
     assert.match(intake, /taskctl intake fail r-1 --reason/);
     assert.match(intake, /--agent Director --actor-kind claude/);
@@ -2826,7 +2832,7 @@ describe("parseArgs — the project map", () => {
       ...ENV,
       MEERKAT_TASKPANEL_CONFIG_DIR: "/maps",
     });
-    assert.equal(opts.projectsJson, join("/maps", "projects.json"));
+    assert.equal(opts.projectsJson, join(resolve("/maps"), "projects.json"));
 
     const plain = parseArgs(["--actor-kind", "pi", "--once"], ENV);
     assert.equal(plain.projectsJson, join(repoRoot(), "projects.json"));
@@ -2841,19 +2847,22 @@ describe("parseArgs — the project map", () => {
 
   it("defaults the SLA ledger beside the state file, and follows a custom one", () => {
     const cfg = { ...ENV, MEERKAT_TASKPANEL_CONFIG_DIR: "/maps" };
-    assert.equal(parseArgs(["--actor-kind", "claude", "--once"], cfg).slaLedger, "/maps/loop/sla-ledger.json");
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], cfg).slaLedger,
+      join(resolve("/maps"), "loop", "sla-ledger.json"),
+    );
     const moved = parseArgs(["--actor-kind", "claude", "--once", "--state", "/tmp/state.json"], ENV);
-    assert.equal(moved.slaLedger, "/tmp/sla-ledger.json", "one directory remembers everything");
+    assert.equal(moved.slaLedger, join("/tmp", "sla-ledger.json"), "one directory remembers everything");
     assert.equal(parseArgs(["--actor-kind", "claude", "--once", "--sla-ledger=/tmp/l.json"], ENV).slaLedger, "/tmp/l.json");
   });
 
   it("defaults the workflow ledger beside the state file, and follows a custom one", () => {
     assert.equal(
       parseArgs(["--actor-kind", "claude", "--once"], { ...ENV, MEERKAT_TASKPANEL_CONFIG_DIR: "/maps" }).workflowLedger,
-      "/maps/loop/workflow-ledger.json",
+      join(resolve("/maps"), "loop", "workflow-ledger.json"),
     );
     const moved = parseArgs(["--actor-kind", "claude", "--once", "--state", "/tmp/state.json"], ENV);
-    assert.equal(moved.workflowLedger, "/tmp/workflow-ledger.json");
+    assert.equal(moved.workflowLedger, join("/tmp", "workflow-ledger.json"));
     assert.equal(
       parseArgs(["--actor-kind", "claude", "--once", "--workflow-ledger=/tmp/w.json"], ENV).workflowLedger,
       "/tmp/w.json",
@@ -2982,7 +2991,7 @@ describe("parseArgs — the host CPU pause threshold", () => {
         "the environment outranks the per-kind config",
       );
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -3060,7 +3069,7 @@ describe("parseArgs — BM-10 semantic turn watchdog budgets", () => {
       assert.equal(envWins.turnIdleMs, 90_000);
       assert.equal(envWins.turnToolMs, 300_000);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
 
     for (const bad of ["-1", "NaN", "12.5", "100ms", "abc", ""]) {
@@ -3087,7 +3096,7 @@ describe("the SLA ledger file", () => {
     return dir;
   }
   after(() => {
-    for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+    for (const dir of tempDirs) rmSyncSafe(dir);
   });
 
   it("round-trips through a file", () => {
@@ -3257,7 +3266,7 @@ describe("defaultRepo — the board a supervisor drives", () => {
     return dir;
   }
   after(() => {
-    for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+    for (const dir of tempDirs) rmSyncSafe(dir);
   });
 
   const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -3277,7 +3286,7 @@ describe("defaultRepo — the board a supervisor drives", () => {
     const dir = tempDir("meerkat-defaultrepo-agent-");
     const config = join(dir, "meerkat-taskpanel.env");
     writeFileSync(config, "MEERKAT_TASKPANEL_CLAIM_UNASSIGNED=no\nMEERKAT_TASKPANEL_REPO=/checkout/board\n", "utf8");
-    assert.equal(defaultRepo(config, join(dir, "meerkat-taskpanel")), "/checkout/board");
+    assert.equal(defaultRepo(config, join(dir, "meerkat-taskpanel")), resolve("/checkout/board"));
   });
 
   it("falls back to the executor's own directory when nothing is recorded", () => {
@@ -3290,8 +3299,8 @@ describe("defaultRepo — the board a supervisor drives", () => {
   it("lets --repo override both, with --cli following it", () => {
     assert.equal(parseArgs(["--actor-kind", "codex", "--once"], { HOME: "/home/alice" }).repo, REPO);
     const opts = parseArgs(["--actor-kind", "codex", "--once", "--repo", "/tmp/board"], { HOME: "/home/alice" });
-    assert.equal(opts.repo, "/tmp/board");
-    assert.equal(opts.cli, "/tmp/board/src/cli/index.mjs");
+    assert.equal(opts.repo, resolve("/tmp/board"));
+    assert.equal(opts.cli, join(resolve("/tmp/board"), "src", "cli", "index.mjs"));
   });
 });
 
@@ -3314,7 +3323,7 @@ describe("wake-cwd — the directory a woken worker runs in", () => {
     return dir;
   }
   after(() => {
-    for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+    for (const dir of tempDirs) rmSyncSafe(dir);
   });
 
   /** A map file (in a fresh temp dir) holding the given entries. */
@@ -3442,7 +3451,7 @@ describe("the scheduler's two clocks", () => {
       assert.equal(opts.continueInterval, 240);
       assert.equal(opts.pingInterval, 90);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -3471,7 +3480,7 @@ describe("the scheduler's two clocks", () => {
 
   it("places the continue lock beside the state file, never inside it", () => {
     const opts = parseArgs(["--actor-kind", "claude", "--state", "/tmp/state.json"], ENV);
-    assert.equal(opts.continueState, "/tmp/continue.state.json");
+    assert.equal(opts.continueState, join("/tmp", "continue.state.json"));
     assert.notEqual(opts.continueState, opts.state);
   });
 });
@@ -3497,7 +3506,8 @@ async function waitUntil(predicate, ms = 3_000) {
 }
 
 describe("the ping is the pool's single kill authority", () => {
-  it("SIGTERMs once, then SIGKILLs a pool that survives, and acts no further", async () => {
+  it("SIGTERMs once, then SIGKILLs a pool that survives, and acts no further", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
     const dir = mkdtempSync(join(tmpdir(), "tp-ping-kill-"));
     // A SIGTERM-trapping pool: the blocked-pool case the second signal exists for.
     const child = spawn(
@@ -3547,7 +3557,7 @@ describe("the ping is the pool's single kill authority", () => {
         "--log",
         logPath,
       ];
-      const env = { ...process.env, HOME: dir };
+      const env = mergeEnv(process.env, { HOME: dir, USERPROFILE: dir });
       const io = { out: () => {}, err: () => {} };
 
       assert.equal(await supervisorMain(argv, env, io), 0);
@@ -3571,7 +3581,7 @@ describe("the ping is the pool's single kill authority", () => {
       } catch {
         /* already gone */
       }
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 });
@@ -3586,7 +3596,7 @@ describe("the resident session pool surface", () => {
   // supply the defaults this block asserts (and the retired keys it expects to reject).
   const configDir = mkdtempSync(join(tmpdir(), "tp-session-pool-config-"));
   const ENV = { HOME: "/home/alice", MEERKAT_TASKPANEL_CONFIG_DIR: configDir };
-  after(() => rmSync(configDir, { recursive: true, force: true }));
+  after(() => rmSyncSafe(configDir));
 
   it("selects session mode, and refuses a one-shot selector beside it", () => {
     const opts = parseArgs(["--actor-kind", "claude", "--session"], ENV);
@@ -3640,7 +3650,7 @@ describe("the resident session pool surface", () => {
       ],
       ENV,
     );
-    assert.equal(flagged.sessionState, "/tmp/sessions.json");
+    assert.equal(flagged.sessionState, resolve("/tmp/sessions.json"));
     assert.equal(flagged.sessionMaxAgeMs, 3_600_000);
     assert.equal(flagged.sessionPollMs, 250);
     assert.equal(flagged.sessionPoolMax, 3);
@@ -3670,7 +3680,7 @@ describe("the resident session pool surface", () => {
       );
       assert.equal(overriding.projectConcurrency, 3);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -3775,7 +3785,7 @@ describe("the concurrency cap", () => {
       });
       assert.equal(envWins.maxConcurrency, 5);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
 
     const flagged = parseArgs(["--actor-kind", "claude", "--max-concurrency", "2"], {
@@ -3808,7 +3818,7 @@ describe("the concurrency cap", () => {
       const explicit = parseArgs(["--actor-kind", "claude", "--config", join(dir, "explicit.env")], env);
       assert.equal(explicit.maxConcurrency, 9);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -3822,7 +3832,7 @@ describe("the concurrency cap", () => {
       });
       assert.equal(opts.maxConcurrency, DEFAULT_MAX_CONCURRENCY);
     } finally {
-      rmSync(home, { recursive: true, force: true });
+      rmSyncSafe(home);
     }
   });
 
@@ -3835,7 +3845,7 @@ describe("the concurrency cap", () => {
       const explicit = parseArgs(["--actor-kind", "claude", "--config", join(dir, "explicit.env")], env);
       assert.equal(explicit.config, join(dir, "explicit.env"));
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -3968,7 +3978,7 @@ describe("parseArgs — the writer identity and roles root", () => {
       assert.deepEqual(agentsFor({ USER: "user", LOGNAME: "logname" }), ["user"]);
       assert.deepEqual(agentsFor({ TASKCTL_AGENT: "task", USER: "user" }), ["task"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -3977,17 +3987,17 @@ describe("parseArgs — the writer identity and roles root", () => {
       ["--actor-kind", "claude", "--home", "/h", "--roles-dir", "/team"],
       {},
     );
-    assert.equal(flag.rolesDir, "/team");
+    assert.equal(flag.rolesDir, resolve("/team"));
     const env = parseArgs(
       ["--actor-kind", "claude", "--home", "/h"],
       { MEERKAT_TASKPANEL_ROLES_DIR: "/env-team" },
     );
-    assert.equal(env.rolesDir, "/env-team");
+    assert.equal(env.rolesDir, resolve("/env-team"));
   });
 
   it("exposes the director skill path for every actor kind", () => {
     const paths = agentPaths("/home/alice", "pi");
-    assert.equal(paths.directorSkill, "/home/alice/.agents/skills/director");
+    assert.equal(paths.directorSkill, join("/home/alice", ".agents", "skills", "director"));
     assert.equal(Object.hasOwn(paths, "loopRoles"), false, "roles no longer live in the skill tree");
   });
 });
@@ -4040,7 +4050,7 @@ describe("daemon shutdown — the in-flight continue is drained, never abandoned
       assert.ok(elapsed >= 50, `it waits for the drain bound, not less (${elapsed}ms)`);
       assert.ok(elapsed < 3000, `the drain is bounded (${elapsed}ms)`);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 
@@ -4068,7 +4078,7 @@ describe("daemon shutdown — the in-flight continue is drained, never abandoned
       assert.equal(exited, 0);
       assert.ok(Date.now() - begin < 1000, "an empty drain does not wait out the bound");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     }
   });
 });

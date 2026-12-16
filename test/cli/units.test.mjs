@@ -305,7 +305,7 @@ describe("cli/commands — the registry", () => {
       // supervisor's pending scan and the decision lane's two answers.
       // `skill` is BM-15's foreign-skill origin ledger (TP-0589): host-local state,
       // never a board request, beside `role`.
-      ["project", "issue", "comment", "relation", "intake", "attachment", "session", "actors", "labels", "report", "export", "token", "sla", "events", "role", "skill", "worktree"],
+      ["project", "issue", "comment", "relation", "intake", "attachment", "session", "supplement", "actors", "labels", "report", "export", "token", "sla", "events", "role", "skill", "worktree", "llm"],
     );
     for (const { group, command } of allCommands()) {
       assert.equal(
@@ -342,6 +342,7 @@ describe("cli/commands — the registry", () => {
       "run",
       "subscribe",
       "pool",
+      "steer",
     ]);
     assert.equal(groups.some((group) => group.name === "loop"), false, "the loop group must be gone");
   });

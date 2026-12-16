@@ -18,9 +18,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
+import { createFileLinkOrSkip } from "../helpers/cross-platform.mjs";
 
 import {
   hasLegacyState,
+  isNestedDir,
   liveHolders,
   migrateLoopState,
   selectLegacySource,
@@ -228,12 +230,27 @@ describe("state-dir migration — migrateLoopState", () => {
     assert.ok(lines.some((line) => line.includes("would move")));
   });
 
-  it("refuses a symlinked source entry", () => {
+  it("refuses a symlinked source entry", (t) => {
     const { from, to } = fixture();
-    symlinkSync(join(from, "cards.queue.json"), join(from, "linked.json"));
+    if (!createFileLinkOrSkip(t, join(from, "cards.queue.json"), join(from, "linked.json"))) return;
     const result = migrateLoopState({ from, to });
     assert.equal(result.ok, false);
     assert.match(result.reason, /symlink/);
     assert.equal(existsSync(to), false);
+  });
+
+  it("detects nested directories using platform path separators and win32 case-folding", () => {
+    assert.equal(
+      isNestedDir("C:\\Users\\Tester\\loop\\old", "c:\\users\\tester\\loop", { platform: "win32" }),
+      true,
+    );
+    assert.equal(
+      isNestedDir("C:\\Users\\tester\\loop-old", "C:\\Users\\tester\\loop", { platform: "win32" }),
+      false,
+    );
+    assert.equal(
+      isNestedDir("/home/tester/loop/sub", "/home/tester/loop", { platform: "linux", sep: "/" }),
+      true,
+    );
   });
 });

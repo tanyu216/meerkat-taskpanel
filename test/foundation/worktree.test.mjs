@@ -12,14 +12,17 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
+
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 
 import {
   WORKTREE_CODES,
   createSessionWorktree,
   findSessionWorktree,
   isMerged,
+  isUnder,
   leaveSessionWorktree,
   listSessionWorktrees,
   parseWorktreeList,
@@ -44,7 +47,7 @@ function tempDir(prefix = "worktree-foundation-") {
   return dir;
 }
 after(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 const run = (cmd, argv) => {
@@ -67,11 +70,12 @@ function makeRepo({ ignoreWorktrees = true } = {}) {
   git("init", "-q", "-b", "dev");
   git("config", "user.email", "test@example.com");
   git("config", "user.name", "Test");
+  git("config", "core.autocrlf", "false");
   writeFileSync(join(dir, ".gitignore"), ignoreWorktrees ? ".worktrees/\n" : "");
   writeFileSync(join(dir, "README.md"), "base\n");
   git("add", ".gitignore", "README.md");
   git("commit", "-q", "-m", "base");
-  return { dir: realpathSync(dir), git };
+  return { dir: (realpathSync.native ?? realpathSync)(dir), git };
 }
 
 function create(dir, slug, extra = {}) {
@@ -94,6 +98,27 @@ function commitIn(tree, file = "work.txt") {
   git("add", file);
   git("commit", "-q", "-m", "work");
 }
+
+describe("isUnder", () => {
+  it("normalizes casing on win32 and preserves casing on linux", () => {
+    assert.equal(
+      isUnder("c:\\Users\\tester\\repo\\.worktrees\\lane-1", "C:\\Users\\Tester\\Repo\\.worktrees", {
+        platform: "win32",
+      }),
+      true,
+    );
+    assert.equal(
+      isUnder("C:\\Users\\tester\\repo\\.worktrees-extra\\lane-1", "C:\\Users\\tester\\repo\\.worktrees", {
+        platform: "win32",
+      }),
+      false,
+    );
+    assert.equal(
+      isUnder("/Repo/.worktrees/lane-1", "/repo/.worktrees", { platform: "linux" }),
+      false,
+    );
+  });
+});
 
 describe("parseWorktreeList", () => {
   it("parses normal, detached and bare records", () => {
@@ -171,7 +196,7 @@ describe("primaryRoot", () => {
       },
     });
     assert.equal(result.ok, true);
-    assert.equal(result.root, "/repo");
+    assert.equal(result.root, resolve("/repo"));
   });
 
   it("reports git that did not start", () => {
@@ -356,7 +381,7 @@ gitDescribe("create/leave/sweep — real git", () => {
     writeFileSync(join(dirty, "README.md"), "dirty\n");
 
     const prunable = lane("lane-gone", "lane/TP-4");
-    rmSync(prunable, { recursive: true, force: true });
+    rmSyncSafe(prunable);
 
     const result = sweepSessionWorktrees({ cwd: dir, run, stat: () => ({ mtimeMs: 0 }) });
     assert.equal(result.ok, true);

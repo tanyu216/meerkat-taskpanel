@@ -65,11 +65,12 @@ export function safeResolve(root, pathname) {
   // beats clever.
   if (decoded.split(/[/\\]+/).includes("..")) return null;
 
-  const relative = normalize(decoded).replace(/^([/\\])+/, "");
-  if (relative === "" || relative === ".") return join(root, STATIC_INDEX);
-  const candidate = resolve(root, relative);
   const base = resolve(root);
-  if (candidate !== base && !candidate.startsWith(base + sep)) return null;
+  const relative = normalize(decoded).replace(/^([/\\])+/, "");
+  if (relative === "" || relative === ".") return join(base, STATIC_INDEX);
+  const candidate = resolve(base, relative);
+  const prefix = base.endsWith(sep) ? base : base + sep;
+  if (candidate !== base && !candidate.startsWith(prefix)) return null;
   return candidate;
 }
 
@@ -159,9 +160,20 @@ async function fileOrIndex(root, file) {
 /** Stream a file into the response, resolving when the bytes are done. */
 function pipe(stream, res) {
   return new Promise((resolvePromise, reject) => {
-    stream.on("error", reject);
-    res.on("finish", resolvePromise);
-    res.on("error", reject);
+    let settled = false;
+    const done = (err) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolvePromise();
+    };
+    stream.on("error", done);
+    res.on("finish", () => done());
+    res.on("close", () => {
+      if (!res.writableEnded) stream.destroy();
+      done();
+    });
+    res.on("error", done);
     stream.pipe(res);
   });
 }

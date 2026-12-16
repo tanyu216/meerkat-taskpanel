@@ -21,13 +21,20 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, symlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
+import { IS_WINDOWS, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
-import { SCHEDULER_DEFAULT_PATH, unitPath } from "../../scripts/install/lib/unit-path.mjs";
+import {
+  SCHEDULER_DEFAULT_PATH,
+  defaultPathForPlatform,
+  pathDelimiterFor,
+  unitPath,
+} from "../../scripts/install/lib/unit-path.mjs";
+import { resolveLoopCliDirs } from "../../scripts/install/lib/orchestrator.mjs";
 
 // This suite asserts the rendered unit paths; the supervisor's default enable would ask
 // the real service manager, so it is held at the explicit "write, don't load" action.
@@ -48,14 +55,11 @@ after(cleanup);
 
 /** A fake agent CLI: enough to be *found* by name on PATH, which is the whole question. */
 function makeFakeCli(binDir, name) {
-  const dest = join(binDir, name);
-  writeFileSync(dest, `#!/usr/bin/env bash\nexit 0\n`, "utf8");
-  chmodSync(dest, 0o755);
-  return dest;
+  return writeFakeCli(binDir, name, "process.exit(0);");
 }
 
 function runHelper(args) {
-  return spawnSync("node", [HELPER, ...args], { cwd: ROOT, encoding: "utf8" });
+  return spawnSync(process.execPath, [HELPER, ...args], { cwd: ROOT, encoding: "utf8" });
 }
 
 // ---------------------------------------------------------------------------
@@ -122,10 +126,13 @@ describe("unit-path: the recipe", () => {
     assert.equal(unitPath("/opt/node/bin", { cliDir: "", scheduler: "cron" }), "/opt/node/bin:/usr/bin:/bin");
   });
 
-  it("the taskd guard's call — one argument — is byte-for-byte what it always rendered", () => {
+  it("the taskd guard's call — launchd scheduler — is byte-for-byte what it always rendered", () => {
     // The guard's `{{PATH}}` is deliberately unchanged by the shared recipe: a service
     // that never derives another executable prepends node's directory and nothing else.
-    assert.equal(unitPath("/opt/node/bin"), "/opt/node/bin:/usr/bin:/bin:/usr/sbin:/sbin");
+    assert.equal(
+      unitPath("/opt/node/bin", { scheduler: "launchd" }),
+      "/opt/node/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    );
   });
 
   it("refuses a scheduler it does not know, rather than guessing a default set", () => {
@@ -135,6 +142,92 @@ describe("unit-path: the recipe", () => {
     for (const inherited of ["constructor", "toString", "hasOwnProperty"]) {
       assert.throws(() => unitPath("/opt/node/bin", { scheduler: inherited }), /unknown scheduler/);
     }
+  });
+
+  it("uses path.delimiter / platform delimiter and Windows default PATH on win32", () => {
+    assert.equal(pathDelimiterFor("win32"), ";");
+    assert.equal(pathDelimiterFor("linux"), ":");
+    assert.equal(pathDelimiterFor("darwin"), ":");
+
+    assert.equal(defaultPathForPlatform("darwin"), SCHEDULER_DEFAULT_PATH.launchd);
+    assert.equal(defaultPathForPlatform("linux"), SCHEDULER_DEFAULT_PATH.systemd);
+    assert.equal(
+      defaultPathForPlatform("win32", { SystemRoot: "D:\\Windows" }),
+      "D:\\Windows\\System32;D:\\Windows;D:\\Windows\\System32\\Wbem;D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\",
+    );
+
+    const winPath = unitPath("C:\\Program Files\\nodejs", {
+      shimDir: "C:\\Users\\alice\\.claude\\bin",
+      cliDir: "C:\\Users\\alice\\AppData\\Roaming\\npm",
+      platform: "win32",
+      env: { SystemRoot: "C:\\Windows" },
+    });
+    assert.equal(
+      winPath,
+      [
+        "C:\\Users\\alice\\.claude\\bin",
+        "C:\\Users\\alice\\AppData\\Roaming\\npm",
+        "C:\\Program Files\\nodejs",
+        "C:\\Windows\\System32",
+        "C:\\Windows",
+        "C:\\Windows\\System32\\Wbem",
+        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\",
+      ].join(";"),
+    );
+
+    const cliWin = runHelper([
+      "path",
+      "--scheduler",
+      "windows",
+      "--platform",
+      "win32",
+      "--shim-dir",
+      "C:\\Users\\alice\\.claude\\bin",
+      "--node-dir",
+      "C:\\Program Files\\nodejs",
+    ]);
+    assert.equal(cliWin.status, 0, cliWin.stderr);
+    assert.ok(cliWin.stdout.trim().startsWith("C:\\Users\\alice\\.claude\\bin;C:\\Program Files\\nodejs;"));
+  });
+
+  it("deduplicates multiple cliDirs in primary-first order with shimDir always at head (TP-0812)", () => {
+    assert.equal(
+      unitPath("/opt/node/bin", {
+        shimDir: "/home/you/.claude/bin",
+        cliDirs: ["/opt/claude/bin", "/opt/shared/bin", "/home/you/.local/bin", "/opt/shared/bin", "/opt/node/bin", ""],
+        scheduler: "launchd",
+      }),
+      "/home/you/.claude/bin:/opt/claude/bin:/opt/shared/bin:/home/you/.local/bin:/opt/node/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    );
+    assert.equal(
+      unitPath("/opt/node/bin", {
+        shimDir: "/home/you/.claude/bin",
+        cliDir: "/opt/claude/bin",
+        cliDirs: ["/opt/claude/bin", "/home/you/.local/bin"],
+        scheduler: "cron",
+      }),
+      "/home/you/.claude/bin:/opt/claude/bin:/home/you/.local/bin:/opt/node/bin:/usr/bin:/bin",
+    );
+  });
+});
+
+describe("orchestrator: resolveLoopCliDirs (TP-0812)", () => {
+  it("collects deduplicated CLI directories across all installed LOOP_ACTOR_KINDS with primary first", () => {
+    const binClaude = makeTempDir();
+    const binShared = makeTempDir();
+    const binAgy = makeTempDir();
+    makeFakeCli(binClaude, "claude");
+    makeFakeCli(binShared, "codex");
+    makeFakeCli(binShared, "pi");
+    makeFakeCli(binAgy, "agy");
+
+    const sep = pathDelimiterFor();
+    const pathVal = [binAgy, binShared, binClaude].join(sep);
+
+    assert.deepEqual(resolveLoopCliDirs("claude", { env: { PATH: pathVal } }), [binClaude, binShared, binAgy]);
+    assert.deepEqual(resolveLoopCliDirs("antigravity", { env: { PATH: pathVal } }), [binAgy, binClaude, binShared]);
+    assert.deepEqual(resolveLoopCliDirs("claude", { env: { PATH: binAgy } }), [binAgy]);
+    assert.deepEqual(resolveLoopCliDirs("claude", { env: { PATH: "" } }), []);
   });
 });
 
@@ -168,6 +261,29 @@ describe("unit-path: the CLI", () => {
     const run = runHelper(["path", "--scheduler", "cron", "--node-dir", "/opt/node/bin", "--cli-dir", "/opt/cli/bin"]);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout.trim(), "/opt/cli/bin:/opt/node/bin:/usr/bin:/bin");
+  });
+
+  it("accepts repeatable --cli-dir flags and deduplicates them after --shim-dir", () => {
+    const run = runHelper([
+      "path",
+      "--scheduler",
+      "launchd",
+      "--node-dir",
+      "/opt/node/bin",
+      "--shim-dir",
+      "/home/you/.claude/bin",
+      "--cli-dir",
+      "/opt/claude/bin",
+      "--cli-dir",
+      "/home/you/.local/bin",
+      "--cli-dir",
+      "/opt/claude/bin",
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(
+      run.stdout.trim(),
+      "/home/you/.claude/bin:/opt/claude/bin:/home/you/.local/bin:/opt/node/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    );
   });
 
   it("exits 2 — never silently — on a scheduler or option it cannot honour", () => {
@@ -210,14 +326,14 @@ function plistPath(text) {
   return /<key>PATH<\/key>\s*<string>(.*?)<\/string>/.exec(text)?.[1];
 }
 
-describe("install.sh: the units carry their own PATH instead of borrowing the machine's", () => {
+describe("install.sh: the units carry their own PATH instead of borrowing the machine's", { skip: IS_WINDOWS }, () => {
   it("launchd names the absolute interpreter and exports the CLI's directory + node's", () => {
     const home = makeTempDir();
     const bin = makeTempDir();
     makeFakeCli(bin, "claude");
     const run = runInstall(
       ["--target", "claude", "--agent-name", "alice"],
-      installEnv(home, `${bin}:${process.env.PATH}`),
+      installEnv(home, `${bin}:/usr/bin:/bin`),
     );
     assert.equal(run.status, 0, run.stderr);
 
@@ -248,7 +364,7 @@ describe("install.sh: the units carry their own PATH instead of borrowing the ma
     const bin = makeTempDir();
     makeFakeCli(bin, "claude");
     assert.equal(
-      runInstall(["--target", "claude", "--agent-name", "alice"], installEnv(home, `${bin}:${process.env.PATH}`)).status,
+      runInstall(["--target", "claude", "--agent-name", "alice"], installEnv(home, `${bin}:/usr/bin:/bin`)).status,
       0,
     );
 
@@ -267,6 +383,52 @@ describe("install.sh: the units carry their own PATH instead of borrowing the ma
     }
   });
 
+  it("includes deduplicated CLI directories for all installed LOOP_ACTOR_KINDS with shimDir first (TP-0812)", () => {
+    const home = makeTempDir();
+    const binClaude = makeTempDir();
+    const binShared = makeTempDir();
+    const binAgy = makeTempDir();
+    makeFakeCli(binClaude, "claude");
+    makeFakeCli(binShared, "codex");
+    makeFakeCli(binShared, "pi");
+    makeFakeCli(binAgy, "agy");
+
+    const isolatedPath = `${binAgy}:${binShared}:${binClaude}:/usr/bin:/bin`;
+    const run = runInstall(
+      ["--target", "claude", "--agent-name", "alice"],
+      installEnv(home, isolatedPath),
+    );
+    assert.equal(run.status, 0, run.stderr);
+
+    const shimDir = join(home, ".claude", "bin");
+    const expectedCliDirs = [binClaude, binShared, binAgy];
+    const expectedLaunchd = unitPath(NODE_DIR, { shimDir, cliDirs: expectedCliDirs, scheduler: "launchd" });
+    const expectedCron = unitPath(NODE_DIR, { shimDir, cliDirs: expectedCliDirs, scheduler: "cron" });
+
+    for (const unit of ["ping", "continue", "subscribe", "session"]) {
+      const file = join(home, ".claude", "scheduling", "launchd", `com.meerkat-taskpanel.${unit}.plist`);
+      const rendered = plistPath(readFileSync(file, "utf8"));
+      assert.equal(rendered, expectedLaunchd, `${unit}: launchd PATH must include all installed loop CLIs`);
+      assert.equal(rendered.split(":")[0], shimDir, `${unit}: shimDir must stay first`);
+    }
+
+    const cronText = readFileSync(join(home, ".claude", "scheduling", "cron", "meerkat-taskpanel.cron"), "utf8");
+    const cronPathLine = cronText.split("\n").find((line) => line.startsWith("PATH="));
+    assert.equal(cronPathLine, `PATH=${expectedCron}`);
+    assert.equal(cronPathLine.slice("PATH=".length).split(":")[0], shimDir);
+
+    // Positive control: under a minimal PATH built solely from UNIT_PATH_LAUNCHD,
+    // taskctl resolves to the per-agent shim AND all four loop CLIs + node resolve.
+    const minimal = { PATH: expectedLaunchd };
+    const shim = spawnSync(ENV_BIN, ["sh", "-c", "command -v taskctl"], { env: minimal, encoding: "utf8" });
+    assert.equal(shim.status, 0, `taskctl shim must resolve: ${shim.stderr}`);
+    assert.equal(shim.stdout.trim(), join(shimDir, "taskctl"));
+    for (const cli of ["claude", "codex", "pi", "agy"]) {
+      const check = spawnSync(ENV_BIN, [cli], { env: minimal, encoding: "utf8" });
+      assert.equal(check.status, 0, `${cli} must resolve under UNIT_PATH_LAUNCHD: ${check.stderr}`);
+    }
+  });
+
   it("positive control: under a minimal PATH the rendered value resolves node AND the agent CLI", () => {
     // The unit's own mechanism, reproduced: `/usr/bin/env <name>` with nothing but the
     // unit's PATH in the environment — the layer-① and layer-② failures, both fixed by
@@ -275,7 +437,7 @@ describe("install.sh: the units carry their own PATH instead of borrowing the ma
     const bin = makeTempDir();
     makeFakeCli(bin, "claude");
     assert.equal(
-      runInstall(["--target", "claude", "--agent-name", "alice"], installEnv(home, `${bin}:${process.env.PATH}`)).status,
+      runInstall(["--target", "claude", "--agent-name", "alice"], installEnv(home, `${bin}:/usr/bin:/bin`)).status,
       0,
     );
 
@@ -333,7 +495,7 @@ describe("install.sh: the units carry their own PATH instead of borrowing the ma
 // 4 — one set of lines, two readers (the rendered unit and the enable preview)
 // ---------------------------------------------------------------------------
 
-describe("install.sh: --supervisor=enable previews the lines it would install", () => {
+describe("install.sh: --supervisor=enable previews the lines it would install", { skip: IS_WINDOWS }, () => {
   it("builds the dry-run preview from the same values as the rendered unit, not a second guess", () => {
     // The enable path and the manual `crontab <file>` path must never drift. In a dry run
     // *nothing* is rendered, so the preview comes from the values the installer exported
@@ -344,7 +506,7 @@ describe("install.sh: --supervisor=enable previews the lines it would install", 
     const home = makeTempDir();
     const bin = makeTempDir();
     makeFakeCli(bin, "claude");
-    const path = `${bin}:${process.env.PATH}`;
+    const path = `${bin}:/usr/bin:/bin`;
     const loop = join(home, ".meerkat-taskpanel", "loop");
     const log = join(home, ".meerkat-taskpanel", "logs", "supervisor.log");
     const notify = join(home, ".meerkat-taskpanel", "notify.mjs");

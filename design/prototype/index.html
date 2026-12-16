@@ -286,6 +286,18 @@
         border: 1px solid var(--color-td-line-strong);
         border-radius: var(--r-full);
       }
+      .td-st-route {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 4px;
+        padding: 0 6px;
+        font-size: 11px;
+        line-height: 16px;
+        color: var(--color-td-accent);
+        background-color: var(--color-td-accent-soft);
+        border: 1px solid var(--color-td-line);
+        border-radius: var(--r-full);
+      }
       .td-st-source {
         font-size: 11px;
         color: var(--color-td-ink-3);
@@ -4061,14 +4073,19 @@
              the board, the list, B26 and B27. The demo numbers are fixed so
              a capture is reproducible (B26's own clock rule).
              ============================================================== -->
-        <section class="td-agents-view" data-agents-view hidden>
+        <section class="td-agents-view" data-agents-view data-agents-active-tab="overview" hidden>
           <header class="td-agents-head" data-agents-head>
             <div class="td-agents-head-text">
               <h1 class="td-agents-title" data-agents-title data-i18n="agents.title">Agents</h1>
               <p class="td-agents-sub" data-i18n="agents.subtitle">Each role's last 7 days: turns, outcomes, duration and cost.</p>
             </div>
+            <div class="tabs tabs-box td-tabs td-agents-tabs" data-agents-tabs role="group" data-i18n-aria-label="agents.tabs.label" aria-label="Agents sections">
+              <button type="button" class="tab td-tab" data-agents-tab="overview" aria-pressed="true" data-i18n="agents.tab.overview">Overview</button>
+              <button type="button" class="tab td-tab" data-agents-tab="routing" aria-pressed="false" data-i18n="agents.tab.routing">Routing rules</button>
+            </div>
           </header>
 
+          <div class="td-agents-panel" data-agents-panel="overview">
           <!-- B28.1 · the roster. One row per role; the identity half is the
                press target (`[data-agents-select]`, a real button), the metrics
                strip beside it is display-only. `data-agents-role` on the root
@@ -4317,6 +4334,322 @@
                    B27's own rule — an empty state a real click can land on. -->
             </div>
           </section>
+          </div>
+
+          <!-- B28.3 · Routing rules panel (TP-0747, ADR 0055). Shown when
+               `data-agents-active-tab="routing"`. Composed of the four-platform
+               model catalog strip, the top-to-bottom rule ledger with optional
+               Role/Kind pre-filter capsules, natural-language prompt, platform
+               and model combobox, read-only fallback tail row, and one atomic
+               save bar. -->
+          <div class="td-agents-panel td-routing-panel" data-agents-panel="routing" hidden>
+            <section class="td-routing-platforms" data-routing-platforms data-i18n-aria-label="routing.platforms.label" aria-label="Platform model catalogs">
+              <div class="td-routing-platform" data-routing-platform="claude" data-routing-available="true" title="config · builtin · observed">
+                <div class="td-routing-platform-top">
+                  <span class="td-presence" data-presence="running" role="img" data-i18n-aria-label="presence.running" aria-label="running"></span>
+                  <span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span>
+                  <span class="td-routing-platform-count td-mono" data-routing-platform-count data-i18n="routing.platforms.modelsCount" data-i18n-arg="4">4 models</span>
+                </div>
+                <div class="td-routing-platform-models td-mono" title="claude-opus-4-6, claude-sonnet-4-6, claude-haiku-4-5, opusplan">claude-opus-4-6 · claude-sonnet-4-6 · +2</div>
+              </div>
+
+              <div class="td-routing-platform" data-routing-platform="codex" data-routing-available="true" title="cli_probe">
+                <div class="td-routing-platform-top">
+                  <span class="td-presence" data-presence="running" role="img" data-i18n-aria-label="presence.running" aria-label="running"></span>
+                  <span class="badge badge-xs td-agent-badge" data-agent-platform="codex">codex</span>
+                  <span class="td-routing-platform-count td-mono" data-routing-platform-count data-i18n="routing.platforms.modelsCount" data-i18n-arg="3">3 models</span>
+                </div>
+                <div class="td-routing-platform-models td-mono" title="gpt-5.3-codex, gpt-5.2-codex, gpt-5.1-codex-mini">gpt-5.3-codex · gpt-5.2-codex · +1</div>
+              </div>
+
+              <div class="td-routing-platform" data-routing-platform="pi" data-routing-available="true" title="cli_probe">
+                <div class="td-routing-platform-top">
+                  <span class="td-presence" data-presence="running" role="img" data-i18n-aria-label="presence.running" aria-label="running"></span>
+                  <span class="badge badge-xs td-agent-badge" data-agent-platform="pi">pi</span>
+                  <span class="td-routing-platform-count td-mono" data-routing-platform-count data-i18n="routing.platforms.modelsCount" data-i18n-arg="3">3 models</span>
+                </div>
+                <div class="td-routing-platform-models td-mono" title="claude-sonnet-4-6, gemini-2.5-pro, deepseek-r1">claude-sonnet-4-6 · gemini-2.5-pro · +1</div>
+              </div>
+
+              <div class="td-routing-platform" data-routing-platform="antigravity" data-routing-available="false">
+                <div class="td-routing-platform-top">
+                  <span class="td-presence" data-presence="idle" role="img" data-i18n-aria-label="presence.idle" aria-label="idle"></span>
+                  <span class="badge badge-xs td-agent-badge" data-agent-platform="antigravity">antigravity</span>
+                  <span class="td-routing-platform-count td-mono" data-routing-platform-count><span class="td-st-missing" data-i18n-title="routing.platforms.unavailable" title="CLI unavailable or not logged in — model catalog not reported">—</span></span>
+                </div>
+                <div class="td-routing-platform-models" data-i18n="routing.platforms.unreported">Not reported</div>
+              </div>
+            </section>
+
+            <section class="td-routing-ledger">
+              <header class="td-routing-ledger-head">
+                <div class="td-routing-ledger-head-text">
+                  <div class="td-routing-ledger-title-row">
+                    <h2 class="td-routing-ledger-title" data-i18n="routing.rules.title">Ordered routing rules</h2>
+                    <span class="td-routing-count td-mono" data-routing-count>3 / 64</span>
+                  </div>
+                  <p class="td-routing-ledger-sub" data-i18n="routing.rules.subtitle">Evaluated top to bottom. First match wins; pure Role/Kind rules skip LLM calls.</p>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm td-routing-add-btn" data-routing-add>
+                  <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14" /></svg>
+                  <span data-i18n="routing.rules.add">Add rule</span>
+                </button>
+              </header>
+
+              <div class="td-routing-rules" data-routing-rules>
+                <!-- Rule #1: pure Kind=review deterministic 0ms rule (no natural-language prompt required) -->
+                <article class="td-routing-rule" data-routing-rule="rule_01" data-routing-rule-enabled="true">
+                  <div class="td-routing-rule-top">
+                    <span class="td-routing-rank td-mono" data-routing-rank>#1</span>
+                    <input type="checkbox" class="toggle toggle-xs td-toggle" data-routing-enabled checked data-i18n-aria-label="routing.rule.enable" aria-label="Enable rule" />
+
+                    <details class="dropdown td-routing-capsule" data-routing-roles data-routing-values="" data-routing-scoped="false" data-dismiss-on-outside>
+                      <summary class="td-routing-capsule-btn">
+                        <span class="td-routing-capsule-k" data-i18n="routing.rule.rolesLabel">Roles</span>
+                        <span class="td-routing-capsule-v td-mono" data-routing-roles-summary data-i18n="routing.rule.allRoles">All roles</span>
+                        <svg class="td-icon td-icon-xs" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6.5 8 10.5 12 6.5" /></svg>
+                      </summary>
+                      <ul class="dropdown-content td-routing-capsule-panel" role="group" data-i18n-aria-label="routing.rule.rolesLabel" aria-label="Roles">
+                        <li><button type="button" class="td-routing-opt" data-routing-role-opt="all" aria-pressed="true" data-i18n="routing.rule.allRoles">All roles</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="jobs" aria-pressed="false">jobs</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="linus" aria-pressed="false">linus</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="simons" aria-pressed="false">simons</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="elon" aria-pressed="false">elon</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="turing" aria-pressed="false">turing</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="assistant" aria-pressed="false">assistant</button></li>
+                      </ul>
+                    </details>
+
+                    <details class="dropdown td-routing-capsule" data-routing-kinds data-routing-values="review" data-routing-scoped="true" data-dismiss-on-outside>
+                      <summary class="td-routing-capsule-btn">
+                        <span class="td-routing-capsule-k" data-i18n="routing.rule.kindsLabel">Kinds</span>
+                        <span class="td-routing-capsule-v td-mono" data-routing-kinds-summary>review</span>
+                        <svg class="td-icon td-icon-xs" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6.5 8 10.5 12 6.5" /></svg>
+                      </summary>
+                      <ul class="dropdown-content td-routing-capsule-panel" role="group" data-i18n-aria-label="routing.rule.kindsLabel" aria-label="Kinds">
+                        <li><button type="button" class="td-routing-opt" data-routing-kind-opt="all" aria-pressed="false" data-i18n="routing.rule.allKinds">All kinds</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-kind-opt="task" aria-pressed="false">task</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-kind-opt="review" aria-pressed="true">review</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-kind-opt="evolution" aria-pressed="false">evolution</button></li>
+                      </ul>
+                    </details>
+
+                    <div class="td-routing-rule-actions">
+                      <button type="button" class="td-iconbtn td-routing-act" data-routing-move-up disabled data-i18n-aria-label="routing.rule.moveUp" data-i18n-title="routing.rule.moveUp" aria-label="Move rule up" title="Move rule up">
+                        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 15l-6-6-6 6" /></svg>
+                      </button>
+                      <button type="button" class="td-iconbtn td-routing-act" data-routing-move-down data-i18n-aria-label="routing.rule.moveDown" data-i18n-title="routing.rule.moveDown" aria-label="Move rule down" title="Move rule down">
+                        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6" /></svg>
+                      </button>
+                      <button type="button" class="td-iconbtn td-routing-act" data-routing-delete data-i18n-aria-label="routing.rule.delete" data-i18n-title="routing.rule.delete" aria-label="Delete rule" title="Delete rule">
+                        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="td-routing-rule-body">
+                    <div class="td-routing-prompt-wrap">
+                      <textarea rows="2" class="textarea td-input td-routing-prompt" data-routing-prompt data-i18n-aria-label="routing.rule.promptLabel" data-i18n-placeholder="routing.rule.promptOptional" aria-label="Semantic condition" placeholder="Optional: narrow by natural-language task traits (blank matches all in 0ms)"></textarea>
+                    </div>
+                    <div class="td-routing-target">
+                      <select class="select select-sm td-select td-routing-kind-select" data-routing-target-kind data-i18n-aria-label="routing.rule.platformLabel" aria-label="Target platform">
+                        <option value="auto" data-i18n="routing.rule.platformAuto">Auto</option>
+                        <option value="claude">claude</option>
+                        <option value="codex" selected>codex</option>
+                        <option value="pi">pi</option>
+                        <option value="antigravity">antigravity</option>
+                      </select>
+                      <div class="td-combo td-routing-model-combo" data-routing-model-combo>
+                        <input type="text" class="input td-input td-mono td-routing-model-input" data-routing-target-model value="gpt-5.3-codex" autocomplete="off" data-i18n-aria-label="routing.rule.modelLabel" data-i18n-placeholder="routing.rule.modelPlaceholder" aria-label="Target model" placeholder="Pick a reported model or enter a custom ID" />
+                        <ul class="td-combo-menu td-routing-model-panel" data-routing-model-menu hidden></ul>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- Rule #2: hybrid Role + Kind pre-filter + natural-language semantic prompt -->
+                <article class="td-routing-rule" data-routing-rule="rule_02" data-routing-rule-enabled="true">
+                  <div class="td-routing-rule-top">
+                    <span class="td-routing-rank td-mono" data-routing-rank>#2</span>
+                    <input type="checkbox" class="toggle toggle-xs td-toggle" data-routing-enabled checked data-i18n-aria-label="routing.rule.enable" aria-label="Enable rule" />
+
+                    <details class="dropdown td-routing-capsule" data-routing-roles data-routing-values="linus" data-routing-scoped="true" data-dismiss-on-outside>
+                      <summary class="td-routing-capsule-btn">
+                        <span class="td-routing-capsule-k" data-i18n="routing.rule.rolesLabel">Roles</span>
+                        <span class="td-routing-capsule-v td-mono" data-routing-roles-summary>linus</span>
+                        <svg class="td-icon td-icon-xs" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6.5 8 10.5 12 6.5" /></svg>
+                      </summary>
+                      <ul class="dropdown-content td-routing-capsule-panel" role="group" data-i18n-aria-label="routing.rule.rolesLabel" aria-label="Roles">
+                        <li><button type="button" class="td-routing-opt" data-routing-role-opt="all" aria-pressed="false" data-i18n="routing.rule.allRoles">All roles</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="jobs" aria-pressed="false">jobs</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="linus" aria-pressed="true">linus</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="simons" aria-pressed="false">simons</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="elon" aria-pressed="false">elon</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="turing" aria-pressed="false">turing</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="assistant" aria-pressed="false">assistant</button></li>
+                      </ul>
+                    </details>
+
+                    <details class="dropdown td-routing-capsule" data-routing-kinds data-routing-values="task" data-routing-scoped="true" data-dismiss-on-outside>
+                      <summary class="td-routing-capsule-btn">
+                        <span class="td-routing-capsule-k" data-i18n="routing.rule.kindsLabel">Kinds</span>
+                        <span class="td-routing-capsule-v td-mono" data-routing-kinds-summary>task</span>
+                        <svg class="td-icon td-icon-xs" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6.5 8 10.5 12 6.5" /></svg>
+                      </summary>
+                      <ul class="dropdown-content td-routing-capsule-panel" role="group" data-i18n-aria-label="routing.rule.kindsLabel" aria-label="Kinds">
+                        <li><button type="button" class="td-routing-opt" data-routing-kind-opt="all" aria-pressed="false" data-i18n="routing.rule.allKinds">All kinds</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-kind-opt="task" aria-pressed="true">task</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-kind-opt="review" aria-pressed="false">review</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-kind-opt="evolution" aria-pressed="false">evolution</button></li>
+                      </ul>
+                    </details>
+
+                    <div class="td-routing-rule-actions">
+                      <button type="button" class="td-iconbtn td-routing-act" data-routing-move-up data-i18n-aria-label="routing.rule.moveUp" data-i18n-title="routing.rule.moveUp" aria-label="Move rule up" title="Move rule up">
+                        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 15l-6-6-6 6" /></svg>
+                      </button>
+                      <button type="button" class="td-iconbtn td-routing-act" data-routing-move-down data-i18n-aria-label="routing.rule.moveDown" data-i18n-title="routing.rule.moveDown" aria-label="Move rule down" title="Move rule down">
+                        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6" /></svg>
+                      </button>
+                      <button type="button" class="td-iconbtn td-routing-act" data-routing-delete data-i18n-aria-label="routing.rule.delete" data-i18n-title="routing.rule.delete" aria-label="Delete rule" title="Delete rule">
+                        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="td-routing-rule-body">
+                    <div class="td-routing-prompt-wrap">
+                      <textarea rows="2" class="textarea td-input td-routing-prompt" data-routing-prompt data-i18n-aria-label="routing.rule.promptLabel" data-i18n-placeholder="routing.rule.promptOptional" aria-label="Semantic condition" placeholder="Optional: narrow by natural-language task traits (blank matches all in 0ms)">Tasks touching SQLite triggers, concurrency locks, state-machine invariants, or cross-module architecture.</textarea>
+                    </div>
+                    <div class="td-routing-target">
+                      <select class="select select-sm td-select td-routing-kind-select" data-routing-target-kind data-i18n-aria-label="routing.rule.platformLabel" aria-label="Target platform">
+                        <option value="auto" data-i18n="routing.rule.platformAuto">Auto</option>
+                        <option value="claude" selected>claude</option>
+                        <option value="codex">codex</option>
+                        <option value="pi">pi</option>
+                        <option value="antigravity">antigravity</option>
+                      </select>
+                      <div class="td-combo td-routing-model-combo" data-routing-model-combo>
+                        <input type="text" class="input td-input td-mono td-routing-model-input" data-routing-target-model value="claude-opus-4-6" autocomplete="off" data-i18n-aria-label="routing.rule.modelLabel" data-i18n-placeholder="routing.rule.modelPlaceholder" aria-label="Target model" placeholder="Pick a reported model or enter a custom ID" />
+                        <ul class="td-combo-menu td-routing-model-panel" data-routing-model-menu hidden></ul>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- Rule #3: pure natural-language rule + auto platform (disabled state showcase) -->
+                <article class="td-routing-rule" data-routing-rule="rule_03" data-routing-rule-enabled="false">
+                  <div class="td-routing-rule-top">
+                    <span class="td-routing-rank td-mono" data-routing-rank>#3</span>
+                    <input type="checkbox" class="toggle toggle-xs td-toggle" data-routing-enabled data-i18n-aria-label="routing.rule.enable" aria-label="Enable rule" />
+
+                    <details class="dropdown td-routing-capsule" data-routing-roles data-routing-values="" data-routing-scoped="false" data-dismiss-on-outside>
+                      <summary class="td-routing-capsule-btn">
+                        <span class="td-routing-capsule-k" data-i18n="routing.rule.rolesLabel">Roles</span>
+                        <span class="td-routing-capsule-v td-mono" data-routing-roles-summary data-i18n="routing.rule.allRoles">All roles</span>
+                        <svg class="td-icon td-icon-xs" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6.5 8 10.5 12 6.5" /></svg>
+                      </summary>
+                      <ul class="dropdown-content td-routing-capsule-panel" role="group" data-i18n-aria-label="routing.rule.rolesLabel" aria-label="Roles">
+                        <li><button type="button" class="td-routing-opt" data-routing-role-opt="all" aria-pressed="true" data-i18n="routing.rule.allRoles">All roles</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="jobs" aria-pressed="false">jobs</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="linus" aria-pressed="false">linus</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="simons" aria-pressed="false">simons</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="elon" aria-pressed="false">elon</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="turing" aria-pressed="false">turing</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-role-opt="assistant" aria-pressed="false">assistant</button></li>
+                      </ul>
+                    </details>
+
+                    <details class="dropdown td-routing-capsule" data-routing-kinds data-routing-values="" data-routing-scoped="false" data-dismiss-on-outside>
+                      <summary class="td-routing-capsule-btn">
+                        <span class="td-routing-capsule-k" data-i18n="routing.rule.kindsLabel">Kinds</span>
+                        <span class="td-routing-capsule-v td-mono" data-routing-kinds-summary data-i18n="routing.rule.allKinds">All kinds</span>
+                        <svg class="td-icon td-icon-xs" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6.5 8 10.5 12 6.5" /></svg>
+                      </summary>
+                      <ul class="dropdown-content td-routing-capsule-panel" role="group" data-i18n-aria-label="routing.rule.kindsLabel" aria-label="Kinds">
+                        <li><button type="button" class="td-routing-opt" data-routing-kind-opt="all" aria-pressed="true" data-i18n="routing.rule.allKinds">All kinds</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-kind-opt="task" aria-pressed="false">task</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-kind-opt="review" aria-pressed="false">review</button></li>
+                        <li><button type="button" class="td-routing-opt td-mono" data-routing-kind-opt="evolution" aria-pressed="false">evolution</button></li>
+                      </ul>
+                    </details>
+
+                    <div class="td-routing-rule-actions">
+                      <button type="button" class="td-iconbtn td-routing-act" data-routing-move-up data-i18n-aria-label="routing.rule.moveUp" data-i18n-title="routing.rule.moveUp" aria-label="Move rule up" title="Move rule up">
+                        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 15l-6-6-6 6" /></svg>
+                      </button>
+                      <button type="button" class="td-iconbtn td-routing-act" data-routing-move-down disabled data-i18n-aria-label="routing.rule.moveDown" data-i18n-title="routing.rule.moveDown" aria-label="Move rule down" title="Move rule down">
+                        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6" /></svg>
+                      </button>
+                      <button type="button" class="td-iconbtn td-routing-act" data-routing-delete data-i18n-aria-label="routing.rule.delete" data-i18n-title="routing.rule.delete" aria-label="Delete rule" title="Delete rule">
+                        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="td-routing-rule-body">
+                    <div class="td-routing-prompt-wrap">
+                      <textarea rows="2" class="textarea td-input td-routing-prompt" data-routing-prompt data-i18n-aria-label="routing.rule.promptLabel" data-i18n-placeholder="routing.rule.promptRequired" aria-label="Semantic condition" placeholder="Describe matching task traits in natural language (required when no Role/Kind is picked)">Routine UI copy tweaks, i18n updates, or minor spacing adjustments.</textarea>
+                    </div>
+                    <div class="td-routing-target">
+                      <select class="select select-sm td-select td-routing-kind-select" data-routing-target-kind data-i18n-aria-label="routing.rule.platformLabel" aria-label="Target platform">
+                        <option value="auto" selected data-i18n="routing.rule.platformAuto">Auto</option>
+                        <option value="claude">claude</option>
+                        <option value="codex">codex</option>
+                        <option value="pi">pi</option>
+                        <option value="antigravity">antigravity</option>
+                      </select>
+                      <div class="td-combo td-routing-model-combo" data-routing-model-combo>
+                        <input type="text" class="input td-input td-mono td-routing-model-input" data-routing-target-model value="claude-sonnet-4-6" autocomplete="off" data-i18n-aria-label="routing.rule.modelLabel" data-i18n-placeholder="routing.rule.modelPlaceholder" aria-label="Target model" placeholder="Pick a reported model or enter a custom ID" />
+                        <ul class="td-combo-menu td-routing-model-panel" data-routing-model-menu hidden></ul>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              </div>
+
+              <div class="td-empty td-routing-empty" data-routing-empty data-routing-bootstrap-state="idle" hidden>
+                <span class="td-empty-title" data-i18n="routing.rule.empty">No routing rules configured. All dispatches use the role's default platform and CLI model.</span>
+                <p class="td-routing-empty-hint" data-i18n="routing.bootstrap.hint">Collect online agents, discovered roles, and reported models to generate an initial rule set.</p>
+                <div class="td-routing-bootstrap-pending" data-routing-bootstrap-pending hidden>
+                  <div class="td-routing-bootstrap-pending-row">
+                    <span class="td-presence" data-presence="running" aria-hidden="true"></span>
+                    <span class="td-routing-bootstrap-pending-text" data-i18n="routing.bootstrap.pending">Collecting agents, roles &amp; models and generating recommended routing rules…</span>
+                  </div>
+                  <p class="td-routing-bootstrap-slow" data-routing-bootstrap-slow hidden data-i18n="routing.bootstrap.pendingSlow">Still waiting for the local supervisor. Ensure the loop is running, or cancel to add rules manually.</p>
+                  <button type="button" class="btn btn-ghost btn-sm" data-routing-bootstrap-cancel data-i18n="routing.bootstrap.cancel">Cancel</button>
+                </div>
+                <div class="td-routing-bootstrap-error" data-routing-bootstrap-error role="alert" hidden>
+                  <span class="td-routing-bootstrap-error-title" data-i18n="routing.bootstrap.failed">Initialization failed</span>
+                  <span class="td-routing-bootstrap-error-detail" data-routing-bootstrap-error-detail></span>
+                </div>
+                <div class="td-routing-empty-actions" data-routing-empty-actions>
+                  <button type="button" class="btn btn-primary btn-sm" data-routing-bootstrap>
+                    <span data-i18n="routing.bootstrap.action">Initialize recommended rules</span>
+                  </button>
+                  <button type="button" class="btn btn-outline btn-sm" data-routing-empty-add>
+                    <span data-i18n="routing.bootstrap.manual">Add rule manually</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="td-routing-default" data-routing-default>
+                <span class="td-routing-default-tag td-mono" data-i18n="routing.default.tag">Fallback</span>
+                <span class="td-routing-default-desc" data-i18n="routing.default.desc">Unmatched tasks fall back to the role's preferred available platform and its CLI default model.</span>
+              </div>
+            </section>
+
+            <div class="td-routing-bar" data-routing-bar>
+              <div class="td-routing-bar-status">
+                <span class="td-routing-draft-state" data-routing-draft-state data-routing-dirty="false" data-i18n="routing.draft.clean">All changes saved</span>
+                <span class="td-routing-error" data-routing-error role="alert" hidden></span>
+              </div>
+              <div class="td-routing-bar-actions">
+                <button type="button" class="btn btn-ghost btn-sm" data-routing-discard hidden data-i18n="routing.draft.discard">Discard</button>
+                <button type="button" class="btn btn-primary" data-routing-save disabled data-i18n="routing.save">Save routing rules</button>
+              </div>
+            </div>
+          </div>
         </section>
       </main>
     </div>
@@ -5632,6 +5965,7 @@ The work is found by evaluating it, not by predicting it: each round plans the s
                 <dd class="td-st-value" data-session-model title="deepseek-flash 86% of output · gpt-4o-mini 14%">
                   <span class="td-st-chip td-st-mono">deepseek-flash</span>
                   <span class="td-st-more">+1</span>
+                  <span class="td-st-route td-st-mono" data-session-routing data-routing-rule-id="rule_02" data-i18n="drawer.session.routedVia" data-i18n-arg="#2" title="Requested: claude-opus-4-6 · Rule #2 · Matched SQLite trigger and concurrency lock complexity">routed #2</span>
                 </dd>
               </div>
               <div class="td-st-row">
@@ -5679,6 +6013,7 @@ The work is found by evaluating it, not by predicting it: each round plans the s
                 <dt class="td-st-label" data-i18n="drawer.session.model">Model</dt>
                 <dd class="td-st-value" data-session-model>
                   <span class="td-st-chip td-st-mono">claude-opus-5-5</span>
+                  <span class="td-st-route td-st-mono" data-session-routing data-routing-rule-id="rule_02" data-i18n="drawer.session.routedVia" data-i18n-arg="#2" title="Requested: claude-opus-5-5 · Rule #2 · Architecture and state-machine invariant design">routed #2</span>
                 </dd>
               </div>
               <div class="td-st-row">
@@ -5724,6 +6059,7 @@ The work is found by evaluating it, not by predicting it: each round plans the s
                 <dt class="td-st-label" data-i18n="drawer.session.model">Model</dt>
                 <dd class="td-st-value" data-session-model>
                   <span class="td-st-chip td-st-mono">gpt-5.1-codex</span>
+                  <span class="td-st-route td-st-mono" data-session-routing data-routing-rule-id="rule_01" data-i18n="drawer.session.routedVia" data-i18n-arg="#1" title="Requested: gpt-5.1-codex · Rule #1 · Matched Kind = review pre-filter">routed #1</span>
                 </dd>
               </div>
               <div class="td-st-row">

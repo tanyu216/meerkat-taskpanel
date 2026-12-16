@@ -87,6 +87,8 @@ export const LANE_BOARD_VERBS = Object.freeze({
     "intake list",
     "project dir",
     "role list",
+    "supplement list",
+    "supplement get",
     // writes — the decision and the release
     "issue create",
     "issue update",
@@ -97,6 +99,7 @@ export const LANE_BOARD_VERBS = Object.freeze({
     "relation add",
     "intake complete",
     "intake fail",
+    "steer",
   ]),
 });
 

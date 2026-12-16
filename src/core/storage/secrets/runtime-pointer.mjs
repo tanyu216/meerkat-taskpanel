@@ -40,7 +40,6 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  renameSync,
   rmSync,
   statSync,
   writeSync,
@@ -56,6 +55,7 @@ import {
   VERSION,
 } from "../../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
+import { pathsEqual, renameSyncWithRetry } from "../../../foundation/fs-atomic.mjs";
 import { redactText } from "../../../foundation/redact.mjs";
 import { resolveRuntimePointerPath } from "../paths.mjs";
 import { isProcessAlive } from "../writer-lock.mjs";
@@ -186,7 +186,7 @@ function hasText(value) {
 
 /** Two data dirs that name the same directory, `..`/trailing-slash aside. */
 function sameDataDir(a, b) {
-  return hasText(a) && hasText(b) && resolve(a) === resolve(b);
+  return hasText(a) && hasText(b) && pathsEqual(resolve(a), resolve(b));
 }
 
 /**
@@ -200,10 +200,13 @@ export function writeRuntimePointer(input, options = {}) {
   const pointer = { version: VERSION, updatedAt: input.updatedAt ?? new Date().toISOString(), ...input };
   const text = serializePointer(pointer);
 
+  const platform = options.platform ?? process.platform;
   const dir = dirname(path);
   try {
     mkdirSync(dir, { recursive: true, mode: SECRET_DIR_MODE });
-    if ((statSync(dir).mode & 0o777) !== SECRET_DIR_MODE) chmodSync(dir, SECRET_DIR_MODE);
+    if (platform !== "win32" && (statSync(dir).mode & 0o777) !== SECRET_DIR_MODE) {
+      chmodSync(dir, SECRET_DIR_MODE);
+    }
   } catch (err) {
     throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `could not prepare the runtime pointer directory: ${redactText(err.message)}`,
@@ -221,8 +224,8 @@ export function writeRuntimePointer(input, options = {}) {
     } finally {
       closeSync(fd);
     }
-    chmodSync(tmp, SECRET_FILE_MODE);
-    renameSync(tmp, path);
+    if (platform !== "win32") chmodSync(tmp, SECRET_FILE_MODE);
+    renameSyncWithRetry(tmp, path, { platform });
   } catch (err) {
     try {
       rmSync(tmp, { force: true });

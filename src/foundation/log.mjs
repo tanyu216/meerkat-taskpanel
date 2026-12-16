@@ -99,10 +99,12 @@ export const EVENT_LEVELS = Object.freeze({
   allow_list_invalid: "warn",
   sla_config_invalid: "warn",
   log_level_invalid: "warn",
-  // TP-0561 — a config hot reload the daemon declined: the last applied values
-  // stay in force, so the process carries on — but the edit did not land, and
-  // silence would hide that.
+  // TP-0561 / TP-0819 — a config hot reload the daemon declined: the last
+  // applied values stay in force, so the process carries on — but the edit did
+  // not land, and silence would hide that. `config_restart_required` marks a
+  // process-location key edit that needs a restart while other keys still land.
   config_reload_failed: "warn",
+  config_restart_required: "warn",
   token_reload_failed: "warn",
   // A declared resource bound was hit and the stream surface degraded: the
   // process carries on, so this is a warning, not an exception boundary.

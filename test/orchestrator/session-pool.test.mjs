@@ -12,7 +12,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -21,10 +20,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 
 import { baseEnv } from "../helpers/base-env.mjs";
+import { rmSyncSafe, skipOnWindows, stopChildGracefully, writeFakeCli } from "../helpers/cross-platform.mjs";
+import { DomainError, ERROR_CODE } from "../../src/foundation/errors.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
 import { probeDirLock } from "../../src/foundation/dir-lock.mjs";
 import { skillFingerprint } from "../../src/foundation/roles.mjs";
@@ -50,18 +51,21 @@ import {
   workerKey,
 } from "../../src/orchestrator/worker-session.mjs";
 import { OPENER_TIMEOUT_MS, POOL_REATTACH_MAX_MS } from "../../src/foundation/loop-state.mjs";
+import { createQuestionLane } from "../../src/orchestrator/question-lane.mjs";
 import {
   POOL_HEARTBEAT_MS,
   POOL_STALE_MS,
   createSessionPool,
+  isUsableTargetDir,
   matchEventSession,
   poolStatus,
+  prependPathEnv,
   runSession,
 } from "../../src/orchestrator/session.mjs";
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "tp-session-pool-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSyncSafe(dir));
   const app = join(dir, "app");
   const api = join(dir, "api");
   mkdirSync(app, { recursive: true });
@@ -442,8 +446,8 @@ describe("session pool", () => {
     assert.equal(opened.length, 1);
     assert.deepEqual(
       opened[0].agentEnv,
-      { TASKCTL_AGENT: "Reviewer" },
-      "the reviewer lane's open options carry the row's agent",
+      { TASKCTL_AGENT: "Reviewer", MEERKAT_TASKPANEL_AGENT_TURN: "1" },
+      "the reviewer lane's open options carry the row's agent and agent-turn guard",
     );
     await pool.stop();
   });
@@ -461,10 +465,10 @@ describe("session pool", () => {
     await pool.tick();
     const opened = fake.opened.filter((handle) => handle.role === "worker");
     assert.equal(opened.length, 1);
-    assert.equal(
-      opened[0].agentEnv === undefined,
-      true,
-      "a row without an agent injects nothing — the open options lack the key",
+    assert.deepEqual(
+      opened[0].agentEnv,
+      { MEERKAT_TASKPANEL_AGENT_TURN: "1" },
+      "a row without an agent omits TASKCTL_AGENT while keeping the agent-turn guard",
     );
     await pool.stop();
   });
@@ -3116,7 +3120,7 @@ describe("session pool", () => {
     const child = spawn(process.execPath, args, { stdio: "ignore" });
     t.after(async () => {
       await reap(child);
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     });
 
     const sessionState = join(dir, "sessions.state.json");
@@ -3170,7 +3174,7 @@ describe("session pool", () => {
     });
     t.after(async () => {
       await reap(child);
-      rmSync(dir, { recursive: true, force: true });
+      rmSyncSafe(dir);
     });
     return {
       child,
@@ -3213,12 +3217,15 @@ describe("session pool", () => {
           `${label}: the state file names the live manager`,
         );
 
-        // Attach the listener before the signal: a pool that exits between `kill`
-        // and `once` would otherwise leave the await pending for ever.
+        // Attach the listener before the shutdown request so a fast exit is caught.
         const exited = waitExit(pool.child, 10_000);
-        pool.child.kill("SIGTERM");
+        await stopChildGracefully(pool.child, {
+          shutdownDir: dirname(pool.sessionState),
+          shutdownName: "session",
+          timeoutMs: 10_000,
+        });
         const outcome = await exited;
-        assert.equal(outcome.signal, null, `${label}: SIGTERM shut it down without SIGKILL`);
+        assert.equal(outcome.signal, null, `${label}: graceful stop shut it down without SIGKILL`);
         assert.equal(outcome.code, 0, `${label}: a clean shutdown; log: ${log}`);
       }
     },
@@ -3268,9 +3275,13 @@ describe("session pool", () => {
       );
 
       const exited = waitExit(pool.child, 10_000);
-      pool.child.kill("SIGTERM");
+      await stopChildGracefully(pool.child, {
+        shutdownDir: dirname(pool.sessionState),
+        shutdownName: "session",
+        timeoutMs: 10_000,
+      });
       const outcome = await exited;
-      assert.equal(outcome.signal, null, "SIGTERM shut it down without SIGKILL");
+      assert.equal(outcome.signal, null, "graceful stop shut it down without SIGKILL");
       assert.equal(outcome.code, 0, `a clean shutdown; log:\n${log}`);
       // The pre-fix exit 0 left the state machine without a stopped record.
       assert.match(
@@ -4777,8 +4788,9 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
     const failures = logs.filter((entry) => entry.meta?.event === "pool_heartbeat_failed");
     assert.equal(failures.length, 1, "one structured record per failed beat");
     assert.equal(failures[0].meta.level, "error");
-    assert.equal(failures[0].meta.code, "EISDIR");
-    assert.match(failures[0].meta.reason, /EISDIR/);
+    const expectedCode = process.platform === "win32" ? "EPERM" : "EISDIR";
+    assert.equal(failures[0].meta.code, expectedCode);
+    assert.match(failures[0].meta.reason, new RegExp(expectedCode));
     assert.match(failures[0].line, /could not write state/);
     assert.equal(
       logs.some(
@@ -4914,6 +4926,7 @@ describe("pool startup reaps the previous incarnation's children", () => {
   });
 
   it("SIGKILLs a child that ignores SIGTERM after the grace", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
     const f = fixture(t);
     const stubborn = await startSleeper(t, { ignoreSigterm: true });
     const token = processStartToken(stubborn.pid);
@@ -5017,9 +5030,7 @@ describe("pool startup reaps the previous incarnation's children", () => {
 describe("worker session failure", () => {
   it("fails a worker whose agent child exits before its first result", async (t) => {
     const f = fixture(t);
-    const bin = join(f.dir, "fake-claude.sh");
-    writeFileSync(bin, "#!/bin/sh\nexit 1\n");
-    chmodSync(bin, 0o755);
+    const bin = writeFakeCli(f.dir, "fake-claude", "process.exit(1);");
 
     const lines = [];
     const opts = optsFor(f);
@@ -8119,6 +8130,60 @@ describe("session pool — BM-08 dispatch generation fence", () => {
     await pool.stop();
   });
 
+  it("closes board session and settles normally even when a legacy duplicate terminal row shares the same id (TP-0806)", async (t) => {
+    const f = fixture(t);
+    const cli = recordCli(f);
+    const logs = [];
+    const kindPool = fakePool({
+      behavior: async () => ({ ok: true, result: "delivered cleanly" }),
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      log: (line, meta) => logs.push({ line, meta }),
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-906", f.app),
+      round: 2,
+      worker_key: workerKey("T-906", 2),
+    });
+    // Simulate a legacy cards.queue.json containing an earlier terminal row (within 24h retention)
+    // with the same id.
+    const queuePath = join(f.dir, "cards.queue.json");
+    const raw = JSON.parse(readFileSync(queuePath, "utf8"));
+    const recentPast = new Date(Date.now() - 60_000).toISOString();
+    raw.cards.unshift({
+      ...raw.cards[0],
+      round: 1,
+      status: "done",
+      dispatch_gen: 1,
+      dispatchedAt: recentPast,
+      completedAt: recentPast,
+    });
+    writeFileSync(queuePath, JSON.stringify(raw), "utf8");
+
+    await pool.tick();
+
+    const rows = readCards(f.dir).value.cards.filter((r) => r.id === "T-906-worker");
+    assert.equal(rows.every((r) => r.status === "done"), true, "live row walks to done");
+    const staleLogs = logs.filter((entry) => entry.meta?.event === "stale_dispatch_settle_skipped");
+    assert.equal(staleLogs.length, 0, "historical duplicate must not trigger stale_dispatch_settle_skipped");
+    const closedCalls = cli().filter(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("T-906"),
+    );
+    assert.equal(closedCalls.length, 1, "settlement must call closeBoardSession");
+    assert.equal(closedCalls[0].includes("--failed"), false, "successful turn closes with closed status");
+    const completedLedger = readLedger(f.dir).value.subagents.filter(
+      (item) => item.card === "T-906" && item.status === "completed",
+    );
+    assert.equal(completedLedger.length, 1, "ledger records the completed turn");
+    await pool.stop();
+  });
+
   it("skips holdCard and closeBoardSession when gen-1 hits a non-retryable failure after gen-2 takeover", async (t) => {
     const f = fixture(t);
     const cli = recordCli(f);
@@ -8705,12 +8770,11 @@ describe("session pool — BM-09 resume/session full lifecycle", () => {
 
   it("retires the original rejected resumeId (not the mismatched new id) on real createPerSessionAdapter resumeMismatch", async (t) => {
     const makeMismatchClaudeBin = (dir, { emitToolOnMismatch = false } = {}) => {
-      const bin = join(dir, emitToolOnMismatch ? "fake-claude-mismatch-tools.mjs" : "fake-claude-mismatch.mjs");
       const argvLog = join(dir, emitToolOnMismatch ? "argv-tools.jsonl" : "argv-notools.jsonl");
-      writeFileSync(
-        bin,
-        `#!/usr/bin/env node
-import { appendFileSync } from "node:fs";
+      const bin = writeFakeCli(
+        dir,
+        emitToolOnMismatch ? "fake-claude-mismatch-tools.mjs" : "fake-claude-mismatch.mjs",
+        `import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(argvLog)}, JSON.stringify(args) + "\\n");
@@ -8745,11 +8809,8 @@ rl.on("line", () => {
     session_id: sid,
     result: "done",
   }) + "\\n");
-});
-`,
-        "utf8",
+});`,
       );
-      chmodSync(bin, 0o755);
       return { bin, argvLog };
     };
 
@@ -8926,11 +8987,10 @@ rl.on("line", () => {
       const f = fixture(t);
       const rpcLog = join(f.dir, "codex-rpc.jsonl");
       const seqFile = join(f.dir, "codex-seq.txt");
-      const bin = join(f.dir, "fake-codex-bm09.mjs");
-      writeFileSync(
-        bin,
-        `#!/usr/bin/env node
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+      const bin = writeFakeCli(
+        f.dir,
+        "fake-codex-bm09.mjs",
+        `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin });
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
@@ -8963,11 +9023,8 @@ rl.on("line", (line) => {
     return;
   }
   if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
-});
-`,
-        "utf8",
+});`,
       );
-      chmodSync(bin, 0o755);
 
       const wrapRealCodexPool = (opts) => {
         let forwardEvent = null;
@@ -9062,11 +9119,10 @@ rl.on("line", (line) => {
       const f = fixture(t);
       const rpcLog = join(f.dir, "agy-rpc.jsonl");
       const seqFile = join(f.dir, "agy-seq.txt");
-      const bin = join(f.dir, "fake-agy-bm09.mjs");
-      writeFileSync(
-        bin,
-        `#!/usr/bin/env node
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+      const bin = writeFakeCli(
+        f.dir,
+        "fake-agy-bm09.mjs",
+        `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin });
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
@@ -9096,11 +9152,8 @@ rl.on("line", (line) => {
     return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
   }
   if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
-});
-`,
-        "utf8",
+});`,
       );
-      chmodSync(bin, 0o755);
 
       const wrapRealAgyPool = (opts) => {
         let forwardEvent = null;
@@ -9165,5 +9218,651 @@ rl.on("line", (line) => {
       );
       assert.equal(resumesOfDead.length, 1, "poisoned acp-sess-1 must never be resumed twice");
     }
+  });
+});
+
+describe("session cross-platform path & PATH helpers", () => {
+  it("updates existing Path key on win32 without creating duplicate PATH/Path keys", () => {
+    const env = prependPathEnv(
+      { Path: "C:\\Windows\\System32;C:\\Program Files\\nodejs", USERPROFILE: "C:\\Users\\tester" },
+      "C:\\Users\\tester\\.claude\\bin",
+      { platform: "win32" },
+    );
+    assert.equal(Object.hasOwn(env, "PATH"), false, "must not add duplicate PATH alongside Path");
+    assert.equal(
+      env.Path,
+      "C:\\Users\\tester\\.claude\\bin;C:\\Windows\\System32;C:\\Program Files\\nodejs",
+    );
+  });
+
+  it("accepts Windows absolute target_dir on win32 and rejects relative / drive-relative paths", () => {
+    assert.equal(
+      isUsableTargetDir("C:\\Users\\tester\\repo", { platform: "win32", exists: () => true }),
+      true,
+    );
+    assert.equal(
+      isUsableTargetDir("C:relative\\repo", { platform: "win32", exists: () => true }),
+      false,
+    );
+    assert.equal(
+      isUsableTargetDir("relative/repo", { platform: "linux", exists: () => true }),
+      false,
+    );
+    assert.equal(
+      isUsableTargetDir("/home/tester/repo", { platform: "linux", exists: () => true }),
+      true,
+    );
+  });
+
+  it("question-lane validates target_dir using path.isAbsolute for the configured platform", async (t) => {
+    const f = fixture(t);
+    enqueueCard(f.dir, {
+      id: "Q-bad-rel",
+      kind: "question",
+      card: "TP-1",
+      target_dir: "C:relative\\repo",
+      project: "P",
+      question_id: "q-1",
+    });
+    enqueueCard(f.dir, {
+      id: "Q-win-ok",
+      kind: "question",
+      card: "TP-2",
+      target_dir: "C:\\Users\\tester\\repo",
+      project: "P",
+      question_id: "q-2",
+    });
+    const opened = [];
+    const lane = createQuestionLane({
+      opts: { ...optsFor(f), platform: "win32" },
+      stateDir: f.dir,
+      sessions: new Map([["/existing-lane", {}]]),
+      projectConcurrency: 1,
+      poolMax: 1,
+      exists: () => true,
+      cpuGatePaused: () => false,
+      ensureSession: async (dir) => {
+        opened.push(dir);
+        throw new Error("unexpected open while pool is full");
+      },
+      closeEntry: async () => {},
+      ensureOpener: async () => ({ ok: true }),
+    });
+    const pending = readCards(f.dir).value.cards;
+    await lane.routeQuestions(pending);
+    const after = readCards(f.dir).value.cards;
+    const badRow = after.find((r) => r.id === "Q-bad-rel");
+    const okRow = after.find((r) => r.id === "Q-win-ok");
+    assert.deepEqual(opened, []);
+    assert.equal(badRow.status, "failed");
+    assert.match(badRow.lastError, /target_dir missing or not absolute/);
+    assert.equal(okRow.status, "pending", "valid Windows absolute target_dir must not fail validation");
+  });
+});
+
+describe("TP-0799 — closeEntry ledger fidelity, runtime orphan scan, and hardened startup reap", () => {
+  async function spawnFakeAgent(t, { cwd, ignoreSigterm = false, extraArgs = [] } = {}) {
+    const scriptDir = mkdtempSync(join(tmpdir(), "tp-fake-agent-"));
+    t.after(() => rmSyncSafe(scriptDir));
+    const script = join(scriptDir, "fake-claude.mjs");
+    const body = ignoreSigterm
+      ? "process.on('SIGTERM', () => {}); process.stdout.write('ready\\n'); setInterval(() => {}, 1000);"
+      : "process.stdout.write('ready\\n'); setInterval(() => {}, 1000);";
+    writeFileSync(script, body, "utf8");
+    const child = spawn(process.execPath, [script, ...extraArgs], {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    t.after(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    });
+    await new Promise((res, rej) => {
+      child.once("spawn", res);
+      child.once("error", rej);
+    });
+    await new Promise((res) => child.stdout.once("data", res));
+    return child;
+  }
+
+  function waitUntil(predicate, timeoutMs = 4000) {
+    const deadline = Date.now() + timeoutMs;
+    return new Promise((resolveDone) => {
+      const tick = () => {
+        if (predicate()) return resolveDone(true);
+        if (Date.now() >= deadline) return resolveDone(false);
+        setTimeout(tick, 20);
+      };
+      tick();
+    });
+  }
+
+  const exited = (child) => child.exitCode !== null || child.signalCode !== null;
+
+  it("closeEntry preserves pid, pidStart and leaked=true (even on dropSession=true) when close fails, and records closeMethod+duration", async (t) => {
+    const f = fixture(t);
+    const liveChild = await spawnFakeAgent(t, { cwd: f.app });
+    const liveToken = processStartToken(liveChild.pid);
+    assert.ok(liveToken, "platform reports pidStart");
+
+    let clock = Date.parse("2026-12-14T00:00:00.000Z");
+    const logs = [];
+    const leakingPool = {
+      openSession({ cwd, sessionId }) {
+        return {
+          cwd,
+          sessionId: sessionId ?? "sid-leak",
+          pid: liveChild.pid,
+          exited: false,
+          ownsProcess: true,
+          closed: false,
+          async send() {
+            return { ok: true, result: "ok", sessionId: "sid-leak", cwd };
+          },
+          async close() {
+            throw new DomainError(ERROR_CODE.SESSION_CLOSE_FAILED, {
+              message: "stubborn child did not exit",
+              details: { pid: liveChild.pid, method: "leaked" },
+            });
+          },
+        };
+      },
+      async close() {},
+    };
+
+    const pool = createSessionPool({
+      opts: optsFor(f, { projectIdleMs: 1_000, sessionMaxAgeMs: 5_000 }),
+      kindPool: leakingPool,
+      now: () => clock,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    enqueueCard(f.dir, card(f, "TP-LEAK-1", f.app));
+    await pool.tick();
+    const key = workerKey("TP-LEAK-1", 1);
+
+    // 1. dropSession=false (idle eviction): must keep pid + pidStart + leaked=true + error log.
+    clock += 2_000;
+    await pool.evictIdle();
+    const afterIdle = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    const leakedRec = afterIdle.projects[key];
+    assert.ok(leakedRec, "leaked record must stay in sessions.state.json");
+    assert.equal(leakedRec.pid, liveChild.pid, "pid must not be cleared before exit");
+    assert.equal(leakedRec.pidStart, liveToken, "pidStart must be retained");
+    assert.equal(leakedRec.leaked, true, "must mark leaked=true");
+    assert.equal(leakedRec.closeMethod, "leaked");
+    assert.equal(typeof leakedRec.closeDurationMs, "number");
+    assert.ok(logs.some((e) => e.meta?.level === "error" && e.meta?.event === "session_close_leaked"));
+
+    // 2. dropSession=true (director lane max-age eviction): must ALSO keep pid + pidStart + leaked=true!
+    const liveChild2 = await spawnFakeAgent(t, { cwd: f.api });
+    const liveToken2 = processStartToken(liveChild2.pid);
+    const pool2 = createSessionPool({
+      opts: optsFor(f, { state: join(f.dir, "s2", "state.json"), projectIdleMs: 100_000, sessionMaxAgeMs: 1_000 }),
+      kindPool: {
+        openSession({ cwd }) {
+          return {
+            cwd,
+            sessionId: "dir-leak",
+            pid: liveChild2.pid,
+            exited: false,
+            ownsProcess: true,
+            closed: false,
+            async send() {
+              return { ok: true, result: "ok", sessionId: "dir-leak", cwd };
+            },
+            async close() {
+              // Resolves without error, yet child is still alive (`exited: false`).
+            },
+          };
+        },
+        async close() {},
+      },
+      now: () => clock,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool2.stop());
+    mkdirSync(join(f.dir, "s2"), { recursive: true });
+    assert.equal((await pool2.start()).ok, true);
+    enqueueCard(join(f.dir, "s2"), {
+      id: "Q-leak",
+      queue_kind: "question",
+      card: "TP-LEAK-2",
+      target_dir: f.api,
+      project: "P",
+      question_id: "q-1",
+      handoff: "answer",
+    });
+    await pool2.routeQuestionsNow();
+    clock += 2_000;
+    await pool2.evictIdle();
+    const afterDrop = JSON.parse(readFileSync(join(f.dir, "s2", "sessions.state.json"), "utf8"));
+    const droppedLeaked = afterDrop.projects[f.api];
+    assert.ok(droppedLeaked, "dropSession=true must not silently delete a leaked child record");
+    assert.equal(droppedLeaked.pid, liveChild2.pid);
+    assert.equal(droppedLeaked.pidStart, liveToken2);
+    assert.equal(droppedLeaked.leaked, true);
+    assert.equal(droppedLeaked.dropped, true);
+    assert.equal(droppedLeaked.closeMethod, "leaked");
+  });
+
+  it("closeEntry records closeMethod=sigkill and clears pid once real SIGTERM-ignoring child exits", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
+    const f = fixture(t);
+    const bin = writeFakeCli(
+      f.dir,
+      "fake-claude-ignore-term.mjs",
+      `
+      import readline from "node:readline";
+      process.on("SIGTERM", () => {});
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", () => {
+        console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-term-ignore" }));
+        console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: "sid-term-ignore", result: "done" }));
+      });
+      setInterval(() => {}, 1000);
+      `,
+    );
+    let clock = Date.parse("2026-12-14T01:00:00.000Z");
+    const logs = [];
+    const realClaude = createClaudePool({
+      opts: { closeStdinGraceMs: 40, closeTermGraceMs: 60, closeKillGraceMs: 1000 },
+      log: (line, meta) => logs.push({ line, meta }),
+      bin,
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f, { projectIdleMs: 1_000, sessionMaxAgeMs: 60_000 }),
+      kindPool: realClaude,
+      now: () => clock,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    enqueueCard(f.dir, card(f, "TP-KILL-1", f.app));
+    await pool.tick();
+    const key = workerKey("TP-KILL-1", 1);
+    const before = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    const childPid = before.projects[key].pid;
+    assert.ok(Number.isInteger(childPid) && childPid > 1);
+
+    clock += 2_000;
+    await pool.evictIdle();
+    const after = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(after.projects[key].pid, null, "pid is cleared only after confirmed exit");
+    assert.equal(after.projects[key].leaked, false);
+    assert.equal(after.projects[key].closeMethod, "sigkill");
+    assert.equal(typeof after.projects[key].closeDurationMs, "number");
+    assert.ok(logs.some((e) => e.meta?.event === "session_close_completed" && e.meta?.closeMethod === "sigkill"));
+    let alive = true;
+    try {
+      process.kill(childPid, 0);
+    } catch {
+      alive = false;
+    }
+    assert.equal(alive, false, "child process must be dead");
+  });
+
+  it("runtime scanOrphans() reaps leaked records and untracked agent children via SIGTERM->SIGKILL while sparing unrelated children", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
+    const f = fixture(t);
+    // 1. A leaked child ignoring SIGTERM, tracked via leaked=true in sessions.state.json.
+    const leakedChild = await spawnFakeAgent(t, { cwd: f.app, ignoreSigterm: true });
+    const leakedToken = processStartToken(leakedChild.pid);
+    // 2. An untracked orphan child with ppid === process.pid matching claude stream-json cmdline.
+    const untrackedOrphan = await spawnFakeAgent(t, {
+      cwd: f.api,
+      ignoreSigterm: true,
+      extraArgs: ["-p", "--input-format", "stream-json", "--output-format", "stream-json"],
+    });
+    // 3. An unrelated non-agent child (must NEVER be killed).
+    const unrelatedChild = await spawnFakeAgent(t, { cwd: f.app, extraArgs: ["--not-an-agent"] });
+
+    let clock = Date.parse("2026-12-14T02:00:00.000Z");
+    const logs = [];
+    const poolWithLeak = createSessionPool({
+      opts: optsFor(f, { projectIdleMs: 1_000 }),
+      kindPool: {
+        openSession({ cwd }) {
+          return {
+            cwd,
+            sessionId: "sid-rt",
+            pid: leakedChild.pid,
+            exited: false,
+            ownsProcess: true,
+            async send() {
+              return { ok: true, result: "ok", sessionId: "sid-rt", cwd };
+            },
+            async close() {
+              throw new DomainError(ERROR_CODE.SESSION_CLOSE_FAILED, { message: "stuck" });
+            },
+          };
+        },
+        async close() {},
+      },
+      now: () => clock,
+      log: (line, meta) => logs.push({ line, meta }),
+      orphanScanMs: 60_000,
+      orphanGraceMs: 50,
+      orphanKillGraceMs: 1_000,
+    });
+    t.after(() => poolWithLeak.stop());
+    assert.equal((await poolWithLeak.start()).ok, true);
+    enqueueCard(f.dir, card(f, "TP-RT-1", f.app));
+    await poolWithLeak.tick();
+    // Evict -> leaks leakedChild into state.projects.
+    clock += 2_000;
+    await poolWithLeak.evictIdle();
+    // Advance past orphanScanMs -> tick() triggers runtime periodic scanOrphans().
+    clock += 65_000;
+    await poolWithLeak.tick();
+
+    assert.equal(await waitUntil(() => exited(leakedChild)), true, "leaked record child must be reaped via SIGKILL");
+    assert.equal(leakedChild.signalCode, "SIGKILL");
+    assert.equal(await waitUntil(() => exited(untrackedOrphan)), true, "untracked agent child must be reaped via SIGKILL");
+    assert.equal(untrackedOrphan.signalCode, "SIGKILL");
+    assert.equal(exited(unrelatedChild), false, "unrelated non-agent child must never be killed");
+    const afterRt = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(afterRt.projects[workerKey("TP-RT-1", 1)].leaked, false, "reaped leaked marker must be cleared");
+    assert.equal(afterRt.projects[workerKey("TP-RT-1", 1)].pid, null);
+    assert.equal(leakedToken !== null, true);
+    assert.ok(poolWithLeak.status().orphanScan.reapedTotal >= 2);
+    assert.ok(logs.some((e) => e.meta?.event === "orphan_scan_reaped"));
+  });
+
+  it("reapPreviousChildren() reaps leaked records (even after clean stop) and legacy records lacking pidStart only when cmdline+cwd both match", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
+    const f = fixture(t);
+
+    // 1. Leaked record with pidStart from a cleanly stopped prior pool (`poolPid: null`).
+    const leaked = await spawnFakeAgent(t, { cwd: f.app, ignoreSigterm: true });
+    const leakedToken = processStartToken(leaked.pid);
+
+    // 2. Legacy record WITHOUT pidStart whose cmdline AND cwd BOTH match.
+    const legacyMatch = await spawnFakeAgent(t, {
+      cwd: f.app,
+      ignoreSigterm: true,
+      extraArgs: ["-p", "--input-format", "stream-json", "--output-format", "stream-json"],
+    });
+
+    // 3. Legacy record WITHOUT pidStart whose cwd matches, but cmdline is NOT an agent CLI (must survive!).
+    const legacyBadCmd = await spawnFakeAgent(t, {
+      cwd: f.app,
+      extraArgs: ["--ordinary-script"],
+    });
+
+    // 4. Legacy record WITHOUT pidStart whose cmdline matches, but cwd does NOT match (must survive!).
+    const legacyBadCwd = await spawnFakeAgent(t, {
+      cwd: f.api,
+      extraArgs: ["-p", "--input-format", "stream-json", "--output-format", "stream-json"],
+    });
+
+    writeFileSync(
+      join(f.dir, "sessions.state.json"),
+      JSON.stringify({
+        version: 3,
+        poolPid: null,
+        phase: "stopped",
+        projects: {
+          "worker:TP-LEAKED:r1": {
+            actorKind: "claude",
+            cwd: f.app,
+            pid: leaked.pid,
+            pidStart: leakedToken,
+            leaked: true,
+          },
+          "worker:TP-LEGACY-OK:r1": {
+            actorKind: "claude",
+            cwd: f.app,
+            pid: legacyMatch.pid,
+            pidStart: null,
+          },
+          "worker:TP-LEGACY-BAD-CMD:r1": {
+            actorKind: "claude",
+            cwd: f.app,
+            pid: legacyBadCmd.pid,
+            pidStart: null,
+          },
+          "worker:TP-LEGACY-BAD-CWD:r1": {
+            actorKind: "claude",
+            cwd: f.app,
+            pid: legacyBadCwd.pid,
+            pidStart: null,
+          },
+        },
+      }),
+    );
+
+    const lines = [];
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      log: (line) => lines.push(line),
+      reapGraceMs: 50,
+      orphanKillGraceMs: 1_000,
+    });
+    t.after(() => pool.stop());
+
+    const started = await pool.start();
+    assert.equal(started.ok, true);
+    assert.equal(started.reaped, 2);
+    assert.equal(await waitUntil(() => exited(leaked)), true, "leaked record must be reaped on restart");
+    assert.equal(await waitUntil(() => exited(legacyMatch)), true, "legacy record passing cmdline+cwd must be reaped");
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(exited(legacyBadCmd), false, "legacy record failing cmdline check must NOT be killed");
+    assert.equal(exited(legacyBadCwd), false, "legacy record failing cwd check must NOT be killed");
+
+    const persisted = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(persisted.projects["worker:TP-LEAKED:r1"].leaked, false);
+    assert.equal(persisted.projects["worker:TP-LEAKED:r1"].pid, null);
+    assert.equal(persisted.projects["worker:TP-LEGACY-OK:r1"].pid, null);
+  });
+
+  it("real createPerSessionAdapter leak on SESSION_CLOSE_FAILED is cleared from kindPool.pids and reaped by scanOrphans()", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
+    const f = fixture(t);
+    const bin = writeFakeCli(
+      f.dir,
+      "fake-claude-real-leak.mjs",
+      `
+      import readline from "node:readline";
+      process.on("SIGTERM", () => {});
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", () => {
+        console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-real-leak" }));
+        console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: "sid-real-leak", result: "done" }));
+      });
+      setInterval(() => {}, 1000);
+      `,
+    );
+
+    let clock = Date.parse("2026-12-14T03:00:00.000Z");
+    const realClaude = createClaudePool({
+      // closeKillGraceMs=0 forces terminateChildProcess to reject with SESSION_CLOSE_FAILED.
+      opts: { closeStdinGraceMs: 20, closeTermGraceMs: 20, closeKillGraceMs: 0 },
+      log: () => {},
+      bin,
+    });
+
+    // Simulate the leaked PID staying alive until scanOrphans() actually signals SIGKILL,
+    // so we prove scanOrphans() is NOT blocked by kindPool.pids.
+    const liveSimulated = new Set();
+    const signalsSent = [];
+    let childPid = null;
+    const pool = createSessionPool({
+      opts: optsFor(f, { projectIdleMs: 1_000, sessionMaxAgeMs: 60_000 }),
+      kindPool: realClaude,
+      now: () => clock,
+      isAlive: (pid) => liveSimulated.has(pid),
+      processInspector: {
+        startToken: (pid) => (Number.isInteger(pid) && pid > 1 ? `tok-${pid}` : null),
+        listChildProcesses: () => [],
+        kill: (pid, sig) => {
+          signalsSent.push({ pid, sig });
+          if (sig === "SIGKILL") liveSimulated.delete(pid);
+        },
+      },
+      orphanGraceMs: 20,
+      orphanKillGraceMs: 200,
+    });
+    t.after(async () => {
+      await pool.stop();
+      try {
+        if (childPid) process.kill(childPid, "SIGKILL");
+      } catch {
+        // Already exited.
+      }
+    });
+    assert.equal((await pool.start()).ok, true);
+
+    enqueueCard(f.dir, card(f, "TP-REAL-LEAK", f.app));
+    await pool.tick();
+    const key = workerKey("TP-REAL-LEAK", 1);
+    const before = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    childPid = before.projects[key].pid;
+    assert.ok(Number.isInteger(childPid) && childPid > 1);
+    assert.equal(before.projects[key].pidStart, `tok-${childPid}`);
+    liveSimulated.add(childPid);
+
+    // Trigger idle eviction -> real createPerSessionAdapter close() throws SESSION_CLOSE_FAILED.
+    clock += 2_000;
+    await pool.evictIdle();
+
+    // Immediately after evictIdle(), realClaude must NOT keep the leaked PID in pids/size.
+    assert.equal(realClaude.size, 0, "real createPerSessionAdapter must drop leaked handle from sessions");
+    assert.deepEqual(realClaude.pids, [], "real createPerSessionAdapter must not expose leaked pid in kindPool.pids");
+
+    const afterEvict = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(afterEvict.projects[key].leaked, true);
+    assert.equal(afterEvict.projects[key].pid, childPid);
+    assert.deepEqual(afterEvict.managedPids, [], "managedPids must not retain leaked per-session pid");
+
+    // Now runtime scanOrphans() MUST reap the leaked record instead of skipping it via activeTrackedPids().
+    const scan = await pool.scanOrphans();
+    assert.equal(scan.reaped, 1, "scanOrphans() must reap leaked child from real createPerSessionAdapter");
+    assert.equal(scan.killed, 1);
+    assert.ok(
+      signalsSent.some((s) => s.pid === childPid && s.sig === "SIGTERM"),
+      "scanOrphans() must send SIGTERM",
+    );
+    assert.ok(
+      signalsSent.some((s) => s.pid === childPid && s.sig === "SIGKILL"),
+      "scanOrphans() must escalate to SIGKILL",
+    );
+    const afterScan = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(afterScan.projects[key].leaked, false);
+    assert.equal(afterScan.projects[key].pid, null);
+  });
+
+  it("persists idle shared JSON-RPC server PID in managedPids and writes leaked:server tombstone when pool.stop() fails to close it", async (t) => {
+    if (skipOnWindows(t, "Windows lacks cooperative SIGTERM trapping")) return;
+    const f = fixture(t);
+    const serverChild = await spawnFakeAgent(t, {
+      cwd: f.app,
+      ignoreSigterm: true,
+      extraArgs: ["app-server", "--listen", "stdio://"],
+    });
+    const serverToken = processStartToken(serverChild.pid);
+    assert.ok(serverToken, "platform reports pidStart for fake shared server");
+
+    let clock = Date.parse("2026-12-14T04:00:00.000Z");
+    const logs = [];
+    const sharedServerPool = {
+      actorKind: "codex",
+      get pid() {
+        return serverChild.pid;
+      },
+      get pids() {
+        return exited(serverChild) ? [] : [serverChild.pid];
+      },
+      openSession({ cwd, sessionId }) {
+        return {
+          cwd,
+          actorKind: "codex",
+          sessionId: sessionId ?? "codex-sid-1",
+          pid: serverChild.pid,
+          exited: false,
+          ownsProcess: false,
+          closed: false,
+          async send() {
+            return { ok: true, result: "ok", sessionId: "codex-sid-1", cwd };
+          },
+          async close() {
+            return { ok: true, exited: false, sharedProcess: true, method: "clean", durationMs: 1 };
+          },
+        };
+      },
+      async close() {
+        throw new DomainError(ERROR_CODE.SESSION_CLOSE_FAILED, {
+          message: "codex[server] child did not exit after SIGTERM and SIGKILL",
+          details: { pid: serverChild.pid, method: "leaked" },
+        });
+      },
+    };
+
+    const opts = optsFor(f, { actorKind: "codex", projectIdleMs: 1_000, sessionMaxAgeMs: 60_000 });
+    const pool = createSessionPool({
+      opts,
+      createKindPool: () => sharedServerPool,
+      now: () => clock,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    assert.equal((await pool.start()).ok, true);
+
+    enqueueCard(f.dir, card(f, "TP-CODEX-IDLE", f.app));
+    await pool.tick();
+    const key = workerKey("TP-CODEX-IDLE", 1);
+
+    // Evict worker session: shared codex server stays alive and idle inside kindPools.
+    clock += 2_000;
+    await pool.evictIdle();
+    const afterIdle = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(afterIdle.projects[key].pid, null, "closed logical session clears project pid");
+    assert.deepEqual(
+      afterIdle.managedPids,
+      [serverChild.pid],
+      "idle shared JSON-RPC server pid must be persisted in sessions.state.json managedPids",
+    );
+    const statusLive = poolStatus({ opts, now: () => clock });
+    assert.deepEqual(statusLive.managedPids, [serverChild.pid]);
+
+    // Now stop the pool: sharedServerPool.close() rejects with SESSION_CLOSE_FAILED while serverChild is alive.
+    await pool.stop();
+    const afterStop = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(afterStop.phase, "stopped");
+    assert.deepEqual(afterStop.managedPids, [], "stopped pool must publish empty managedPids");
+    const leakKey = `leaked:server:codex:${serverChild.pid}`;
+    const tombstone = afterStop.projects[leakKey];
+    assert.ok(tombstone, "pool.stop() must persist leaked:server:<kind>:<pid> tombstone on shared server close failure");
+    assert.equal(tombstone.pid, serverChild.pid);
+    assert.equal(tombstone.pidStart, serverToken);
+    assert.equal(tombstone.leaked, true);
+    assert.equal(tombstone.dropped, true);
+    assert.equal(tombstone.actorKind, "codex");
+    assert.equal(tombstone.closeMethod, "leaked");
+    assert.ok(
+      logs.some((e) => e.meta?.level === "error" && e.meta?.event === "session_close_leaked" && e.meta?.key === leakKey),
+    );
+
+    // Next pool startup reaps the leaked shared server via reapPreviousChildren() and removes the tombstone.
+    const nextPool = createSessionPool({
+      opts,
+      kindPool: fakePool(),
+      reapGraceMs: 50,
+      orphanKillGraceMs: 1_000,
+    });
+    t.after(() => nextPool.stop());
+    const restarted = await nextPool.start();
+    assert.equal(restarted.ok, true);
+    assert.equal(restarted.reaped, 1);
+    assert.equal(await waitUntil(() => exited(serverChild)), true, "leaked shared server must be reaped on restart");
+    assert.equal(serverChild.signalCode, "SIGKILL");
+    const afterRestart = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(afterRestart.projects[leakKey], undefined, "reaped leaked:server tombstone must be deleted");
   });
 });

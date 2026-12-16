@@ -24,7 +24,7 @@ import {
   startLabelGc,
   startSessionReaper,
 } from "../../src/server/index.mjs";
-import { createShutdown, main, portFromEnv } from "../../src/server/main.mjs";
+import { createShutdown, main, portFromEnv, watchOrphanGuard } from "../../src/server/main.mjs";
 import { acquireWriterLock, readRuntimePointer } from "../../src/core/index.mjs";
 import {
   ALLOW_CIDRS_ENV,
@@ -37,13 +37,14 @@ import {
   WRITER_LOCK_FILENAME,
 } from "../../src/foundation/constants.mjs";
 import { logFilePath } from "../../src/foundation/runtime-locator.mjs";
+import { rmSyncSafe, stopChildGracefully } from "../helpers/cross-platform.mjs";
 
 /** The real executable a service manager runs — the entry the boundary belongs to. */
 const MAIN_ENTRY = fileURLToPath(new URL("../../src/server/main.mjs", import.meta.url));
 
 const tempDirs = [];
 after(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 const tempDir = () => {
   const dir = mkdtempSync(join(tmpdir(), "meerkat-taskpanel-main-"));
@@ -324,9 +325,9 @@ function runCrashedTaskd(failure) {
     stderr += chunk;
   });
   const exited = new Promise((resolve) => {
-    child.on("exit", (code, signal) => resolve({ code, signal }));
+    child.on("close", (code, signal) => resolve({ code, signal }));
   });
-  return { dir, pointerPath, exited, stderr: () => stderr };
+  return { child, dir, pointerPath, exited, stderr: () => stderr };
 }
 
 describe("server/main — the process-level crash boundary", () => {
@@ -338,7 +339,15 @@ describe("server/main — the process-level crash boundary", () => {
   for (const [name, failure, reason] of cases) {
     it(`${name}: one process_crash, bounded cleanup, exit 1`, async () => {
       const run = runCrashedTaskd(failure);
-      const outcome = await run.exited;
+      let outcome;
+      try {
+        outcome = await Promise.race([
+          run.exited,
+          new Promise((_, reject) => setTimeout(() => reject(new Error("crashed taskd did not exit in 10s")), 10_000)),
+        ]);
+      } finally {
+        await stopChildGracefully(run.child, { shutdownDir: run.dir, shutdownName: "taskd" });
+      }
       const stderr = run.stderr();
 
       assert.equal(outcome.signal, null, "the boundary exits the process; no signal ended it");
@@ -782,6 +791,136 @@ describe("server/main — the config hot reload (TP-0561)", () => {
         /event=config_reloaded/,
         "the reload is on the durable record",
       );
+    } finally {
+      if (taskd.server.listening) await taskd.close();
+    }
+  });
+});
+
+describe("server/main — orphan guard", () => {
+  it("triggers after consecutive misses for missing dataDir, lock, entry, or reassigned lock", () => {
+    const cases = [
+      {
+        name: "data_dir_missing",
+        exists: (p) => p !== "/data",
+        readJson: () => ({ pid: 123 }),
+        expected: "data_dir_missing",
+      },
+      {
+        name: "lock_missing",
+        exists: (p) => p !== "/data/writer.lock",
+        readJson: () => null,
+        expected: "lock_missing",
+      },
+      {
+        name: "lock_reassigned",
+        exists: () => true,
+        readJson: () => ({ pid: 999 }),
+        expected: "lock_reassigned",
+      },
+      {
+        name: "entry_missing",
+        exists: (p) => p !== "/worktree/src/server/main.mjs",
+        readJson: () => ({ pid: 123 }),
+        expected: "entry_missing",
+      },
+    ];
+
+    for (const c of cases) {
+      const reasons = [];
+      const guard = watchOrphanGuard({
+        dataDir: "/data",
+        lockPath: "/data/writer.lock",
+        entryPath: "/worktree/src/server/main.mjs",
+        pid: 123,
+        pollMs: 0,
+        consecutiveMisses: 2,
+        exists: c.exists,
+        readJson: c.readJson,
+        onOrphan: (reason) => reasons.push(reason),
+      });
+      try {
+        guard.check();
+        assert.deepEqual(reasons, [], `${c.name}: one miss does not fire`);
+        guard.check();
+        assert.deepEqual(reasons, [c.expected], `${c.name}: second consecutive miss fires`);
+        guard.check();
+        assert.deepEqual(reasons, [c.expected], `${c.name}: fires at most once`);
+      } finally {
+        guard.stop();
+      }
+    }
+  });
+
+  it("resets the miss counter after a single transient blip", () => {
+    let entryPresent = true;
+    const reasons = [];
+    const guard = watchOrphanGuard({
+      dataDir: "/data",
+      lockPath: "/data/writer.lock",
+      entryPath: "/worktree/src/server/main.mjs",
+      pid: 123,
+      pollMs: 0,
+      consecutiveMisses: 2,
+      exists: (p) => (p === "/worktree/src/server/main.mjs" ? entryPresent : true),
+      readJson: () => ({ pid: 123 }),
+      onOrphan: (reason) => reasons.push(reason),
+    });
+    try {
+      entryPresent = false;
+      guard.check();
+      assert.deepEqual(reasons, []);
+      entryPresent = true;
+      guard.check();
+      entryPresent = false;
+      guard.check();
+      assert.deepEqual(reasons, [], "transient miss reset the counter");
+    } finally {
+      guard.stop();
+    }
+  });
+
+  it("shuts down main() cleanly when its entry file disappears (deleted worktree)", async () => {
+    const dir = tempDir();
+    const pointerPath = join(dir, "runtime.json");
+    const entryFile = join(dir, "fake-main.mjs");
+    writeFileSync(entryFile, "// simulated worktree entry\n");
+
+    const exits = [];
+    let resolveExit;
+    const exited = new Promise((resolve) => {
+      resolveExit = resolve;
+    });
+    const taskd = await main(
+      {
+        TASKD_DATA_DIR: dir,
+        TASKD_RUNTIME_POINTER: pointerPath,
+        TASKD_PORT: "0",
+        TASKD_HOST: "127.0.0.1",
+      },
+      {
+        register: true,
+        orphanEntryPath: entryFile,
+        orphanPollMs: 25,
+        orphanMisses: 2,
+        exit: (code) => {
+          exits.push(code);
+          resolveExit(code);
+        },
+      },
+    );
+    try {
+      assert.equal(existsSync(pointerPath), true);
+      rmSync(entryFile, { force: true });
+      const code = await Promise.race([
+        exited,
+        new Promise((_, reject) => setTimeout(() => reject(new Error("orphan shutdown timed out")), 3_000)),
+      ]);
+      assert.equal(code, 0);
+      assert.deepEqual(exits, [0]);
+      assert.equal(existsSync(pointerPath), false, "runtime pointer removed on orphan shutdown");
+      assert.equal(existsSync(join(dir, WRITER_LOCK_FILENAME)), false, "writer lock released");
+      assert.match(readFileSync(logFilePath(dir), "utf8"), /event=orphan_shutdown/);
     } finally {
       if (taskd.server.listening) await taskd.close();
     }

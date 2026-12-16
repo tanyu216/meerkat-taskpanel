@@ -29,6 +29,18 @@ function spec(http, message, hint = null) {
   return Object.freeze(hint === null ? { http, message } : { http, message, hint });
 }
 
+/**
+ * Platform-appropriate guidance for stopping a running `taskd` process.
+ *
+ * @param {string} [platform]
+ * @returns {string}
+ */
+export function boardAlreadyRunningFix(platform = typeof process === "object" ? process.platform : "linux") {
+  return platform === "win32"
+    ? "stop the running taskd (taskkill /PID <pid> /F), or point TASKD_DATA_DIR at another directory"
+    : "stop the running taskd (SIGTERM), or point TASKD_DATA_DIR at another directory";
+}
+
 export const ERROR_CODES = Object.freeze({
   // ---- Report entity + delivery gate (card acceptance: A6/A7/A8) -------------
   REPORT_REQUIRED: spec(
@@ -253,7 +265,7 @@ export const ERROR_CODES = Object.freeze({
   // R1: one `taskd` owns a data directory. A second instance is refused rather
   // than allowed to fight over the runtime pointer.
   BOARD_ALREADY_RUNNING: spec(409, "Another taskd already owns this data directory.", {
-    fix: "stop the running taskd (SIGTERM), or point TASKD_DATA_DIR at another directory",
+    fix: boardAlreadyRunningFix(),
   }),
   VALIDATION_FAILED: spec(400, "Input failed validation."),
   ID_CONFLICT: spec(409, "Record already exists."),
@@ -278,11 +290,45 @@ export const ERROR_CODES = Object.freeze({
   // that a newer generation has superseded (or a raw write violated monotonic
   // generation progression).
   SESSION_STALE_DISPATCH: spec(409, "This dispatch generation is stale; a newer run has already superseded it."),
+  // TP-0799 — a resident agent child process ignored SIGTERM and still failed
+  // to exit within the post-SIGKILL verification window.
+  SESSION_CLOSE_FAILED: spec(
+    500,
+    "The agent child process did not exit after SIGTERM and SIGKILL.",
+  ),
+  // 0019 — BM-12 run steering (ADR 0056): mid-run supplements and per-run receipts.
+  NO_INFLIGHT_RUN: spec(
+    409,
+    "No live in-flight run is active on this card to receive mid-run guidance.",
+    { fix: "wait until a worker or reviewer session is running, or add a regular comment for the next turn" },
+  ),
+  SUPPLEMENT_SELF_STEER_FORBIDDEN: spec(
+    403,
+    "Agents may never steer themselves; only a human or Director (on another actor's run) may steer.",
+  ),
+  SUPPLEMENT_CAP_REACHED: spec(
+    409,
+    "This run has reached its maximum number of mid-run supplements.",
+    { fix: "add a regular comment for the next turn or wait for this run to finish" },
+  ),
+  SUPPLEMENT_UNSUPPORTED: spec(
+    422,
+    "The active run's platform does not support mid-run steering.",
+    { fix: "add a regular comment for the next turn instead" },
+  ),
+  IMMUTABLE_RECORD: spec(409, "This record is immutable and cannot be modified or deleted."),
   NOT_FOUND: spec(404, "Not found."),
   // 0007 — an intake request id that is not on the board. Writes on a request
   // that is already terminal converge on the row instead of naming this code;
   // only a missing id reaches it.
   INTAKE_NOT_FOUND: spec(404, "No such intake request."),
+  // 0018 — one-click LLM routing bootstrap only runs on an empty rule table;
+  // enforced by triggers and command CAS so user rules are never overwritten.
+  ROUTING_RULES_NOT_EMPTY: spec(
+    409,
+    "Routing rules already exist; one-click bootstrap only runs when the rule table is empty.",
+  ),
+  ROUTING_BOOTSTRAP_NOT_FOUND: spec(404, "No such routing bootstrap request."),
   // TP-0344 — the board's declared SSE resource bound was hit, so a *new*
   // stream was refused. A 503 (the board is fine; the SSE surface is at its
   // ceiling) and not `DB_BUSY`: the database is answering. `details.reason`
@@ -390,6 +436,15 @@ export const DB_RAISE_CODES = Object.freeze([
   "ROLLUP_INVALID",
   // 0016 — BM-08 session dispatch generation monotonicity trigger.
   "SESSION_STALE_DISPATCH",
+  // 0017 — ADR 0055 routing rule count ceiling trigger (`tr_llm_routing_rules_limit`, <= 64).
+  "VALIDATION_FAILED",
+  // 0018 — TP-0751 one-click routing bootstrap empty-table insert & CAS triggers.
+  "ROUTING_RULES_NOT_EMPTY",
+  // 0019 — BM-12 run steering database-first invariants (ADR 0056).
+  "NO_INFLIGHT_RUN",
+  "SUPPLEMENT_SELF_STEER_FORBIDDEN",
+  "SUPPLEMENT_CAP_REACHED",
+  "IMMUTABLE_RECORD",
 ]);
 
 /** Codes produced by mapping SQLite failures (constraints, and lock contention). */
@@ -413,7 +468,6 @@ export const SQL_CONSTRAINT_CODES = Object.freeze([
   // The same seam: `SQLITE_FULL`/`SQLITE_IOERR`/`SQLITE_CANTOPEN` become this
   // 503-class code instead of falling through to `VALIDATION_FAILED`.
   "DB_UNAVAILABLE",
-  "VALIDATION_FAILED",
   "NOT_FOUND",
 ]);
 
@@ -508,10 +562,17 @@ export const JS_ONLY_CODES = Object.freeze([
   // 0007 — an unknown intake id is a service-layer lookup miss; no CHECK or
   // trigger can raise it.
   "INTAKE_NOT_FOUND",
+  // 0018 — an unknown routing bootstrap id is a service-layer lookup miss.
+  "ROUTING_BOOTSTRAP_NOT_FOUND",
   // TP-0344 — the admission check lives in the server layer (it reads the live
   // stream registry and the process's own resource use); no table or trigger
   // can raise it.
   "SSE_LIMIT_REACHED",
+  // TP-0799 — raised by the orchestrator when a resident agent child process
+  // fails to exit after SIGTERM and SIGKILL escalation.
+  "SESSION_CLOSE_FAILED",
+  // 0019 — BM-12 preflight capability check (`meta.can_supplement === "false"`).
+  "SUPPLEMENT_UNSUPPORTED",
 ]);
 
 /**

@@ -3069,6 +3069,37 @@
       ]
     },
     {
+      "name": "steer",
+      "positionals": [
+        {
+          "name": "ref",
+          "summary": "Task id or identifier."
+        },
+        {
+          "name": "message",
+          "summary": "Mid-run guidance text (1..4000 chars)."
+        }
+      ],
+      "flags": [
+        {
+          "flag": "as-director",
+          "as": "boolean",
+          "value": null,
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "idem",
+          "as": "string",
+          "value": "<key>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        }
+      ]
+    },
+    {
       "name": "subscribe",
       "positionals": [],
       "flags": [
@@ -6021,6 +6052,205 @@
       ]
     },
     {
+      "name": "llm",
+      "default_command": null,
+      "commands": [
+        {
+          "name": "bootstrap",
+          "positionals": [
+            {
+              "name": "action",
+              "summary": "list | complete | fail | cancel | run."
+            },
+            {
+              "name": "id",
+              "required": false,
+              "summary": "Bootstrap request id (required for complete, fail, cancel)."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "dry-run",
+              "as": "boolean",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "file",
+              "as": "string",
+              "value": "<path|->",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "home",
+              "as": "string",
+              "value": "<dir>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "kind",
+              "as": "string",
+              "value": "<claude|codex|pi|antigravity>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "lang",
+              "as": "string",
+              "value": "<en|zh>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "limit",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "reason",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "roles-dir",
+              "as": "string",
+              "value": "<dir>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "state-dir",
+              "as": "string",
+              "value": "<dir>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "status",
+              "as": "string",
+              "value": "<pending|completed|failed|canceled>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
+          "name": "match",
+          "positionals": [
+            {
+              "name": "ref",
+              "summary": "Task id or identifier."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "home",
+              "as": "string",
+              "value": "<dir>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "kind",
+              "as": "string",
+              "value": "<claude|codex|pi|antigravity>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "no-cache",
+              "as": "boolean",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "roles-dir",
+              "as": "string",
+              "value": "<dir>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "state-dir",
+              "as": "string",
+              "value": "<dir>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
+          "name": "models",
+          "positionals": [
+            {
+              "name": "action",
+              "summary": "list | sync."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "file",
+              "as": "string",
+              "value": "<path|->",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "kind",
+              "as": "string",
+              "value": "<claude|codex|pi|antigravity>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
+          "name": "rules",
+          "positionals": [
+            {
+              "name": "action",
+              "summary": "list | set."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "file",
+              "as": "string",
+              "value": "<path|->",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "project",
       "default_command": null,
       "commands": [
@@ -6918,6 +7148,14 @@
               "short": null
             },
             {
+              "flag": "requested-model",
+              "as": "string",
+              "value": "<id>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
               "flag": "role-skill",
               "as": "string",
               "value": "<name>",
@@ -6929,6 +7167,22 @@
               "flag": "role-skill-source",
               "as": "string",
               "value": "<host-inject|opener>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "routing-reason",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "routing-rule-id",
+              "as": "string",
+              "value": "<id>",
               "required": false,
               "repeat": false,
               "short": null
@@ -7182,6 +7436,116 @@
               "as": "number",
               "value": "<n>",
               "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "supplement",
+      "default_command": null,
+      "commands": [
+        {
+          "name": "get",
+          "positionals": [
+            {
+              "name": "id",
+              "summary": "Supplement id."
+            }
+          ],
+          "flags": []
+        },
+        {
+          "name": "list",
+          "positionals": [
+            {
+              "name": "ref",
+              "summary": "Task id or identifier."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "dispatch-gen",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "limit",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "session",
+              "as": "string",
+              "value": "<id>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "status",
+              "as": "string",
+              "value": "<status>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
+          "name": "receipt",
+          "positionals": [
+            {
+              "name": "id",
+              "summary": "Supplement id."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "dispatch-gen",
+              "as": "number",
+              "value": "<n>",
+              "required": true,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "error",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "no-attempt",
+              "as": "boolean",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "reason",
+              "as": "string",
+              "value": "<code>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "status",
+              "as": "string",
+              "value": "<status>",
+              "required": true,
               "repeat": false,
               "short": null
             }

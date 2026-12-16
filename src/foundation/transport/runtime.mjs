@@ -44,9 +44,10 @@ import {
   URL_ENV,
   WRITER_LOCK_FILENAME,
 } from "../constants.mjs";
-import { liveLockHolder } from "../daemon-state.mjs";
+import { liveLockHolder, stopProcessCommand } from "../daemon-state.mjs";
 import { parseEnvBool } from "../env-file.mjs";
 import { DomainError, ERROR_CODE } from "../errors.mjs";
+import { pathsEqual } from "../fs-atomic.mjs";
 import {
   logFilePath,
   resolveDataDir,
@@ -88,7 +89,7 @@ function namedPointerPath({ env, path, platform, home }) {
 /** Does this pointer name a board whose data directory is not `dataDir`? */
 function namesAnotherBoard(pointer, dataDir) {
   const named = pointer.dataDir;
-  return hasText(named) && resolve(named) !== resolve(dataDir);
+  return hasText(named) && !pathsEqual(resolve(named), resolve(dataDir));
 }
 
 /**
@@ -234,7 +235,7 @@ async function answeredSlotPointer({ env, pointerPath, preferred, platform, home
   // answered no. Either way there is nothing to add.
   if (pointerPath !== undefined) return null;
   const slotPath = resolveRuntimePointerPath({ env, platform, home });
-  if (preferred !== null && preferred.path === slotPath) return null;
+  if (preferred !== null && pathsEqual(resolve(preferred.path), resolve(slotPath))) return null;
 
   const slot = readPointer({ env, path: slotPath });
   return slot !== null && (await answers(slot)) ? slot : null;
@@ -360,7 +361,7 @@ export async function ensureBoard(options = {}) {
       {
         details: { pid: lockHolder.pid, lock: WRITER_LOCK_FILENAME, logFile: logFilePath(dataDir) },
         hint: {
-          fix: `stop it (kill ${lockHolder.pid}) and retry, or read ${logFilePath(dataDir)}`,
+          fix: `stop it (${stopProcessCommand(lockHolder.pid, { platform })}) and retry, or read ${logFilePath(dataDir)}`,
         },
       },
     );

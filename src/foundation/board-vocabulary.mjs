@@ -276,6 +276,92 @@ export const ACTIVITY_EVENT = Object.freeze({
   INTAKE_REQUESTED: "intake_requested",
   INTAKE_CONSUMED: "intake_consumed",
   INTAKE_FAILED: "intake_failed",
+  // 0017 — LLM routing rules or per-platform model catalog snapshot updated (ADR 0055).
+  LLM_ROUTING_UPDATED: "llm_routing.updated",
+  // 0018 — one-click LLM routing bootstrap requested from an empty rule table (TP-0751).
+  LLM_ROUTING_BOOTSTRAP_REQUESTED: "llm_routing_bootstrap_requested",
+  // 0019 — run steering (BM-12): mid-run guidance persisted & per-run delivery receipt recorded.
+  SUPPLEMENT_REQUESTED: "supplement_requested",
+  SUPPLEMENT_RECEIPT: "supplement_receipt",
 });
 
 export const ACTIVITY_EVENTS = Object.freeze(Object.values(ACTIVITY_EVENT));
+
+/**
+ * 0017 — provenance of a platform model catalog row (`agent_kind_models.source`, ADR 0055).
+ * Foundation-only wire literals so the orchestrator, core, and server share one spelling.
+ */
+export const LLM_MODEL_SOURCE = Object.freeze({
+  CLI_PROBE: "cli_probe",
+  CONFIG: "config",
+  BUILTIN: "builtin",
+  OBSERVED: "observed",
+});
+
+export const LLM_MODEL_SOURCES = Object.freeze(Object.values(LLM_MODEL_SOURCE));
+
+/** 0017 — loop-capable actor kinds that report models to `agent_kind_models`. */
+export const LLM_MODEL_ACTOR_KINDS = Object.freeze(["claude", "codex", "pi", "antigravity"]);
+
+/** 0017 — target platform wildcard for a routing rule (`llm_routing_rules.target_actor_kind`). */
+export const LLM_ROUTING_TARGET_AUTO = "auto";
+
+/** 0017 — allowed `target_actor_kind` values on a routing rule (`auto` or a loop actor kind). */
+export const LLM_ROUTING_TARGET_KINDS = Object.freeze([
+  LLM_ROUTING_TARGET_AUTO,
+  ...LLM_MODEL_ACTOR_KINDS,
+]);
+
+/** 0018 — lifecycle status of an async one-click LLM routing bootstrap request (TP-0751). */
+export const LLM_ROUTING_BOOTSTRAP_STATUS = Object.freeze({
+  PENDING: "pending",
+  COMPLETED: "completed",
+  FAILED: "failed",
+  CANCELED: "canceled",
+});
+
+export const LLM_ROUTING_BOOTSTRAP_STATUSES = Object.freeze(
+  Object.values(LLM_ROUTING_BOOTSTRAP_STATUS),
+);
+
+/** 0018 — supported prompt/output languages for generated routing rules (TP-0751). */
+export const LLM_ROUTING_BOOTSTRAP_LANG = Object.freeze({
+  EN: "en",
+  ZH: "zh",
+});
+
+export const LLM_ROUTING_BOOTSTRAP_LANGS = Object.freeze(
+  Object.values(LLM_ROUTING_BOOTSTRAP_LANG),
+);
+
+/** 0019 — per-run supplement delivery receipt status (BM-12 / ADR 0056). */
+export const SUPPLEMENT_STATUS = Object.freeze({
+  PENDING: "pending",
+  DELIVERED: "delivered",
+  RETRYABLE: "retryable",
+  FAILED: "failed",
+});
+
+export const SUPPLEMENT_STATUSES = Object.freeze(Object.values(SUPPLEMENT_STATUS));
+
+/** 0019 — structured failure/retry reason for a run supplement receipt (BM-12 / ADR 0056). */
+export const SUPPLEMENT_FAILURE_REASON = Object.freeze({
+  CAPABILITY_UNSUPPORTED: "capability_unsupported",
+  RUN_ENDED: "run_ended",
+  STALE_DISPATCH: "stale_dispatch",
+  TURN_NOT_READY: "turn_not_ready",
+  SESSION_CLOSED: "session_closed",
+  TIMEOUT: "timeout",
+  TRANSPORT_ERROR: "transport_error",
+  REJECTED_BY_RUNTIME: "rejected_by_runtime",
+});
+
+export const SUPPLEMENT_FAILURE_REASONS = Object.freeze(Object.values(SUPPLEMENT_FAILURE_REASON));
+
+/** 0019 — allowed `author_kind` values on `run_supplements` (never any agent platform). */
+export const SUPPLEMENT_AUTHOR_KIND = Object.freeze({
+  HUMAN: "human",
+  SYSTEM: "system",
+});
+
+export const SUPPLEMENT_AUTHOR_KINDS = Object.freeze(Object.values(SUPPLEMENT_AUTHOR_KIND));

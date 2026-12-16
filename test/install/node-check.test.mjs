@@ -1,32 +1,27 @@
 /**
- * `require_node` boundary, exercised through the real dispatcher.
+ * `requireNode` boundary and `install.sh` thin-wrapper runtime check.
  *
- * `install.sh` checks the runtime *before* dispatching any agent-kind installer (the
- * per-agent-kind runs then inherit `MEERKAT_TASKPANEL_SKIP_NODE_CHECK=1`, so the one check that
- * matters is the dispatcher's own). The check lives in
- * `scripts/install/_common.sh` and uses only shell builtins plus `command`, so the
- * honest way to test it is a fake `node` on an isolated `PATH` — a real child,
- * a fake external binary, never a mocked internal function.
- *
- * The fake `PATH` still carries symlinks to the few standard tools the installer
- * needs around the check (`bash`, `dirname`, `tr`, `sed`), so an exit-0 dry run
- * can reach the summary the same way a real install would.
+ * The Node version check lives in `scripts/install/lib/orchestrator.mjs` so
+ * `npx meerkat-taskpanel` and `bash install.sh` enforce the exact same floor
+ * (Node >= 22, INT64-bounded validation, whitespace trimming, custom floor, and
+ * `--skip-node-check` bypass). `install.sh` additionally fails loudly with
+ * exit 2 when `node` is missing from `PATH`.
  */
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import test, { after, describe, it } from "node:test";
+import { after, describe, it } from "node:test";
+
+import { requireNode, runInstaller } from "../../scripts/install/lib/orchestrator.mjs";
+import { skipOnWindows, splitPathEnv } from "../helpers/cross-platform.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const INSTALL = join(ROOT, "install.sh");
-const KIND_INSTALLER = join(ROOT, "scripts/install/claude.sh");
-
-/** Standard tools the installer needs on PATH besides `node` (POSIX utilities). */
-const TOOLS = ["bash", "dirname", "tr", "sed"];
+const CLI = join(ROOT, "scripts", "install", "cli.mjs");
 
 const tempDirs = [];
 function makeTempDir(prefix) {
@@ -38,196 +33,151 @@ after(() => {
   for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
 });
 
-/** Resolve a command's real path from this process's own PATH. */
 function realTool(name) {
-  for (const dir of (process.env.PATH ?? "").split(":")) {
-    if (!dir) continue;
+  for (const dir of splitPathEnv(process.env.PATH)) {
     const candidate = join(dir, name);
     if (existsSync(candidate)) return candidate;
   }
-  throw new Error(`cannot find ${name} on PATH — needed to build the isolated fake bin`);
+  throw new Error(`cannot find ${name} on PATH`);
 }
 
-const REAL = Object.fromEntries(TOOLS.map((name) => [name, realTool(name)]));
-
-/**
- * Build an isolated bin dir. `nodeVersion` is the exact stdout a fake `node -v`
- * should print, or `null` to leave `node` off the PATH entirely.
- */
-function makeFakeBin(nodeVersion) {
-  const dir = makeTempDir("meerkat-taskpanel-fakebin-");
-  for (const name of TOOLS) symlinkSync(REAL[name], join(dir, name));
-  if (nodeVersion !== null) {
-    // Absolute shebang: the isolated PATH has no `env`, so the shim must name
-    // its interpreter directly. `node -v` output is printed verbatim.
-    writeFileSync(join(dir, "node"), `#!${REAL.bash}\nprintf '%s\\n' '${nodeVersion}'\n`);
-    chmodSync(join(dir, "node"), 0o755);
-  }
+function makeNoNodeBin(realBash, realDirname) {
+  const dir = makeTempDir("meerkat-taskpanel-nonode-");
+  symlinkSync(realBash, join(dir, "bash"));
+  symlinkSync(realDirname, join(dir, "dirname"));
   return dir;
 }
 
-function runInstall(fakeBin, { args = ["--target", "all", "--dry-run"], env = {} } = {}) {
-  const home = makeTempDir("meerkat-taskpanel-install-home-");
-  return spawnSync(REAL.bash, [INSTALL, ...args], {
-    cwd: ROOT,
-    encoding: "utf8",
-    env: {
-      PATH: fakeBin,
-      HOME: home,
-      MEERKAT_TASKPANEL_TARGET_HOME: home,
-      // This runner is about the node check; the supervisor's default enable would call
-      // the fake node as if it were the supervisor helper.
-      MEERKAT_TASKPANEL_SUPERVISOR: "none",
-      ...env,
-    },
+function checkNode(nodeVersion, { env = {}, skipCheck = false } = {}) {
+  const errors = [];
+  const res = requireNode({
+    env,
+    skipCheck,
+    nodeVersion,
+    err: (line) => errors.push(line),
   });
+  return { ...res, stderr: errors.join("\n") };
 }
 
-/**
- * Run a per-agent-kind installer *directly* (not through `install.sh`). The agent kind
- * script sources `_common.sh` and `install_skill` calls `require_node` on its
- * own, so this is the path a bare `bash scripts/install/claude.sh` takes. A dry
- * run never reaches the `node apply.mjs` helpers, so the fake `node` (which only
- * answers `-v`) is enough for both the refuse and the accept case.
- */
-function runInstaller(fakeBin, { env = {} } = {}) {
-  const home = makeTempDir("meerkat-taskpanel-agent-home-");
-  return spawnSync(REAL.bash, [KIND_INSTALLER], {
-    cwd: ROOT,
-    encoding: "utf8",
-    env: {
-      PATH: fakeBin,
-      HOME: home,
-      MEERKAT_TASKPANEL_TARGET_HOME: home,
-      MEERKAT_TASKPANEL_DRY_RUN: "1",
-      ...env,
-    },
+describe("requireNode — pure Node runtime floor validation", () => {
+  it("refuses a missing node version", () => {
+    const res = checkNode(null);
+    assert.equal(res.ok, false);
+    assert.match(res.stderr, /no 'node' on PATH/);
   });
-}
 
-describe("require_node — the dispatcher's runtime check", () => {
-  it("refuses a PATH with no node (exit 2)", () => {
-    const run = runInstall(makeFakeBin(null));
+  it("refuses a node below the floor (v20.0.0 and v21.99.9)", () => {
+    for (const ver of ["v20.0.0", "21.99.9"]) {
+      const res = checkNode(ver);
+      assert.equal(res.ok, false);
+      assert.match(res.stderr, /too old/);
+    }
+  });
+
+  it("accepts a node at the floor (v22.0.0)", () => {
+    const res = checkNode("v22.0.0");
+    assert.equal(res.ok, true);
+    assert.equal(res.stderr, "");
+  });
+
+  it("rejects non-numeric and overflowing MEERKAT_TASKPANEL_MIN_NODE instead of failing open (D1a)", () => {
+    for (const bad of ["abc", "999999999999999999999", "9223372036854775808"]) {
+      const res = checkNode("v20.0.0", { env: { MEERKAT_TASKPANEL_MIN_NODE: bad } });
+      assert.equal(res.ok, false);
+      assert.match(res.stderr, /MEERKAT_TASKPANEL_MIN_NODE/);
+    }
+  });
+
+  it("still compares correctly when MEERKAT_TASKPANEL_MIN_NODE is exactly INT64_MAX", () => {
+    const res = checkNode("v20.0.0", { env: { MEERKAT_TASKPANEL_MIN_NODE: "9223372036854775807" } });
+    assert.equal(res.ok, false);
+    assert.match(res.stderr, /too old/);
+  });
+
+  it("rejects huge and unparseable node versions (D1a second face)", () => {
+    for (const bad of ["v999999999999999999999", "not-a-version", ""]) {
+      const res = checkNode(bad);
+      assert.equal(res.ok, false);
+      assert.match(res.stderr, /could not read the version/);
+    }
+  });
+
+  it("honours a custom MEERKAT_TASKPANEL_MIN_NODE=24 (D-R2)", () => {
+    const refused = checkNode("v23.0.0", { env: { MEERKAT_TASKPANEL_MIN_NODE: "24" } });
+    assert.equal(refused.ok, false);
+    assert.match(refused.stderr, /too old/);
+
+    const accepted = checkNode("v24.0.0", { env: { MEERKAT_TASKPANEL_MIN_NODE: "24" } });
+    assert.equal(accepted.ok, true);
+  });
+
+  it("treats an empty MEERKAT_TASKPANEL_MIN_NODE as the default floor (D-R1)", () => {
+    const res = checkNode("v22.0.0", { env: { MEERKAT_TASKPANEL_MIN_NODE: "" } });
+    assert.equal(res.ok, true);
+  });
+
+  it("parses a node version padded with leading whitespace (D1b)", () => {
+    const res = checkNode("  v22.0.0  ");
+    assert.equal(res.ok, true);
+  });
+
+  it("--skip-node-check and MEERKAT_TASKPANEL_SKIP_NODE_CHECK=1 bypass the floor", () => {
+    assert.equal(checkNode("v18.0.0", { skipCheck: true }).ok, true);
+    assert.equal(checkNode("v18.0.0", { env: { MEERKAT_TASKPANEL_SKIP_NODE_CHECK: "1" } }).ok, true);
+  });
+});
+
+describe("install.sh and cli.mjs — runtime check end-to-end", () => {
+  it("install.sh refuses a PATH with no node (exit 2)", (t) => {
+    if (skipOnWindows(t, "install.sh is a POSIX-only wrapper; Windows runs scripts/install/cli.mjs directly")) {
+      return;
+    }
+    const realBash = realTool("bash");
+    const realDirname = realTool("dirname");
+    const home = makeTempDir("meerkat-taskpanel-install-home-");
+    const run = spawnSync(realBash, [INSTALL, "--target", "all", "--dry-run"], {
+      cwd: ROOT,
+      encoding: "utf8",
+      env: {
+        PATH: makeNoNodeBin(realBash, realDirname),
+        HOME: home,
+        MEERKAT_TASKPANEL_TARGET_HOME: home,
+        MEERKAT_TASKPANEL_SUPERVISOR: "none",
+      },
+    });
     assert.equal(run.status, 2, run.stdout);
     assert.match(run.stderr, /no 'node' on PATH/);
   });
 
-  it("refuses a node below the floor (v20.0.0)", () => {
-    const run = runInstall(makeFakeBin("v20.0.0"));
-    assert.equal(run.status, 2, run.stdout);
-    assert.match(run.stderr, /too old/);
-  });
-
-  it("refuses a node below the floor (v21.99.9)", () => {
-    const run = runInstall(makeFakeBin("v21.99.9"));
-    assert.equal(run.status, 2, run.stdout);
-    assert.match(run.stderr, /too old/);
-  });
-
-  it("accepts a node at the floor (v22.0.0) and completes the dry run", () => {
-    const run = runInstall(makeFakeBin("v22.0.0"));
-    assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /== install summary ==/);
-  });
-
-  it("rejects a non-numeric MEERKAT_TASKPANEL_MIN_NODE instead of failing open (D1a)", () => {
-    const run = runInstall(makeFakeBin("v20.0.0"), { env: { MEERKAT_TASKPANEL_MIN_NODE: "abc" } });
-    assert.equal(run.status, 2, run.stdout);
-    assert.match(run.stderr, /MEERKAT_TASKPANEL_MIN_NODE/);
-  });
-
-  it("rejects an overflowing MEERKAT_TASKPANEL_MIN_NODE instead of failing open (D1a-残)", () => {
-    const run = runInstall(makeFakeBin("v20.0.0"), { env: { MEERKAT_TASKPANEL_MIN_NODE: "999999999999999999999" } });
-    assert.equal(run.status, 2, run.stdout);
-    assert.match(run.stderr, /MEERKAT_TASKPANEL_MIN_NODE/);
-  });
-
-  it("rejects MEERKAT_TASKPANEL_MIN_NODE just past INT64_MAX (2^63)", () => {
-    const run = runInstall(makeFakeBin("v20.0.0"), { env: { MEERKAT_TASKPANEL_MIN_NODE: "9223372036854775808" } });
-    assert.equal(run.status, 2, run.stdout);
-    assert.match(run.stderr, /MEERKAT_TASKPANEL_MIN_NODE/);
-  });
-
-  it("still compares correctly when MEERKAT_TASKPANEL_MIN_NODE is exactly INT64_MAX", () => {
-    const run = runInstall(makeFakeBin("v20.0.0"), { env: { MEERKAT_TASKPANEL_MIN_NODE: "9223372036854775807" } });
-    assert.equal(run.status, 2, run.stdout);
-    assert.match(run.stderr, /too old/);
-  });
-
-  it("rejects a huge node -v instead of failing open (D1a second face)", () => {
-    const run = runInstall(makeFakeBin("v999999999999999999999"));
-    assert.equal(run.status, 2, run.stdout);
-    assert.match(run.stderr, /could not read the version/);
-  });
-
-  it("rejects an unparseable node -v (could not read the version)", () => {
-    for (const bad of ["not-a-version", ""]) {
-      const run = runInstall(makeFakeBin(bad));
-      assert.equal(run.status, 2, run.stdout);
-      assert.match(run.stderr, /could not read the version/);
-    }
-  });
-
-  it("honours a custom MEERKAT_TASKPANEL_MIN_NODE=24 at the installer layer (D-R2)", () => {
-    const refused = runInstall(makeFakeBin("v23.0.0"), { env: { MEERKAT_TASKPANEL_MIN_NODE: "24" } });
-    assert.equal(refused.status, 2, refused.stdout);
-    assert.match(refused.stderr, /too old/);
-    const accepted = runInstall(makeFakeBin("v24.0.0"), { env: { MEERKAT_TASKPANEL_MIN_NODE: "24" } });
-    assert.equal(accepted.status, 0, accepted.stderr);
-    assert.match(accepted.stdout, /== install summary ==/);
-  });
-
-  it("treats an empty MEERKAT_TASKPANEL_MIN_NODE as the default floor (D-R1)", () => {
-    const run = runInstall(makeFakeBin("v22.0.0"), { env: { MEERKAT_TASKPANEL_MIN_NODE: "" } });
-    assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /== install summary ==/);
-  });
-
-  it("parses a node -v padded with leading whitespace (D1b)", () => {
-    const run = runInstall(makeFakeBin("  v22.0.0"));
-    assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /== install summary ==/);
-  });
-
-  it("the server target names the missing node instead of a shell error", () => {
-    const run = runInstall(makeFakeBin(null), {
-      args: ["--target", "server", "--dry-run", "--skip-node-check"],
+  it("runInstaller aborts with exit 2 when the runtime is below MEERKAT_TASKPANEL_MIN_NODE", async () => {
+    const home = makeTempDir("meerkat-taskpanel-install-home-");
+    let stdout = "";
+    let stderr = "";
+    const code = await runInstaller(["--target", "claude", "--prefix", home, "--dry-run"], {
+      env: { ...process.env, MEERKAT_TASKPANEL_MIN_NODE: "99", MEERKAT_TASKPANEL_SUPERVISOR: "none" },
+      nodeVersion: "22.0.0",
+      stdout: (s) => { stdout += s; },
+      stderr: (s) => { stderr += s; },
     });
-    assert.equal(run.status, 1, run.stdout);
-    assert.match(run.stderr, /needs node on PATH/);
+    assert.equal(code, 2, stdout);
+    assert.match(stderr, /too old/);
+    assert.match(stderr, /--skip-node-check/);
   });
 
-  // Agent-only targets: the check is the dispatcher's, and a plain agent install is pure
-  // shell. `--target all` includes the server, whose materializer *is* a Node program,
-  // so no bypass can run it without node (server.sh says so instead of crashing).
-  it("--skip-node-check bypasses the check even with no node", () => {
-    const run = runInstall(makeFakeBin(null), {
-      args: ["--target", "claude", "--dry-run", "--skip-node-check"],
+  it("cli.mjs completes a dry run when --skip-node-check bypasses a high floor", () => {
+    const home = makeTempDir("meerkat-taskpanel-install-home-");
+    const run = spawnSync(process.execPath, [CLI, "--target", "claude", "--prefix", home, "--dry-run", "--skip-node-check"], {
+      cwd: ROOT,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        MEERKAT_TASKPANEL_MIN_NODE: "999",
+        MEERKAT_TASKPANEL_SUPERVISOR: "none",
+        MEERKAT_TASKPANEL_CONFIG_DIR: join(home, "cfg"),
+        MEERKAT_TASKPANEL_ENV_FILE: join(home, "cfg", ".env"),
+      },
     });
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /== install summary ==/);
-  });
-
-  it("MEERKAT_TASKPANEL_SKIP_NODE_CHECK=1 bypasses the check even with no node", () => {
-    const run = runInstall(makeFakeBin(null), {
-      args: ["--target", "claude", "--dry-run"],
-      env: { MEERKAT_TASKPANEL_SKIP_NODE_CHECK: "1" },
-    });
-    assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /== install summary ==/);
-  });
-});
-
-describe("require_node — a direct per-agent-kind installer run is guarded too", () => {
-  it("refuses a below-floor node on a direct run (exit 1)", () => {
-    const run = runInstaller(makeFakeBin("v20.0.0"));
-    assert.equal(run.status, 1, run.stdout);
-    assert.match(run.stderr, /too old/);
-  });
-
-  it("accepts an at-floor node and completes the dry run", () => {
-    const run = runInstaller(makeFakeBin("v22.0.0"));
-    assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /would copy/);
   });
 });

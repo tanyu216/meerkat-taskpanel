@@ -8,21 +8,24 @@
  */
 
 import assert from "node:assert/strict";
+import { resolve, join } from "node:path";
 import { describe, it } from "node:test";
 
 import { decideGuard, normalizeAction, denyReason } from "../../src/foundation/worktree-guard.mjs";
 
-const ROOT = "/repo";
+const ROOT = resolve("/repo");
+const TMP_A = resolve("/tmp/a");
+const TMP_B = resolve("/tmp/b");
 
 /** A git runner answering the two probes the guard makes. */
-function git({ linked = false } = {}) {
+function git({ linked = false, root = ROOT } = {}) {
   return (cmd, argv) => {
     const joined = argv.join(" ");
     if (joined.includes("--show-toplevel")) {
-      return { status: 0, stdout: linked ? `${ROOT}/.worktrees/a` : `${ROOT}\n`, stderr: "" };
+      return { status: 0, stdout: linked ? `${join(root, ".worktrees", "a")}\n` : `${root}\n`, stderr: "" };
     }
     if (joined.includes("--git-dir")) {
-      return { status: 0, stdout: linked ? `${ROOT}/.git/worktrees/a` : ".git\n", stderr: "" };
+      return { status: 0, stdout: linked ? `${join(root, ".git", "worktrees", "a")}\n` : ".git\n", stderr: "" };
     }
     if (joined.includes("--git-common-dir")) {
       return { status: 0, stdout: ".git\n", stderr: "" };
@@ -31,8 +34,8 @@ function git({ linked = false } = {}) {
   };
 }
 
-const RULES = `${ROOT}/docs/agents/branch-worktree-workflow.md`;
-const LEGACY_RULES = `${ROOT}/docs/agents/worktrees.md`;
+const RULES = join(ROOT, "docs", "agents", "branch-worktree-workflow.md");
+const LEGACY_RULES = join(ROOT, "docs", "agents", "worktrees.md");
 const exists = (path) => path === RULES;
 
 /** A Claude payload for one edit. */
@@ -150,7 +153,7 @@ describe("decideGuard", () => {
       "ls -la",
       "git status",
       "taskctl worktree create a",
-      "cp /tmp/a /tmp/b",
+      `cp ${TMP_A} ${TMP_B}`,
     ]) {
       const result = decideGuard({
         runtime: "claude",
@@ -220,7 +223,7 @@ describe("decideGuard", () => {
   });
 });
 
-const SCOPE = `${ROOT}/docs/agents/worktree-scope.json`;
+const SCOPE = join(ROOT, "docs", "agents", "worktree-scope.json");
 
 /** A project carrying the rules page and a scope file with raw text `body`. */
 function scoped(body, { page = true, readFile = () => body } = {}) {
@@ -345,7 +348,7 @@ describe("decideGuard with a scope file", () => {
       });
 
     assert.equal(decide("echo x > a.py", `${ROOT}/strategies`).decision, "allow");
-    assert.equal(decide(`cp /tmp/a ${ROOT}/strategies/a`).decision, "allow");
+    assert.equal(decide(`cp ${TMP_A} ${ROOT}/strategies/a`).decision, "allow");
     assert.equal(decide("echo x > a.py").decision, "deny");
     assert.equal(
       decide(`echo x > ${ROOT}/quantstrat/data/a.py`, `${ROOT}/strategies`).decision,
@@ -396,5 +399,178 @@ describe("denyReason", () => {
     assert.match(reason, /EnterWorktree/);
     assert.match(reason, /codex -C/);
     assert.match(reason, /cd "/);
+  });
+});
+
+describe("decideGuard — Windows paths and commands", () => {
+  const WIN_ROOT = "C:\\Users\\dev\\repo";
+  const WIN_RULES = "C:\\Users\\dev\\repo\\docs\\agents\\branch-worktree-workflow.md";
+  const WIN_SCOPE = "C:\\Users\\dev\\repo\\docs\\agents\\worktree-scope.json";
+
+  function winGit({ linked = false } = {}) {
+    return (cmd, argv) => {
+      const joined = argv.join(" ");
+      if (joined.includes("--show-toplevel")) {
+        return {
+          status: 0,
+          stdout: linked ? `${WIN_ROOT}\\.worktrees\\a\r\n` : `${WIN_ROOT}\r\n`,
+          stderr: "",
+        };
+      }
+      if (joined.includes("--git-dir")) {
+        return {
+          status: 0,
+          stdout: linked ? `${WIN_ROOT}\\.git\\worktrees\\a\r\n` : ".git\r\n",
+          stderr: "",
+        };
+      }
+      if (joined.includes("--git-common-dir")) {
+        return { status: 0, stdout: ".git\r\n", stderr: "" };
+      }
+      return { status: 1, stdout: "", stderr: "" };
+    };
+  }
+
+  const winExists = (p) => p.toLowerCase() === WIN_RULES.toLowerCase();
+
+  it("denies edits to protected Windows paths with backslashes or differing drive-letter case", () => {
+    for (const target of [
+      "C:\\Users\\dev\\repo\\src\\a.mjs",
+      "c:\\users\\dev\\repo\\src\\a.mjs",
+      "src\\a.mjs",
+    ]) {
+      const result = decideGuard({
+        runtime: "claude",
+        payload: claudeEdit(target),
+        cwd: WIN_ROOT,
+        run: winGit(),
+        exists: winExists,
+        platform: "win32",
+      });
+      assert.equal(result.decision, "deny", `should deny ${target}`);
+    }
+  });
+
+  it("allows exempt and linked-worktree Windows paths", () => {
+    const linked = decideGuard({
+      runtime: "claude",
+      payload: claudeEdit(`${WIN_ROOT}\\.worktrees\\a\\src\\a.mjs`),
+      cwd: `${WIN_ROOT}\\.worktrees\\a`,
+      run: winGit({ linked: true }),
+      exists: winExists,
+      platform: "win32",
+    });
+    assert.equal(linked.decision, "allow");
+
+    for (const target of [
+      `${WIN_ROOT}\\.meerkat\\TP-1\\card.md`,
+      `${WIN_ROOT}\\web\\dist\\index.html`,
+      WIN_RULES,
+      "D:\\elsewhere\\notes.txt",
+    ]) {
+      const result = decideGuard({
+        runtime: "claude",
+        payload: claudeEdit(target),
+        cwd: WIN_ROOT,
+        run: winGit(),
+        exists: winExists,
+        platform: "win32",
+      });
+      assert.equal(result.decision, "allow", `should allow ${target}`);
+    }
+  });
+
+  it("supports backslash free prefixes in worktree-scope.json and rejects Windows absolute free entries", () => {
+    const scopeExists = (p) =>
+      p.toLowerCase() === WIN_RULES.toLowerCase() || p.toLowerCase() === WIN_SCOPE.toLowerCase();
+    const ok = decideGuard({
+      runtime: "claude",
+      payload: claudeEdit(`${WIN_ROOT}\\strategies\\sub\\x.mjs`),
+      cwd: WIN_ROOT,
+      run: winGit(),
+      exists: scopeExists,
+      readFile: () => JSON.stringify({ enforce: true, free: ["strategies\\sub"] }),
+      platform: "win32",
+    });
+    assert.equal(ok.decision, "allow");
+
+    for (const badEntry of ["C:\\outside", "\\\\server\\share\\dir", "..\\outside"]) {
+      const invalid = decideGuard({
+        runtime: "claude",
+        payload: claudeEdit(`${WIN_ROOT}\\src\\a.mjs`),
+        cwd: WIN_ROOT,
+        run: winGit(),
+        exists: scopeExists,
+        readFile: () => JSON.stringify({ enforce: true, free: [badEntry] }),
+        platform: "win32",
+      });
+      assert.equal(invalid.decision, "allow", `invalid free entry ${badEntry} fails open`);
+      assert.match(invalid.reason, /worktree-scope\.json/);
+    }
+  });
+
+  it("denies common Windows cmd and PowerShell write commands inside the checkout", () => {
+    for (const command of [
+      "del /f /q src\\a.mjs",
+      "rd /s /q src",
+      "copy C:\\tmp\\a.txt src\\a.txt",
+      "move src\\a.mjs src\\b.mjs",
+      "ren src\\a.mjs b.mjs",
+      "md newdir",
+      "Set-Content src\\a.mjs 'hello'",
+      "Add-Content -Path src\\a.mjs -Value 'line'",
+      "Remove-Item -Recurse -Force src",
+      "New-Item -ItemType File src\\new.mjs",
+      "echo hi | Out-File src\\out.txt",
+      "cmd /c del src\\a.mjs",
+    ]) {
+      const result = decideGuard({
+        runtime: "claude",
+        payload: { tool_name: "Bash", tool_input: { command } },
+        cwd: WIN_ROOT,
+        run: winGit(),
+        exists: winExists,
+        platform: "win32",
+      });
+      assert.equal(result.decision, "deny", `should deny Windows command: ${command}`);
+    }
+  });
+
+  it("allows Windows read commands and writes targeting only outside or exempt Windows paths", () => {
+    const scopeExists = (p) =>
+      p.toLowerCase() === WIN_RULES.toLowerCase() || p.toLowerCase() === WIN_SCOPE.toLowerCase();
+    for (const command of [
+      "dir /b src",
+      "type README.md",
+      "Get-Content src\\a.mjs",
+      "git status",
+      "taskctl issue update TP-1 --title \"move md file\"",
+      "copy C:\\temp\\a.txt D:\\temp\\b.txt",
+      "Copy-Item \"C:\\temp dir\\a.txt\" \"D:\\other dir\\b.txt\"",
+      `copy C:\\temp\\a.txt ${WIN_ROOT}\\strategies\\a.txt`,
+    ]) {
+      const result = decideGuard({
+        runtime: "claude",
+        payload: { tool_name: "Bash", tool_input: { command } },
+        cwd: WIN_ROOT,
+        run: winGit(),
+        exists: scopeExists,
+        readFile: () => JSON.stringify({ enforce: true, free: ["strategies"] }),
+        platform: "win32",
+      });
+      assert.equal(result.decision, "allow", `should allow Windows command: ${command}`);
+    }
+
+    // Never allow writing to the scope file via Windows absolute path even when free prefix covers docs\agents.
+    const scopeWrite = decideGuard({
+      runtime: "claude",
+      payload: { tool_name: "Bash", tool_input: { command: `Set-Content ${WIN_SCOPE} "{}"` } },
+      cwd: WIN_ROOT,
+      run: winGit(),
+      exists: scopeExists,
+      readFile: () => JSON.stringify({ enforce: true, free: ["docs\\agents"] }),
+      platform: "win32",
+    });
+    assert.equal(scopeWrite.decision, "deny", "must deny writing scope file by Windows absolute path");
   });
 });

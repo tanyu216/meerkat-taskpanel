@@ -32,9 +32,10 @@ import { fileURLToPath } from "node:url";
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { CLI_EXIT, UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
-import { pidMatches } from "../foundation/daemon-state.mjs";
+import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { sampleCpuPctMs } from "../foundation/host-cpu.mjs";
+import { requestGracefulShutdown } from "../foundation/shutdown-control.mjs";
 import {
   CONTROL_MODE,
   DEFAULT_CPU_PAUSE_PCT,
@@ -51,6 +52,7 @@ import {
 import { loadRoles, normalizeKindOrder } from "../foundation/roles.mjs";
 import { describeRolePlatforms } from "../foundation/role-platforms.mjs";
 import { availableKinds } from "./platforms.mjs";
+import { detectOrphanedChildren } from "./process-reaper.mjs";
 import {
   isProcessAlive,
   loadContinueLock,
@@ -130,48 +132,69 @@ function defaultRun(command, args) {
 }
 
 /**
- * Unit load state, all three mechanisms. A missing binary or manager is
- * "not loaded", never an error.
+ * Unit load state, dispatched by platform so no cross-platform service manager
+ * is probed unnecessarily:
+ *   - macOS (`darwin`): `launchctl`
+ *   - Linux (`linux`): `systemctl --user` and `crontab`
+ *   - Windows (`win32`): `schtasks`
+ *   - Other POSIX: `crontab`
+ *
+ * A missing binary or manager is "not loaded", never an error.
  *
  * @param {object} opts
- * @param {{run?: (command: string, args: string[]) => object}} [deps]
+ * @param {{run?: (command: string, args: string[]) => object, platform?: string, uid?: number}} [deps]
  */
 export function probeUnits(opts, deps = {}) {
   const run = deps.run ?? defaultRun;
+  const platform = deps.platform ?? process.platform;
   const agent = Array.isArray(opts.agents) && opts.agents.length > 0 ? opts.agents[0] : "agent";
   const kind = opts.actorKind ?? "claude";
-  const uid = process.getuid?.() ?? 0;
+  const uid = deps.uid ?? process.getuid?.() ?? 0;
   const agentDirName = AGENT_DIRS[kind] ?? AGENT_DIRS.claude;
   const marker = `# >>> meerkat-taskpanel (~/${agentDirName}) >>>`;
 
-  const label = (unit) => `com.meerkat-taskpanel.${agent}.${kind}.${unit}`;
-  const launchdUnits = {};
-  for (const unit of UNITS) {
-    launchdUnits[unit] = run("launchctl", ["print", `gui/${uid}/${label(unit)}`]).status === 0;
-  }
+  const launchdUnits = Object.fromEntries(UNITS.map((unit) => [unit, false]));
+  const systemdUnits = Object.fromEntries(UNITS.map((unit) => [unit, false]));
+  const schtasksUnits = Object.fromEntries(UNITS.map((unit) => [unit, false]));
+  let cronBlock = false;
 
-  const systemdNames = {
-    session: "meerkat-taskpanel-session.service",
-    ping: "meerkat-taskpanel-ping.timer",
-    continue: "meerkat-taskpanel-continue.timer",
-    subscribe: "meerkat-taskpanel-subscribe.service",
-  };
-  const systemdUnits = {};
-  for (const [unit, name] of Object.entries(systemdNames)) {
-    systemdUnits[unit] = run("systemctl", ["--user", "is-enabled", name]).status === 0;
+  if (platform === "darwin") {
+    const label = (unit) => `com.meerkat-taskpanel.${agent}.${kind}.${unit}`;
+    for (const unit of UNITS) {
+      launchdUnits[unit] = run("launchctl", ["print", `gui/${uid}/${label(unit)}`]).status === 0;
+    }
+  } else if (platform === "linux") {
+    const systemdNames = {
+      session: "meerkat-taskpanel-session.service",
+      ping: "meerkat-taskpanel-ping.timer",
+      continue: "meerkat-taskpanel-continue.timer",
+      subscribe: "meerkat-taskpanel-subscribe.service",
+    };
+    for (const [unit, name] of Object.entries(systemdNames)) {
+      systemdUnits[unit] = run("systemctl", ["--user", "is-enabled", name]).status === 0;
+    }
+    const crontab = run("crontab", ["-l"]);
+    cronBlock = crontab.status === 0 && String(crontab.stdout ?? "").includes(marker);
+  } else if (platform === "win32") {
+    for (const unit of UNITS) {
+      const taskName = `MeerkatTaskPanel.${agent}.${kind}.${unit}`;
+      schtasksUnits[unit] = run("schtasks", ["/Query", "/TN", taskName]).status === 0;
+    }
+  } else {
+    const crontab = run("crontab", ["-l"]);
+    cronBlock = crontab.status === 0 && String(crontab.stdout ?? "").includes(marker);
   }
-
-  const crontab = run("crontab", ["-l"]);
-  const cronBlock = crontab.status === 0 && String(crontab.stdout ?? "").includes(marker);
 
   const any = (units) => Object.values(units).some(Boolean);
   return {
     agent,
     kind,
+    platform,
     launchd: { loaded: launchdUnits, any: any(launchdUnits) },
     systemd: { loaded: systemdUnits, any: any(systemdUnits) },
     cron: { loaded: { block: cronBlock }, any: cronBlock },
-    any: any(launchdUnits) || any(systemdUnits) || cronBlock,
+    schtasks: { loaded: schtasksUnits, any: any(schtasksUnits) },
+    any: any(launchdUnits) || any(systemdUnits) || cronBlock || any(schtasksUnits),
   };
 }
 
@@ -213,6 +236,19 @@ export function probeSupervisor(opts, deps = {}) {
   // The boot ledger is the only record of *why* a long-lived entry kept dying;
   // `poolStatus` reports the current tick, this reports the last crash.
   const health = readBootHealth(stateDir);
+  const orphanedChildren = detectOrphanedChildren({
+    projects: pool.projects ?? {},
+    managedPids: Array.isArray(sessions?.managedPids)
+      ? sessions.managedPids
+      : (pool.managedPids ?? []),
+    poolPid: pool.poolPid ?? null,
+    poolLive: pool.live === true,
+    isAlive,
+    startToken: typeof deps.startToken === "function" ? deps.startToken : undefined,
+    listChildren:
+      typeof deps.listChildProcesses === "function" ? deps.listChildProcesses : undefined,
+    nowMs: typeof now === "function" ? now() : Date.now(),
+  });
   // TP-0278 — the host CPU gate, as a read-only fact. `cpuPct` is sampled by
   // `main` (a short window, one reading) and injected; a caller that does not
   // sample (console, doctor, `takeOver`) reports `null` = "not sampled", never
@@ -301,6 +337,7 @@ export function probeSupervisor(opts, deps = {}) {
     // `supervisor.health.json` projected, `null` when the ledger has never been
     // written (a loop that never ran a long-lived entry).
     health,
+    orphaned_children: orphanedChildren,
   };
 }
 
@@ -317,6 +354,9 @@ export async function takeOver(opts, deps = {}) {
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const spawnFn = deps.spawn ?? spawn;
+  const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal));
+  const platform = deps.platform ?? process.platform;
+  const readStartToken = deps.startToken ?? processStartToken;
   const report = probeSupervisor(opts, deps);
   if (report.verdict !== SUPERVISOR_VERDICT.ABSENT) {
     return { ok: false, reason: `supervisor is ${report.verdict}` };
@@ -341,29 +381,61 @@ export async function takeOver(opts, deps = {}) {
 
   const child = spawnFn(process.execPath, args, {
     detached: true,
+    windowsHide: true,
     stdio: "ignore",
     cwd: opts.repo ?? process.cwd(),
     env: process.env,
   });
+  let childExited =
+    (child.exitCode !== null && child.exitCode !== undefined) ||
+    (child.signalCode !== null && child.signalCode !== undefined);
+  child.once?.("exit", () => {
+    childExited = true;
+  });
   child.unref?.();
 
+  const path = recordPath(opts);
   const record = {
     version: 1,
     poolPid: child.pid,
+    pidStart: readStartToken(child.pid),
     controlMode: CONTROL_MODE.EXTERNAL,
     startedAt: new Date(now()).toISOString(),
     log: opts.log,
     config: opts.config ?? null,
   };
-  writeJson(recordPath(opts), record);
+  writeJson(path, record);
 
   const deadline = now() + (deps.waitMs ?? 30_000);
   while (now() < deadline) {
     if (poolStatus({ opts, isAlive, now }).live === true) {
       return { ok: true, poolPid: child.pid, log: opts.log, stop: "status.mjs --stop" };
     }
-    if (!isAlive(child.pid)) break;
+    if (childExited || !isAlive(child.pid)) break;
     await sleep(deps.pollMs ?? 200);
+  }
+
+  let rolledBack = true;
+  if (!childExited && Number.isInteger(child.pid) && child.pid > 1) {
+    const shutdown = await requestGracefulShutdown({
+      dir: dirname(String(opts.state)),
+      name: "session",
+      pid: child.pid,
+      pidStart: record.pidStart,
+      reason: "takeover_timeout_rollback",
+      timeoutMs: deps.rollbackWaitMs ?? 2_000,
+      killTimeoutMs: deps.killWaitMs ?? 2_000,
+      pollMs: deps.pollMs ?? 200,
+      platform,
+      isAlive,
+      kill,
+      sleep,
+      now,
+    });
+    rolledBack = shutdown.ok;
+  }
+  if (rolledBack) {
+    rmSync(path, { force: true });
   }
   return {
     ok: false,
@@ -380,36 +452,44 @@ export async function takeOver(opts, deps = {}) {
  *
  * @param {object} opts
  * @param {{kill?: Function, isAlive?: Function, now?: Function, sleep?: Function,
- *          waitMs?: number, pollMs?: number}} [deps]
+ *          waitMs?: number, killWaitMs?: number, pollMs?: number, platform?: string}} [deps]
  */
 export async function stopSupervisor(opts, deps = {}) {
   const isAlive = deps.isAlive ?? isProcessAlive;
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal));
+  const platform = deps.platform ?? process.platform;
   const path = recordPath(opts);
   const record = readJson(path);
   if (record === null || !Number.isInteger(record.poolPid)) {
     return { ok: false, reason: "no session-started supervisor" };
   }
-  if (!isAlive(record.poolPid)) {
-    rmSync(path, { force: true });
-    return { ok: true, already: true, poolPid: record.poolPid };
-  }
-  try {
-    kill(record.poolPid, "SIGTERM");
-  } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
-  }
-  const deadline = now() + (deps.waitMs ?? 15_000);
-  while (now() < deadline && isAlive(record.poolPid)) {
-    await sleep(deps.pollMs ?? 200);
-  }
-  if (isAlive(record.poolPid)) {
-    return { ok: false, reason: `pid ${record.poolPid} did not stop` };
+  const outcome = await requestGracefulShutdown({
+    dir: dirname(String(opts.state)),
+    name: "session",
+    pid: record.poolPid,
+    pidStart: record.pidStart ?? null,
+    reason: "supervisor_stop",
+    timeoutMs: deps.waitMs ?? 15_000,
+    killTimeoutMs: deps.killWaitMs ?? 2_000,
+    pollMs: deps.pollMs ?? 200,
+    platform,
+    isAlive,
+    kill,
+    sleep,
+    now,
+  });
+  if (!outcome.ok) {
+    return { ok: false, reason: outcome.reason ?? `pid ${record.poolPid} did not stop` };
   }
   rmSync(path, { force: true });
-  return { ok: true, poolPid: record.poolPid };
+  return {
+    ok: true,
+    ...(outcome.already ? { already: true } : {}),
+    poolPid: record.poolPid,
+    method: outcome.method,
+  };
 }
 
 function humanReport(report) {
@@ -418,11 +498,18 @@ function humanReport(report) {
     : report.pool.starting
       ? `starting (lock pid ${report.pool.lockPid ?? "?"})`
       : `not running (${report.pool.reason})`;
-  const units = [
-    ...Object.entries(report.units.launchd.loaded).map(([u, v]) => `launchd:${u}=${v ? "loaded" : "not loaded"}`),
-    ...Object.entries(report.units.systemd.loaded).map(([u, v]) => `systemd:${u}=${v ? "enabled" : "not enabled"}`),
-    `cron:block=${report.units.cron.any ? "present" : "absent"}`,
-  ].join(", ");
+  const unitParts =
+    report.units.platform === "win32"
+      ? Object.entries(report.units.schtasks?.loaded ?? {}).map(
+          ([u, v]) => `schtasks:${u}=${v ? "loaded" : "not loaded"}`,
+        )
+      : report.units.platform === "darwin"
+        ? Object.entries(report.units.launchd.loaded).map(([u, v]) => `launchd:${u}=${v ? "loaded" : "not loaded"}`)
+        : [
+            ...Object.entries(report.units.systemd.loaded).map(([u, v]) => `systemd:${u}=${v ? "enabled" : "not enabled"}`),
+            `cron:block=${report.units.cron.any ? "present" : "absent"}`,
+          ];
+  const units = unitParts.join(", ");
   const workerRecords = Object.values(report.pool.workers ?? {});
   const runningCount = workerRecords.filter((record) => workerRecordIsRunning(record)).length;
   // A card session is a worker or a reviewer; the split says which lane is
@@ -462,6 +549,12 @@ function humanReport(report) {
     `  pool:      ${pool}`,
     `  host:      ${cpuLine}`,
     `  health:    ${healthLine}`,
+    ...((report.orphaned_children?.total ?? 0) > 0
+      ? [
+          `  orphans:   ${report.orphaned_children.total} orphaned/leaked child process(es) ` +
+            `(leaked ${report.orphaned_children.leaked.length}, untracked ${report.orphaned_children.untracked.length})`,
+        ]
+      : []),
     ...(workerRecords.length > 0 ? [`  sessions:  ${workerLine}`] : []),
     `  continue:  ${report.continue.oneShot ? `one-shot pid ${report.continue.oneShot.pid}` : "idle"}`,
     `  subscribe: ${report.subscribe.live ? `running (pid ${report.subscribe.pid})` : "not running"}`,

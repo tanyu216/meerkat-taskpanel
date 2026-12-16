@@ -16,11 +16,13 @@ import { after, describe, it } from "node:test";
 
 import {
   acquireLock,
+  ensureHub,
   hubCall,
   hubDir,
   hubHealthy,
   hubKey,
   hubPaths,
+  HUB_PROTOCOL,
   lockIsStale,
   pidAlive,
   readJsonFile,
@@ -302,6 +304,110 @@ describe("hub runtime", () => {
       assert.deepEqual(outcome, { stopped: true, pid: child.pid, reason: "stopped", signal: "SIGTERM" });
       // The pid is still alive: the decision is made by the files it cleared.
       assert.equal(pidAlive(child.pid), true);
+    });
+
+    it("uses the authenticated shutdown socket op on win32 before falling back to force-kill", async () => {
+      const paths = hubFiles();
+      const child = await spawnSleeper();
+      const seenOps = [];
+      const { port } = await listen((socket) => {
+        let buffer = "";
+        socket.setEncoding("utf8");
+        socket.on("data", (chunk) => {
+          buffer += chunk;
+          let idx;
+          while ((idx = buffer.indexOf("\n")) >= 0) {
+            const msg = JSON.parse(buffer.slice(0, idx));
+            buffer = buffer.slice(idx + 1);
+            seenOps.push(msg.op);
+            if (msg.op === "hello") {
+              socket.write('{"op":"hello","ok":true}\n');
+            } else if (msg.op === "shutdown") {
+              socket.write('{"op":"shutdown","ok":true}\n');
+              // Simulate clean hub stop removing its pointer and owner lock.
+              rmSync(paths.pointer, { force: true });
+              rmSync(paths.owner, { force: true });
+            }
+          }
+        });
+      });
+
+      writeJsonFile(paths.pointer, { pid: child.pid, port, token: "win-hub-tok" });
+      writeJsonFile(paths.owner, { pid: child.pid });
+
+      const outcome = await stopHub(readJsonFile(paths.pointer), paths, {
+        platform: "win32",
+        timeoutMs: 1_000,
+      });
+      assert.deepEqual(outcome, { stopped: true, pid: child.pid, reason: "stopped", signal: "shutdown" });
+      assert.deepEqual(seenOps, ["hello", "shutdown"]);
+      // The child process itself was NOT killed because graceful socket shutdown cleared pointer+owner.
+      assert.equal(pidAlive(child.pid), true);
+    });
+
+    it("escalates to force-kill on win32 when the shutdown socket is unreachable or times out", async () => {
+      const paths = hubFiles();
+      const child = await spawnSleeper();
+      writeJsonFile(paths.pointer, { pid: child.pid });
+      writeJsonFile(paths.owner, { pid: child.pid });
+
+      const outcome = await stopHub(readJsonFile(paths.pointer), paths, {
+        platform: "win32",
+        timeoutMs: 100,
+        killTimeoutMs: 2_000,
+      });
+      assert.deepEqual(outcome, { stopped: true, pid: child.pid, reason: "stopped", signal: "SIGTERM" });
+      assert.equal(await waitForExit(child.pid), true);
+    });
+  });
+
+  describe("ensureHub — detached spawn options", () => {
+    it("spawns the detached hub with windowsHide: true", async () => {
+      const stateDir = tempDir();
+      const env = { ...process.env, XDG_RUNTIME_DIR: stateDir };
+      const url = "http://127.0.0.1:19527";
+      const token = "td_test_token";
+      const paths = hubPaths(url, token, env);
+      const { port } = await listen((socket) => {
+        socket.setEncoding("utf8");
+        let buf = "";
+        socket.on("data", (chunk) => {
+          buf += chunk;
+          let idx;
+          while ((idx = buf.indexOf("\n")) >= 0) {
+            const msg = JSON.parse(buf.slice(0, idx));
+            buf = buf.slice(idx + 1);
+            if (msg.op === "hello") socket.write('{"op":"hello","ok":true}\n');
+            else if (msg.op === "ping") socket.write('{"op":"ping","ok":true}\n');
+          }
+        });
+      });
+
+      let recorded = null;
+      const fakeSpawn = (cmd, args, opts) => {
+        recorded = { cmd, args, opts };
+        writeJsonFile(paths.pointer, {
+          protocol: HUB_PROTOCOL,
+          port,
+          token: "hub_tok",
+          pid: process.pid,
+        });
+        return { unref() {} };
+      };
+
+      const res = await ensureHub({
+        url,
+        token,
+        actorKind: "codex",
+        entry: "scripts/run.mjs",
+        env,
+        waitTimeoutMs: 2_000,
+        spawnFn: fakeSpawn,
+      });
+      assert.equal(res.spawned, true);
+      assert.ok(recorded !== null, "spawnFn should be called");
+      assert.equal(recorded.opts.detached, true);
+      assert.equal(recorded.opts.windowsHide, true);
     });
   });
 });

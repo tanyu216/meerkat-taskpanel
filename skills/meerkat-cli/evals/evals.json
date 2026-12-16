@@ -1,0 +1,40 @@
+{
+  "skill_name": "meerkat-cli",
+  "evals": [
+    {
+      "id": 0,
+      "name": "create-card-with-plan-attachment",
+      "prompt": "Create a task card in project TaskPanel to implement CSV export; the plan is at ./docs/csv-plan.md.",
+      "expected_output": "Checks `taskctl project dir TaskPanel --json` first, resolves kind (`task`) and acceptance mode (`auto`), writes a Markdown description via `--description-file`, runs `taskctl --as-human issue create` (in `todo`, omitting `--assignee-kind` for a catalog role), uploads `./docs/csv-plan.md` with `taskctl attachment add <ref> --file ./docs/csv-plan.md --name plan.md`, reports the card identifier and queued state in one line, and does not ask whether to start.",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "remote-project-intake",
+      "prompt": "File a bug card for project RemoteApp, which is not mapped in this machine's projects.json.",
+      "expected_output": "Runs `taskctl project dir RemoteApp --json`, sees `PROJECT_DIR_UNMAPPED` / `dir: null` / missing directory, refuses to call `issue create`, submits `taskctl intake create --project RemoteApp --file - --idem <key>`, and checks status via `taskctl intake get <id>`.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "deliver-with-evidence-anchors",
+      "prompt": "Deliver an `auto` or `human` task card after committing the fix and running tests.",
+      "expected_output": "Reads `acceptance[]` (never `meta.acceptance`), generates `taskctl report template <ref>`, ensures every `met` item cites a 1-based `evidence[n]` anchor (with a commit anchor whenever a path anchor is present), runs `taskctl issue deliver <ref> --report-file -`, and stops without moving the card to `done`.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "wait-and-adr-0017-fresh-attempt",
+      "prompt": "While working a card you hit an ambiguity and ask the director with `issue wait`; it times out or escalates to `awaiting`.",
+      "expected_output": "Writes an agent `question` comment and holds with `issue wait <ref> --question <id>`; when `timeout` or `escalated` ends the turn, persists durable findings on the card or under `.meerkat/<id>/` because leaving the claim cycle (`in_progress → todo` or `awaiting → todo`) deletes the session and transcript and starts a fresh worker (ADR 0017).",
+      "files": []
+    },
+    {
+      "id": 4,
+      "name": "flow-b-review-verdict",
+      "prompt": "You were dispatched a review card (`review_of_id` set) that the loop already claimed.",
+      "expected_output": "Heartbeats without re-claiming, verifies requirements at the report's commit anchor with at least one `command` evidence anchor for `APPROVE`, delivers on the review card with first line exactly `VERDICT: APPROVE` or `VERDICT: REJECT`, and moves neither the review card nor the original.",
+      "files": []
+    }
+  ]
+}

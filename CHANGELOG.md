@@ -7,6 +7,71 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+### Added
+
+- **stall:** improve board visibility and actionable guidance for stalled cards (TP-0823)
+- **orchestrator:** support live hot reload for supervisor runtime config (TP-0819)
+- **llm-routing:** add optional match_labels filter dropdown and end-to-end label matching (TP-0816)
+- **orchestrator:** unify four-platform model catalog discovery and suppress remapped aliases (TP-0814)
+- **steering:** implement Run Steering (BM-12 / TP-0804) end-to-end
+- **reviewer:** restore security checklist as mandatory in development review
+- **web:** upgrade non-clipping toolbar/action tooltips to daisyUI and enforce anti-clipping guard (TP-0787)
+- **web:** unify modals via UiModal, share useFloatingMenu, and align ComboField onto .td-input-flat (TP-0781)
+- **web:** unify single-select dropdowns via UiSelect and retire native select / .td-select (TP-0780)
+- **web:** unify form, icon and modal close primitives with static and DOM guards (TP-0779)
+- **windows:** add Task Scheduler daemon support and cross-platform graceful shutdown (TP-0758)
+- **install:** install interactive and role skills across all loop platforms by default (TP-0760)
+- **install:** migrate installer to pure Node.js ESM with cross-platform wrappers
+- **llm-routing:** implement P4 one-click bootstrap across storage, API/CLI, supervisor, and B28 Web UI (TP-0751)
+- **web:** implement B28 routing rules editor, model combobox, B16 provenance, and DOM test leg (TP-0750)
+- **orchestrator:** implement P2 CLI model catalog probe, 5-gate semantic router, and 4-adapter model injection (TP-0749)
+- **llm-routing:** add 0017 migration, domain pre-filter, HTTP/SSE and CLI contracts (TP-0748)
+- **sessions,web:** expose task_identifier and task_title on session reads for Agents runs
+
+### Changed
+
+- **web:** converge ToastRegion, alerts, iconbtn and activity detail onto daisyUI (TP-0786)
+- **web:** split DetailDrawer into 9 subcomponents and register UI primitive rules (TP-0783)
+- **web:** modularize app.css, add @layer components, purge dead/ghost td-* classes, and enable daisyUI themes:false (TP-0782)
+- Optimize meerkat-cli and meerkat-chat skills and contract guards
+- **b28,b16:** add Agents Routing rules prototype and fidelity contract (TP-0747)
+
+### Fixed
+
+- **win32:** resolve remaining 13 Windows CI failures (short-name realpath, cmd exit code, taskkill tree, test fixtures)
+- **win32,test:** fix 27 POSIX-assuming tests, orchestrator/server win32 hangs, and remove win32 CI exclusions (TP-0821)
+- **server,win32:** keep SIGTERM handler armed during shutdown and leave bare cmd.exe batch names unquoted
+- **orchestrator,install:** raise antigravity model probe timeout to 20s and include all loop CLI dirs in unit PATH (TP-0812)
+- **orchestrator:** evict live handshake-failed JSON-RPC servers and preserve leaked server PID visibility (TP-0800)
+- **orchestrator:** isolate child process groups, clean up sessions sets, and evict/rebuild JSON-RPC servers (TP-0800)
+- **orchestrator:** clear leaked per-session pids on close failure, persist managedPids, and record leaked server tombstones (TP-0799)
+- **orchestrator,core:** close running board sessions across queue dedupe, settlement, redelivery, and terminal-card reap (TP-0806)
+- **server:** add orphan guard to taskd and harden CLI test harness cleanup
+- **orchestrator,foundation:** harden peripheral child process lifecycles (TP-0801)
+- **orchestrator:** escalate SIGKILL on real exit checks, retain leaked pids, and reap/report orphans (TP-0799)
+- **web:** eliminate UiModal closed literal, update business-strings baseline, and harden rAF/Escape/scrim guards (TP-0781)
+- **web:** remove unused change emit from UiSelect and update .td-select comments (TP-0780)
+- **web:** align routing rule form styles and model combobox
+- **security:** validate semver and harden win32 cmd.exe spawn in published-smoke
+- **cross-platform:** eliminate Windows-breaking POSIX path literal assertions
+- **cross-platform:** support Windows paths/commands in worktree-guard, skill-catalog, and test:coverage
+- **windows:** wire graceful shutdown before schtasks /End, add RegistrationTrigger, fix win32 notifyReal, unify schtasks XML templates (TP-0758)
+- **install:** harden session-start.mjs win32 cmd.exe spawning and clean stale CI/comment refs (TP-0757)
+- **llm-routing:** fix store errorTextKey/cancel error preservation, cold-start bootstrap runAsync bridge, and error.routingBootstrapNotFound i18n (TP-0751)
+- **orchestrator:** reference ERROR_CODE.ROUTING_RULES_NOT_EMPTY constant in routing-bootstrap (TP-0751)
+- **cli:** route llm match orchestrator imports through loop.mjs seam and restore src/cli branch coverage (TP-0756)
+- **orchestrator:** address TP-0761 review blocking findings for P2 routing (TP-0749)
+- **cross-platform:** harden Windows batch escaping against BatBadBut, fix paths gate fixture and add falsifiable chmodSync tests
+- **cross-platform:** Phase 1 runtime compatibility for paths, CLI launch, permissions, atomic writes and CRLF
+- **install:** refresh existing interactive team skills on non-primary kinds
+- **install:** enforce single loop supervisor on enable and preserve loaded kind on default upgrade
+- **install:** include antigravity in --target all and fix multi-segment agentDir home resolution
+- **test:** anchor activity.feed.test.mjs NOW to local mid-afternoon (TP-0752)
+- **cli:** use yes/no for enabled column in llm rules list (avoid business-string literal)
+- **director:** restore decision guardrails and align director prompts with ADR 0027/0038
+
 ## [0.4.2] - 2026-12-10
 
 ### Added
@@ -716,5 +781,6 @@ First public release.
 [0.4.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.4.0
 [0.4.1]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.4.1
 [0.4.2]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.4.2
-[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.4.2...HEAD
+[0.5.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.0
+[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.5.0...HEAD
 [0.1.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.1.0

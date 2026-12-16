@@ -28,3 +28,11 @@ export function computed(getter) {
 export function ref(value) {
   return { value };
 }
+
+export function getCurrentInstance() {
+  return null;
+}
+
+export function onMounted() {}
+
+export function onBeforeUnmount() {}

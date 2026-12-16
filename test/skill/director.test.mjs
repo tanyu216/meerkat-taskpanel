@@ -94,6 +94,69 @@ describe("director skill: SKILL.md", () => {
     assert.match(text, /a work verb comes back refused/);
     assert.match(text, /the card is the delegation/);
   });
+
+  it("calls the meerkat-cli board skill without embedding raw CLI syntax", () => {
+    assert.match(
+      text,
+      /Call the `meerkat-cli` board skill/,
+      "uses the canonical runtime-neutral board skill call",
+    );
+    assert.doesNotMatch(text, /\btaskctl\b/i);
+  });
+
+  it("wires the project decision-policy hook, the facts-first unsure test, ADR 0038 E3 and reserved actions", () => {
+    assert.match(text, /docs\/agents\/decision-policy\.md/, "reads the project refinement hook");
+    assert.match(text, /item by item/i, "project overrides apply item by item");
+    assert.match(text, /decider:\s*human/i);
+    assert.match(text, /decider:\s*director/i);
+    assert.match(text, /Record which source decided/i, "records default vs project policy");
+    assert.match(
+      text,
+      /two or more answers stay defensible/i,
+      "unsure requires checking facts first until >=2 answers stay defensible",
+    );
+    assert.match(
+      text,
+      /E3[\s\S]{0,140}(?:stays with the director|no default human backstop)/i,
+      "ADR 0038: E3 has no default human backstop unless project policy sets decider: human",
+    );
+    assert.match(text, /destructive or irreversible/i, "destructive actions stay human-executed");
+    assert.match(text, /release\/deploy/i, "release/deploy stays human-executed");
+  });
+
+  it("preserves deliverable-not-layer splitting (TP-0002), acceptance_mode defaults and todo status rule", () => {
+    assert.match(text, /land\s+on\s+the\s+base\s+branch\s+alone/i);
+    assert.match(text, /leave\s+the\s+tree\s+coherent/i);
+    assert.match(text, /core,\s*CLI,\s*web,\s*docs\s+and\s+fixtures/i);
+    assert.match(text, /never split[\s\S]{0,60}technical layer|not separate cards by technical layer/i);
+    assert.match(text, /already delivered[\s\S]{0,80}new container/i);
+    assert.match(text, /planning or design[\s\S]{0,120}`off`/i);
+    assert.match(text, /`auto`/);
+    assert.match(text, /docs\/agents\/create-card\.md/);
+    assert.match(text, /`human`[\s\S]{0,120}never inferred/i);
+    assert.match(text, /default(?:s)? to `todo`/i);
+  });
+
+  it("preserves intake evolution draft detection and confirm_request freeze flow (ADR 0027)", () => {
+    assert.match(text, /every run/i);
+    assert.match(text, /no bugs/i);
+    assert.match(text, /production-ready/i);
+    assert.match(text, /continuously improve/i);
+    assert.match(text, /永远/);
+    assert.match(text, /`backlog`\s+`?evolution`?\s+draft/i);
+    assert.match(text, /verbatim/i);
+    assert.match(text, /confirm_request/);
+    assert.match(text, /evaluation method/i);
+  });
+
+  it("preserves triage meta.fixes deduplication and evolution replan boundaries (ADR 0036/0037)", () => {
+    assert.match(text, /meta\.fixes/, "reuses already-filed defect follow-up cards at triage");
+    assert.match(text, /handoff_consumed_round/);
+    assert.match(text, /handoff_declined_round/);
+    assert.match(text, /1\.\.3[\s\S]{0,80}criteri/i, "ADR 0037 bounded criterion append");
+    assert.match(text, /three\s+one-shot[\s\S]{0,80}lens/i, "ADR 0036 bounded divergence lenses");
+    assert.match(text, /no-progress/i, "escalates when no new plan can pass the no-progress guard");
+  });
 });
 
 describe("board skill: the description covers indirect card operations", () => {

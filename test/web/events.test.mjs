@@ -18,6 +18,7 @@ import {
   backoffDelay,
   detailRefetch,
   invalidatesAgentsSummary,
+  invalidatesLlmRouting,
   invalidatesWaitingPayload,
   isKnownEvent,
   resyncQuery,
@@ -65,7 +66,10 @@ describe("web/events — the refresh map", () => {
     assert.deepEqual(detailRefetch({ event: "comment_added" }), ["comments", "activities"]);
     assert.deepEqual(detailRefetch({ event: "relation_added" }), ["relations", "activities"]);
     assert.deepEqual(detailRefetch({ event: "report_written" }), ["reports", "activities"]);
-    assert.deepEqual(detailRefetch({ event: "session_registered" }), ["sessions", "activities"]);
+    assert.deepEqual(detailRefetch({ event: "session_registered" }), ["sessions", "supplements", "activities"]);
+    assert.deepEqual(detailRefetch({ event: "session_closed" }), ["sessions", "supplements", "activities"]);
+    assert.deepEqual(detailRefetch({ event: "supplement_requested" }), ["supplements", "activities"]);
+    assert.deepEqual(detailRefetch({ event: "supplement_receipt" }), ["supplements", "activities"]);
     assert.deepEqual(detailRefetch({ event: "attachment_removed" }), ["attachments", "activities"]);
     assert.deepEqual(detailRefetch({ event: "progress" }), ["activities"]);
     assert.deepEqual(detailRefetch({ event: "task_moved" }), ["activities"]);
@@ -162,5 +166,12 @@ describe("web/events — the reconnect ladder (T-20261014-213238)", () => {
     // import the server's constant; this is the one place the two meet, and it
     // is a test rather than a comment precisely so a rename cannot half-land.
     assert.equal(SHUTDOWN_EVENT, SSE_SHUTDOWN_EVENT);
+  });
+
+  it("flags llm_routing.updated for routing sync without triggering a board reload (TP-0750)", () => {
+    assert.equal(isKnownEvent("llm_routing.updated"), true);
+    assert.equal(tasklessNeedsReload("llm_routing.updated"), false);
+    assert.equal(invalidatesLlmRouting("llm_routing.updated"), true);
+    assert.equal(invalidatesLlmRouting("task_updated"), false);
   });
 });

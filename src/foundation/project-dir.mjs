@@ -46,7 +46,6 @@
 import {
   mkdirSync,
   readFileSync,
-  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -55,6 +54,7 @@ import { dirname, isAbsolute, join } from "node:path";
 
 import { resolveConfigDir } from "./agent-paths.mjs";
 import { ERROR_CODE } from "./errors.mjs";
+import { renameSyncWithRetry } from "./fs-atomic.mjs";
 
 /** The map's file name under the config root. */
 export const PROJECT_MAP_FILENAME = "projects.json";
@@ -513,7 +513,7 @@ export function writeProjectMap(file, projects, options = {}) {
   const deps = {
     mkdirSync,
     writeFileSync,
-    renameSync,
+    renameSync: renameSyncWithRetry,
     unlinkSync,
     statSync,
     ...(options.deps ?? {}),

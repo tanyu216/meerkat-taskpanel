@@ -9,8 +9,9 @@
  * Verified against pi 1.0.4 (`--mode rpc`).
  */
 
-import { ROLE_LANE } from "../../foundation/board-vocabulary.mjs";
+import { ROLE_LANE, SUPPLEMENT_FAILURE_REASON } from "../../foundation/board-vocabulary.mjs";
 import { UNKNOWN_VALUE } from "../../foundation/constants.mjs";
+import { isValidModelId } from "../../foundation/llm-routing.mjs";
 import { readOnlyDeniedTools } from "../../foundation/role-tools.mjs";
 import { composeRoleSystemPrompt, createPerSessionAdapter } from "../kind-session.mjs";
 
@@ -23,6 +24,9 @@ import { composeRoleSystemPrompt, createPerSessionAdapter } from "../kind-sessio
  */
 export function sessionArgs(input = {}) {
   const args = ["--mode", "rpc"];
+  if (typeof input.model === "string" && isValidModelId(input.model.trim())) {
+    args.push("--model", input.model.trim());
+  }
   if (input.sessionId !== undefined && input.sessionId !== null && input.sessionId !== "") {
     args.push("--session-id", String(input.sessionId));
   }
@@ -163,6 +167,40 @@ const piPool = createPerSessionAdapter({
   // stays undeclared (`null`, fail-closed to `unknown`).
   capabilities: {
     terminalObserved: true,
+    async supplement(input, ctx) {
+      if (ctx.closed || ctx.exited || !ctx.inFlight) {
+        return { ok: false, retryable: false, reason: SUPPLEMENT_FAILURE_REASON.SESSION_CLOSED };
+      }
+      const text = typeof input === "string" ? input : String(input?.text ?? input?.body ?? "");
+      try {
+        await sendPiCommand(ctx, "steer", { message: text });
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (ctx.closed || ctx.exited || /session is closed|stdin closed/i.test(msg)) {
+          return {
+            ok: false,
+            retryable: false,
+            reason: SUPPLEMENT_FAILURE_REASON.SESSION_CLOSED,
+            error: msg,
+          };
+        }
+        if (/not ready|busy|starting|queue|try again/i.test(msg)) {
+          return {
+            ok: false,
+            retryable: true,
+            reason: SUPPLEMENT_FAILURE_REASON.TURN_NOT_READY,
+            error: msg,
+          };
+        }
+        return {
+          ok: false,
+          retryable: false,
+          reason: SUPPLEMENT_FAILURE_REASON.REJECTED_BY_RUNTIME,
+          error: msg,
+        };
+      }
+    },
   },
   initState: () => ({
     text: "",

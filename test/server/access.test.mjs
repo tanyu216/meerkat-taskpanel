@@ -24,9 +24,11 @@ import {
   readAccessConfig,
   validateCidrs,
   writeAccessConfig,
+  writeEnvKeys,
 } from "../../src/server/access-config.mjs";
 import { createTaskd } from "../../src/server/index.mjs";
 import { loadEnvFile } from "../../src/foundation/env-config.mjs";
+import {assertPosixMode, rmSyncSafe } from "../helpers/cross-platform.mjs";
 import { ALLOW_CIDRS_ENV } from "../../src/foundation/constants.mjs";
 
 const tempDirs = [];
@@ -61,7 +63,7 @@ async function start(options = {}) {
 
 after(async () => {
   for (const taskd of servers) await taskd.close();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 async function call(taskd, method, path, body) {
@@ -174,7 +176,7 @@ describe("server/access — the HTTP surface", () => {
     const text = readFileSync(envFile, "utf8");
     assert.match(text, /^TASKD_ALLOW_LIST_ENABLED=true$/m);
     assert.match(text, /^TASKD_ALLOW_CIDRS=10\.0\.0\.0\/8$/m);
-    assert.equal(statSync(envFile).mode & 0o777, 0o600);
+    assertPosixMode(envFile, 0o600);
 
     // The running policy took effect without a restart.
     const meta = dataOf(await call(first, "GET", "/meta"));
@@ -198,6 +200,35 @@ describe("server/access — the HTTP surface", () => {
       allow_list: { enabled: false, cidrs: ["10.0.0.0/8"] },
     });
     assert.equal(statSync(dataDir).mode & 0o777, before, "the parent directory keeps its mode");
+  });
+
+  it("skips chmodSync on win32 and calls chmodSync on POSIX when writing access config", () => {
+    const dir = tempDir();
+    const envFile = join(dir, ".env");
+
+    // On win32, an injected chmod that throws EPERM must never be called.
+    const winCalls = [];
+    const failChmod = (target, mode) => {
+      winCalls.push({ target, mode });
+      throw Object.assign(new Error("chmod unsupported on win32"), { code: "EPERM" });
+    };
+    writeAccessConfig({ envFile, enabled: true, cidrs: ["10.0.0.0/8"], platform: "win32", chmod: failChmod });
+    assert.match(readFileSync(envFile, "utf8"), /TASKD_ALLOW_LIST_ENABLED=true/);
+    writeEnvKeys(envFile, { TASKD_ALLOW_LIST_ENABLED: "false" }, { platform: "win32", chmod: failChmod });
+    assert.match(readFileSync(envFile, "utf8"), /TASKD_ALLOW_LIST_ENABLED=false/);
+    assert.deepEqual(winCalls, [], "win32 must not call chmodSync");
+
+    // On POSIX, the injected chmod seam must be invoked with 0o600.
+    const posixCalls = [];
+    const spyChmod = (target, mode) => {
+      posixCalls.push({ target, mode });
+    };
+    writeAccessConfig({ envFile, enabled: true, cidrs: ["10.0.0.0/8"], platform: "linux", chmod: spyChmod });
+    assert.equal(posixCalls.length >= 1, true, "POSIX writeAccessConfig must invoke chmodSync");
+    assert.equal(posixCalls[0].mode, 0o600);
+    const beforeKeys = posixCalls.length;
+    writeEnvKeys(envFile, { TASKD_ALLOW_LIST_ENABLED: "false" }, { platform: "linux", chmod: spyChmod });
+    assert.equal(posixCalls.length > beforeKeys, true, "POSIX writeEnvKeys must invoke chmodSync");
   });
 
   it("refuses an invalid range and leaves the saved policy untouched", async () => {

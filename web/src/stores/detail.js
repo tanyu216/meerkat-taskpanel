@@ -23,6 +23,7 @@ import {
   board,
   cardBadgeOf,
   COLUMN_STATUSES,
+  createSupplement,
   dependsCandidates,
   detailDepends,
   isAgentKind,
@@ -42,11 +43,23 @@ import { acceptanceRowsFor, deliverySummaryOf } from "../lib/acceptance.js";
 import { activityLine, relativeTime } from "../lib/activity.js";
 import { attachmentRows } from "../lib/attachments.js";
 import {
+  stallCount as stallCountOf,
+  stallDurationText as formatStallDuration,
+  stallGuidanceText,
+  stallHoldCode as stallHoldCodeOf,
+  stallInspectCommand,
+  stallNeedsHuman as stallNeedsHumanOf,
+  stallPathsOf,
+  stallProjectDir as stallProjectDirOf,
+  stallShortReasonText,
+} from "../lib/stall.js";
+import {
   ACCEPTANCE_MODE,
   COMMENT_KIND,
   PRIORITY,
   SESSION_STATUS,
   STATUS,
+  SUPPLEMENT_STATUS,
   TASK_KIND,
 } from "../lib/board-enums.js";
 import { mergeById } from "../lib/board-merge.js";
@@ -76,6 +89,7 @@ import { absoluteStamp, newestFirst } from "../lib/time.js";
 import { isAcceptanceWaiting } from "../lib/waiting-queue.js";
 import { t } from "../i18n/index.js";
 import { errorTextKey } from "../i18n/messages.mjs";
+import { routingRuleRankMap } from "./llm-routing.js";
 
 export const STATUS_MENU = COLUMN_STATUSES;
 export const PRIORITY_MENU = ["none", PRIORITY.LOW, PRIORITY.MEDIUM, PRIORITY.HIGH, PRIORITY.URGENT];
@@ -104,6 +118,13 @@ function sameSet(a, b) {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
+function newSteerIdem() {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return `steer-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
 /**
  * Create a reactive detail-drawer store bound to `board.detail`.
  *
@@ -113,6 +134,10 @@ export function createDetailStore() {
   /* --------------------------------------------------------------- drafts */
   const commentDraft = ref("");
   const commentBusy = ref(false);
+  const steerDraft = ref("");
+  const steerIdem = ref(newSteerIdem());
+  const steerBusy = ref(false);
+  const steerError = ref("");
   const assigneeDraft = ref("");
   const labelDraft = ref([]);
   const dependsAddDraft = ref("");
@@ -158,15 +183,15 @@ export function createDetailStore() {
   const labelNames = computed(() => task.value?.labels ?? []);
 
   const stall = computed(() => task.value?.stall ?? null);
-  const stallReasonText = computed(() => {
-    const reason = stall.value?.reason ?? "";
-    if (reason === "") return "";
-    const key = `drawer.stall.reason.${reason}`;
-    const text = t(key);
-    return text === key ? reason : text;
-  });
-  const stallPaths = computed(() => (Array.isArray(stall.value?.paths) ? stall.value.paths : []));
-  const stallNextText = computed(() => stall.value?.next_action ?? "");
+  const stallNeedsHuman = computed(() => stallNeedsHumanOf(stall.value));
+  const stallReasonText = computed(() => stallShortReasonText(stall.value, t));
+  const stallDuration = computed(() => formatStallDuration(stall.value?.since, t));
+  const stallCount = computed(() => stallCountOf(stall.value));
+  const stallHoldCode = computed(() => stallHoldCodeOf(stall.value));
+  const stallProjectDir = computed(() => stallProjectDirOf(stall.value));
+  const stallPaths = computed(() => stallPathsOf(stall.value));
+  const stallNextText = computed(() => stallGuidanceText(stall.value, t));
+  const stallCommand = computed(() => stallInspectCommand(stall.value));
 
   const attachments = computed(() => attachmentRows(detail.value?.attachments));
   const readonly = computed(() => status.value === STATUS.DONE || status.value === STATUS.CANCELED);
@@ -204,7 +229,11 @@ export function createDetailStore() {
 
   /* ------------------------------------------------------ tabs & sessions */
   const sessions = computed(() => detail.value?.sessions ?? []);
-  const hasSessions = computed(() => sessions.value.length > 0);
+  const supplements = computed(() => detail.value?.supplements ?? []);
+  const activeRun = computed(() => detail.value?.activeRun ?? null);
+  const hasSessions = computed(
+    () => sessions.value.length > 0 || supplements.value.length > 0 || activeRun.value !== null,
+  );
   const tabs = computed(() =>
     TAB_ORDER.map((name) => ({
       name,
@@ -212,6 +241,64 @@ export function createDetailStore() {
       visible: name !== "sessions" || hasSessions.value,
     })),
   );
+
+  const supplementGroups = computed(() => {
+    const active = activeRun.value;
+    const activeKey = active ? `${active.session_id}#${active.dispatch_gen}` : null;
+    /** @type {Map<string, {key: string, sessionId: string, dispatchGen: number, isCurrent: boolean, latestAt: string, items: object[]}>} */
+    const grouped = new Map();
+    for (const row of supplements.value) {
+      const key = `${row.session_id}#${row.dispatch_gen}`;
+      let group = grouped.get(key);
+      if (!group) {
+        group = {
+          key,
+          sessionId: row.session_id,
+          dispatchGen: Number(row.dispatch_gen ?? 1),
+          isCurrent: activeKey !== null && key === activeKey,
+          latestAt: String(row.created_at ?? ""),
+          items: [],
+        };
+        grouped.set(key, group);
+      }
+      if (String(row.created_at ?? "") > group.latestAt) {
+        group.latestAt = String(row.created_at ?? "");
+      }
+      const authorName = row.author?.display_name ?? row.author_id ?? "—";
+      const reasonKey = row.failure_reason ? `drawer.steer.reason.${row.failure_reason}` : "";
+      const reasonText = reasonKey ? t(reasonKey) : "";
+      const resolvedReason = reasonText && reasonText !== reasonKey ? reasonText : (row.failure_reason ?? "");
+      const detailParts = [];
+      if (resolvedReason) detailParts.push(resolvedReason);
+      if (row.status === SUPPLEMENT_STATUS.RETRYABLE && Number(row.attempts ?? 0) > 0) {
+        detailParts.push(t("drawer.steer.attempts", row.attempts));
+      }
+      if (row.error_detail) detailParts.push(row.error_detail);
+      group.items.push({
+        id: row.id,
+        seq: Number(row.seq ?? 0),
+        body: row.body ?? "",
+        status: row.status,
+        attempts: Number(row.attempts ?? 0),
+        failureReason: row.failure_reason ?? null,
+        errorDetail: row.error_detail ?? null,
+        receiptTitle: detailParts.join(" · "),
+        authorName,
+        authorKind: row.author_kind ?? "",
+        stamp: relativeTime(row.created_at),
+        deliveredStamp: row.delivered_at ? relativeTime(row.delivered_at) : null,
+      });
+    }
+    const groups = [...grouped.values()];
+    for (const group of groups) {
+      group.items.sort((a, b) => a.seq - b.seq);
+    }
+    groups.sort((a, b) => {
+      if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+      return b.latestAt.localeCompare(a.latestAt);
+    });
+    return groups;
+  });
 
   const sessionTrail = computed(() => {
     const rows = [...sessions.value];
@@ -221,6 +308,7 @@ export function createDetailStore() {
       if (ar !== br) return ar - br;
       return String(b.ts ?? "").localeCompare(String(a.ts ?? ""));
     });
+    const ruleRankById = routingRuleRankMap();
     return rows.map((row) => {
       const resume = resumeCommand(row);
       return {
@@ -237,7 +325,7 @@ export function createDetailStore() {
         resume,
         resumeMissing: canResume(row.owner_kind) && resume === "",
         workspace: sessionWorkspace(row),
-        telemetry: sessionTelemetryView(row),
+        telemetry: sessionTelemetryView(row, { ruleRankById }),
       };
     });
   });
@@ -615,11 +703,37 @@ export function createDetailStore() {
     }
   }
 
+  async function submitSteer() {
+    const body = steerDraft.value.trim();
+    const currentRun = activeRun.value;
+    if (!body || !task.value || !currentRun || steerBusy.value) return;
+    steerBusy.value = true;
+    steerError.value = "";
+    try {
+      await createSupplement(task.value.identifier, {
+        body,
+        idem: steerIdem.value,
+        expected_session_id: currentRun.session_id,
+        expected_dispatch_gen: currentRun.dispatch_gen,
+      });
+      steerDraft.value = "";
+      steerIdem.value = newSteerIdem();
+      pushToast(t("drawer.steer.sent"), "success");
+    } catch (err) {
+      steerError.value = t(errorTextKey(err), task.value.identifier);
+    } finally {
+      steerBusy.value = false;
+    }
+  }
+
   /* --------------------------------------------------- lifecycle syncs */
   function syncCardOpen() {
     assigneeDraft.value = assigneeName.value;
     labelDraft.value = [...labelNames.value];
     commentDraft.value = "";
+    steerDraft.value = "";
+    steerError.value = "";
+    steerIdem.value = newSteerIdem();
     descriptionMode.value = "read";
     descriptionDraft.value = task.value?.description ?? "";
     dependsAddDraft.value = "";
@@ -656,6 +770,9 @@ export function createDetailStore() {
     // drafts & UI state
     commentDraft,
     commentBusy,
+    steerDraft,
+    steerBusy,
+    steerError,
     assigneeDraft,
     labelDraft,
     dependsAddDraft,
@@ -693,9 +810,15 @@ export function createDetailStore() {
     activities,
     labelNames,
     stall,
+    stallNeedsHuman,
     stallReasonText,
+    stallDuration,
+    stallCount,
+    stallHoldCode,
+    stallProjectDir,
     stallPaths,
     stallNextText,
+    stallCommand,
     attachments,
     readonly,
     canEditAssignee,
@@ -706,6 +829,9 @@ export function createDetailStore() {
     commentRows,
     // tabs & sessions
     sessions,
+    supplements,
+    activeRun,
+    supplementGroups,
     hasSessions,
     tabs,
     sessionTrail,
@@ -777,6 +903,7 @@ export function createDetailStore() {
     removeDependsRow,
     removeAttachmentRow,
     submitComment,
+    submitSteer,
     // lifecycle syncs
     syncCardOpen,
     syncRemoteFields,

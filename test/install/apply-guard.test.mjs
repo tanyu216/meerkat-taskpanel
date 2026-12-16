@@ -26,7 +26,8 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createDirLink, createFileLinkOrSkip } from "../helpers/cross-platform.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -55,7 +56,7 @@ after(cleanup);
  *
  * @param {"dir"|"file"} shape
  */
-function makeFixture(shape) {
+function makeFixture(shape, t = null) {
   const realBase = realpathSync(makeTempDir("tp-apply-guard-real-"));
   const linkBase = realpathSync(makeTempDir("tp-apply-guard-link-"));
 
@@ -67,11 +68,11 @@ function makeFixture(shape) {
   let linkApply;
   if (shape === "dir") {
     const linkDir = join(linkBase, "linked-lib");
-    symlinkSync(realDir, linkDir, "dir");
+    createDirLink(realDir, linkDir);
     linkApply = join(linkDir, "apply.mjs");
   } else {
     linkApply = join(linkBase, "apply.mjs");
-    symlinkSync(realApply, linkApply);
+    if (t !== null && !createFileLinkOrSkip(t, realApply, linkApply)) return null;
   }
 
   return { realApply, linkApply, realBase, linkBase };
@@ -109,8 +110,10 @@ describe("apply.mjs self-dispatch guard is symlink-safe (T-20261012-175712)", ()
     ["dir", "symlinked directory"],
     ["file", "symlinked file"],
   ]) {
-    it(`runs emit when invoked through a ${label} (the silent no-op)`, () => {
-      const { linkApply, linkBase } = makeFixture(shape);
+    it(`runs emit when invoked through a ${label} (the silent no-op)`, (t) => {
+      const created = makeFixture(shape, t);
+      if (created === null) return;
+      const { linkApply, linkBase } = created;
       const dest = join(linkBase, "out", "linked.txt");
 
       // Precondition: the invoked path really does carry a symlink the guard must resolve
@@ -197,7 +200,7 @@ const ENTRY_POINTS = [
 function linkedCheckout() {
   const base = realpathSync(makeTempDir("tp-entry-guard-"));
   const link = join(base, "linked-repo");
-  symlinkSync(ROOT, link, "dir");
+  createDirLink(ROOT, link);
   return { base, link };
 }
 

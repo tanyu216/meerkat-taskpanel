@@ -15,10 +15,11 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
+import { IS_WINDOWS, mergeEnv, prependPath, writeFakeCli } from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
 const { makeTempDir, runInstall, cleanup } = createInstallHarness({ prefix: "meerkat-taskpanel-polish-" });
@@ -34,25 +35,19 @@ after(cleanup);
 
 /** An executable fake agent CLI that records its argv to `$FAKE_LOG` and exits 0. */
 function makeFakeCli(binDir, name) {
-  const script = [
-    "#!/usr/bin/env bash",
-    "printf 'argv: %s\\n' \"$*\" >> \"${FAKE_LOG:-/dev/null}\"",
-    "exit 0",
-    "",
-  ].join("\n");
-  const dest = join(binDir, name);
-  writeFileSync(dest, script, "utf8");
-  chmodSync(dest, 0o755);
-  return dest;
+  return writeFakeCli(
+    binDir,
+    name,
+    'import { appendFileSync } from "node:fs";\nif (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, `argv: ${process.argv.slice(2).join(" ")}\\n`, "utf8");\nprocess.exit(0);',
+  );
 }
 
 function fakeCliEnv(home, bin, log) {
-  return {
-    ...process.env,
+  return mergeEnv(process.env, {
     MEERKAT_TASKPANEL_TARGET_HOME: home,
     FAKE_LOG: log,
-    PATH: `${bin}:${process.env.PATH}`,
-  };
+    PATH: prependPath(bin),
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -167,18 +162,19 @@ describe("kindbundle polish: SessionStart fallback (D4a)", () => {
     const run = runInstall(["--target", "claude", "--agent-name", "alice"], fakeCliEnv(home, bin, join(bin, "log")));
     assert.equal(run.status, 0, run.stderr);
 
-    const hook = join(home, ".claude", "hooks", "meerkat-taskpanel-session-start.sh");
+    const hook = join(home, ".claude", "hooks", "meerkat-taskpanel-session-start.mjs");
     assert.ok(existsSync(hook));
     const text = readFileSync(hook, "utf8");
 
-    const shim = join(home, ".claude", "bin", "taskctl");
+    const shim = join(home, ".claude", "bin", IS_WINDOWS ? "taskctl.cmd" : "taskctl");
     // The fallback must point at the shim by absolute path...
-    assert.ok(text.includes(`$shim issue candidates --assignee $name`), text);
-    assert.ok(text.includes(shim), "the absolute shim path must be rendered into the hook");
+    assert.ok(text.includes("${SHIM} issue candidates --assignee ${name}"), text);
+    assert.ok(text.includes(JSON.stringify(shim)), "the absolute shim path must be rendered into the hook");
     // ...and offer the repo CLI when only the shim is missing — with the identity
     // a direct invocation needs (the shim is what would otherwise inject it).
+    assert.ok(text.includes(JSON.stringify(join(ROOT, "src", "cli", "index.mjs"))), text);
     assert.ok(
-      text.includes(`node ${join(ROOT, "src", "cli", "index.mjs")} --actor-kind claude --agent $name issue candidates`),
+      text.includes("node ${CLI} --actor-kind claude --agent ${name} issue candidates"),
       text,
     );
     // It must never print the bare, PATH-dependent form.

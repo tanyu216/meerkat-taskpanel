@@ -22,11 +22,13 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
+
+import { configureGitHooks } from "../../scripts/prepare.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const HOOK = join(ROOT, ".githooks", "pre-push");
@@ -231,5 +233,49 @@ describe("pre-push: the container gate runs on a branch push", () => {
 
     assert.equal(status, 0, "a tag-only push skips the container gate");
     assert.doesNotMatch(stdout, /container-gate:/);
+  });
+});
+
+describe("cross-platform prepare hook, .gitattributes and docker verify", () => {
+  it("package.json prepare uses scripts/prepare.mjs without POSIX shell redirection", () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    assert.equal(pkg.scripts.prepare, "node scripts/prepare.mjs");
+    assert.equal(pkg.scripts.prepare.includes("/dev/null"), false);
+  });
+
+  it("configureGitHooks configures core.hooksPath only when inside a git repo", () => {
+    const calls = [];
+    const ok = configureGitHooks({
+      run: (cmd, args) => {
+        calls.push([cmd, ...args]);
+        return { status: 0 };
+      },
+    });
+    assert.equal(ok.configured, true);
+    assert.deepEqual(calls, [
+      ["git", "rev-parse", "--git-dir"],
+      ["git", "config", "core.hooksPath", ".githooks"],
+    ]);
+
+    const skippedCalls = [];
+    const skipped = configureGitHooks({
+      run: (cmd, args) => {
+        skippedCalls.push([cmd, ...args]);
+        return { status: 128 };
+      },
+    });
+    assert.equal(skipped.configured, false);
+    assert.deepEqual(skippedCalls, [["git", "rev-parse", "--git-dir"]]);
+  });
+
+  it("ships .gitattributes pinning .sh to LF and avoids external sleep in scripts/verify/docker.mjs", () => {
+    const attrsPath = join(ROOT, ".gitattributes");
+    assert.equal(existsSync(attrsPath), true);
+    const attrs = readFileSync(attrsPath, "utf8");
+    assert.match(attrs, /^\*\.sh\s+text\s+eol=lf$/m);
+
+    const dockerScript = readFileSync(join(ROOT, "scripts", "verify", "docker.mjs"), "utf8");
+    assert.equal(dockerScript.includes('spawnSync("sleep"'), false);
+    assert.match(dockerScript, /sleepSync\(/);
   });
 });

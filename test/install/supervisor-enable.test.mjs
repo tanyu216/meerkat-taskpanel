@@ -20,7 +20,8 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { IS_WINDOWS, chmodPosix, prependPath } from "../helpers/cross-platform.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
@@ -33,7 +34,14 @@ const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarn
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const UID = process.getuid?.() ?? 0;
-const PLATFORM_DEFAULT = process.platform === "darwin" ? "launchd" : process.platform === "linux" ? "systemd" : "cron";
+const PLATFORM_DEFAULT =
+  process.platform === "darwin"
+    ? "launchd"
+    : process.platform === "linux"
+      ? "systemd"
+      : process.platform === "win32"
+        ? "schtasks"
+        : "cron";
 
 after(cleanup);
 
@@ -148,7 +156,7 @@ function fakeManager() {
   for (const [name, body] of Object.entries(scripts)) {
     const path = join(dir, name);
     writeFileSync(path, body, "utf8");
-    chmodSync(path, 0o755);
+    chmodPosix(path, 0o755);
   }
 
   return {
@@ -192,7 +200,7 @@ function installEnv(home, manager, extra = {}) {
     // to the directory this suite asserts; a case that wants to exercise the variable
     // passes its own through `extra`.
     XDG_CONFIG_HOME: join(home, ".config"),
-    PATH: `${manager.dir}:${process.env.PATH}`,
+    PATH: prependPath(manager.dir),
     ...manager.env,
     ...extra,
   };
@@ -208,7 +216,7 @@ function fakeLoginHome(manager, home) {
   if (process.platform === "darwin") {
     const path = join(manager.dir, "dscl");
     writeFileSync(path, `#!/usr/bin/env bash\nprintf 'NFSHomeDirectory: ${home}\\n'\n`, "utf8");
-    chmodSync(path, 0o755);
+    chmodPosix(path, 0o755);
     return;
   }
   const path = join(manager.dir, "getent");
@@ -222,7 +230,7 @@ function fakeLoginHome(manager, home) {
     ].join("\n"),
     "utf8",
   );
-  chmodSync(path, 0o755);
+  chmodPosix(path, 0o755);
 }
 
 /** Every line the fake manager was asked to run. */
@@ -324,7 +332,7 @@ describe("install.sh: the supervisor flag surface", () => {
     assert.match(scheduler.stderr, /invalid --scheduler: upstart/);
   });
 
-  it("a plain install enables the supervisor — the default", () => {
+  it("a plain install enables the supervisor — the default", { skip: IS_WINDOWS }, () => {
     const home = makeTempDir();
     const manager = fakeManager();
     const run = runInstall(
@@ -357,7 +365,7 @@ describe("install.sh: the supervisor flag surface", () => {
 
   // The runtime tree was replaced under a running supervisor: the pool keeps the
   // old code until its process is re-run. A restart, never a load.
-  it("restarts a loaded supervisor when the runtime tree changed", () => {
+  it("restarts a loaded supervisor when the runtime tree changed", { skip: IS_WINDOWS }, () => {
     const home = makeTempDir();
     const manager = fakeManager();
     // Pinned: the case seeds launchd's job state and asserts `launchctl kickstart`.
@@ -370,7 +378,7 @@ describe("install.sh: the supervisor flag surface", () => {
     // A live supervisor: all four unit kinds are loaded by the first install, and the
     // restart targets the long-lived pair. The enable that follows the restart is
     // idempotent, so it bootstraps nothing and `loads()` below stays empty.
-    const uid = process.getuid();
+    const uid = process.getuid?.() ?? 0;
     const jobs = ["session", "subscribe"].map(
       (unit) => `gui/${uid}/com.meerkat-taskpanel.alice.claude.${unit}`,
     );
@@ -392,7 +400,7 @@ describe("install.sh: the supervisor flag surface", () => {
     assert.doesNotMatch(changed.stdout, /nothing is loaded for you/, "the units are loaded — restarting them says so");
   });
 
-  it("says nothing to restart when the tree changed but no unit is loaded", () => {
+  it("says nothing to restart when the tree changed but no unit is loaded", { skip: IS_WINDOWS }, () => {
     const home = makeTempDir();
     const manager = fakeManager();
     // Pinned for the same reason as the case above: the verdict is launchd's.
@@ -418,7 +426,7 @@ describe("install.sh: the supervisor flag surface", () => {
     );
   });
 
-  it("the three aliases are the three actions of the one entry point", () => {
+  it("the three aliases are the three actions of the one entry point", { skip: IS_WINDOWS }, () => {
     const cases = [
       ["--enable-supervisor", /supervisor: enabled/],
       ["--disable-supervisor", /supervisor: (already )?disabled/],
@@ -433,7 +441,7 @@ describe("install.sh: the supervisor flag surface", () => {
     }
   });
 
-  it("honours MEERKAT_TASKPANEL_SUPERVISOR when no flag is given", () => {
+  it("honours MEERKAT_TASKPANEL_SUPERVISOR when no flag is given", { skip: IS_WINDOWS }, () => {
     const home = makeTempDir();
     const manager = fakeManager();
     const run = runInstall(
@@ -450,7 +458,7 @@ describe("install.sh: the supervisor flag surface", () => {
 // 2 — launchd (macOS)
 // ---------------------------------------------------------------------------
 
-describe("install.sh: enable — launchd", () => {
+describe("install.sh: enable — launchd", { skip: IS_WINDOWS }, () => {
   it("bootstraps both units and reports kind / scheduler / units", () => {
     const home = makeTempDir();
     const manager = fakeManager();
@@ -773,7 +781,7 @@ describe("install.sh: enable — launchd", () => {
 // 3 — systemd --user (Linux)
 // ---------------------------------------------------------------------------
 
-describe("install.sh: enable — systemd", () => {
+describe("install.sh: enable — systemd", { skip: IS_WINDOWS }, () => {
   it("copies the units, reloads, then enables --now — and warns that lingering is off", () => {
     const home = makeTempDir();
     const manager = fakeManager();
@@ -891,7 +899,7 @@ describe("install.sh: enable — systemd", () => {
 // 4 — cron (the portable fallback)
 // ---------------------------------------------------------------------------
 
-describe("install.sh: enable — cron", () => {
+describe("install.sh: enable — cron", { skip: IS_WINDOWS }, () => {
   it("installs a managed marker block, keeping whatever was already in the crontab", () => {
     const home = makeTempDir();
     const manager = fakeManager();
@@ -1011,7 +1019,7 @@ describe("install.sh: enable — cron", () => {
 // 5 — --dry-run, per-agent-kind selection, and the openclaw exclusion
 // ---------------------------------------------------------------------------
 
-describe("install.sh: --dry-run and per-agent-kind selection", () => {
+describe("install.sh: --dry-run and per-agent-kind selection", { skip: IS_WINDOWS }, () => {
   it("--dry-run prints the exact commands it would run, for every mechanism, and changes nothing", () => {
     const cases = [
       ["launchd", new RegExp(`^supervisor: would run: launchctl bootstrap gui/${UID} .*com\\.meerkat-taskpanel\\.ping\\.plist$`, "m")],
@@ -1058,20 +1066,20 @@ describe("install.sh: --dry-run and per-agent-kind selection", () => {
     assert.equal(bootstraps.length, 4, "only claude's units are loaded");
     for (const line of bootstraps) assert.ok(line.includes(join(".claude", "scheduling")), line);
 
-    // The action selection is not the file placement: the team skills follow the primary
-    // kind (claude for --target all), so the other kinds get the board only.
+    // The action selection is not the file placement: director stays on the primary
+    // kind (claude for --target all), while interactive team skills (meerkat-chat, etc.)
+    // and role skills install on every loop kind in --target (TP-0760).
     assert.ok(existsSync(join(home, ".claude", "skills", "director", "SKILL.md")), "claude director skill");
     assert.ok(existsSync(join(home, ".claude", "skills", "meerkat-chat", "SKILL.md")), "claude chat skill");
-    for (const agentDir of [".codex", ".agents"]) {
+    for (const agentDir of [".codex", ".agents", join(".gemini", "config")]) {
       assert.equal(
         existsSync(join(home, agentDir, "skills", "director")),
         false,
         `${agentDir} must not receive the director skill`,
       );
-      assert.equal(
-        existsSync(join(home, agentDir, "skills", "meerkat-chat")),
-        false,
-        `${agentDir} must not receive the chat skill`,
+      assert.ok(
+        existsSync(join(home, agentDir, "skills", "meerkat-chat", "SKILL.md")),
+        `${agentDir} receives the interactive chat skill`,
       );
     }
   });
@@ -1102,7 +1110,7 @@ describe("install.sh: --dry-run and per-agent-kind selection", () => {
 // 9 — a rewrite over units a service manager already has loaded
 // ---------------------------------------------------------------------------
 
-describe("install.sh: a reinstall that leaves the daemon alone tells the truth about loaded units", () => {
+describe("install.sh: a reinstall that leaves the daemon alone tells the truth about loaded units", { skip: IS_WINDOWS }, () => {
   const LABELS = ["session", "ping", "continue", "subscribe"].map(
     (unit) => `com.meerkat-taskpanel.Worker.claude.${unit}`,
   );
@@ -1185,7 +1193,7 @@ describe("install.sh: a reinstall that leaves the daemon alone tells the truth a
 // 6 — one loop supervisor per machine
 // ---------------------------------------------------------------------------
 
-describe("install.sh: one loop supervisor per machine", () => {
+describe("install.sh: one loop supervisor per machine", { skip: IS_WINDOWS }, () => {
   const bootstraps = (manager) => calls(manager).filter((line) => line.startsWith("launchctl bootstrap"));
 
   it("--target all --supervisor=enable loads the FIRST loop kind only (claude), and says how to add more", () => {
@@ -1254,11 +1262,11 @@ describe("install.sh: one loop supervisor per machine", () => {
 
     const run = runInstall(["--target", "all", "--prefix", home, "--supervisor=disable", "--scheduler=launchd"], env);
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /^install\.sh: supervisor: disable \(kinds:claude,codex,pi, scheduler: launchd\)$/m);
+    assert.match(run.stdout, /^install\.sh: supervisor: disable \(kinds:claude,codex,pi,antigravity, scheduler: launchd\)$/m);
     assert.match(run.stdout, /every loop kind in --target, so no stray is left/);
 
     const stopped = calls(manager).slice(before).filter((line) => line.startsWith("launchctl bootout"));
-    assert.equal(stopped.length, 12, "three kinds × four units");
+    assert.equal(stopped.length, 16, "four kinds × four units");
   });
 
   it("--supervisor=status covers every loop kind and prints the platform and the discovered scan set", () => {
@@ -1270,7 +1278,7 @@ describe("install.sh: one loop supervisor per machine", () => {
     const run = runInstall(["--target", "all", "--prefix", home, "--supervisor=status", "--scheduler=launchd"], env);
 
     assert.equal(run.status, 0, run.stderr);
-    for (const kind of ["claude", "codex", "pi"]) {
+    for (const kind of ["claude", "codex", "pi", "antigravity"]) {
       assert.match(run.stdout, new RegExp(`^supervisor: status \\(kind=${kind}\\)$`, "m"), kind);
     }
     assert.match(run.stdout, /^supervisor:   platform: claude \(~\/\.claude\)$/m);
@@ -1279,7 +1287,7 @@ describe("install.sh: one loop supervisor per machine", () => {
     const scanLines = run.stdout
       .split("\n")
       .filter((line) => line.startsWith("supervisor:   scan set: "));
-    assert.equal(scanLines.length, 3);
+    assert.equal(scanLines.length, 4);
     for (const line of scanLines) {
       for (const name of ["Developer", "Tester", "Worker", "Reviewer"]) {
         assert.match(line, new RegExp(`\\b${name}\\b`), `${name} in: ${line}`);
@@ -1289,7 +1297,7 @@ describe("install.sh: one loop supervisor per machine", () => {
     }
   });
 
-  it("enable warns when another loop kind is already loaded", () => {
+  it("enabling a second loop kind takes the first down, and a default --target all upgrade keeps the loaded one", () => {
     const home = makeTempDir();
     const manager = fakeManager();
     const env = installEnv(home, manager);
@@ -1299,19 +1307,24 @@ describe("install.sh: one loop supervisor per machine", () => {
         env,
       );
     assert.equal(enable("claude").status, 0);
-    assert.equal(enable("codex").status, 0);
 
-    // The default enable (first loop kind) runs the machine view because --target covers
-    // more than one loop kind, and names the sibling it did not touch.
-    const run = runInstall(["--target", "all", "--prefix", home, "--supervisor=enable", "--scheduler=launchd"], env);
-    assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /supervisor: machine: 2 loop kind\(s\) loaded \(claude, codex\)/);
-    assert.match(run.stdout, /warning — codex also loaded but outside this action's kinds/);
-    assert.match(run.stdout, /one loop supervisor per machine is the rule/);
+    // Explicit switch to codex takes claude down first — never two loop supervisors loaded.
+    const switched = enable("codex");
+    assert.equal(switched.status, 0, switched.stderr);
+    assert.match(switched.stdout, /supervisor: disabled \(kind=claude, scheduler=launchd, units=.*\) — one loop supervisor per machine/);
+    assert.match(switched.stdout, /supervisor: machine: 1 loop kind\(s\) loaded \(codex\)/);
+
+    // A default `--target all` upgrade (no --supervisor-actor-kinds) inherits the single
+    // already-loaded supervisor (`codex`) instead of switching back to `claude`.
+    const upgraded = runInstall(["--target", "all", "--prefix", home, "--supervisor=enable", "--scheduler=launchd"], env);
+    assert.equal(upgraded.status, 0, upgraded.stderr);
+    assert.match(upgraded.stdout, /install\.sh: supervisor: keeping already-loaded codex as primary kind/);
+    assert.match(upgraded.stdout, /install\.sh: primary agent kind: codex/);
+    assert.match(upgraded.stdout, /supervisor: machine: 1 loop kind\(s\) loaded \(codex\)/);
   });
 });
 
-describe("install.sh: enable — systemd reload", () => {
+describe("install.sh: enable — systemd reload", { skip: IS_WINDOWS }, () => {
   it("restarts an enabled unit whose file changed, instead of only daemon-reloading it", () => {
     const home = makeTempDir();
     const manager = fakeManager();
@@ -1336,7 +1349,7 @@ describe("install.sh: enable — systemd reload", () => {
   });
 });
 
-describe("install.sh: reload after a take-down race", () => {
+describe("install.sh: reload after a take-down race", { skip: IS_WINDOWS }, () => {
   it("retries a bootstrap the manager refused while the old job was still going away", () => {
     // The live failure: `bootout` returns before the job is gone, and the bootstrap that
     // follows answers "5: Input/output error" — the same text as a missing GUI session.
@@ -1371,7 +1384,7 @@ describe("install.sh: reload after a take-down race", () => {
 //      must never touch the real machine's service domain
 // ---------------------------------------------------------------------------
 
-describe("install.sh: the login-home guard", () => {
+describe("install.sh: the login-home guard", { skip: IS_WINDOWS }, () => {
   it("a plain install from a non-login home refuses to enable — zero manager calls", () => {
     // The 2026-12-01 outage: a verification run with HOME and --prefix both a temp dir
     // left the supervisor default (enable), which booted out the real gui/<uid> job by

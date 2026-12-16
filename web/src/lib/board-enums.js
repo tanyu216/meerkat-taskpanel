@@ -210,6 +210,10 @@ export const ACTIVITY_EVENT = Object.freeze({
   INTAKE_REQUESTED: "intake_requested",
   INTAKE_CONSUMED: "intake_consumed",
   INTAKE_FAILED: "intake_failed",
+  LLM_ROUTING_UPDATED: "llm_routing.updated",
+  LLM_ROUTING_BOOTSTRAP_REQUESTED: "llm_routing_bootstrap_requested",
+  SUPPLEMENT_REQUESTED: "supplement_requested",
+  SUPPLEMENT_RECEIPT: "supplement_receipt",
 });
 
 export const ACTIVITY_EVENTS = Object.freeze(Object.values(ACTIVITY_EVENT));
@@ -233,6 +237,12 @@ export const ERROR_CODE = Object.freeze({
   VERSION_CONFLICT: "VERSION_CONFLICT",
   RELATION_CYCLE: "RELATION_CYCLE",
   ACCEPTANCE_INCOMPLETE: "ACCEPTANCE_INCOMPLETE",
+  ROUTING_RULES_NOT_EMPTY: "ROUTING_RULES_NOT_EMPTY",
+  ROUTING_BOOTSTRAP_NOT_FOUND: "ROUTING_BOOTSTRAP_NOT_FOUND",
+  NO_INFLIGHT_RUN: "NO_INFLIGHT_RUN",
+  SUPPLEMENT_SELF_STEER_FORBIDDEN: "SUPPLEMENT_SELF_STEER_FORBIDDEN",
+  SUPPLEMENT_CAP_REACHED: "SUPPLEMENT_CAP_REACHED",
+  SUPPLEMENT_UNSUPPORTED: "SUPPLEMENT_UNSUPPORTED",
 });
 
 /**
@@ -244,3 +254,64 @@ export const EVOLUTION_EVALUATION_REVIEW = "review";
 
 /** The awaiting categories the core writes, all of them questions to a human. */
 export const AWAITING_CATEGORIES = Object.freeze(["E1", "E2", "E3", "E4", "E5"]);
+
+/** 0017 / ADR 0055 — provenance of a platform model catalog row (`agent_kind_models.source`). */
+export const LLM_MODEL_SOURCE = Object.freeze({
+  CLI_PROBE: "cli_probe",
+  CONFIG: "config",
+  BUILTIN: "builtin",
+  OBSERVED: "observed",
+});
+
+export const LLM_MODEL_SOURCES = Object.freeze(Object.values(LLM_MODEL_SOURCE));
+
+/** 0017 / ADR 0055 — loop-capable actor kinds that report models to `agent_kind_models`. */
+export const LLM_MODEL_ACTOR_KINDS = Object.freeze(["claude", "codex", "pi", "antigravity"]);
+
+/** 0017 / ADR 0055 — wildcard target platform (`auto`) vs concrete loop actor kinds. */
+export const LLM_ROUTING_TARGET_AUTO = "auto";
+export const LLM_ROUTING_TARGET_KINDS = Object.freeze([LLM_ROUTING_TARGET_AUTO, ...LLM_MODEL_ACTOR_KINDS]);
+
+/** 0018 / TP-0751 — async one-click LLM routing bootstrap statuses & languages. */
+export const LLM_ROUTING_BOOTSTRAP_STATUS = Object.freeze({
+  PENDING: "pending",
+  COMPLETED: "completed",
+  FAILED: "failed",
+  CANCELED: "canceled",
+});
+
+export const LLM_ROUTING_BOOTSTRAP_STATUSES = Object.freeze(
+  Object.values(LLM_ROUTING_BOOTSTRAP_STATUS),
+);
+
+export const LLM_ROUTING_BOOTSTRAP_LANG = Object.freeze({
+  EN: "en",
+  ZH: "zh",
+});
+
+export const LLM_ROUTING_BOOTSTRAP_LANGS = Object.freeze(
+  Object.values(LLM_ROUTING_BOOTSTRAP_LANG),
+);
+
+/** 0019 / BM-12 — per-run supplement delivery receipt statuses & failure reasons. */
+export const SUPPLEMENT_STATUS = Object.freeze({
+  PENDING: "pending",
+  DELIVERED: "delivered",
+  RETRYABLE: "retryable",
+  FAILED: "failed",
+});
+
+export const SUPPLEMENT_STATUSES = Object.freeze(Object.values(SUPPLEMENT_STATUS));
+
+export const SUPPLEMENT_FAILURE_REASON = Object.freeze({
+  CAPABILITY_UNSUPPORTED: "capability_unsupported",
+  RUN_ENDED: "run_ended",
+  STALE_DISPATCH: "stale_dispatch",
+  TURN_NOT_READY: "turn_not_ready",
+  SESSION_CLOSED: "session_closed",
+  TIMEOUT: "timeout",
+  TRANSPORT_ERROR: "transport_error",
+  REJECTED_BY_RUNTIME: "rejected_by_runtime",
+});
+
+export const SUPPLEMENT_FAILURE_REASONS = Object.freeze(Object.values(SUPPLEMENT_FAILURE_REASON));

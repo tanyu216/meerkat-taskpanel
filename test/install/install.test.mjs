@@ -24,12 +24,16 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, describe, it } from "node:test";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
+import { IS_WINDOWS, mergeEnv, writeFakeCli } from "../helpers/cross-platform.mjs";
 import {
   LOOP_ACTOR_KINDS,
   SKILL_HOST_TARGETS,
   actorKindDescriptor,
+  isSkillHostTarget,
   kindCommands,
 } from "../../src/foundation/actor-kinds.mjs";
+import { resolveAgentCliDir, shimFileName } from "../../scripts/install/lib/orchestrator.mjs";
+import { launcherFileName } from "../../scripts/install/lib/server-install.mjs";
 
 const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarness({
   prefix: "meerkat-taskpanel-install-",
@@ -125,8 +129,8 @@ describe("install.sh: targets", () => {
     const tree = join(home, ".meerkat-taskpanel");
     assert.ok(existsSync(join(tree, "src", "server", "main.mjs")));
     assert.ok(existsSync(join(tree, "src", "core", "storage", "migrations", "0001_init.sql")));
-    assert.ok(existsSync(join(tree, "bin", "taskd")));
-    assert.ok(existsSync(join(tree, "bin", "taskctl")));
+    assert.ok(existsSync(join(tree, "bin", launcherFileName("taskd"))));
+    assert.ok(existsSync(join(tree, "bin", launcherFileName("taskctl"))));
     assert.ok(existsSync(join(tree, ".env")));
     assert.ok(existsSync(join(tree, ".data")));
     assert.match(run.stdout, new RegExp(`OK   server — ${tree.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
@@ -170,7 +174,7 @@ describe("install.sh: targets", () => {
     assert.ok(serverAt !== -1 && claudeAt !== -1);
     assert.ok(serverAt < claudeAt, "the server must be materialized before the agent kind");
 
-    const shim = readFileSync(join(home, ".claude", "bin", "taskctl"), "utf8");
+    const shim = readFileSync(join(home, ".claude", "bin", shimFileName()), "utf8");
     assert.ok(shim.includes(join(tree, "src", "cli", "index.mjs")), "the shim drives the installed tree");
     const config = readFileSync(join(kindConfigDirFor(home), ".env.claude"), "utf8");
     assert.match(config, new RegExp(`MEERKAT_TASKPANEL_REPO=${tree.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
@@ -210,7 +214,7 @@ describe("install.sh: targets", () => {
     assert.equal(run.status, 0, run.stderr);
     const tree = join(home, ".meerkat-taskpanel");
     assert.ok(existsSync(join(tree, "src", "server", "main.mjs")), "all includes the server");
-    for (const agentDir of [".claude", ".codex", ".agents"]) {
+    for (const agentDir of [".claude", ".codex", ".agents", ".gemini/config"]) {
       assert.ok(
         existsSync(join(home, agentDir, "skills", "meerkat-cli", "SKILL.md")),
         `${agentDir} must be installed`,
@@ -264,7 +268,7 @@ describe("install.sh: targets", () => {
     assert.ok(existsSync(join(home, ".gemini", "config", "skills", "director", "SKILL.md")));
     assert.ok(existsSync(join(home, ".gemini", "config", "skills", "developer", "SKILL.md")));
     assert.ok(existsSync(join(home, ".gemini", "config", "skills", "worker", "SKILL.md")));
-    assert.ok(existsSync(join(home, ".gemini", "config", "bin", "taskctl")));
+    assert.ok(existsSync(join(home, ".gemini", "config", "bin", shimFileName())));
     assert.ok(existsSync(join(home, ".gemini", "config", "scheduling", "cron", "meerkat-taskpanel.cron")));
   });
 });
@@ -277,7 +281,7 @@ describe("kind-cli: absent CLIs are skipped, never failed", () => {
     const run = spawnSync(NODE, [join(ROOT, "scripts/verify/kind-cli.mjs")], {
       cwd: ROOT,
       encoding: "utf8",
-      env: { ...process.env, PATH: empty },
+      env: mergeEnv(process.env, { PATH: empty }),
     });
 
     assert.equal(run.status, 0, run.stderr);
@@ -297,7 +301,7 @@ describe("kind-cli: absent CLIs are skipped, never failed", () => {
     const run = spawnSync(NODE, [join(ROOT, "scripts/verify/kind-cli.mjs")], {
       cwd: ROOT,
       encoding: "utf8",
-      env: { ...process.env, PATH: notADir },
+      env: mergeEnv(process.env, { PATH: notADir }),
     });
 
     assert.equal(run.status, 0, run.stderr);
@@ -307,38 +311,20 @@ describe("kind-cli: absent CLIs are skipped, never failed", () => {
   });
 });
 
-describe("installer shell drift seam — stays aligned with foundation/actor-kinds", () => {
-  it("ships a per-kind installer script for every loop actor kind and matches CLI binaries and skill hosts in _common.sh", () => {
-    for (const kind of LOOP_ACTOR_KINDS) {
-      const script = join(ROOT, "scripts", "install", `${kind}.sh`);
-      assert.ok(existsSync(script), `missing installer script for loop actor kind: ${script}`);
-    }
-
-    const commonSh = join(ROOT, "scripts", "install", "_common.sh");
+describe("installer drift seam — stays aligned with foundation/actor-kinds", () => {
+  it("resolves every loop actor kind CLI binary and skill host directly from foundation/actor-kinds", () => {
     for (const host of SKILL_HOST_TARGETS) {
-      const check = spawnSync(
-        "bash",
-        ["-c", `. "$1" && skill_host_valid "$2" && skill_host_agent_dir "$2"`, "_", commonSh, host],
-        { encoding: "utf8" },
-      );
-      assert.equal(check.status, 0, `skill_host_valid failed for ${host}: ${check.stderr}`);
-      const expectedDir = actorKindDescriptor(host)?.agentDir ?? "";
-      assert.equal(check.stdout.trim(), expectedDir, `skill_host_agent_dir mismatch for ${host}`);
+      assert.equal(isSkillHostTarget(host), true, `expected ${host} to be a valid skill host`);
+      const desc = actorKindDescriptor(host);
+      assert.ok(desc !== null, `missing descriptor for ${host}`);
     }
 
-    // Verify resolve_agent_cli_dir resolves the canonical CLI binary for every loop actor kind.
     const commands = kindCommands();
     for (const kind of LOOP_ACTOR_KINDS) {
       const fakeBinDir = makeTempDir();
-      const binPath = join(fakeBinDir, commands[kind]);
-      writeFileSync(binPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-      const resolved = spawnSync(
-        "bash",
-        ["-c", `. "$1" && PATH="$3" resolve_agent_cli_dir "$2"`, "_", commonSh, kind, fakeBinDir],
-        { encoding: "utf8" },
-      );
-      assert.equal(resolved.status, 0, resolved.stderr);
-      assert.equal(resolved.stdout.trim(), fakeBinDir, `resolve_agent_cli_dir mismatch for ${kind} -> ${commands[kind]}`);
+      writeFakeCli(fakeBinDir, commands[kind], "process.exit(0);");
+      const resolved = resolveAgentCliDir(kind, { env: { PATH: fakeBinDir } });
+      assert.equal(resolved, fakeBinDir, `resolveAgentCliDir mismatch for ${kind} -> ${commands[kind]}`);
     }
   });
 });

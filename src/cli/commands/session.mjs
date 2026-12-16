@@ -108,6 +108,9 @@ export const COMMANDS = [
       { flag: "phase", key: "phase", as: "string", value: "<phase>" },
       { flag: "pid", key: "pid", as: "number", value: "<pid>" },
       { flag: "goal", key: "goal", as: "string", value: "<text>", summary: "One sentence: what this session is for." },
+      { flag: "requested-model", key: "requestedModel", as: "string", value: "<id>", summary: "Routing provenance: target model requested at dispatch." },
+      { flag: "routing-rule-id", key: "routingRuleId", as: "string", value: "<id>", summary: "Routing provenance: id of the matched routing rule." },
+      { flag: "routing-reason", key: "routingReason", as: "string", value: "<text>", summary: "Routing provenance: short explanation of the routing decision." },
       {
         flag: "meta",
         key: "meta",
@@ -131,6 +134,9 @@ export const COMMANDS = [
         phase: ctx.flags.phase,
         pid: ctx.flags.pid,
         goal: ctx.flags.goal,
+        requested_model: ctx.flags.requestedModel,
+        routing_rule_id: ctx.flags.routingRuleId,
+        routing_reason: ctx.flags.routingReason,
         meta: ctx.flags.meta,
         telemetry: telemetryBody(ctx.flags),
       });

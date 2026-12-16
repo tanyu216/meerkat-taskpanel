@@ -141,4 +141,21 @@ describe("orchestrator/logging — the loop's line logger", () => {
     assert.doesNotMatch(readFileSync(path, "utf8"), /td_cccc/);
     assert.match(readFileSync(path, "utf8"), /td_\*\*\*\*/);
   });
+
+  it("reads shared .env log settings and supports setLevel and setSinkParams hot updates", async () => {
+    const { writeFileSync } = await import("node:fs");
+    const dir = tempDir();
+    const path = join(dir, "supervisor.log");
+    const envFile = join(dir, ".env");
+    writeFileSync(envFile, "TASKD_LOG_LEVEL=warn\nTASKD_LOG_MAX_BYTES=4096\nTASKD_LOG_KEEP=3\n");
+    const log = createLogger({ log: path, envFile }, {});
+    assert.equal(log.level, "warn");
+    assert.deepEqual(log.sinkParams(), { maxBytes: 4096, keep: 3 });
+
+    log.setLevel("debug");
+    log.setSinkParams({ maxBytes: 8192, keep: 7 });
+    assert.equal(log.level, "debug");
+    assert.deepEqual(log.sinkParams(), { maxBytes: 8192, keep: 7 });
+    log.close();
+  });
 });

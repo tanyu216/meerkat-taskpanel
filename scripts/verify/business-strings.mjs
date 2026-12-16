@@ -204,6 +204,20 @@ const FOUNDATION_VOCABULARIES = Object.freeze([
       // `interrupted` are foundation-only and stay outside the business-strings sweep.
       boardVocabulary.TURN_OUTCOME,
       boardVocabulary.TURN_OUTCOMES,
+      // 0017 / ADR 0055 — `auto` target platform wildcard shares a spelling with
+      // `ACCEPTANCE_MODE.AUTO` (claimed here); loop platform names and model sources
+      // remain foundation-only and stay outside the business-strings sweep.
+      boardVocabulary.LLM_ROUTING_TARGET_AUTO,
+      // 0018 / TP-0751 — routing bootstrap statuses share spellings with intake/session/card
+      // statuses (`pending`, `failed`, `canceled`, `completed`); claimed here.
+      boardVocabulary.LLM_ROUTING_BOOTSTRAP_STATUS,
+      boardVocabulary.LLM_ROUTING_BOOTSTRAP_STATUSES,
+      // 0019 / BM-12 — run supplement statuses & author kinds share spellings with
+      // intake/session/human vocabularies (`pending`, `failed`, `human`); claimed here.
+      boardVocabulary.SUPPLEMENT_STATUS,
+      boardVocabulary.SUPPLEMENT_STATUSES,
+      boardVocabulary.SUPPLEMENT_AUTHOR_KIND,
+      boardVocabulary.SUPPLEMENT_AUTHOR_KINDS,
     ]),
   }),
   Object.freeze({

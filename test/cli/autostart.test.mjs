@@ -12,14 +12,17 @@
  */
 
 import assert from "node:assert/strict";
+import { spawn as spawnChild } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
 
+import { pidAlive, processStartToken } from "../../src/foundation/daemon-state.mjs";
 import { waitForPointer, spawnTaskd } from "../../src/foundation/transport/autostart.mjs";
 import { ensureBoard } from "../../src/foundation/transport/runtime.mjs";
 import { resolveRuntimePointerPath } from "../../src/foundation/runtime-locator.mjs";
+import { requestGracefulShutdown } from "../../src/foundation/shutdown-control.mjs";
 import {
   baseEnv,
   cleanupTempDirs,
@@ -116,24 +119,26 @@ describe("cli/autostart — refusals need no process", () => {
     const dataDir = makeTempDir();
     const dead = await closedPortUrl();
     const port = new URL(dead).port;
-    const result = runCli(["project", "list", "--json"], {
-      dataDir,
-      noUrl: true,
-      // Remove the harness's `TASKD_PORT=0` so the configured URL's port is the
-      // one the lazy start is asked to bind.
-      env: { TASKD_URL: dead, TASKD_NO_AUTOSTART: "", TASKD_PORT: "" },
-      timeout: 60_000,
-    });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    const pointer = readJsonFile(join(dataDir, "runtime.json"));
-    assert.notEqual(pointer, null, "the lazy start wrote its pointer");
-    assert.equal(String(pointer.port), port, "the configured URL's port was used");
     try {
-      process.kill(pointer.pid, "SIGTERM");
-    } catch {
-      /* already gone */
+      const result = runCli(["project", "list", "--json"], {
+        dataDir,
+        noUrl: true,
+        // Remove the harness's `TASKD_PORT=0` so the configured URL's port is the
+        // one the lazy start is asked to bind.
+        env: { TASKD_URL: dead, TASKD_NO_AUTOSTART: "", TASKD_PORT: "" },
+        timeout: 60_000,
+      });
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      const pointer = readJsonFile(join(dataDir, "runtime.json"));
+      assert.notEqual(pointer, null, "the lazy start wrote its pointer");
+      assert.equal(String(pointer.port), port, "the configured URL's port was used");
+    } finally {
+      const pointer = readJsonFile(join(dataDir, "runtime.json"));
+      if (typeof pointer?.pid === "number") {
+        await requestGracefulShutdown({ dir: dataDir, name: "taskd", pid: pointer.pid, timeoutMs: 5_000 });
+        await waitUntil(() => !existsSync(join(dataDir, "runtime.json")), { timeoutMs: 5_000 });
+      }
     }
-    await waitUntil(() => !existsSync(join(dataDir, "runtime.json")), { timeoutMs: 5_000 });
   });
 
   it("tells the daemon it starts which pointer file to write", async () => {
@@ -315,11 +320,7 @@ describe("cli/autostart — a guarded board is reused, never doubled (T-20261013
       // `ensureBoard` spawned this one, so stopping it is this case's job.
       const pid = readJsonFile(pointerPath)?.pid;
       if (typeof pid === "number") {
-        try {
-          process.kill(pid, "SIGTERM");
-        } catch {
-          /* already gone */
-        }
+        await requestGracefulShutdown({ dir: dataDir, name: "taskd", pid, timeoutMs: 5_000 });
       }
     }
   });
@@ -439,15 +440,173 @@ describe("cli/autostart — the one case that starts a daemon (F-E2)", () => {
       // The harness did not start this daemon, so stopping it is this test's job
       // — and stopping it is also how the pointer-removal promise is checked.
       if (pid !== null) {
-        try {
-          process.kill(pid, "SIGTERM");
-        } catch {
-          /* already gone */
-        }
+        await requestGracefulShutdown({ dir: dataDir, name: "taskd", pid, timeoutMs: 5_000 });
       }
     }
 
     const removed = await waitUntil(() => existsSync(pointerPath) === false, { timeoutMs: 5_000 });
-    assert.equal(removed, true, "SIGTERM removes the runtime pointer");
+    assert.equal(removed, true, "graceful shutdown removes the runtime pointer");
+  });
+
+  it("passes detached and windowsHide: true when spawning taskd", async () => {
+    const dataDir = makeTempDir();
+    const pointerPath = join(dataDir, "runtime.json");
+    let capturedOptions = null;
+    await assert.rejects(
+      () =>
+        spawnTaskd({
+          env: { ...baseEnv(), TASKD_DATA_DIR: dataDir },
+          pointerPath,
+          waitMs: 50,
+          isAlive: () => false,
+          spawnFn: (_cmd, _args, options) => {
+            capturedOptions = options;
+            return { pid: 999999, unref() {} };
+          },
+        }),
+      (err) => err.code === "CLI_IO",
+    );
+    assert.equal(capturedOptions.detached, true);
+    assert.equal(capturedOptions.windowsHide, true);
+  });
+
+  it("rolls back a real detached child that never writes a pointer (escalating past SIGTERM)", async () => {
+    const dataDir = makeTempDir();
+    const pointerPath = join(dataDir, "runtime.json");
+    let spawnedPid = null;
+    try {
+      await assert.rejects(
+        () =>
+          spawnTaskd({
+            env: { ...baseEnv(), TASKD_DATA_DIR: dataDir },
+            pointerPath,
+            waitMs: 80,
+            rollbackTimeoutMs: 120,
+            rollbackKillTimeoutMs: 500,
+            rollbackPollMs: 20,
+            spawnFn: () => {
+              const child = spawnChild(
+                process.execPath,
+                ["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);'],
+                { detached: true, windowsHide: true, stdio: "ignore" },
+              );
+              spawnedPid = child.pid;
+              return child;
+            },
+          }),
+        (err) => {
+          assert.equal(err.code, "CLI_IO");
+          assert.equal(err.details.pid, spawnedPid);
+          return true;
+        },
+      );
+      assert.equal(pidAlive(spawnedPid), false, "timed-out autostart child must be terminated");
+    } finally {
+      if (Number.isInteger(spawnedPid) && spawnedPid > 1) {
+        try {
+          process.kill(spawnedPid, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      }
+    }
+  });
+
+  it("rolls back the spawned child when the pointer exists but /health stays unhealthy", async () => {
+    const dataDir = makeTempDir();
+    const pointerPath = join(dataDir, "runtime.json");
+    const unhealthy = createServer((req, res) => {
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "degraded" }));
+    });
+    await new Promise((done) => unhealthy.listen(0, "127.0.0.1", done));
+    const port = unhealthy.address().port;
+    const url = `http://127.0.0.1:${port}`;
+    let spawnedPid = null;
+    try {
+      await assert.rejects(
+        () =>
+          spawnTaskd({
+            env: { ...baseEnv(), TASKD_DATA_DIR: dataDir },
+            pointerPath,
+            waitMs: 500,
+            rollbackTimeoutMs: 120,
+            rollbackKillTimeoutMs: 500,
+            rollbackPollMs: 20,
+            spawnFn: () => {
+              const child = spawnChild(
+                process.execPath,
+                ["-e", "setInterval(() => {}, 1000);"],
+                { detached: true, windowsHide: true, stdio: "ignore" },
+              );
+              spawnedPid = child.pid;
+              writeFileSync(pointerPath, JSON.stringify({ url, port, pid: child.pid, dataDir }));
+              return child;
+            },
+          }),
+        (err) => err.code === "CLI_IO",
+      );
+      assert.equal(pidAlive(spawnedPid), false, "unhealthy autostart child must be terminated");
+    } finally {
+      if (Number.isInteger(spawnedPid) && spawnedPid > 1) {
+        try {
+          process.kill(spawnedPid, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      }
+      unhealthy.closeAllConnections?.();
+      await new Promise((done) => unhealthy.close(done));
+    }
+  });
+
+  it("escalates SIGTERM → SIGKILL on POSIX rollback and skips signaling when pidStart mismatches", async () => {
+    assert.notEqual(processStartToken(process.pid), null, "current host reports a real start token");
+    const dataDir = makeTempDir();
+    const pointerPath = join(dataDir, "runtime.json");
+
+    // 1. Escalates SIGTERM → SIGKILL when child stays alive.
+    let alive = true;
+    const signals = [];
+    await assert.rejects(
+      () =>
+        spawnTaskd({
+          env: { ...baseEnv(), TASKD_DATA_DIR: dataDir },
+          pointerPath,
+          platform: "linux",
+          waitMs: 20,
+          rollbackTimeoutMs: 30,
+          rollbackKillTimeoutMs: 150,
+          rollbackPollMs: 10,
+          isAlive: () => alive,
+          kill: (pid, sig) => {
+            signals.push([pid, sig]);
+            if (sig === "SIGKILL") alive = false;
+          },
+          spawnFn: () => ({ pid: 2_147_483_646, unref() {} }),
+        }),
+      (err) => err.code === "CLI_IO",
+    );
+    assert.deepEqual(signals, [
+      [2_147_483_646, "SIGTERM"],
+      [2_147_483_646, "SIGKILL"],
+    ]);
+
+    // 2. PID reuse: mismatched pidStart must not signal the unrelated process.
+    const reusedSignals = [];
+    await assert.rejects(
+      () =>
+        spawnTaskd({
+          env: { ...baseEnv(), TASKD_DATA_DIR: dataDir },
+          pointerPath,
+          waitMs: 20,
+          startToken: () => "stale-pid-start-token-mismatch",
+          isAlive: () => true,
+          kill: (pid, sig) => reusedSignals.push([pid, sig]),
+          spawnFn: () => ({ pid: process.pid, unref() {} }),
+        }),
+      (err) => err.code === "CLI_IO",
+    );
+    assert.deepEqual(reusedSignals, [], "mismatched pidStart must not send any signal");
   });
 });

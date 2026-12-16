@@ -18,14 +18,26 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { after, describe, it } from "node:test";
+import {
+  IS_WINDOWS,
+  assertPosixMode,
+  chmodPosix,
+  createDirLink,
+  prependPath,
+  writeFakeCli,
+} from "../helpers/cross-platform.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
 import { mergeSettings } from "../../scripts/install/lib/apply.mjs";
+import { runInstaller } from "../../scripts/install/lib/orchestrator.mjs";
 import { VERSION } from "../../src/foundation/constants.mjs";
+import { prepareWin32BatchSpawn } from "../../src/foundation/fs-atomic.mjs";
+
+const SHIM_NAME = IS_WINDOWS ? "taskctl.cmd" : "taskctl";
 
 const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarness({ prefix: "meerkat-taskpanel-kindbundle-" });
 
@@ -62,7 +74,7 @@ function snapshotTree(dir) {
 }
 
 function isExecutable(path) {
-  return (statSync(path).mode & 0o111) !== 0;
+  return IS_WINDOWS ? existsSync(path) : (statSync(path).mode & 0o111) !== 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -77,7 +89,7 @@ describe("agent bundle: mergeSettings", () => {
         env: { OTHER: "keep-me" },
         hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "echo hi" }] }] },
       },
-      { agent: "alice", hookCommand: "/home/alice/.claude/hooks/meerkat-taskpanel-session-start.sh" },
+      { agent: "alice", hookCommand: 'node "/home/alice/.claude/hooks/meerkat-taskpanel-session-start.mjs"' },
     );
 
     assert.equal(changed, true);
@@ -88,7 +100,7 @@ describe("agent bundle: mergeSettings", () => {
     assert.equal(data.hooks.SessionStart.length, 1);
     assert.equal(
       data.hooks.SessionStart[0].hooks[0].command,
-      "/home/alice/.claude/hooks/meerkat-taskpanel-session-start.sh",
+      'node "/home/alice/.claude/hooks/meerkat-taskpanel-session-start.mjs"',
     );
   });
 
@@ -181,13 +193,13 @@ describe("agent bundle: claude", () => {
     const start = settings.hooks.SessionStart;
     assert.equal(start.length, 1);
     assert.equal(start[0].hooks[0].type, "command");
-    assert.ok(start[0].hooks[0].command.endsWith(".claude/hooks/meerkat-taskpanel-session-start.sh"));
+    assert.match(start[0].hooks[0].command, /^node ".+\.claude[/\\]hooks[/\\]meerkat-taskpanel-session-start\.mjs"$/);
 
-    // 3. hook script (executable, rendered, restates the eight rules)
-    const hook = join(home, ".claude", "hooks", "meerkat-taskpanel-session-start.sh");
-    assert.ok(isExecutable(hook), "hook must be executable");
+    // 3. hook script (Node ESM, rendered, restates the eight rules)
+    const hook = join(home, ".claude", "hooks", "meerkat-taskpanel-session-start.mjs");
+    assert.ok(isExecutable(hook), "hook must be executable on POSIX");
     const hookText = readFileSync(hook, "utf8");
-    assert.match(hookText, /claimable for \$name/);
+    assert.match(hookText, /claimable for \$\{name\}/);
     assert.match(hookText, /the eight rules/);
     assert.match(hookText, /do not re-claim/, "a dispatched worker is already claimed");
     assert.match(
@@ -198,22 +210,31 @@ describe("agent bundle: claude", () => {
     assert.ok(!hookText.includes("{{"), "template tokens must be rendered");
 
     // 4. shim (executable, injects --agent)
-    const shim = join(home, ".claude", "bin", "taskctl");
+    const shim = join(home, ".claude", "bin", SHIM_NAME);
     assert.ok(isExecutable(shim), "shim must be executable");
     const shimText = readFileSync(shim, "utf8");
-    assert.ok(shimText.includes('agent="${TASKCTL_AGENT:-alice}"'), shimText);
-    assert.ok(shimText.includes('--agent "$agent"'), shimText);
-    // The shim's `--agent` is a *default*, not a lock: `"$@"` comes last, so a
-    // team role (`--agent jobs` / `linus` / `turing`) overrides it.
-    const execLine = shimText.split("\n").find((line) => line.startsWith("exec "));
-    assert.ok(execLine, "the shim must end in an exec line");
-    assert.match(execLine, /--agent "\$agent".*"\$@"$/, "the caller's flags must come last");
-    // ...and the *kind*, or every write from this shim reads as a human's.
-    assert.ok(shimText.includes('kind="${TASKCTL_ACTOR_KIND:-claude}"'), shimText);
-    assert.ok(shimText.includes('--actor-kind "$kind"'), shimText);
-    // ...and the human, so `--as-human` on this agent kind signs with the person's
-    // name and not the agent's.
-    assert.ok(shimText.includes('human="${TASKCTL_HUMAN:-'), shimText);
+    if (IS_WINDOWS) {
+      assert.ok(shimText.includes("TASKCTL_AGENT=alice"), shimText);
+      assert.ok(shimText.includes('--agent "%TASKCTL_AGENT%"'), shimText);
+      assert.ok(shimText.includes("TASKCTL_ACTOR_KIND=claude"), shimText);
+      assert.ok(shimText.includes('--actor-kind "%TASKCTL_ACTOR_KIND%"'), shimText);
+      assert.ok(shimText.includes("TASKCTL_HUMAN="), shimText);
+      assert.ok(shimText.includes("%*"), shimText);
+    } else {
+      assert.ok(shimText.includes('agent="${TASKCTL_AGENT:-alice}"'), shimText);
+      assert.ok(shimText.includes('--agent "$agent"'), shimText);
+      // The shim's `--agent` is a *default*, not a lock: `"$@"` comes last, so a
+      // team role (`--agent jobs` / `linus` / `turing`) overrides it.
+      const execLine = shimText.split("\n").find((line) => line.startsWith("exec "));
+      assert.ok(execLine, "the shim must end in an exec line");
+      assert.match(execLine, /--agent "\$agent".*"\$@"$/, "the caller's flags must come last");
+      // ...and the *kind*, or every write from this shim reads as a human's.
+      assert.ok(shimText.includes('kind="${TASKCTL_ACTOR_KIND:-claude}"'), shimText);
+      assert.ok(shimText.includes('--actor-kind "$kind"'), shimText);
+      // ...and the human, so `--as-human` on this agent kind signs with the person's
+      // name and not the agent's.
+      assert.ok(shimText.includes('human="${TASKCTL_HUMAN:-'), shimText);
+    }
     assert.ok(!shimText.includes("{{"), "template tokens must be rendered");
 
     // 5. slash commands
@@ -262,7 +283,8 @@ describe("agent bundle: claude", () => {
     const settings = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
     assert.equal(settings.env.TASKCTL_AGENT, "bob");
     assert.equal(settings.hooks.SessionStart.length, 1);
-    assert.ok(readFileSync(join(home, ".claude", "bin", "taskctl"), "utf8").includes("TASKCTL_AGENT:-bob"));
+    const bobShim = readFileSync(join(home, ".claude", "bin", SHIM_NAME), "utf8");
+    assert.ok(bobShim.includes(IS_WINDOWS ? "TASKCTL_AGENT=bob" : "TASKCTL_AGENT:-bob"), bobShim);
   });
 
   it("defaults the agent name to Worker when --agent-name is omitted", () => {
@@ -279,10 +301,15 @@ describe("agent bundle: claude", () => {
     const run = runInstall(["--target", "claude", "--agent-name", "alice"], agentEnv(home));
     assert.equal(run.status, 0, run.stderr);
 
-    const shim = join(home, ".claude", "bin", "taskctl");
+    const shim = join(home, ".claude", "bin", SHIM_NAME);
     const env = { ...process.env };
     delete env.TASKCTL_AGENT;
-    const version = spawnSync(shim, ["--version"], { encoding: "utf8", env });
+    const version = IS_WINDOWS
+      ? (() => {
+          const spec = prepareWin32BatchSpawn(shim, ["--version"], { env });
+          return spawnSync(spec.command, spec.args, { encoding: "utf8", env, ...spec.options });
+        })()
+      : spawnSync(shim, ["--version"], { encoding: "utf8", env });
     assert.equal(version.status, 0, version.stderr);
     assert.equal(version.stdout.trim(), VERSION);
   });
@@ -297,7 +324,7 @@ describe("agent bundle: claude", () => {
  * writes that tool's actor identity. The install adopts it — backup, then its own
  * shim — but only inside the home it was told to install into.
  */
-describe("install.sh: adopts a foreign taskctl on PATH", () => {
+describe("install.sh: adopts a foreign taskctl on PATH", { skip: IS_WINDOWS }, () => {
   const FOREIGN = "#!/usr/bin/env bash\n# deployed by another tool\n# taskctl shim\nexec node /elsewhere/cli.mjs \"$@\"\n";
 
   /** Put a file on PATH ahead of everything else, and return the env for it. */
@@ -306,8 +333,8 @@ describe("install.sh: adopts a foreign taskctl on PATH", () => {
     mkdirSync(bin, { recursive: true });
     const shim = join(bin, "taskctl");
     writeFileSync(shim, body, "utf8");
-    chmodSync(shim, 0o755);
-    return { shim, env: agentEnv(home, { PATH: `${bin}:${process.env.PATH}` }) };
+    chmodPosix(shim, 0o755);
+    return { shim, env: agentEnv(home, { PATH: prependPath(bin) }) };
   }
 
   function backupsOf(shim) {
@@ -336,10 +363,10 @@ describe("install.sh: adopts a foreign taskctl on PATH", () => {
     const home = makeTempDir();
     const outside = makeTempDir();
     writeFileSync(join(outside, "taskctl"), FOREIGN, "utf8");
-    chmodSync(join(outside, "taskctl"), 0o755);
+    chmodPosix(join(outside, "taskctl"), 0o755);
 
     const run = runInstall(["--target", "claude", "--agent-name", "alice"], agentEnv(home, {
-      PATH: `${outside}:${process.env.PATH}`,
+      PATH: prependPath(outside),
     }));
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /outside .*left alone/);
@@ -397,16 +424,17 @@ describe("agent bundle: codex", () => {
     assert.ok(existsSync(join(home, ".codex", "skills", "meerkat-cli", "SKILL.md")), "skill missing");
 
     // 2. shim
-    const shim = join(home, ".codex", "bin", "taskctl");
+    const shim = join(home, ".codex", "bin", SHIM_NAME);
     assert.ok(isExecutable(shim), "shim must be executable");
-    assert.ok(readFileSync(shim, "utf8").includes("TASKCTL_AGENT:-alice"));
+    const codexShim = readFileSync(shim, "utf8");
+    assert.ok(codexShim.includes(IS_WINDOWS ? "TASKCTL_AGENT=alice" : "TASKCTL_AGENT:-alice"), codexShim);
 
     // 3. AGENTS.md — claim-first snippet appended with the identity rendered
     const agents = readFileSync(join(home, ".codex", "AGENTS.md"), "utf8");
     assert.match(agents, /<!-- meerkat-taskpanel:begin -->/);
     assert.match(agents, /You are agent \*\*alice\*\*/);
     assert.ok(agents.includes(`taskctl issue candidates --assignee alice`));
-    assert.ok(agents.includes(join(home, ".codex", "bin", "taskctl")), "shim path must be rendered into AGENTS.md");
+    assert.ok(agents.includes(join(home, ".codex", "bin", SHIM_NAME)), "shim path must be rendered into AGENTS.md");
     assert.match(agents, /do not re-claim/, "a dispatched worker is already claimed");
     assert.match(agents, /acceptance_mode.*names the closer/);
     assert.ok(!agents.includes("{{"), "template tokens must be rendered");
@@ -428,7 +456,7 @@ describe("agent bundle: codex", () => {
     assert.equal(existsSync(join(home, ".codex", "meerkat-taskpanel-claim.sh")), false);
     assert.ok(existsSync(join(home, ".codex", "skills", "meerkat-cli", "SKILL.md")));
     assert.ok(existsSync(join(home, ".codex", "AGENTS.md")));
-    assert.ok(existsSync(join(home, ".codex", "bin", "taskctl")));
+    assert.ok(existsSync(join(home, ".codex", "bin", SHIM_NAME)));
   });
 
   it("preserves pre-existing AGENTS.md content when appending the snippet", () => {
@@ -612,7 +640,7 @@ describe("agent bundle: legacy board-skill directory", () => {
       JSON.stringify({ projects: [{ project: "Elsewhere", local_path: "/tmp/elsewhere" }] }),
     );
     mkdirSync(join(home, ".claude", "skills"), { recursive: true });
-    symlinkSync(join(checkout, "skills", "meerkat-cli"), join(home, ".claude", "skills", "meerkat-cli"));
+    createDirLink(join(checkout, "skills", "meerkat-cli"), join(home, ".claude", "skills", "meerkat-cli"));
 
     const result = runInstall(["--target", "claude"], agentEnv(home));
     assert.equal(result.status, 0, result.stderr);
@@ -634,7 +662,7 @@ describe("agent bundle: legacy board-skill directory", () => {
     mkdirSync(join(checkout, "roles"), { recursive: true });
     writeFileSync(join(checkout, "projects.json"), '{"projects":[]}');
     mkdirSync(dirname(legacy), { recursive: true });
-    symlinkSync(checkout, legacy);
+    createDirLink(checkout, legacy);
 
     const result = runInstall(["--target", "claude"], agentEnv(home));
     assert.equal(result.status, 0, result.stderr);
@@ -749,12 +777,12 @@ describe("agent bundle: retired project-map key", () => {
       shared,
       "TASKD_TOKEN=td_abcdefghijklmnopqrstuvwxyz\nMEERKAT_TASKPANEL_PROJECTS_JSON=/tmp/old.json\n",
     );
-    chmodSync(shared, 0o600);
+    chmodPosix(shared, 0o600);
 
     const result = runInstall(["--target", "claude"], agentEnv(home, { MEERKAT_TASKPANEL_ENV_FILE: shared }));
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(readFileSync(shared, "utf8"), /PROJECTS_JSON/);
-    assert.equal(statSync(shared).mode & 0o777, 0o600, "the token file must stay owner-only");
+    assertPosixMode(shared, 0o600, "the token file must stay owner-only");
   });
 
   it("does not resurrect the key from a per-kind file on a forced rewrite", () => {
@@ -909,9 +937,10 @@ describe("agent bundle: --force preserves operator data", () => {
 
     const settings = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
     assert.equal(settings.env.TASKCTL_HUMAN, "Terry");
+    const shimPath = join(home, ".claude", "bin", IS_WINDOWS ? "taskctl.cmd" : "taskctl");
     assert.match(
-      readFileSync(join(home, ".claude", "bin", "taskctl"), "utf8"),
-      /TASKCTL_HUMAN:-Terry\}/,
+      readFileSync(shimPath, "utf8"),
+      IS_WINDOWS ? /TASKCTL_HUMAN=Terry/ : /TASKCTL_HUMAN:-Terry\}/,
       "the shim's baked default is the same record",
     );
   });
@@ -945,5 +974,239 @@ describe("agent bundle: --force preserves operator data", () => {
 
     const settings = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
     assert.equal(settings.env.TASKCTL_HUMAN, "Alice", "an explicit name wins over the record");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Cross-platform shims & Node SessionStart hook execution
+// ---------------------------------------------------------------------------
+
+describe("cross-platform shims and Node SessionStart hook", () => {
+  it("emits .cmd agent shim and Node SessionStart hook when platform is win32", async () => {
+    const home = makeTempDir();
+    const stdout = [];
+    const stderr = [];
+
+    const code = await runInstaller(
+      ["--target", "claude", "--agent-name", "alice", "--prefix", home, "--supervisor=none", "--yes"],
+      {
+        platform: "win32",
+        env: {
+          ...agentEnv(home),
+          MEERKAT_TASKPANEL_CONFIG_DIR: kindConfigDirFor(home),
+          MEERKAT_TASKPANEL_ENV_FILE: join(home, ".env"),
+          MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
+          MEERKAT_TASKPANEL_SKIP_HUB_STOP: "1",
+        },
+        stdout: (s) => stdout.push(s),
+        stderr: (s) => stderr.push(s),
+        stdinIsTTY: false,
+      },
+    );
+
+    assert.equal(code, 0, stderr.join("\n"));
+    assert.match(stdout.join(""), /install\.sh: claude/, "installer stdout should be captured");
+
+    const cmdShim = join(home, ".claude", "bin", "taskctl.cmd");
+    assert.equal(existsSync(cmdShim), true, "taskctl.cmd shim must be generated on win32");
+    assert.equal(existsSync(join(home, ".claude", "bin", "taskctl")), false, "POSIX shim must not be generated on win32");
+
+    const shimText = readFileSync(cmdShim, "utf8");
+    assert.ok(shimText.includes("\r\n"), "taskctl.cmd must use CRLF line endings");
+    assert.match(shimText, /generated by `install\.sh/);
+    assert.ok(shimText.includes('--agent "%TASKCTL_AGENT%"'), shimText);
+    assert.ok(shimText.includes('--actor-kind "%TASKCTL_ACTOR_KIND%"'), shimText);
+    assert.ok(shimText.includes("%*"), shimText);
+    assert.ok(!shimText.includes("{{"), "taskctl.cmd must have no unrendered template tokens");
+
+    const hookPath = join(home, ".claude", "hooks", "meerkat-taskpanel-session-start.mjs");
+    assert.equal(existsSync(hookPath), true, "session-start.mjs must be emitted on win32");
+    const hookText = readFileSync(hookPath, "utf8");
+    assert.ok(hookText.includes(JSON.stringify(cmdShim)), "hook must reference taskctl.cmd with JSON-escaped path");
+    assert.ok(!hookText.includes("{{"), "session-start.mjs must have no unrendered template tokens");
+
+    const settings = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
+    assert.equal(settings.hooks.SessionStart[0].hooks[0].command, `node "${hookPath}"`);
+  });
+
+  it("executes rendered session-start.mjs: prints candidates, stays non-fatal on shim error, and falls back when shim is absent", () => {
+    const home = makeTempDir();
+    const run = runInstall(["--target", "claude", "--agent-name", "alice"], agentEnv(home));
+    assert.equal(run.status, 0, run.stderr);
+
+    const hook = join(home, ".claude", "hooks", "meerkat-taskpanel-session-start.mjs");
+    const shimDir = join(home, ".claude", "bin");
+    const shim = join(shimDir, IS_WINDOWS ? "taskctl.cmd" : "taskctl");
+
+    // 1. Replace shim with a fast fake that prints one candidate line and echoes args.
+    writeFakeCli(
+      shimDir,
+      "taskctl",
+      'process.stdout.write(`TP-0001 ready (${process.argv.slice(2).join(" ")})\\n`);',
+    );
+
+    const okRun = spawnSync(process.execPath, [hook], {
+      encoding: "utf8",
+      env: { ...process.env, TASKCTL_AGENT: "bob" },
+    });
+    assert.equal(okRun.status, 0, okRun.stderr);
+    assert.match(okRun.stdout, /== Meerkat TaskPanel ==/);
+    assert.match(okRun.stdout, /-- claimable for bob --/);
+    assert.match(okRun.stdout, /TP-0001 ready \(issue candidates --assignee bob\)/);
+    assert.match(okRun.stdout, /-- the eight rules --/);
+
+    // 2. Failing shim must never make the SessionStart hook fail (non-fatal contract).
+    writeFakeCli(
+      shimDir,
+      "taskctl",
+      'process.stderr.write("board unavailable\\n"); process.exit(1);',
+    );
+
+    const failShimRun = spawnSync(process.execPath, [hook], { encoding: "utf8" });
+    assert.equal(failShimRun.status, 0, "hook must stay exit 0 when shim fails");
+    assert.match(failShimRun.stdout, /board unavailable/);
+    assert.match(failShimRun.stdout, /-- the eight rules --/);
+
+    // 3. Missing/non-executable shim prints the PATH-independent fallback with absolute paths.
+    if (IS_WINDOWS) {
+      rmSync(shim, { force: true });
+    } else {
+      chmodPosix(shim, 0o644);
+    }
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.TASKCTL_AGENT;
+    const missingRun = spawnSync(process.execPath, [hook], { encoding: "utf8", env: cleanEnv });
+    assert.equal(missingRun.status, 0, missingRun.stderr);
+    assert.ok(missingRun.stdout.includes(`${shim} issue candidates --assignee alice`), missingRun.stdout);
+    assert.ok(
+      missingRun.stdout.includes(`node ${join(ROOT, "src", "cli", "index.mjs")} --actor-kind claude --agent alice issue candidates`),
+      missingRun.stdout,
+    );
+    assert.match(missingRun.stdout, /-- the eight rules --/);
+  });
+
+  it("rejects unsafe win32 cmd.exe arguments and shim paths in session-start.mjs without spawning cmd.exe (exit 0)", async () => {
+    const home = makeTempDir();
+    const stdout = [];
+    const stderr = [];
+    const code = await runInstaller(
+      ["--target", "claude", "--agent-name", "alice", "--prefix", home, "--supervisor=none", "--yes"],
+      {
+        platform: "win32",
+        env: {
+          ...agentEnv(home),
+          MEERKAT_TASKPANEL_CONFIG_DIR: kindConfigDirFor(home),
+          MEERKAT_TASKPANEL_ENV_FILE: join(home, ".env"),
+          MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
+          MEERKAT_TASKPANEL_SKIP_HUB_STOP: "1",
+        },
+        stdout: (s) => stdout.push(s),
+        stderr: (s) => stderr.push(s),
+        stdinIsTTY: false,
+      },
+    );
+    assert.equal(code, 0, stderr.join("\n"));
+
+    const hookPath = join(home, ".claude", "hooks", "meerkat-taskpanel-session-start.mjs");
+    const mod = await import(`${pathToFileURL(hookPath).href}?t=${Date.now()}`);
+    assert.equal(typeof mod.quoteWin32Arg, "function", "session-start.mjs must export quoteWin32Arg");
+    assert.equal(typeof mod.prepareWin32ShimSpawn, "function", "session-start.mjs must export prepareWin32ShimSpawn");
+    assert.equal(typeof mod.runSessionStart, "function", "session-start.mjs must export runSessionStart");
+
+    // 1. quoteWin32Arg rejects NUL / CR / LF and double-escapes cmd metacharacters.
+    for (const badArg of ["alice\ncalc.exe", "alice\rcalc.exe", "alice\0calc.exe"]) {
+      assert.throws(() => mod.quoteWin32Arg(badArg), TypeError);
+    }
+    const quoted = mod.quoteWin32Arg("alice&whoami");
+    assert.match(quoted, /\^\^\^&/, "cmd metacharacters must be double-escaped for ComSpec + batch expansion");
+
+    // 2. prepareWin32ShimSpawn rejects quotes, percent signs, and control characters in shimPath.
+    for (const badPath of [
+      'C:\\bad"path\\taskctl.cmd',
+      "C:\\bad%TEMP%\\taskctl.cmd",
+      "C:\\bad\\taskctl.cmd\ncalc.exe",
+      "C:\\bad\\taskctl.cmd\rcalc.exe",
+      "C:\\bad\\taskctl.cmd\0calc.exe",
+    ]) {
+      assert.throws(() => mod.prepareWin32ShimSpawn(badPath, ["issue", "candidates"]), TypeError);
+    }
+
+    // 3. Valid win32 .cmd shim builds safe ComSpec /d /s /c invocation.
+    const calls = [];
+    const fakeSpawn = (command, args, options) => {
+      calls.push({ command, args, options });
+      return { status: 0, stdout: "TP-0001 ready\n", stderr: "" };
+    };
+    let out = "";
+    const okExit = mod.runSessionStart({
+      platform: "win32",
+      shimPath: "C:\\Users\\alice\\.claude\\bin\\taskctl.cmd",
+      env: { ComSpec: "C:\\Windows\\System32\\cmd.exe", TASKCTL_AGENT: "alice&bob" },
+      isRunnableShim: () => true,
+      spawn: fakeSpawn,
+      writeOut: (s) => {
+        out += s;
+      },
+    });
+    assert.equal(okExit, 0);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].command, "C:\\Windows\\System32\\cmd.exe");
+    assert.deepEqual(calls[0].args.slice(0, 3), ["/d", "/s", "/c"]);
+    assert.equal(calls[0].options.windowsVerbatimArguments, true);
+    assert.equal(calls[0].options.windowsHide, true);
+    assert.match(out, /TP-0001 ready/);
+    assert.match(out, /-- the eight rules --/);
+
+    // 4. Unsafe TASKCTL_AGENT (\n / \r / \0) never spawns cmd.exe and stays non-fatal (exit 0).
+    for (const badAgent of ["alice\ncalc.exe", "alice\rcalc.exe", "alice\0calc.exe"]) {
+      const blockedCalls = [];
+      let blockedOut = "";
+      const exit = mod.runSessionStart({
+        platform: "win32",
+        shimPath: "C:\\Users\\alice\\.claude\\bin\\taskctl.cmd",
+        env: { ComSpec: "C:\\Windows\\System32\\cmd.exe", TASKCTL_AGENT: badAgent },
+        isRunnableShim: () => true,
+        spawn: (...a) => {
+          blockedCalls.push(a);
+          return { status: 0, stdout: "", stderr: "" };
+        },
+        writeOut: (s) => {
+          blockedOut += s;
+        },
+      });
+      assert.equal(exit, 0, "unsafe TASKCTL_AGENT must stay non-fatal (exit 0)");
+      assert.equal(blockedCalls.length, 0, "cmd.exe must never be spawned for unsafe TASKCTL_AGENT");
+      assert.match(blockedOut, /skipped taskctl shim/i);
+      assert.match(blockedOut, /-- the eight rules --/);
+    }
+
+    // 5. Unsafe shimPath (" / % / \n / \r / \0) never spawns cmd.exe and stays non-fatal (exit 0).
+    for (const badShim of [
+      'C:\\Users\\a"b\\.claude\\bin\\taskctl.cmd',
+      "C:\\Users\\%TEMP%\\.claude\\bin\\taskctl.cmd",
+      "C:\\Users\\alice\\.claude\\bin\\taskctl.cmd\ncalc.exe",
+      "C:\\Users\\alice\\.claude\\bin\\taskctl.cmd\rcalc.exe",
+      "C:\\Users\\alice\\.claude\\bin\\taskctl.cmd\0calc.exe",
+    ]) {
+      const blockedCalls = [];
+      let blockedOut = "";
+      const exit = mod.runSessionStart({
+        platform: "win32",
+        shimPath: badShim,
+        env: { ComSpec: "C:\\Windows\\System32\\cmd.exe", TASKCTL_AGENT: "alice" },
+        isRunnableShim: () => true,
+        spawn: (...a) => {
+          blockedCalls.push(a);
+          return { status: 0, stdout: "", stderr: "" };
+        },
+        writeOut: (s) => {
+          blockedOut += s;
+        },
+      });
+      assert.equal(exit, 0, "unsafe shimPath must stay non-fatal (exit 0)");
+      assert.equal(blockedCalls.length, 0, "cmd.exe must never be spawned for unsafe shimPath");
+      assert.match(blockedOut, /skipped taskctl shim/i);
+      assert.match(blockedOut, /-- the eight rules --/);
+    }
   });
 });

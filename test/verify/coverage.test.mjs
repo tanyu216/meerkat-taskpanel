@@ -19,13 +19,14 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
 
 import { ROOT, runOuterCoverage } from "../../scripts/verify/coverage.mjs";
+import { COVERAGE_INCLUDES, buildCoverageArgs, runCoverage } from "../../scripts/verify/run-coverage.mjs";
 import {
   MAX_ATTEMPTS,
   classifyCoverageRun,
@@ -385,5 +386,49 @@ describe("coverage runner against the real Node test runner", () => {
     assert.match(out.warnings(), /FAILED MEASUREMENT after 2 attempts/);
     assert.match(out.warnings(), /Could not report code coverage/);
     assert.doesNotMatch(out.warnings(), /below|does not meet/i);
+  });
+});
+
+describe("cross-platform test:coverage script (Windows cmd.exe quoting)", () => {
+  it("keeps thresholds in package.json without single-quoted globs that break cmd.exe", () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    const script = pkg.scripts["test:coverage"];
+    assert.equal(typeof script, "string");
+    assert.doesNotMatch(script, /'/, "package.json test:coverage must not use single quotes (cmd.exe passes them literally)");
+    assert.match(script, /scripts\/verify\/run-coverage\.mjs/);
+    assert.match(script, /--lines=80/);
+    assert.match(script, /--branches=80/);
+    assert.match(script, /--functions=80/);
+  });
+
+  it("builds unquoted Node coverage args for all four covered trees", () => {
+    const args = buildCoverageArgs(["--lines=80", "--branches=80", "--functions=80"]);
+    assert.deepEqual(args, [
+      "--test",
+      "--test-reporter=tap",
+      "--experimental-test-coverage",
+      ...COVERAGE_INCLUDES.map((pattern) => `--test-coverage-include=${pattern}`),
+      "--test-coverage-lines=80",
+      "--test-coverage-branches=80",
+      "--test-coverage-functions=80",
+    ]);
+    for (const arg of args) {
+      assert.equal(arg.includes("'"), false, `coverage arg must not contain literal single quotes: ${arg}`);
+    }
+  });
+
+  it("spawns process.execPath directly without a shell and forwards positional test paths", () => {
+    const calls = [];
+    const status = runCoverage(["--lines=80", "--branches=80", "--functions=80", "test/foundation/log.test.mjs"], {
+      spawn: (command, args, opts) => {
+        calls.push({ command, args, opts });
+        return { status: 0 };
+      },
+    });
+    assert.equal(status, 0);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].command, process.execPath);
+    assert.equal(calls[0].args.at(-1), "test/foundation/log.test.mjs");
+    assert.equal(calls[0].opts.shell, undefined);
   });
 });

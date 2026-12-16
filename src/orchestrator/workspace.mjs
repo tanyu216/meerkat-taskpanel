@@ -66,8 +66,8 @@ import {
   readlinkSync,
   readdirSync,
   realpathSync,
-  renameSync,
   rmSync,
+  rmdirSync,
   statSync,
   unlinkSync,
 } from "node:fs";
@@ -85,6 +85,7 @@ import {
 } from "../foundation/constants.mjs";
 
 import { MEERKAT_PROCESS_DIR, taskDirName } from "../foundation/card-brief.mjs";
+import { normalizePathForCompare, pathsEqual, renameSyncWithRetry } from "../foundation/fs-atomic.mjs";
 import { probeGitRef, probeLocalBranch, readCurrentBranch } from "../foundation/git-ref.mjs";
 import { QUEUE_FILES } from "../foundation/loop-state.mjs";
 import { TERMINAL_STATUSES } from "../foundation/sla-patrol.mjs";
@@ -499,7 +500,7 @@ export function createWorkspace(input) {
     run = runGit,
     mkdir = mkdirSync,
     exists = existsSync,
-    rename = renameSync,
+    rename = renameSyncWithRetry,
     now = Date.now,
     log = () => {},
   } = input;
@@ -616,11 +617,44 @@ const BUILD_ARTIFACT_LINKS = Object.freeze([join("web", "node_modules")]);
  */
 function samePath(fromLink, expected) {
   const wanted = resolve(expected);
-  if (fromLink === wanted) return true;
+  if (pathsEqual(fromLink, wanted)) return true;
   try {
-    return realpathSync(fromLink) === realpathSync(wanted);
+    return pathsEqual(realpathSync(fromLink), realpathSync(wanted));
   } catch {
     return false;
+  }
+}
+
+/**
+ * Remove a symlink or Windows directory junction without recursing into its target.
+ *
+ * On POSIX, `unlinkSync` removes directory symlinks directly. On Windows, a
+ * directory junction (`mklink /J` / `symlinkSync(..., "junction")`) can reject
+ * `unlinkSync` with `EPERM`, while `rmdirSync` removes the reparse point cleanly.
+ *
+ * @param {string} linkPath
+ * @param {{unlinkSync?: Function, rmdirSync?: Function, rmSync?: Function}} [deps]
+ * @returns {boolean}
+ */
+export function removeDirectoryLink(linkPath, deps = {}) {
+  const unlink = typeof deps.unlinkSync === "function" ? deps.unlinkSync : unlinkSync;
+  const rmdir = typeof deps.rmdirSync === "function" ? deps.rmdirSync : rmdirSync;
+  const rm = typeof deps.rmSync === "function" ? deps.rmSync : rmSync;
+  try {
+    unlink(linkPath);
+    return true;
+  } catch {
+    try {
+      rmdir(linkPath);
+      return true;
+    } catch {
+      try {
+        rm(linkPath, { force: true });
+        return true;
+      } catch {
+        return false;
+      }
+    }
   }
 }
 
@@ -668,11 +702,8 @@ function clearBuildArtifactLinks({ path, projectDir }) {
     // lstat does not follow: a symlinked `web/` is not a lane's own directory.
     if (!parent.isDirectory()) continue;
     if (!samePath(target, join(projectDir, relative))) continue;
-    try {
-      unlinkSync(linkPath);
+    if (removeDirectoryLink(linkPath)) {
       cleared.push(relative);
-    } catch {
-      // Best effort: git's own refusal below is the backstop.
     }
   }
   return cleared;
@@ -1098,14 +1129,30 @@ export function integrationWorkspacePath(projectDir) {
 
 /**
  * A path git itself would print, so a worktree-list entry compares equal.
- * `git` resolves symlinks (`/var` → `/private/var` on macOS); `resolve` does
- * not. A path that does not exist yet falls back to the lexical form.
+ * `git` resolves symlinks (`/var` → `/private/var` on macOS) and expands
+ * Windows 8.3 short names (`RUNNER~1` → `runneradmin`). When a path does not
+ * exist yet (e.g. a deleted worktree registration), resolve the nearest
+ * existing ancestor with `realpathSync.native` and re-join the missing tail.
  */
 function canonicalPath(path) {
+  const real = typeof realpathSync.native === "function" ? realpathSync.native : realpathSync;
+  const resolved = resolve(String(path));
   try {
-    return realpathSync(String(path));
+    return normalizePathForCompare(real(resolved));
   } catch {
-    return resolve(String(path));
+    const tail = [];
+    let cur = resolved;
+    for (;;) {
+      const parent = dirname(cur);
+      if (parent === cur) return normalizePathForCompare(resolved);
+      tail.unshift(cur.slice(parent.length).replace(/^[/\\]+/, ""));
+      cur = parent;
+      try {
+        return normalizePathForCompare(join(real(cur), ...tail));
+      } catch {
+        // Keep walking up until an existing ancestor is found.
+      }
+    }
   }
 }
 
@@ -1291,7 +1338,7 @@ export function integrateWorkspace(input) {
     run = runGit,
     exists = existsSync,
     mkdir = mkdirSync,
-    rename = renameSync,
+    rename = renameSyncWithRetry,
     now = Date.now,
     log = () => {},
   } = input;
@@ -1803,7 +1850,7 @@ export function sweepWorkspaces({
   entryFor = () => null,
   strategy = "integration",
   mkdir = mkdirSync,
-  rename = renameSync,
+  rename = renameSyncWithRetry,
   now = Date.now,
   stat = statSync,
   orphanGraceMs = ORPHAN_LANE_GRACE_MS,

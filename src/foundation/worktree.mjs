@@ -19,9 +19,10 @@
  * its owner, which is what keeps this from becoming a second way to lose work.
  */
 
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 
 import { ERROR_CODE } from "./errors.mjs";
+import { normalizePathForCompare, pathsEqual } from "./fs-atomic.mjs";
 
 /** Every way the session lifecycle can refuse, as a stable code. */
 export const WORKTREE_CODES = Object.freeze({
@@ -49,10 +50,14 @@ export function isLoopBranch(branch) {
 }
 
 /** `true` when `path` is strictly under `parent` (both physically resolved). */
-export function isUnder(path, parent) {
-  const child = resolve(String(path));
-  const root = resolve(String(parent));
-  return child !== root && child.startsWith(`${root}${sep}`);
+export function isUnder(path, parent, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const pathSep = options.sep ?? (platform === "win32" ? "\\" : "/");
+  const resolveFn = options.resolve ?? (platform === "win32" ? win32.resolve : posix.resolve);
+  const child = normalizePathForCompare(resolveFn(String(path)), platform);
+  const root = normalizePathForCompare(resolveFn(String(parent)), platform);
+  const prefix = root.endsWith(pathSep) ? root : `${root}${pathSep}`;
+  return child !== root && child.startsWith(prefix);
 }
 
 /** A coded failure. */
@@ -172,7 +177,7 @@ export function findSessionWorktree({ root, run, slug }) {
   const listed = listSessionWorktrees({ root, run });
   if (listed.ok !== true) return listed;
   const wanted = resolve(join(String(root), SESSION_WORKTREE_ROOT, String(slug)));
-  const found = listed.worktrees.find((entry) => resolve(entry.path) === wanted) ?? null;
+  const found = listed.worktrees.find((entry) => pathsEqual(resolve(entry.path), wanted)) ?? null;
   if (found === null) {
     return failure(WORKTREE_CODES.NOT_FOUND, `no session worktree at ${wanted}`);
   }
@@ -578,7 +583,12 @@ export function sweepSessionWorktrees(input) {
   const lanesKept = [];
 
   for (const tree of listed.worktrees) {
-    if (resolve(tree.path) === resolve(cwd) || isUnder(cwd, tree.path)) {
+    if (
+      pathsEqual(resolve(tree.path), resolve(cwd)) ||
+      isUnder(cwd, tree.path) ||
+      pathsEqual(resolve(tree.path), resolve(rootResult.current)) ||
+      isUnder(rootResult.current, tree.path)
+    ) {
       kept.push({ ...tree, reason: "the current session's tree" });
       continue;
     }

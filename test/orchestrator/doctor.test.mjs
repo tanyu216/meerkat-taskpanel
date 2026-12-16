@@ -33,6 +33,7 @@ import {
   doctorReport,
   main,
 } from "../../src/orchestrator/doctor.mjs";
+import { probeSupervisor } from "../../src/orchestrator/status.mjs";
 import { bumpsDeliveryRound } from "../../src/core/domain/status.mjs";
 import { LONG_TURN_VISIBLE_MS } from "../../src/foundation/loop-state.mjs";
 import { DEFAULT_REVIEW_REOPEN_MAX } from "../../src/core/domain/workflow.mjs";
@@ -1179,10 +1180,10 @@ describe("taskctl doctor — the report", () => {
               `worktree ${projectDir}`,
               "branch refs/heads/dev",
               "",
-              `worktree ${projectDir}/.worktrees/T-720-r2`,
+              `worktree ${join(projectDir, ".worktrees", "T-720-r2")}`,
               "branch refs/heads/lane/T-720-r2",
               "",
-              `worktree ${projectDir}/.worktrees/T-720-r3`,
+              `worktree ${join(projectDir, ".worktrees", "T-720-r3")}`,
               "branch refs/heads/lane/T-720-r3",
               "",
             ].join("\n"),
@@ -3328,5 +3329,240 @@ describe("taskctl doctor — the stall watchdog and the runtime directory", () =
       "the doctor is not limited by the chat's allowlist",
     );
     assert.equal(report.stalls.total, 2);
+  });
+});
+
+describe("taskctl doctor — TP-0799 orphaned and leaked child processes", () => {
+  it("reports leaked session records and untracked OS agent children under orphaned_children and raises attention", async () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [{ identifier: "T-799", status: "in_progress" }] });
+    seedState(dir, { cards: [] });
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: 4242,
+      phase: "running",
+      heartbeatAt: new Date(NOW).toISOString(),
+      projects: {
+        "worker:T-799:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "T-799",
+          cwd: "/tmp/wt-1",
+          pid: 5001,
+          pidStart: "tok-5001",
+          status: "running",
+          closedAt: null,
+        },
+        "worker:T-700:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "T-700",
+          cwd: "/tmp/wt-leaked",
+          pid: 5002,
+          pidStart: "tok-5002",
+          leaked: true,
+          leakedAt: at(15 * MIN),
+          closeMethod: "leaked",
+          lastCloseError: "child did not exit after SIGKILL",
+          closedAt: at(15 * MIN),
+        },
+      },
+    });
+
+    const livePids = new Set([4242, 5001, 5002, 5003]);
+    const listChildProcesses = (ppid) => {
+      if (ppid !== 4242) return [];
+      return [
+        // Tracked active worker -> must NOT be flagged.
+        { pid: 5001, ppid: 4242, command: "claude -p --input-format stream-json --output-format stream-json" },
+        // Already reported in leaked -> must NOT be double-counted in untracked.
+        { pid: 5002, ppid: 4242, command: "claude -p --input-format stream-json --output-format stream-json" },
+        // Untracked orphaned claude child -> MUST be flagged in untracked.
+        { pid: 5003, ppid: 4242, command: "claude -p --input-format stream-json --output-format stream-json --resume old" },
+        // Unrelated non-agent child -> must NOT be flagged.
+        { pid: 5004, ppid: 4242, command: "git status --porcelain" },
+      ];
+    };
+
+    const opts = optsFor(dir, script);
+    const customDeps = deps({
+      isAlive: (pid) => livePids.has(pid),
+      startToken: (pid) => (pid === 5002 ? "tok-5002" : null),
+      listChildProcesses,
+    });
+
+    const report = doctorReport(opts, { HOME: dir }, customDeps);
+    assert.equal(report.orphaned_children.total, 2);
+    assert.equal(report.orphaned_children.leaked.length, 1);
+    assert.equal(report.orphaned_children.leaked[0].pid, 5002);
+    assert.equal(report.orphaned_children.leaked[0].kind, "leaked");
+    assert.equal(report.orphaned_children.leaked[0].alive, true);
+    assert.equal(report.orphaned_children.untracked.length, 1);
+    assert.equal(report.orphaned_children.untracked[0].pid, 5003);
+    assert.equal(report.attention, true);
+    assert.ok(
+      report.attention_reasons.includes("orphaned_children: 2"),
+      `expected orphaned_children: 2 in ${JSON.stringify(report.attention_reasons)}`,
+    );
+
+    // Human output includes the orphans summary line.
+    let stdout = "";
+    const exitCode = await main(
+      ["--state", opts.state, "--log", opts.log, "--cli", opts.cli, "--agent", "alice"],
+      { HOME: dir },
+      customDeps,
+      { out: (chunk) => (stdout += chunk), err: () => {} },
+    );
+    assert.equal(exitCode, 0);
+    assert.match(stdout, /orphans\s+2 orphaned\/leaked child process\(es\) \(leaked 1, untracked 1\)/);
+    assert.match(stdout, /orphaned_children: 2/);
+
+    // Supervisor health/status probe reports the same orphaned_children breakdown.
+    const sup = probeSupervisor(opts, customDeps);
+    assert.equal(sup.orphaned_children.total, 2);
+    assert.equal(sup.orphaned_children.leaked.length, 1);
+    assert.equal(sup.orphaned_children.untracked.length, 1);
+  });
+
+  it("reports orphaned_children.total === 0 and stays quiet when all agent children are tracked", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: 4242,
+      phase: "running",
+      heartbeatAt: new Date(NOW).toISOString(),
+      projects: {
+        "worker:T-800:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "T-800",
+          cwd: "/tmp/wt-ok",
+          pid: 6001,
+          pidStart: "tok-6001",
+          status: "running",
+          closedAt: null,
+        },
+      },
+    });
+
+    const report = doctorReport(
+      optsFor(dir, script),
+      { HOME: dir },
+      deps({
+        isAlive: (pid) => pid === 4242 || pid === 6001,
+        listChildProcesses: () => [
+          { pid: 6001, ppid: 4242, command: "claude -p --input-format stream-json --output-format stream-json" },
+          { pid: 6002, ppid: 4242, command: "taskctl issue list --json" },
+        ],
+      }),
+    );
+    assert.equal(report.orphaned_children.total, 0);
+    assert.deepEqual(report.orphaned_children.leaked, []);
+    assert.deepEqual(report.orphaned_children.untracked, []);
+    assert.equal(
+      report.attention_reasons.some((reason) => reason.startsWith("orphaned_children")),
+      false,
+    );
+  });
+
+  it("does not misreport healthy idle shared JSON-RPC servers listed in managedPids as orphaned_children", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: 4242,
+      phase: "running",
+      heartbeatAt: new Date(NOW).toISOString(),
+      managedPids: [5555, 5556],
+      projects: {
+        // Logical sessions were closed/evicted (pid=null), while shared servers stay idle.
+        "worker:T-801:r1": {
+          kind: "worker-session",
+          actorKind: "codex",
+          card: "T-801",
+          cwd: "/tmp/wt-codex",
+          pid: null,
+          pidStart: null,
+          status: "idle",
+          closedAt: at(5 * MIN),
+        },
+      },
+    });
+
+    const customDeps = deps({
+      isAlive: (pid) => pid === 4242 || pid === 5555 || pid === 5556,
+      listChildProcesses: (ppid) =>
+        ppid === 4242
+          ? [
+              { pid: 5555, ppid: 4242, command: "codex app-server --listen stdio://" },
+              { pid: 5556, ppid: 4242, command: "agy acp --stdio" },
+            ]
+          : [],
+    });
+
+    const opts = optsFor(dir, script);
+    const report = doctorReport(opts, { HOME: dir }, customDeps);
+    assert.equal(report.orphaned_children.total, 0);
+    assert.deepEqual(report.orphaned_children.leaked, []);
+    assert.deepEqual(report.orphaned_children.untracked, []);
+    assert.equal(
+      report.attention_reasons.some((reason) => reason.startsWith("orphaned_children")),
+      false,
+    );
+
+    const sup = probeSupervisor(opts, customDeps);
+    assert.equal(sup.orphaned_children.total, 0);
+    assert.deepEqual(sup.orphaned_children.leaked, []);
+    assert.deepEqual(sup.orphaned_children.untracked, []);
+  });
+
+  it("reports leaked:server tombstone written by failed pool.stop() under orphaned_children and raises attention", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: null,
+      phase: "stopped",
+      heartbeatAt: new Date(NOW).toISOString(),
+      managedPids: [],
+      projects: {
+        "leaked:server:codex:5555": {
+          actorKind: "codex",
+          cwd: "/tmp/pool-cwd",
+          pid: 5555,
+          pidStart: "tok-5555",
+          leaked: true,
+          dropped: true,
+          leakedAt: at(2 * MIN),
+          closeMethod: "leaked",
+          lastCloseError: "codex[server] did not exit after SIGTERM and SIGKILL",
+          closedAt: at(2 * MIN),
+        },
+      },
+    });
+
+    const customDeps = deps({
+      isAlive: (pid) => pid === 5555,
+      startToken: (pid) => (pid === 5555 ? "tok-5555" : null),
+      listChildProcesses: () => [],
+    });
+
+    const opts = optsFor(dir, script);
+    const report = doctorReport(opts, { HOME: dir }, customDeps);
+    assert.equal(report.orphaned_children.total, 1);
+    assert.equal(report.orphaned_children.leaked.length, 1);
+    assert.equal(report.orphaned_children.leaked[0].key, "leaked:server:codex:5555");
+    assert.equal(report.orphaned_children.leaked[0].pid, 5555);
+    assert.equal(report.orphaned_children.leaked[0].alive, true);
+    assert.equal(report.attention, true);
+    assert.ok(report.attention_reasons.includes("orphaned_children: 1"));
+
+    const sup = probeSupervisor(opts, customDeps);
+    assert.equal(sup.orphaned_children.total, 1);
+    assert.equal(sup.orphaned_children.leaked[0].key, "leaked:server:codex:5555");
   });
 });

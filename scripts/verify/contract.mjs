@@ -69,17 +69,22 @@ import { createRouter } from "../../src/server/router.mjs";
 import { CONTRACT_SCHEMA_VERSION } from "../../src/foundation/constants.mjs";
 import { ERROR_CODES } from "../../src/foundation/errors.mjs";
 import {
+  activeRunToWire,
   activityToWire,
   commentToWire,
   dictionaryEntryToWire,
   intakeToWire,
   labelToWire,
+  llmKindModelToWire,
+  llmRoutingBootstrapToWire,
+  llmRoutingRuleToWire,
   projectToWire,
   relationToWire,
   reportToWire,
   sessionToWire,
   slaAlertToWire,
   slaConfigToWire,
+  supplementToWire,
   taskToWire,
   workflowToWire,
 } from "../../src/foundation/wire.mjs";
@@ -313,9 +318,49 @@ const PROBE_SLA_ALERT = Object.freeze({
   evidence: { status: "probe" },
 });
 
+const PROBE_LLM_KIND_MODEL = {
+  actorKind: "codex",
+  modelId: "probe",
+  displayName: "probe",
+  isDefault: true,
+  source: "cli_probe",
+  available: true,
+  updatedAt: "probe",
+};
+
+const PROBE_LLM_ROUTING_RULE = {
+  id: "probe",
+  rank: 0,
+  enabled: true,
+  name: "probe",
+  matchRoles: ["probe"],
+  matchKinds: ["review"],
+  conditionPrompt: "probe",
+  targetActorKind: "codex",
+  targetModel: "probe",
+  createdAt: "probe",
+  updatedAt: "probe",
+};
+
+const PROBE_LLM_ROUTING_BOOTSTRAP = {
+  id: "probe",
+  status: "completed",
+  lang: "en",
+  createdBy: "probe",
+  createdKind: "human",
+  createdAt: "probe",
+  settledAt: "probe",
+  settledBy: "probe",
+  settledByKind: "system",
+  generatedRules: [PROBE_LLM_ROUTING_RULE],
+  lastError: "probe",
+};
+
 const PROBE_SESSION = {
   id: "probe",
   taskId: "probe",
+  taskIdentifier: "probe",
+  taskTitle: "probe",
   seg: "probe",
   owner: "probe",
   ownerKind: "probe",
@@ -323,8 +368,12 @@ const PROBE_SESSION = {
   phase: "probe",
   pid: 1,
   status: "probe",
+  dispatchGen: 1,
   ts: "probe",
   goal: "probe",
+  requestedModel: "probe",
+  routingRuleId: "probe",
+  routingReason: "probe",
   meta: { probe: true },
   // 0013 — populated so the projection emits the nested `telemetry` object and
   // freezes its field names *and types*; left out, the shape would read `null`
@@ -346,6 +395,36 @@ const PROBE_SESSION = {
   turns: 1,
   tokenSource: "probe",
   runtimeVersion: "probe",
+};
+
+const PROBE_SUPPLEMENT = {
+  id: "probe",
+  taskId: "probe",
+  sessionId: "probe",
+  dispatchGen: 1,
+  seq: 1,
+  idem: "probe",
+  body: "probe",
+  authorKind: "human",
+  authorId: "probe",
+  status: "delivered",
+  attempts: 1,
+  failureReason: "timeout",
+  errorDetail: "probe",
+  createdAt: "probe",
+  updatedAt: "probe",
+  deliveredAt: "probe",
+};
+
+const PROBE_ACTIVE_RUN = {
+  sessionId: "probe",
+  dispatchGen: 1,
+  owner: "probe",
+  ownerKind: "claude",
+  seg: "worker",
+  canSupplement: true,
+  used: 1,
+  limit: 3,
 };
 
 /**
@@ -386,8 +465,8 @@ const PROBE_TASK = Object.freeze({
   createdAt: "probe",
   updatedAt: "probe",
   labels: ["probe"],
-  // TP-0392 — populated, so `task.stall` freezes as an object shape rather than
-  // `null`; the wire parses the loop's `meta.stall` marker.
+  // TP-0392 / TP-0823 — populated, so `task.stall` freezes as an object shape
+  // with its structured landing-hold fields rather than `null`.
   meta: {
     probe: true,
     stall: JSON.stringify({
@@ -395,6 +474,10 @@ const PROBE_TASK = Object.freeze({
       since: "probe",
       next_action: "probe",
       paths: ["probe"],
+      project_dir: "probe",
+      hold_code: "probe",
+      count: 1,
+      needs_human: true,
     }),
   },
   reportWaiverRound: 1,
@@ -502,17 +585,22 @@ export function collectWire() {
     },
   });
   const shapes = {
+    active_run: activeRunToWire(PROBE_ACTIVE_RUN),
     activity: activityToWire(PROBE_ACTIVITY),
     comment,
     dictionary_entry: dictionaryEntryToWire(PROBE_DICTIONARY_ENTRY),
     intake: intakeToWire(PROBE_INTAKE),
     label: labelToWire(PROBE_LABEL),
+    llm_kind_model: llmKindModelToWire(PROBE_LLM_KIND_MODEL),
+    llm_routing_bootstrap: llmRoutingBootstrapToWire(PROBE_LLM_ROUTING_BOOTSTRAP),
+    llm_routing_rule: llmRoutingRuleToWire(PROBE_LLM_ROUTING_RULE),
     project: projectToWire(PROBE_PROJECT),
     relation: relationToWire(PROBE_RELATION),
     report,
     session: sessionToWire(PROBE_SESSION),
     sla_alert: slaAlertToWire(PROBE_SLA_ALERT),
     sla_config: slaConfigToWire(DEFAULT_SLA_CONFIG),
+    supplement: supplementToWire(PROBE_SUPPLEMENT, { lookup: PROBE_ACTOR_LOOKUP }),
     task,
     task_summary: taskSummary,
     workflow_plan: workflow,
@@ -525,6 +613,7 @@ export function collectWire() {
   // frozen as `task.title`.
   out.push({ shape: "comment.author", fields: fieldTypes(comment.author) });
   out.push({ shape: "report.author", fields: fieldTypes(report.author) });
+  out.push({ shape: "supplement.author", fields: fieldTypes(shapes.supplement.author) });
   // 0013 — a client reads `telemetry.duration.active_ms` / `.tokens.input`, so
   // the nested telemetry shapes are as frozen as the flat session ones.
   const telemetry = shapes.session.telemetry;
@@ -537,6 +626,7 @@ export function collectWire() {
   out.push({ shape: "task.claimed_by_actor", fields: fieldTypes(task.claimed_by_actor) });
   out.push({ shape: "task.reporter", fields: fieldTypes(task.reporter) });
   out.push({ shape: "task.report_waiver", fields: fieldTypes(task.report_waiver) });
+  out.push({ shape: "task.stall", fields: fieldTypes(task.stall) });
   out.push({ shape: "workflow_plan.action", fields: fieldTypes(workflow.actions[0]) });
   out.push({
     shape: "workflow_plan.action_hold",
@@ -1206,6 +1296,8 @@ async function main(argv) {
 }
 
 // Guarded so the module can be imported by the test suite without side effects.
+// Use `process.exitCode` rather than `process.exit()` so large `--print`
+// snapshots (>64 KiB pipe buffer) drain stdout before the process exits.
 if (isEntryPoint(import.meta.url)) {
-  process.exit(await main(process.argv.slice(2)));
+  process.exitCode = await main(process.argv.slice(2));
 }

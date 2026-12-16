@@ -2,10 +2,9 @@
 /**
  * Materialize the server runtime tree.
  *
- * This is the one copy implementation, shared by the source installer
- * (`scripts/install/server.sh` from a checkout) and the npm/npx installer
- * (`scripts/install/cli.mjs` from the published package). The only difference
- * is the source root.
+ * This is the one copy implementation, shared by `install.sh` (from a checkout)
+ * and `npx meerkat-taskpanel` (via `scripts/install/cli.mjs` and
+ * `scripts/install/lib/orchestrator.mjs`). The only difference is the source root.
  *
  * The installed tree is self-locating: both the server and the CLI derive their
  * program root from their own module path (`src/foundation/runtime-locator.mjs`),
@@ -24,6 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
 import { isEntryPoint } from "../../../src/foundation/entry-guard.mjs";
+import { npmSpawnSpec } from "../../../src/foundation/fs-atomic.mjs";
 import { render, writeFileIdempotent } from "./apply.mjs";
 
 /** Files copied beside `src/` for metadata and licenses. */
@@ -34,6 +34,17 @@ export const LAUNCHERS = Object.freeze([
   { name: "taskd", entry: "src/server/main.mjs" },
   { name: "taskctl", entry: "src/cli/index.mjs" },
 ]);
+
+/**
+ * The platform-specific launcher file name (`taskd` on POSIX, `taskd.cmd` on Windows).
+ *
+ * @param {string} name
+ * @param {string} [platform]
+ * @returns {string}
+ */
+export function launcherFileName(name, platform = process.platform) {
+  return platform === "win32" ? `${name}.cmd` : name;
+}
 
 /**
  * Where the digest of the last copied `src/` is recorded. At the tree root, so a
@@ -209,6 +220,7 @@ export function installServer(input) {
     dryRun = false,
     skipWebBuild = false,
     node = process.execPath,
+    platform = process.platform,
   } = input;
   const log = input.log ?? ((line) => process.stdout.write(`${line}\n`));
   const warnings = [];
@@ -239,7 +251,12 @@ export function installServer(input) {
     }
     log(`would create ${join(tree, ".data")} (if absent; 0700)`);
     for (const launcher of LAUNCHERS) {
-      log(`would write ${join(tree, "bin", launcher.name)} (0755)`);
+      const fileName = launcherFileName(launcher.name, platform);
+      log(
+        platform === "win32"
+          ? `would write ${join(tree, "bin", fileName)}`
+          : `would write ${join(tree, "bin", fileName)} (0755)`,
+      );
     }
     const web = planWebInstall({
       distDir: source.webDist,
@@ -282,7 +299,7 @@ export function installServer(input) {
     const dataDir = join(tree, ".data");
     if (!existsSync(dataDir)) {
       mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-      chmodSync(dataDir, 0o700);
+      if (process.platform !== "win32") chmodSync(dataDir, 0o700);
       log(`created ${dataDir} (0700)`);
     }
 
@@ -293,10 +310,12 @@ export function installServer(input) {
     });
     if (web.action === "build") {
       log(`building web/dist in ${web.cwd}`);
-      const built = spawnSync("npm", ["run", "build"], {
+      const npmSpec = npmSpawnSpec(["run", "build"]);
+      const built = spawnSync(npmSpec.command, npmSpec.args, {
         cwd: web.cwd,
         encoding: "utf8",
         env: process.env,
+        ...npmSpec.options,
       });
       if (built.status === 0 && existsSync(join(source.webDist, "index.html"))) {
         web = { action: "copy", source: source.webDist };
@@ -316,19 +335,23 @@ export function installServer(input) {
     }
 
     for (const launcher of LAUNCHERS) {
-      const template = join(srcRoot, "scripts", "install", "templates", "server", launcher.name);
+      const fileName = launcherFileName(launcher.name, platform);
+      const template = join(srcRoot, "scripts", "install", "templates", "server", fileName);
       // The template lives beside this installer in the package/checkout, so a
       // published package and a checkout render the same bytes.
-      const content = render(readFileSync(template, "utf8"), {
+      const rendered = render(readFileSync(template, "utf8"), {
         NODE: node,
         NAME: launcher.name,
         ENTRY: launcher.entry,
+        ENTRY_WIN: launcher.entry.replaceAll("/", "\\"),
       });
-      const written = writeFileIdempotent(join(tree, "bin", launcher.name), content, {
+      const content = platform === "win32" ? rendered.replace(/\r?\n/g, "\r\n") : rendered;
+      const destFile = join(tree, "bin", fileName);
+      const written = writeFileIdempotent(destFile, content, {
         force,
-        executable: true,
+        executable: platform !== "win32",
       });
-      log(`${written.status} ${join(tree, "bin", launcher.name)}`);
+      log(`${written.status} ${destFile}`);
     }
 
     // Recorded only after a successful copy, so a failed run leaves the previous
@@ -350,7 +373,7 @@ export function installServer(input) {
 }
 
 // ---------------------------------------------------------------------------
-// CLI (called by server.sh; not a public bin)
+// CLI (called by scripts/install/lib/orchestrator.mjs; not a public bin)
 // ---------------------------------------------------------------------------
 
 function parse(argv) {
@@ -372,8 +395,8 @@ function parse(argv) {
 
 const USAGE = `Usage: node scripts/install/lib/server-install.mjs install --root <source> --dest <tree> [--force] [--dry-run] [--skip-web-build] [--report <file>]
 
-Materializes the runtime tree used by --target server. Called by server.sh;
-not meant to be run by hand.
+Materializes the runtime tree used by --target server. Called by
+scripts/install/lib/orchestrator.mjs; not meant to be run by hand.
 
 \`--report\` writes {ok, changed, srcDigest, previousSrcDigest} so the caller can
 decide whether a running board and pool are now executing the previous code.

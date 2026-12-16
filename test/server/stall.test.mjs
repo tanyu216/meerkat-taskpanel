@@ -15,6 +15,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, describe, it } from "node:test";
+import { rmSyncSafe } from "../helpers/cross-platform.mjs";
 
 import { createTaskd } from "../../src/server/index.mjs";
 
@@ -33,7 +34,7 @@ before(async () => {
 
 after(async () => {
   if (taskd) await taskd.close();
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSyncSafe(dir);
 });
 
 async function call(method, path, body) {
@@ -78,6 +79,10 @@ describe("server/task.stall — the derived wire field", () => {
       since: "2026-11-24T09:00:00.000Z",
       next_action: "commit or stash the listed paths",
       paths: [" M README.md"],
+      project_dir: "/repo/app",
+      hold_code: "WORKSPACE_TARGET_BUSY",
+      count: 4,
+      needs_human: true,
     });
     dataOf(await call("PATCH", `/api/v1/tasks/${card.identifier}`, { meta: { stall: marker } }));
 
@@ -87,6 +92,10 @@ describe("server/task.stall — the derived wire field", () => {
       since: "2026-11-24T09:00:00.000Z",
       next_action: "commit or stash the listed paths",
       paths: [" M README.md"],
+      project_dir: "/repo/app",
+      hold_code: "WORKSPACE_TARGET_BUSY",
+      count: 4,
+      needs_human: true,
     });
 
     const list = dataOf(

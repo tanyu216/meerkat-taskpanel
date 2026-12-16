@@ -15,10 +15,11 @@
  * Leaf module: Node builtins and `foundation/file-lock.mjs` only.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { acquireFileLock, releaseFileLock } from "../foundation/file-lock.mjs";
+import { renameSyncWithRetry } from "../foundation/fs-atomic.mjs";
 
 /**
  * Read a JSON state file, or `fallback` when missing or unreadable.
@@ -50,7 +51,7 @@ export function writeJsonFile(file, value) {
   try {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-    renameSync(tmp, file);
+    renameSyncWithRetry(tmp, file);
     return { ok: true, error: null, code: null };
   } catch (err) {
     try {

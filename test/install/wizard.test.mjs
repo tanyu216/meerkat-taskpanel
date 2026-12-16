@@ -1,45 +1,48 @@
 /**
  * The interactive installer wizard.
  *
- * The helpers are shell functions in `scripts/install/_wizard.sh`; they are
- * source-only (no top-level side effects), so every case here sources the file
- * and feeds stdin, the same idiom `claim-unassigned.test.mjs` uses for
- * `_common.sh`. `--interactive` is the deterministic end-to-end hook: it forces
- * the wizard even on a pipe, so no pty is needed.
+ * The helpers are pure Node.js ESM exports in `scripts/install/lib/wizard.mjs`
+ * (no top-level side effects), so every unit case imports the module directly
+ * with synthetic prompt streams. `--interactive` is the deterministic end-to-end
+ * hook: it forces the wizard even on a pipe, so no pty is needed.
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import test, { after, describe, it } from "node:test";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
 
+import {
+  createLineReader,
+  runWizard,
+  wizardInt,
+  wizardMenu,
+  wizardMulti,
+  wizardShouldRun,
+  wizardSupervisorDefault,
+  wizardTargets,
+  wizardText,
+  wizardYesNo,
+} from "../../scripts/install/lib/wizard.mjs";
+import { launcherFileName } from "../../scripts/install/lib/server-install.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
-
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 const harness = createInstallHarness({ prefix: "meerkat-taskpanel-wizard-" });
 after(() => harness.cleanup());
 
-/** Source `_wizard.sh` and run one snippet; `input` is the piped answers. */
-function runShell(snippet, { input = "", env = {} } = {}) {
-  return spawnSync("bash", ["-c", `. "$1/scripts/install/_wizard.sh"\n${snippet}`, "_", ROOT], {
-    encoding: "utf8",
-    input,
-    env: { ...process.env, HOME: "/home/tester", ...env },
-  });
-}
-
-/** Call one helper, capturing both its stdout value and its exit code. */
-function call(snippet, input = "", env = {}) {
-  const run = runShell(
-    `out="$(${snippet})"; code=$?; printf 'OUT:%s\\nCODE:%s\\n' "$out" "$code"`,
-    { input, env },
-  );
-  const match = /^OUT:([\s\S]*)\nCODE:(\d+)\n$/.exec(run.stdout);
-  assert.ok(match, `snippet produced no envelope: ${JSON.stringify(run.stdout)} / ${run.stderr}`);
-  return { ...run, out: match[1], code: Number(match[2]) };
+function makeIo(input = "", extra = {}) {
+  let stderr = "";
+  return {
+    io: {
+      readLine: createLineReader(input),
+      writeErr: (s) => { stderr += s; },
+      home: "/home/tester",
+      ...extra,
+    },
+    get stderr() {
+      return stderr;
+    },
+  };
 }
 
 const KIND_BY_DIR = { ".claude": "claude", ".codex": "codex", ".agents": "pi" };
@@ -50,53 +53,49 @@ function configOf(home, agentDir) {
   return existsSync(path) ? readFileSync(path, "utf8") : null;
 }
 
-describe("_wizard_supervisor_default — the menu's prefilled answer", () => {
+describe("wizardSupervisorDefault — the menu's prefilled answer", () => {
   it("is enable when nothing was chosen, and keeps `none` as the explicit opt-out", () => {
-    assert.equal(call('_wizard_supervisor_default ""').out, "enable");
-    assert.equal(call("_wizard_supervisor_default none").out, "none");
+    assert.equal(wizardSupervisorDefault(""), "enable");
+    assert.equal(wizardSupervisorDefault("none"), "none");
     for (const action of ["enable", "disable", "status"]) {
-      assert.equal(call(`_wizard_supervisor_default ${action}`).out, action);
+      assert.equal(wizardSupervisorDefault(action), action);
     }
   });
 });
 
-describe("wizard_should_run — the one trigger decision", () => {
-  const run = (args) => {
-    const result = runShell(
-      `if wizard_should_run ${args}; then echo yes; else echo no; fi`,
-    );
-    assert.equal(result.status, 0, result.stderr);
-    return result.stdout.trim();
-  };
-
+describe("wizardShouldRun — the one trigger decision", () => {
   it("starts for no arguments on a terminal", () => {
-    assert.equal(run('"" "" "" 1 1'), "yes");
+    assert.equal(wizardShouldRun({ noArgs: true, stdinIsTTY: true }), true);
   });
 
   it("never starts when stdin is not a terminal", () => {
-    assert.equal(run('"" "" "" 1 ""'), "no");
+    assert.equal(wizardShouldRun({ noArgs: true, stdinIsTTY: false }), false);
   });
 
   it("--interactive forces it even without a terminal", () => {
-    assert.equal(run('1 "" "" 0 ""'), "yes");
+    assert.equal(wizardShouldRun({ interactive: true, noArgs: false, stdinIsTTY: false }), true);
   });
 
   it("--yes wins over --interactive", () => {
-    assert.equal(run('1 1 "" 0 1'), "no");
+    assert.equal(wizardShouldRun({ interactive: true, yes: true, noArgs: false, stdinIsTTY: true }), false);
   });
 
   it("--dry-run never prompts", () => {
-    assert.equal(run('1 "" 1 0 1'), "no");
-    assert.equal(run('"" "" 1 1 1'), "no");
+    assert.equal(wizardShouldRun({ interactive: true, dryRun: true, noArgs: false, stdinIsTTY: true }), false);
+    assert.equal(wizardShouldRun({ dryRun: true, noArgs: true, stdinIsTTY: true }), false);
   });
 
   it("a flagged invocation without -i keeps the legacy path", () => {
-    assert.equal(run('"" "" "" 0 1'), "no");
+    assert.equal(wizardShouldRun({ noArgs: false, stdinIsTTY: true }), false);
   });
 });
 
-describe("wizard_yesno", () => {
-  const ask = (input, dflt = "yes") => call(`wizard_yesno 'Proceed?' ${dflt}`, input);
+describe("wizardYesNo", () => {
+  const ask = (input, dflt = "yes") => {
+    const bag = makeIo(input);
+    const res = wizardYesNo("Proceed?", dflt, bag.io);
+    return { out: res.value ?? "", code: res.cancelled ? 2 : 0, stderr: bag.stderr };
+  };
 
   it("a blank line accepts the default", () => {
     assert.deepEqual(ask("\n").out, "yes");
@@ -131,8 +130,12 @@ describe("wizard_yesno", () => {
   });
 });
 
-describe("wizard_int", () => {
-  const ask = (input, dflt = "60", min = "1") => call(`wizard_int 'Seconds' ${dflt} ${min}`, input);
+describe("wizardInt", () => {
+  const ask = (input, dflt = 60, min = 1) => {
+    const bag = makeIo(input);
+    const res = wizardInt("Seconds", dflt, min, bag.io);
+    return { out: res.value ?? "", code: res.cancelled ? 2 : 0, stderr: bag.stderr };
+  };
 
   it("a blank line accepts the default", () => {
     assert.equal(ask("\n").out, "60");
@@ -152,7 +155,7 @@ describe("wizard_int", () => {
   });
 
   it("honours a minimum above 1", () => {
-    assert.equal(ask("5\n8\n", "10", "8").out, "8");
+    assert.equal(ask("5\n8\n", 10, 8).out, "8");
   });
 
   it("EOF cancels with status 2", () => {
@@ -160,42 +163,56 @@ describe("wizard_int", () => {
   });
 });
 
-describe("wizard_text", () => {
+describe("wizardText", () => {
+  const ask = (prompt, dflt, kind, input) => {
+    const bag = makeIo(input);
+    const res = wizardText(prompt, dflt, kind, bag.io);
+    return { out: res.value ?? "", code: res.cancelled ? 2 : 0, stderr: bag.stderr };
+  };
+
   it("a blank line accepts the default", () => {
-    assert.equal(call("wizard_text 'Name' alice plain", "\n").out, "alice");
+    assert.equal(ask("Name", "alice", "plain", "\n").out, "alice");
   });
 
   it("expands only a leading ~ or ~/", () => {
-    assert.equal(call("wizard_text 'Home' /tmp path", "~\n").out, "/home/tester");
-    assert.equal(call("wizard_text 'Home' /tmp path", "~/board\n").out, "/home/tester/board");
-    assert.equal(call("wizard_text 'Home' /tmp path", "~bob/x\n").out, "~bob/x");
+    assert.equal(ask("Home", "/tmp", "path", "~\n").out, "/home/tester");
+    assert.equal(ask("Home", "/tmp", "path", "~/board\n").out, "/home/tester/board");
+    assert.equal(ask("Home", "/tmp", "path", "~bob/x\n").out, "~bob/x");
   });
 
   it("trims surrounding whitespace", () => {
-    assert.equal(call("wizard_text 'Name' alice name", "  bob  \n").out, "bob");
+    assert.equal(ask("Name", "alice", "name", "  bob  \n").out, "bob");
   });
 
   it("a name treats q as a literal value", () => {
-    const result = call("wizard_text 'Name' alice name", "q\n");
+    const result = ask("Name", "alice", "name", "q\n");
     assert.equal(result.code, 0);
     assert.equal(result.out, "q");
   });
 
   it("q cancels a path question", () => {
-    assert.equal(call("wizard_text 'Home' /tmp path", "q\n").code, 2);
+    assert.equal(ask("Home", "/tmp", "path", "q\n").code, 2);
   });
 
   it("EOF cancels", () => {
-    assert.equal(call("wizard_text 'Name' alice plain", "").code, 2);
+    assert.equal(ask("Name", "alice", "plain", "").code, 2);
   });
 });
 
-describe("wizard_menu", () => {
-  const ask = (input) =>
-    call(
-      "wizard_menu auto 'auto=auto-detect' 'launchd=launchd' 'cron=cron'",
-      input,
+describe("wizardMenu", () => {
+  const ask = (input) => {
+    const bag = makeIo(input);
+    const res = wizardMenu(
+      "auto",
+      [
+        { key: "auto", label: "auto-detect" },
+        { key: "launchd", label: "launchd" },
+        { key: "cron", label: "cron" },
+      ],
+      bag.io,
     );
+    return { out: res.value ?? "", code: res.cancelled ? 2 : 0, stderr: bag.stderr };
+  };
 
   it("renders numbered choices on stderr", () => {
     const result = ask("\n");
@@ -222,12 +239,20 @@ describe("wizard_menu", () => {
   });
 });
 
-describe("wizard_multi", () => {
-  const ask = (input, dflt = "claude") =>
-    call(
-      `wizard_multi ${dflt} 'claude=Claude' 'codex=Codex' 'pi=Pi'`,
-      input,
+describe("wizardMulti", () => {
+  const ask = (input, dflt = "claude") => {
+    const bag = makeIo(input);
+    const res = wizardMulti(
+      dflt,
+      [
+        { key: "claude", label: "Claude" },
+        { key: "codex", label: "Codex" },
+        { key: "pi", label: "Pi" },
+      ],
+      bag.io,
     );
+    return { out: res.value ?? "", code: res.cancelled ? 2 : 0, stderr: bag.stderr };
+  };
 
   it("a blank line accepts the default", () => {
     assert.equal(ask("\n").out, "claude");
@@ -265,9 +290,15 @@ describe("wizard_multi", () => {
   });
 });
 
-describe("wizard_targets — two-step target selection", () => {
+describe("wizardTargets — two-step target selection", () => {
+  const ask = (opts, input) => {
+    const bag = makeIo(input);
+    const res = wizardTargets(opts, bag.io);
+    return { out: res.value ?? "", code: res.cancelled ? 2 : 0, stderr: bag.stderr };
+  };
+
   it("full install: the server plus the selected agent kinds", () => {
-    const result = call("wizard_targets full claude,codex,pi '' /tmp/home", "\n\n");
+    const result = ask({ defaultMode: "full", defaultAgents: "claude,codex,pi", noServer: false, prefix: "/tmp/home" }, "\n\n");
     assert.equal(result.code, 0);
     assert.equal(result.out, "server,claude,codex,pi");
     assert.match(result.stderr, /Install mode/);
@@ -275,86 +306,62 @@ describe("wizard_targets — two-step target selection", () => {
   });
 
   it("skills only: the agent kinds, no server", () => {
-    assert.equal(call("wizard_targets skills claude '' /tmp/home", "\n\n").out, "claude");
+    assert.equal(ask({ defaultMode: "skills", defaultAgents: "claude", noServer: false, prefix: "/tmp/home" }, "\n\n").out, "claude");
   });
 
   it("server only: skips the agent question", () => {
-    const result = call("wizard_targets server claude '' /tmp/home", "\n");
+    const result = ask({ defaultMode: "server", defaultAgents: "claude", noServer: false, prefix: "/tmp/home" }, "\n");
     assert.equal(result.out, "server");
     assert.doesNotMatch(result.stderr, /Agent kinds/);
   });
 
   it("maps the mode and agent indices", () => {
-    const result = call("wizard_targets skills claude '' /tmp/home", "1\n1,2\n");
+    const result = ask({ defaultMode: "skills", defaultAgents: "claude", noServer: false, prefix: "/tmp/home" }, "1\n1,2\n");
     assert.equal(result.out, "server,claude,codex");
   });
 
   it("--no-server skips the mode question and installs agent skills", () => {
-    const result = call("wizard_targets full claude 1 /tmp/home", "\n");
+    const result = ask({ defaultMode: "full", defaultAgents: "claude", noServer: true, prefix: "/tmp/home" }, "\n");
     assert.equal(result.out, "claude");
     assert.match(result.stderr, /--no-server/);
     assert.doesNotMatch(result.stderr, /Install mode/);
   });
 
   it("server is not an agent choice", () => {
-    const result = call("wizard_targets skills claude '' /tmp/home", "\nserver\n1\n");
+    const result = ask({ defaultMode: "skills", defaultAgents: "claude", noServer: false, prefix: "/tmp/home" }, "\nserver\n1\n");
     assert.equal(result.out, "claude");
     assert.match(result.stderr, /Unknown choice: server/);
   });
 
   it("offers the three personal-assistant skill hosts by name and index", () => {
-    assert.equal(call("wizard_targets skills openclaw '' /tmp/home", "\n\n").out, "openclaw");
-    const hosts = call("wizard_targets skills claude '' /tmp/home", "\n4,5,6\n");
+    assert.equal(ask({ defaultMode: "skills", defaultAgents: "openclaw", noServer: false, prefix: "/tmp/home" }, "\n\n").out, "openclaw");
+    const hosts = ask({ defaultMode: "skills", defaultAgents: "claude", noServer: false, prefix: "/tmp/home" }, "\n4,5,6\n");
     assert.equal(hosts.out, "openclaw,workbuddy,doubao-gui");
     assert.match(hosts.stderr, /skill host/);
   });
 });
 
-describe("run_wizard — prefills", () => {
-  function runWizardShell(input, { lines = [], prints = [] } = {}) {
-    const snippet = [
-      '. "$1/scripts/install/_common.sh"',
-      '. "$1/scripts/install/_wizard.sh"',
-      "PREFIX_HOME=/tmp/home",
-      "TARGET=claude",
-      ...lines,
-      'run_wizard >/dev/null 2>&1 || exit 2',
-      ...prints,
-    ].join("\n");
-    return spawnSync("bash", ["-c", snippet, "_", ROOT], {
-      encoding: "utf8",
-      input,
-      env: {
-        ...process.env,
-        HOME: "/home/tester",
-        USER: "tester",
-        LOGNAME: "tester",
-        // The wizard's default action is now `enable`; these unit cases are about the
-        // other answers, so they hold it at "leave it alone" (and skip the scheduler
-        // question, keeping the blank-answer count stable).
-        MEERKAT_TASKPANEL_SUPERVISOR: "none",
-      },
-    });
-  }
-
+describe("runWizard — prefills", () => {
   // prefix, mode, agents, human, link, claim, recover, workflow, continue, supervisor
   const blanks = "\n\n\n\n\n\n\n\n\n\n";
 
   it("defaults the human name to the OS user", () => {
-    const run = runWizardShell(blanks, {
-      prints: ['printf "%s\\n" "$MEERKAT_TASKPANEL_HUMAN_NAME"'],
+    const bag = makeIo(blanks, {
+      env: { HOME: "/home/tester", USER: "tester", LOGNAME: "tester", MEERKAT_TASKPANEL_SUPERVISOR: "none" },
     });
-    assert.equal(run.status, 0, run.stderr);
-    assert.equal(run.stdout.trim(), "tester");
+    const res = runWizard({ prefixHome: "/tmp/home", target: "claude" }, bag.io);
+    assert.equal(res.cancelled, false);
+    assert.equal(res.values.humanName, "tester");
   });
 
   it("leaves the parsed agent name untouched (it is no longer asked)", () => {
-    const run = runWizardShell(blanks, {
-      lines: ["AGENT_NAME=bob"],
-      prints: ['printf "%s\\n" "$AGENT_NAME"'],
+    const state = { prefixHome: "/tmp/home", target: "claude", agentName: "bob" };
+    const bag = makeIo(blanks, {
+      env: { HOME: "/home/tester", USER: "tester", LOGNAME: "tester", MEERKAT_TASKPANEL_SUPERVISOR: "none" },
     });
-    assert.equal(run.status, 0, run.stderr);
-    assert.equal(run.stdout.trim(), "bob");
+    const res = runWizard(state, bag.io);
+    assert.equal(res.cancelled, false);
+    assert.equal(state.agentName, "bob");
   });
 });
 
@@ -474,7 +481,7 @@ describe("install.sh --interactive end to end", () => {
     );
     assert.equal(run.status, 0, run.stderr);
     assert.equal(existsSync(join(home, ".claude")), false);
-    assert.ok(existsSync(join(home, ".meerkat-taskpanel", "bin", "taskctl")));
+    assert.ok(existsSync(join(home, ".meerkat-taskpanel", "bin", launcherFileName("taskctl"))));
     const env = readFileSync(join(home, ".meerkat-taskpanel", ".env"), "utf8");
     assert.match(env, /^TASKCTL_HUMAN=alice$/m);
   });
@@ -488,7 +495,7 @@ describe("install.sh --interactive end to end", () => {
     );
     assert.equal(run.status, 0, run.stderr);
     assert.ok(existsSync(join(home, ".claude", "skills", "meerkat-cli", "SKILL.md")));
-    assert.ok(existsSync(join(home, ".meerkat-taskpanel", "bin", "taskctl")));
+    assert.ok(existsSync(join(home, ".meerkat-taskpanel", "bin", launcherFileName("taskctl"))));
   });
 
   it("choosing server-only skips the agent questions", () => {
@@ -500,7 +507,7 @@ describe("install.sh --interactive end to end", () => {
     );
     assert.equal(run.status, 0, run.stderr);
     assert.equal(existsSync(join(home, ".claude")), false);
-    assert.ok(existsSync(join(home, ".meerkat-taskpanel", "bin", "taskctl")));
+    assert.ok(existsSync(join(home, ".meerkat-taskpanel", "bin", launcherFileName("taskctl"))));
     assert.match(
       readFileSync(join(home, ".meerkat-taskpanel", ".env"), "utf8"),
       /^TASKCTL_HUMAN=alice$/m,
