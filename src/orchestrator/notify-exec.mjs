@@ -12,7 +12,7 @@
  * `runners.mjs#notifyReal` invokes this entry synchronously via `spawnSync`.
  */
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
@@ -161,16 +161,30 @@ export function runNotifyCommand(spec, deps = {}) {
         }
       }
       if (!sent && !childExited) {
-        try {
-          if (typeof child.kill === "function") {
-            child.kill(sig);
+        if (platform === "win32" && pid !== null && deps.killFn === undefined) {
+          try {
+            spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], {
+              stdio: "ignore",
+              windowsHide: true,
+              timeout: 2_000,
+            });
             sent = true;
-          } else if (pid !== null) {
-            killFn(pid, sig);
-            sent = true;
+          } catch {
+            // Fall through to child.kill below.
           }
-        } catch {
-          // Already exited.
+        }
+        if (!sent) {
+          try {
+            if (typeof child.kill === "function") {
+              child.kill(sig);
+              sent = true;
+            } else if (pid !== null) {
+              killFn(pid, sig);
+              sent = true;
+            }
+          } catch {
+            // Already exited.
+          }
         }
       }
       return sent;

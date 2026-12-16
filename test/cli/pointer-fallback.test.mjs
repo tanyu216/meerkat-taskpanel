@@ -69,6 +69,8 @@ function slotChildEnv(home, extra = {}) {
   }
   env.HOME = home;
   env.USERPROFILE = home;
+  env.LOCALAPPDATA = "";
+  env.XDG_STATE_HOME = "";
   env.TASKD_RUNTIME_POINTER = "";
   return { ...env, ...extra };
 }

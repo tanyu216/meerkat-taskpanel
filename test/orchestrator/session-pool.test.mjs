@@ -4788,8 +4788,9 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
     const failures = logs.filter((entry) => entry.meta?.event === "pool_heartbeat_failed");
     assert.equal(failures.length, 1, "one structured record per failed beat");
     assert.equal(failures[0].meta.level, "error");
-    assert.equal(failures[0].meta.code, "EISDIR");
-    assert.match(failures[0].meta.reason, /EISDIR/);
+    const expectedCode = process.platform === "win32" ? "EPERM" : "EISDIR";
+    assert.equal(failures[0].meta.code, expectedCode);
+    assert.match(failures[0].meta.reason, new RegExp(expectedCode));
     assert.match(failures[0].line, /could not write state/);
     assert.equal(
       logs.some(

@@ -85,7 +85,7 @@ import {
 } from "../foundation/constants.mjs";
 
 import { MEERKAT_PROCESS_DIR, taskDirName } from "../foundation/card-brief.mjs";
-import { pathsEqual, renameSyncWithRetry } from "../foundation/fs-atomic.mjs";
+import { normalizePathForCompare, pathsEqual, renameSyncWithRetry } from "../foundation/fs-atomic.mjs";
 import { probeGitRef, probeLocalBranch, readCurrentBranch } from "../foundation/git-ref.mjs";
 import { QUEUE_FILES } from "../foundation/loop-state.mjs";
 import { TERMINAL_STATUSES } from "../foundation/sla-patrol.mjs";
@@ -1129,14 +1129,30 @@ export function integrationWorkspacePath(projectDir) {
 
 /**
  * A path git itself would print, so a worktree-list entry compares equal.
- * `git` resolves symlinks (`/var` → `/private/var` on macOS); `resolve` does
- * not. A path that does not exist yet falls back to the lexical form.
+ * `git` resolves symlinks (`/var` → `/private/var` on macOS) and expands
+ * Windows 8.3 short names (`RUNNER~1` → `runneradmin`). When a path does not
+ * exist yet (e.g. a deleted worktree registration), resolve the nearest
+ * existing ancestor with `realpathSync.native` and re-join the missing tail.
  */
 function canonicalPath(path) {
+  const real = typeof realpathSync.native === "function" ? realpathSync.native : realpathSync;
+  const resolved = resolve(String(path));
   try {
-    return realpathSync(String(path));
+    return normalizePathForCompare(real(resolved));
   } catch {
-    return resolve(String(path));
+    const tail = [];
+    let cur = resolved;
+    for (;;) {
+      const parent = dirname(cur);
+      if (parent === cur) return normalizePathForCompare(resolved);
+      tail.unshift(cur.slice(parent.length).replace(/^[/\\]+/, ""));
+      cur = parent;
+      try {
+        return normalizePathForCompare(join(real(cur), ...tail));
+      } catch {
+        // Keep walking up until an existing ancestor is found.
+      }
+    }
   }
 }
 

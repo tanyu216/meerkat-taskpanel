@@ -186,7 +186,7 @@ export function writeFakeCli(dir, name, jsBody, options = {}) {
     'SET "dp0=%~dp0"',
     `SET "_prog=${nodePath}"`,
     `"%_prog%" "%dp0%\\${scriptFile}" %*`,
-    "ENDLOCAL",
+    "ENDLOCAL & EXIT /B %ERRORLEVEL%",
     "",
   ].join("\r\n");
   writeFileSync(cmdPath, cmdContent, "utf8");
