@@ -465,8 +465,8 @@ const PROBE_TASK = Object.freeze({
   createdAt: "probe",
   updatedAt: "probe",
   labels: ["probe"],
-  // TP-0392 — populated, so `task.stall` freezes as an object shape rather than
-  // `null`; the wire parses the loop's `meta.stall` marker.
+  // TP-0392 / TP-0823 — populated, so `task.stall` freezes as an object shape
+  // with its structured landing-hold fields rather than `null`.
   meta: {
     probe: true,
     stall: JSON.stringify({
@@ -474,6 +474,10 @@ const PROBE_TASK = Object.freeze({
       since: "probe",
       next_action: "probe",
       paths: ["probe"],
+      project_dir: "probe",
+      hold_code: "probe",
+      count: 1,
+      needs_human: true,
     }),
   },
   reportWaiverRound: 1,
@@ -622,6 +626,7 @@ export function collectWire() {
   out.push({ shape: "task.claimed_by_actor", fields: fieldTypes(task.claimed_by_actor) });
   out.push({ shape: "task.reporter", fields: fieldTypes(task.reporter) });
   out.push({ shape: "task.report_waiver", fields: fieldTypes(task.report_waiver) });
+  out.push({ shape: "task.stall", fields: fieldTypes(task.stall) });
   out.push({ shape: "workflow_plan.action", fields: fieldTypes(workflow.actions[0]) });
   out.push({
     shape: "workflow_plan.action_hold",

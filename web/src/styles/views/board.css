@@ -121,6 +121,28 @@
   margin-left: var(--space-1);
 }
 
+/* Stall badge on board card (TP-0823) */
+.td-card:has([data-card-stall][data-stall-human="true"]) {
+  border-color: color-mix(in oklab, var(--color-warning) 55%, var(--brand-border));
+}
+.td-card-stall-row {
+  display: flex;
+  align-items: center;
+  margin-top: 6px;
+}
+.td-card-stall {
+  gap: 5px;
+  max-width: 100%;
+  color: var(--color-warning);
+  border-color: color-mix(in oklab, var(--color-warning) 55%, transparent);
+  background-color: color-mix(in oklab, var(--color-warning) 12%, transparent);
+}
+.td-card-stall[data-stall-human="false"] {
+  color: var(--color-info);
+  border-color: color-mix(in oklab, var(--color-info) 55%, transparent);
+  background-color: color-mix(in oklab, var(--color-info) 12%, transparent);
+}
+
 /* Live-session badge: solid anchor dot + compositor-only ripple ring on ::after. */
 .td-card-live {
   display: inline-flex;

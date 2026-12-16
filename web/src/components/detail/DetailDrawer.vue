@@ -77,9 +77,15 @@ const {
   platform,
   projectLabel,
   stall,
+  stallNeedsHuman,
   stallReasonText,
+  stallDuration,
+  stallCount,
+  stallHoldCode,
+  stallProjectDir,
   stallPaths,
   stallNextText,
+  stallCommand,
   attachments,
   readonly,
   canEditAssignee,
@@ -418,12 +424,22 @@ onBeforeUnmount(() => {
       :kind-value="kindValue"
       :is-evolution="isEvolution"
       :stall="stall"
+      :stall-needs-human="stallNeedsHuman"
+      :stall-reason-text="stallReasonText"
+      :stall-duration="stallDuration"
+      :stall-count="stallCount"
+      :stall-hold-code="stallHoldCode"
+      :stall-project-dir="stallProjectDir"
+      :stall-paths="stallPaths"
+      :stall-next-text="stallNextText"
+      :stall-command="stallCommand"
       :reopen-open="reopenOpen"
       :tabs="tabs"
       :active-tab="activeTab"
       @close="closeDetail"
       @open-reopen="openReopen"
       @select-tab="selectTab"
+      @copy-text="copyText"
     />
 
     <div v-if="loadingDetail" class="td-drawer-body" data-detail-skeleton="body" aria-hidden="true">
@@ -453,10 +469,6 @@ onBeforeUnmount(() => {
         :task="task"
         :readonly="readonly"
         :save-state="saveState"
-        :stall="stall"
-        :stall-reason-text="stallReasonText"
-        :stall-paths="stallPaths"
-        :stall-next-text="stallNextText"
         :status-value="statusValue"
         :status-locked="statusLocked"
         :status-targets="statusTargets"

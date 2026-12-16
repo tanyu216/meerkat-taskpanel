@@ -1010,10 +1010,15 @@ const BLOCKS = [
       "[data-filter-kind-summary]",
       "[data-filter-kind-text]",
       "[data-filter-kind-option]",
+      // TP-0823 — stalled quick-filter & abnormal count pill.
+      "[data-filter-stall]",
+      "[data-filter-stall-text]",
       "[data-filter-clear]",
       "[data-filter-count]",
     ],
-    states: [],
+    states: [
+      "[data-filter-stall-count]",
+    ],
     rules: [
       { kind: "count", selector: "[data-filters]", equals: 1 },
       // R15 ② — `[data-filter-clear]` is no longer the document's only one: the
@@ -1428,6 +1433,9 @@ const BLOCKS = [
       "[data-card-progress]",
       "[data-card-progress-text]",
       "[data-card-progress-meter]",
+      // TP-0823 — card stall badge (present only while `task.stall` is active).
+      "[data-card-stall]",
+      "[data-card-stall-label]",
     ],
     rules: [
       { kind: "identical-hookset", selector: "[data-card]", when: "board view" },
@@ -1525,7 +1533,11 @@ const BLOCKS = [
       // the cursor reaches the total; the hidden toggle is a DOM-leg assertion).
       "[data-list-more]",
     ],
-    states: [],
+    states: [
+      // TP-0823 — list row stall badge (present only while `task.stall` is active).
+      "[data-list-stall]",
+      "[data-list-stall-label]",
+    ],
     rules: [
       { kind: "count", selector: "[data-list]", equals: 1, when: "list view" },
       { kind: "count", selector: "[data-list-more]", equals: 1, when: "list view" },
@@ -1650,16 +1662,22 @@ const BLOCKS = [
       "[data-detail-live]",
       "[data-detail-live-dot]",
       "[data-detail-live-label]",
-      // TP-0392 — the loop's stall marker in its two seats: the head badge and
-      // the Details notice. Both are data-driven (`task.stall`), like the live
-      // badge; the bundle scan below proves the literals survive the compile,
-      // and the browser leg proves they render on the marked card only.
+      // TP-0392 / TP-0823 — the loop's stall marker in the drawer header: badge
+      // beside Live and persistent action banner below the title (above tabs).
       "[data-detail-stall-badge]",
       "[data-detail-stall-badge-label]",
       "[data-detail-stall]",
       "[data-detail-stall-reason]",
+      "[data-detail-stall-kind]",
+      "[data-detail-stall-duration]",
+      "[data-detail-stall-count]",
+      "[data-detail-stall-code]",
+      "[data-detail-stall-project-dir]",
       "[data-detail-stall-paths]",
       "[data-detail-stall-next]",
+      "[data-detail-stall-command-row]",
+      "[data-detail-stall-command]",
+      "[data-detail-stall-copy]",
       // TP-0075 ① — the kind badge on the identifier/status row. The word is a
       // catalogue seat (never colour-only); the attribute carries the vocabulary.
       "[data-detail-kind]",

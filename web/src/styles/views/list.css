@@ -46,8 +46,24 @@
   justify-self: start;
   min-width: 0;
 }
-.td-list-row > [data-list-title] {
+.td-list-row > .td-list-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   justify-self: stretch;
+  min-width: 0;
+}
+.td-list-stall {
+  flex: 0 0 auto;
+  gap: 5px;
+  color: var(--color-warning);
+  border-color: color-mix(in oklab, var(--color-warning) 55%, transparent);
+  background-color: color-mix(in oklab, var(--color-warning) 12%, transparent);
+}
+.td-list-stall[data-stall-human="false"] {
+  color: var(--color-info);
+  border-color: color-mix(in oklab, var(--color-info) 55%, transparent);
+  background-color: color-mix(in oklab, var(--color-info) 12%, transparent);
 }
 .td-list-row.is-skeleton {
   cursor: default;

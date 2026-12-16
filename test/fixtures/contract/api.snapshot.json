@@ -3128,6 +3128,19 @@
     },
     {
       "fields": {
+        "count": "number",
+        "hold_code": "string",
+        "needs_human": "boolean",
+        "next_action": "string",
+        "paths": "array",
+        "project_dir": "string",
+        "reason": "string",
+        "since": "string"
+      },
+      "shape": "task.stall"
+    },
+    {
+      "fields": {
         "acceptance_count": "number",
         "acceptance_mode": "string",
         "acceptance_ready": "boolean",

@@ -1,9 +1,9 @@
 <script setup>
 /**
- * B09 · Details tabpanel — stall notice, editable property grid (status &
- * priority floating menus via `useFloatingMenu`, assignee & labels ComboFields,
- * reporter, created stamp, project, acceptance mode), evolution brief, subtask
- * progress, markdown description editor, and attachment list / file picker.
+ * B09 · Details tabpanel — editable property grid (status & priority floating
+ * menus via `useFloatingMenu`, assignee & labels ComboFields, reporter,
+ * created stamp, project, acceptance mode), evolution brief, subtask progress,
+ * markdown description editor, and attachment list / file picker.
  */
 import { computed, ref } from "vue";
 
@@ -18,10 +18,6 @@ const props = defineProps({
   task: { type: Object, default: null },
   readonly: { type: Boolean, default: false },
   saveState: { type: String, default: "" },
-  stall: { type: Object, default: null },
-  stallReasonText: { type: String, default: "" },
-  stallPaths: { type: Array, default: () => [] },
-  stallNextText: { type: String, default: "" },
   statusValue: { type: String, required: true },
   statusLocked: { type: Boolean, default: false },
   statusTargets: { type: Array, default: () => [] },
@@ -131,17 +127,6 @@ function onFiles(event) {
     tabindex="0"
     :hidden="!active"
   >
-    <!-- TP-0392 — the watchdog's full notice: why the card is not moving,
-         which paths are in the way and what the next step is. -->
-    <div v-if="stall" class="td-stall" data-detail-stall role="status">
-      <p class="td-stall-reason" data-detail-stall-reason>{{ stallReasonText }}</p>
-      <p v-if="stallPaths.length > 0" class="td-stall-paths" data-detail-stall-paths>
-        {{ $t("drawer.stall.paths") }}:
-        <code v-for="(path, index) in stallPaths" :key="`${index}:${path}`">{{ path }}</code>
-      </p>
-      <p v-if="stallNextText" class="td-stall-next" data-detail-stall-next>{{ stallNextText }}</p>
-    </div>
-
     <section class="td-section">
       <h3 class="td-section-title" data-i18n="drawer.properties">{{ $t("drawer.properties") }}</h3>
       <div class="td-props" data-detail-props>

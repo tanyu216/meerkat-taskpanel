@@ -95,8 +95,12 @@ import {
   PRIORITIES,
   priorityFilterValue,
   resetFilters,
+  stalledCount,
+  stalledHumanCount,
+  stallFilterValue,
   STATUS_FILTER_KEYS,
   statusFilterValues,
+  toggleStallFilter,
   totalMatching,
   totalVisible,
   writeAssigneeFilter,
@@ -115,12 +119,22 @@ import UiSelect from "../ui/UiSelect.vue";
  * are loaded. So the bar can say both honestly — "showing 100 of 250" until the
  * reader scrolls — without pretending the loaded page is the project.
  */
+const stallFilter = computed(() => stallFilterValue());
+const stallFilterActive = computed(() => stallFilter.value !== "all");
+const stallAriaLabel = computed(() =>
+  t("filters.stall.aria", stalledCount.value, stalledHumanCount.value),
+);
+
 const countText = computed(() => {
   // TP-0094 — the list is server-paged: its count is the loaded page against
   // the server's filtered total, whether or not a filter is active. The board
   // now reads the same way, one column at a time. TP-0261 — there is no hidden
   // dimension: the denominator is the whole filtered set, review included.
   if (view.value === "list") {
+    if (stallFilterActive.value) {
+      const matched = totalVisible.value;
+      return t("filters.count.filtered", matched, matched);
+    }
     return list.loaded
       ? t("filters.count.filtered", list.tasks.length, list.total)
       : t("filters.count.initial");
@@ -586,6 +600,24 @@ function chooseLabel(value, event) {
         </li>
       </ul>
     </details>
+
+    <!-- TP-0823 — stalled / needs-intervention quick-filter pill & abnormal
+         count entry directly on the board filter bar. -->
+    <button
+      type="button"
+      class="btn btn-sm shrink-0 td-filter-stall"
+      data-filter-stall
+      :data-filter-stall-value="stallFilter"
+      :data-stall-count="stalledCount"
+      :data-stall-human-count="stalledHumanCount"
+      :aria-pressed="stallFilterActive ? 'true' : 'false'"
+      :aria-label="stallAriaLabel"
+      @click="toggleStallFilter"
+    >
+      <span v-if="stalledCount > 0" class="td-stall-dot" aria-hidden="true"></span>
+      <span data-filter-stall-text>{{ $t("filters.stall.label") }}</span>
+      <span v-if="stalledCount > 0" class="td-mono td-filter-stall-count" data-filter-stall-count>{{ stalledCount }}</span>
+    </button>
 
     <button type="button" class="btn btn-ghost btn-sm shrink-0" data-filter-clear :data-i18n="'filters.clear'" @click="clearFilters">
       {{ $t("filters.clear") }}

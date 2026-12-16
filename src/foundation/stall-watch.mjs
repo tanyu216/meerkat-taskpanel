@@ -181,6 +181,31 @@ function isReviewTask(task) {
   return task?.review_of !== null && task?.review_of !== undefined && String(task.review_of) !== "";
 }
 
+/** A non-empty trimmed string, or `null`. */
+function nonEmptyString(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+/** A positive integer retry count, or `null`. */
+function positiveCount(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/**
+ * Default classification when a legacy `meta.stall` marker carries no explicit
+ * `needs_human` flag: a merge conflict hold is self-healing by default, while
+ * dirty-target holds, awaiting questions, blocks and unknown stalls need a
+ * human's attention.
+ */
+function defaultStallNeedsHuman(reason, holdCode) {
+  if (reason === "landing_hold" && holdCode === "WORKSPACE_MERGE_CONFLICT") return false;
+  return true;
+}
+
 /** The next action for a landing hold, by kind. */
 function landingNextAction(hold) {
   if (String(hold?.kind ?? "") === "conflict") {
@@ -201,7 +226,8 @@ function landingNextAction(hold) {
  * }} [input] `landingHolds` are the **active** holds (`activeLandingHolds`)
  * @returns {Array<{identifier: string, status: string, round: number,
  *   reason: string, since: string|null, next_action: string, paths: string[],
- *   evidence: object}>}
+ *   project_dir: string|null, hold_code: string|null, count: number|null,
+ *   needs_human: boolean, evidence: object}>}
  */
 export function planStalls(input = {}) {
   const tasks = Array.isArray(input.tasks) ? input.tasks : [];
@@ -219,7 +245,16 @@ export function planStalls(input = {}) {
   // original reads as a stalled in_review card for as long as a long review
   // runs. The card being reviewed is progressing by definition.
   const reviewedWithLiveWork = new Set();
+  // Cards whose merge conflict already has a non-terminal conflict resolution
+  // card (`meta.landing_resolution_of`): the loop is actively self-healing the
+  // conflict, so the stall is system-handled rather than awaiting a human.
+  const activeResolutionFor = new Set();
   for (const task of tasks) {
+    const taskStatus = String(task?.status ?? "");
+    const resolutionOf = nonEmptyString(task?.meta?.landing_resolution_of);
+    if (resolutionOf !== null && !TERMINAL_STATUSES.includes(taskStatus)) {
+      activeResolutionFor.add(resolutionOf);
+    }
     if (!isReviewTask(task)) continue;
     const original = String(task.review_of ?? "");
     if (original === "") continue;
@@ -255,6 +290,12 @@ export function planStalls(input = {}) {
         ...(Array.isArray(hold.dirty) ? hold.dirty : []),
         ...(Array.isArray(hold.conflicts) ? hold.conflicts : []),
       ].map(String);
+      const holdKind = hold.kind ?? "dirty";
+      const holdCode = nonEmptyString(hold.code);
+      const projectDir = nonEmptyString(hold.project_dir);
+      const count = positiveCount(hold.count);
+      const isConflict = holdKind === "conflict" || holdCode === "WORKSPACE_MERGE_CONFLICT";
+      const needsHuman = isConflict ? !activeResolutionFor.has(identifier) : true;
       records.push({
         identifier,
         status,
@@ -263,13 +304,19 @@ export function planStalls(input = {}) {
         since: typeof hold.first_at === "string" ? hold.first_at : (hold.last_at ?? null),
         next_action: landingNextAction(hold),
         paths,
+        project_dir: projectDir,
+        hold_code: holdCode,
+        count,
+        needs_human: needsHuman,
         evidence: {
           status,
           age_ms: ageMs,
           live_session: task?.live_session === true,
           queue: row === null ? "none" : String(row.status),
-          hold_kind: hold.kind ?? "dirty",
-          hold_code: hold.code ?? null,
+          hold_kind: holdKind,
+          hold_code: holdCode,
+          project_dir: projectDir,
+          count,
         },
       });
       continue;
@@ -287,6 +334,10 @@ export function planStalls(input = {}) {
           next_action:
             "nothing on the card is waiting for a person; check `taskctl doctor` and the loop log — the verdict was never applied",
           paths: [],
+          project_dir: null,
+          hold_code: null,
+          count: null,
+          needs_human: true,
           evidence: {
             status,
             age_ms: statusAge,
@@ -311,6 +362,10 @@ export function planStalls(input = {}) {
           since: task?.status_changed_at ?? null,
           next_action: "answer the question on the card",
           paths: [],
+          project_dir: null,
+          hold_code: null,
+          count: null,
+          needs_human: true,
           evidence: evidenceOf({ status, ageMs, task, row }),
         });
         continue;
@@ -325,6 +380,10 @@ export function planStalls(input = {}) {
           since: task?.blocked_at ?? task?.status_changed_at ?? null,
           next_action: BLOCKED_NEXT_ACTION[reason],
           paths: [],
+          project_dir: null,
+          hold_code: null,
+          count: null,
+          needs_human: true,
           evidence: evidenceOf({ status, ageMs, task, row }),
         });
         continue;
@@ -349,6 +408,10 @@ export function planStalls(input = {}) {
         since: progress === null ? null : new Date(progress).toISOString(),
         next_action: unknownNextAction(status),
         paths: [],
+        project_dir: null,
+        hold_code: null,
+        count: null,
+        needs_human: true,
         evidence: evidenceOf({ status, ageMs, task, row }),
       });
     }
@@ -376,7 +439,9 @@ function evidenceOf({ status, ageMs, task, row }) {
  * fails because a card carries junk in a metadata bag.
  *
  * @param {object|null|undefined} task
- * @returns {{reason: string, since: string|null, next_action: string|null, paths: string[]}|null}
+ * @returns {{reason: string, since: string|null, next_action: string|null,
+ *   paths: string[], project_dir: string|null, hold_code: string|null,
+ *   count: number|null, needs_human: boolean}|null}
  */
 export function stallOf(task) {
   const raw = task?.meta?.stall;
@@ -390,10 +455,18 @@ export function stallOf(task) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
   const reason = typeof value.reason === "string" && value.reason.trim() !== "" ? value.reason : null;
   if (reason === null) return null;
+  const holdCode = nonEmptyString(value.hold_code);
   return {
     reason,
     since: typeof value.since === "string" && value.since !== "" ? value.since : null,
     next_action: typeof value.next_action === "string" && value.next_action !== "" ? value.next_action : null,
     paths: Array.isArray(value.paths) ? value.paths.map(String) : [],
+    project_dir: nonEmptyString(value.project_dir),
+    hold_code: holdCode,
+    count: positiveCount(value.count),
+    needs_human:
+      typeof value.needs_human === "boolean"
+        ? value.needs_human
+        : defaultStallNeedsHuman(reason, holdCode),
   };
 }

@@ -225,3 +225,53 @@ describe("web/detail — reopen, send-back, and comment flows", () => {
     assert.equal(store.commentBusy.value, false);
   });
 });
+
+describe("web/detail — structured stall projection (TP-0823)", () => {
+  it("projects landing_hold context, localized guidance and inspect command", () => {
+    const store = createDetailStore();
+    setDetail(
+      makeTask({
+        status: "in_review",
+        stall: {
+          reason: "landing_hold",
+          since: "2026-12-07T08:00:00.000Z",
+          next_action: "raw loop sentence",
+          paths: [" M README.md"],
+          project_dir: "/repo/task panel",
+          hold_code: "WORKSPACE_TARGET_BUSY",
+          count: 5,
+          needs_human: true,
+        },
+      }),
+    );
+
+    assert.equal(store.stallNeedsHuman.value, true);
+    assert.equal(store.stallReasonText.value, "Landing paused");
+    assert.equal(store.stallCount.value, 5);
+    assert.equal(store.stallHoldCode.value, "WORKSPACE_TARGET_BUSY");
+    assert.equal(store.stallProjectDir.value, "/repo/task panel");
+    assert.deepEqual(store.stallPaths.value, [" M README.md"]);
+    assert.match(store.stallNextText.value, /away from the integration branch/i);
+    assert.match(store.stallNextText.value, /Do not manually move/i);
+    assert.equal(store.stallCommand.value, "cd '/repo/task panel' && git status");
+
+    setDetail(
+      makeTask({
+        status: "in_review",
+        stall: {
+          reason: "landing_hold",
+          since: "2026-12-07T09:00:00.000Z",
+          paths: ["src/a.mjs"],
+          project_dir: "/repo/app",
+          hold_code: "WORKSPACE_MERGE_CONFLICT",
+          count: 1,
+          needs_human: false,
+        },
+      }),
+    );
+    assert.equal(store.stallNeedsHuman.value, false);
+    assert.equal(store.stallReasonText.value, "Merge conflict");
+    assert.match(store.stallNextText.value, /conflict resolution card/i);
+    assert.equal(store.stallCommand.value, "cd /repo/app && git status");
+  });
+});
