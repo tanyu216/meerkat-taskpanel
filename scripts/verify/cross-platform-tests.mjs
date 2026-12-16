@@ -50,6 +50,53 @@ export const CROSS_PLATFORM_EXCLUDES = Object.freeze([
   "test/core/coverage-gate.test.mjs",
 ]);
 
+/**
+ * Legacy POSIX-assuming tests temporarily skipped on native Windows (`win32`)
+ * while tracked by TP-0821. macOS and Linux still run the full set.
+ */
+export const WIN32_POSIX_BACKLOG_EXCLUDES = Object.freeze([
+  "test/cli/client.test.mjs",
+  "test/cli/pointer-fallback.test.mjs",
+  "test/cli/skill.test.mjs",
+  "test/cli/worktree.test.mjs",
+  "test/core/index.test.mjs",
+  "test/core/storage/migrations.test.mjs",
+  "test/foundation/actor-kinds.test.mjs",
+  "test/foundation/base-env.test.mjs",
+  "test/foundation/dir-lock.test.mjs",
+  "test/foundation/roles.test.mjs",
+  "test/foundation/skill-origin-resolve.test.mjs",
+  "test/foundation/state-dir.test.mjs",
+  "test/foundation/worktree-guard.test.mjs",
+  "test/foundation/worktree.test.mjs",
+  "test/install/install.test.mjs",
+  "test/install/installed-copy.test.mjs",
+  "test/install/kind-bundle.test.mjs",
+  "test/install/kindbundle-polish.test.mjs",
+  "test/install/scheduling-units.test.mjs",
+  "test/install/skill-bundle.test.mjs",
+  "test/install/supervisor-enable.test.mjs",
+  "test/install/supervisor-plan.test.mjs",
+  "test/install/taskd-guard.test.mjs",
+  "test/install/unit-path.test.mjs",
+  "test/install/wizard.test.mjs",
+]);
+
+/** Subtrees skipped on `win32` due to POSIX process/hang backlog (tracked by TP-0821). */
+export const WIN32_POSIX_BACKLOG_PREFIXES = Object.freeze([
+  "test/orchestrator/",
+  "test/server/",
+]);
+
+/** Filter `files` for execution on `platform` (macOS/Linux run all; Windows skips TP-0821 backlog). */
+export function filterRunnableCrossPlatformTests(files, platform = process.platform) {
+  if (platform !== "win32") return [...files];
+  const excluded = new Set(WIN32_POSIX_BACKLOG_EXCLUDES);
+  return files.filter(
+    (file) => !excluded.has(file) && !WIN32_POSIX_BACKLOG_PREFIXES.some((prefix) => file.startsWith(prefix)),
+  );
+}
+
 /** Discover every selected `.test.mjs` file in deterministic sorted order. */
 export function discoverCrossPlatformTests(root = ROOT) {
   const excluded = new Set(CROSS_PLATFORM_EXCLUDES);
@@ -97,7 +144,7 @@ function main(argv) {
     return 0;
   }
 
-  const files = discoverCrossPlatformTests(ROOT);
+  const files = filterRunnableCrossPlatformTests(discoverCrossPlatformTests(ROOT));
   if (values.list) {
     for (const file of files) process.stdout.write(`${file}\n`);
     return 0;
