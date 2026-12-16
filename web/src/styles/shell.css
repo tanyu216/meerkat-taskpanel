@@ -395,34 +395,174 @@ button.td-prop-value:hover {
 }
 
 .td-stall {
-  margin-bottom: 12px;
-  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px 12px;
   border: 1px solid var(--color-warning);
   border-radius: var(--radius-field);
-  background-color: color-mix(in oklab, var(--color-warning) 12%, transparent);
+  background-color: color-mix(in oklab, var(--color-warning) 10%, transparent);
   color: var(--brand-text-2);
   font-size: 12px;
   line-height: 1.5;
 }
+.td-stall[data-stall-human="false"] {
+  border-color: var(--color-info);
+  background-color: color-mix(in oklab, var(--color-info) 10%, transparent);
+}
 .td-stall p {
   margin: 0;
+}
+.td-stall-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 .td-stall-reason {
   color: var(--color-warning);
   font-weight: 600;
 }
-.td-stall-paths code {
-  margin-right: 6px;
-  font-family: var(--font-mono);
+.td-stall[data-stall-human="false"] .td-stall-reason {
+  color: var(--color-info);
+}
+.td-stall-kind {
+  border-color: color-mix(in oklab, var(--color-warning) 45%, transparent);
+  background-color: color-mix(in oklab, var(--color-warning) 14%, transparent);
+  color: var(--color-warning);
+  font-weight: 500;
+}
+.td-stall[data-stall-human="false"] .td-stall-kind {
+  border-color: color-mix(in oklab, var(--color-info) 45%, transparent);
+  background-color: color-mix(in oklab, var(--color-info) 14%, transparent);
+  color: var(--color-info);
+}
+.td-stall-meta-item {
+  font-size: 11px;
+  color: var(--brand-text-3);
+}
+.td-stall-code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--brand-border);
+  background-color: var(--brand-surface);
+  font-size: 11px;
+  color: var(--brand-text-2);
+}
+.td-stall-next {
+  color: var(--brand-text);
+}
+.td-stall-repo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+.td-stall-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--brand-text-3);
+}
+.td-stall-path {
+  font-size: 11px;
   color: var(--brand-text-2);
   overflow-wrap: anywhere;
 }
-.td-stall-next {
+.td-stall-files {
+  border-top: 1px solid color-mix(in oklab, var(--brand-border) 70%, transparent);
+  padding-top: 4px;
+}
+.td-stall-files-summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--brand-text-2);
+  user-select: none;
+}
+.td-stall-paths {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.td-stall-paths code {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--brand-text-2);
+  overflow-wrap: anywhere;
+}
+.td-stall-cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-field);
+  background-color: var(--brand-surface);
+}
+.td-stall-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--brand-text);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.td-stall-copy {
+  flex: 0 0 auto;
 }
 .td-stall-chip {
   color: var(--color-warning);
   border-color: var(--color-warning);
+}
+.td-stall-chip[data-stall-human="false"] {
+  color: var(--color-info);
+  border-color: var(--color-info);
+}
+.td-stall-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  background-color: currentColor;
+}
+.td-filter-stall {
+  height: 32px;
+  min-height: 32px;
+  gap: 6px;
+  padding-inline: 10px;
+  font-size: 12px;
+  font-weight: 400;
+  border: 1px solid var(--brand-border);
+  background-color: var(--brand-surface);
+  color: var(--brand-text-2);
+}
+.td-filter-stall:hover {
+  background-color: var(--brand-hover);
+  color: var(--brand-text);
+}
+.td-filter-stall:not([data-stall-count="0"]) {
+  border-color: color-mix(in oklab, var(--color-warning) 55%, transparent);
+  background-color: color-mix(in oklab, var(--color-warning) 10%, transparent);
+  color: var(--color-warning);
+  font-weight: 500;
+}
+.td-filter-stall[aria-pressed="true"] {
+  border-color: var(--color-warning);
+  background-color: color-mix(in oklab, var(--color-warning) 18%, transparent);
+  color: var(--color-warning);
+  font-weight: 600;
+}
+.td-filter-stall-count {
+  padding: 0 5px;
+  border-radius: 999px;
+  background-color: color-mix(in oklab, var(--color-warning) 18%, transparent);
+  font-size: 11px;
+  line-height: 16px;
 }
 
 /* Drawer evolution brief & criteria */

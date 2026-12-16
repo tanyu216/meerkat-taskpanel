@@ -27,7 +27,17 @@
 import { computed, watch } from "vue";
 
 import { identifierText } from "../../lib/identifier.js";
-import { board, kindLabel, openDetail, priorityOf, projectLoading } from "../../stores/board.js";
+import { isStalled, stallNeedsHuman, stallShortReasonText, stallTooltipText } from "../../lib/stall.js";
+import { t } from "../../i18n/index.js";
+import {
+  board,
+  kindLabel,
+  matchesBoardFilters,
+  openDetail,
+  priorityOf,
+  projectLoading,
+  stallFilterValue,
+} from "../../stores/board.js";
 import {
   filterReloadKey,
   list,
@@ -112,18 +122,39 @@ function loadMorePage() {
   });
 }
 
+const stallFilterActive = computed(() => stallFilterValue() !== "all");
+
+const visibleListTasks = computed(() => {
+  if (!stallFilterActive.value) return list.tasks;
+  const source = board.activeLoaded ? board.activeTasks : list.tasks;
+  return source.filter(matchesBoardFilters);
+});
+
 const rows = computed(() =>
-  list.tasks.map((task) => ({
-    id: task.id,
-    identifier: task.identifier,
-    title: task.title,
-    status: task.status,
-    priority: priorityOf(task),
-    assignee: task.assignee?.display_name ?? "—",
-    // Two-valued for the closed design attribute; the kind itself is a platform.
-    assigneeKind: kindLabel(task.assignee?.kind),
-    version: task.version,
-  })),
+  visibleListTasks.value.map((task) => {
+    const stall = isStalled(task) ? task.stall : null;
+    return {
+      id: task.id,
+      identifier: task.identifier,
+      title: task.title,
+      status: task.status,
+      priority: priorityOf(task),
+      assignee: task.assignee?.display_name ?? "—",
+      // Two-valued for the closed design attribute; the kind itself is a platform.
+      assigneeKind: kindLabel(task.assignee?.kind),
+      version: task.version,
+      stall,
+      stallHuman: stallNeedsHuman(stall),
+      stallShortLabel: stallShortReasonText(stall, t),
+      stallTooltip: stallTooltipText(stall, t),
+    };
+  }),
+);
+
+const listEmpty = computed(() =>
+  stallFilterActive.value
+    ? (board.activeLoaded || list.loaded) && rows.value.length === 0
+    : list.loaded && list.total === 0,
 );
 
 // B13 · the loading skeleton's three rows and their six cell widths, taken
@@ -188,7 +219,9 @@ const SKELETON_HIDE = [false, false, true, true, true, false];
     <template data-list-row-template>
       <button type="button" class="td-list-row" data-list-row>
         <span class="td-mono td-id text-[12px] text-(--brand-text-3)" data-list-identifier></span>
-        <span class="truncate text-[14px]" data-list-title></span>
+        <span class="td-list-title-wrap">
+          <span class="truncate text-[14px]" data-list-title></span>
+        </span>
         <span class="badge badge-sm td-chip td-chip-status td-hide-sm" data-list-status>
           <span class="td-status-dot" aria-hidden="true"></span>
           <span data-list-status-label></span>
@@ -247,7 +280,22 @@ const SKELETON_HIDE = [false, false, true, true, true, false];
               data-list-identifier
               :title="row.identifier"
             >{{ identifierText(row.identifier) }}</span>
-            <span class="truncate text-[14px]" data-list-title>{{ row.title }}</span>
+            <span class="td-list-title-wrap">
+              <span class="truncate text-[14px]" data-list-title>{{ row.title }}</span>
+              <span
+                v-if="row.stall"
+                class="badge badge-sm td-chip td-list-stall"
+                data-list-stall
+                :data-stall-human="row.stallHuman ? 'true' : 'false'"
+                :data-stall-code="row.stall.hold_code ?? ''"
+                role="status"
+                :aria-label="row.stallTooltip"
+                :title="row.stallTooltip"
+              >
+                <span class="td-stall-dot" aria-hidden="true"></span>
+                <span data-list-stall-label>{{ row.stallShortLabel }}</span>
+              </span>
+            </span>
             <span class="badge badge-sm td-chip td-chip-status td-hide-sm" data-list-status :data-status="row.status">
               <span class="td-status-dot" aria-hidden="true"></span>
               <span data-list-status-label>{{ $t(`status.${row.status}`) }}</span>
@@ -277,7 +325,7 @@ const SKELETON_HIDE = [false, false, true, true, true, false];
                prototype carries it. -->
           <!-- TP-0094 — the empty state is the server's answer for the whole
                filtered set (`total === 0`), not the length of the page in hand. -->
-          <div v-if="list.loaded && list.total === 0" class="td-empty">
+          <div v-if="listEmpty" class="td-empty">
             <span class="td-empty-title" data-i18n="list.emptyRow">{{ $t("list.emptyRow") }}</span>
           </div>
           <!-- A failed list read is this view's own surface: it must not black
@@ -295,7 +343,7 @@ const SKELETON_HIDE = [false, false, true, true, true, false];
       type="button"
       class="btn btn-sm self-center"
       data-list-more
-      :hidden="!more"
+      :hidden="!more || stallFilterActive"
       :disabled="list.loadingMore"
       @click="loadMorePage"
     >

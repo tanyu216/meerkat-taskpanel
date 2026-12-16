@@ -79,6 +79,10 @@ describe("server/task.stall — the derived wire field", () => {
       since: "2026-11-24T09:00:00.000Z",
       next_action: "commit or stash the listed paths",
       paths: [" M README.md"],
+      project_dir: "/repo/app",
+      hold_code: "WORKSPACE_TARGET_BUSY",
+      count: 4,
+      needs_human: true,
     });
     dataOf(await call("PATCH", `/api/v1/tasks/${card.identifier}`, { meta: { stall: marker } }));
 
@@ -88,6 +92,10 @@ describe("server/task.stall — the derived wire field", () => {
       since: "2026-11-24T09:00:00.000Z",
       next_action: "commit or stash the listed paths",
       paths: [" M README.md"],
+      project_dir: "/repo/app",
+      hold_code: "WORKSPACE_TARGET_BUSY",
+      count: 4,
+      needs_human: true,
     });
 
     const list = dataOf(

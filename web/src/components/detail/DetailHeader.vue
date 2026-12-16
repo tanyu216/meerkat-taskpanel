@@ -17,12 +17,21 @@ const props = defineProps({
   kindValue: { type: String, required: true },
   isEvolution: { type: Boolean, default: false },
   stall: { type: Object, default: null },
+  stallNeedsHuman: { type: Boolean, default: true },
+  stallReasonText: { type: String, default: "" },
+  stallDuration: { type: String, default: "" },
+  stallCount: { type: Number, default: null },
+  stallHoldCode: { type: String, default: null },
+  stallProjectDir: { type: String, default: null },
+  stallPaths: { type: Array, default: () => [] },
+  stallNextText: { type: String, default: "" },
+  stallCommand: { type: String, default: "" },
   reopenOpen: { type: Boolean, default: false },
   tabs: { type: Array, required: true },
   activeTab: { type: String, required: true },
 });
 
-const emit = defineEmits(["close", "open-reopen", "select-tab"]);
+const emit = defineEmits(["close", "open-reopen", "select-tab", "copy-text"]);
 
 const tabEls = new Map();
 function setTabRef(name, el) {
@@ -108,6 +117,7 @@ function onTabKeydown(event) {
         v-if="stall"
         class="badge badge-sm td-chip td-stall-chip"
         data-detail-stall-badge
+        :data-stall-human="stallNeedsHuman ? 'true' : 'false'"
         role="status"
         :aria-label="$t('drawer.stall.badge')"
       >
@@ -151,6 +161,66 @@ function onTabKeydown(event) {
       </button>
     </div>
     <h2 id="td-detail-title" class="text-[16px] leading-(--leading-title) font-semibold" data-detail-title>{{ title }}</h2>
+
+    <!-- TP-0392 / TP-0823 — persistent stall action banner in the shared drawer
+         header (below title, above tabs) so it remains visible on every tab. -->
+    <div
+      v-if="stall"
+      class="td-stall"
+      data-detail-stall
+      :data-stall-human="stallNeedsHuman ? 'true' : 'false'"
+      :data-stall-code="stallHoldCode ?? ''"
+      role="status"
+    >
+      <div class="td-stall-head">
+        <span class="td-stall-reason" data-detail-stall-reason>{{ stallReasonText }}</span>
+        <span class="badge badge-xs td-stall-kind" data-detail-stall-kind>
+          {{ stallNeedsHuman ? $t("drawer.stall.kind.human") : $t("drawer.stall.kind.auto") }}
+        </span>
+        <span v-if="stallDuration" class="td-mono td-stall-meta-item" data-detail-stall-duration>
+          {{ $t("drawer.stall.sinceDuration", stallDuration) }}
+        </span>
+        <span v-if="stallCount !== null" class="td-mono td-stall-meta-item" data-detail-stall-count>
+          {{ $t("drawer.stall.retries", stallCount) }}
+        </span>
+        <code v-if="stallHoldCode" class="td-mono td-stall-code" data-detail-stall-code>{{ stallHoldCode }}</code>
+      </div>
+
+      <p v-if="stallNextText" class="td-stall-next" data-detail-stall-next>{{ stallNextText }}</p>
+
+      <div v-if="stallProjectDir" class="td-stall-repo" data-detail-stall-project-dir>
+        <span class="td-stall-label">{{ $t("drawer.stall.projectDir") }}:</span>
+        <code class="td-mono td-stall-path">{{ stallProjectDir }}</code>
+      </div>
+
+      <details
+        v-if="stallPaths.length > 0"
+        class="td-stall-files"
+        data-detail-stall-paths
+        :open="stallPaths.length <= 5"
+      >
+        <summary class="td-stall-files-summary">
+          {{ $t("drawer.stall.pathsSummary", stallPaths.length) }}
+        </summary>
+        <div class="td-stall-paths">
+          <code v-for="(path, index) in stallPaths" :key="`${index}:${path}`">{{ path }}</code>
+        </div>
+      </details>
+
+      <div v-if="stallCommand" class="td-stall-cmd-row" data-detail-stall-command-row>
+        <code class="td-mono td-stall-cmd" data-detail-stall-command>{{ stallCommand }}</code>
+        <button
+          type="button"
+          class="btn btn-ghost btn-xs td-stall-copy"
+          data-detail-stall-copy
+          :aria-label="$t('drawer.stall.copyCommand')"
+          @click="emit('copy-text', stallCommand)"
+        >
+          {{ $t("drawer.stall.copyCommand") }}
+        </button>
+      </div>
+    </div>
+
     <div class="tabs td-drawer-tabs" role="tablist" :aria-label="$t('drawer.tabs.label')" data-detail-tabs @keydown="onTabKeydown">
       <button
         v-for="tab in tabs"

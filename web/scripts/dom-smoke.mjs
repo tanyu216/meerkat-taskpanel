@@ -398,6 +398,10 @@ export function fixtureApi() {
         since: "2026-10-01T00:00:00Z",
         next_action: "commit, stash or clean the listed paths in the target checkout; the next tick retries",
         paths: [" M README.md"],
+        project_dir: "/repo/taskpanel",
+        hold_code: "WORKSPACE_TARGET_BUSY",
+        count: 4,
+        needs_human: true,
       },
     }),
     // M1 · the 「等你回复」card. Its status is the overlay, so it is *listed* under
@@ -2605,6 +2609,71 @@ export async function run() {
       if (!condition) stallFailures.push(detail);
     };
     try {
+      // TP-0823 — card badge + filter pill visibility on the board.
+      const boardStallBefore = await page.evaluate(() => {
+        const card = (id) =>
+          [...document.querySelectorAll("[data-board] [data-card]")].find(
+            (el) => el.getAttribute("data-identifier") === id,
+          );
+        const td9 = card("TD-9");
+        const td6 = card("TD-6");
+        const td9Badge = td9?.querySelector("[data-card-stall]");
+        const filterBtn = document.querySelector("[data-filter-stall]");
+        return {
+          totalCards: document.querySelectorAll("[data-board] [data-card]").length,
+          td9Label: td9Badge?.querySelector("[data-card-stall-label]")?.textContent?.trim() ?? null,
+          td9Title: td9Badge?.getAttribute("title") ?? null,
+          td6HasBadge: td6?.querySelector("[data-card-stall]") !== null,
+          filterCount: filterBtn?.querySelector("[data-filter-stall-count]")?.textContent?.trim() ?? null,
+          filterPressed: filterBtn?.getAttribute("aria-pressed") ?? null,
+        };
+      });
+      stallCheck(
+        boardStallBefore.td9Label === "Landing paused",
+        `TD-9 card badge reads ${JSON.stringify(boardStallBefore.td9Label)}, expected "Landing paused"`,
+      );
+      stallCheck(
+        /1 file/.test(boardStallBefore.td9Title ?? "") && /4 retries/.test(boardStallBefore.td9Title ?? ""),
+        `TD-9 card stall tooltip reads ${JSON.stringify(boardStallBefore.td9Title)}, expected file count and retry count`,
+      );
+      stallCheck(!boardStallBefore.td6HasBadge, "clean card TD-6 rendered a [data-card-stall] badge");
+      stallCheck(
+        boardStallBefore.filterCount === "1" && boardStallBefore.filterPressed === "false",
+        `[data-filter-stall] initial state count=${boardStallBefore.filterCount} pressed=${boardStallBefore.filterPressed}`,
+      );
+
+      // Toggle [data-filter-stall] on -> only TD-9 remains; toggle off -> all cards return.
+      const filtersWereHidden = await page.evaluate(
+        () => document.querySelector("[data-filters]")?.hasAttribute("hidden") ?? false,
+      );
+      if (filtersWereHidden) {
+        await page.click("[data-filter-toggle]");
+        await page.waitForTimeout(100);
+      }
+      await page.click("[data-filter-stall]");
+      await page.waitForTimeout(150);
+      const boardStallFiltered = await page.evaluate(() => ({
+        ids: [...document.querySelectorAll("[data-board] [data-card]")].map((el) => el.getAttribute("data-identifier")),
+        pressed: document.querySelector("[data-filter-stall]")?.getAttribute("aria-pressed") ?? null,
+      }));
+      stallCheck(
+        JSON.stringify(boardStallFiltered.ids) === JSON.stringify(["TD-9"]) && boardStallFiltered.pressed === "true",
+        `[data-filter-stall] filtered cards=${JSON.stringify(boardStallFiltered.ids)} pressed=${boardStallFiltered.pressed}`,
+      );
+      await page.click("[data-filter-stall]");
+      await page.waitForTimeout(150);
+      const boardStallRestored = await page.evaluate(
+        () => document.querySelectorAll("[data-board] [data-card]").length,
+      );
+      stallCheck(
+        boardStallRestored === boardStallBefore.totalCards,
+        `toggling [data-filter-stall] off left ${boardStallRestored} cards, expected ${boardStallBefore.totalCards}`,
+      );
+      if (filtersWereHidden) {
+        await page.click("[data-filter-toggle]");
+        await page.waitForTimeout(100);
+      }
+
       await page.evaluate(() => {
         const card = [...document.querySelectorAll("[data-card]")].find(
           (el) => el.getAttribute("data-identifier") === "TD-9",
@@ -2621,7 +2690,14 @@ export async function run() {
         const badge = document.querySelector("[data-detail-drawer] [data-detail-stall-badge]");
         return {
           present: box !== null,
+          inHeader: box?.closest(".td-drawer-head") !== null,
+          inDetailsPanel: box?.closest('[data-detail-panel="details"]') !== null,
           reason: box?.querySelector("[data-detail-stall-reason]")?.textContent?.trim() ?? null,
+          kind: box?.querySelector("[data-detail-stall-kind]")?.textContent?.trim() ?? null,
+          duration: box?.querySelector("[data-detail-stall-duration]")?.textContent?.trim() ?? null,
+          count: box?.querySelector("[data-detail-stall-count]")?.textContent?.trim() ?? null,
+          code: box?.querySelector("[data-detail-stall-code]")?.textContent?.trim() ?? null,
+          projectDir: box?.querySelector("[data-detail-stall-project-dir]")?.textContent?.trim() ?? null,
           // Verbatim: a porcelain line keeps its two status columns (" M …"),
           // and the notice repeats the record exactly rather than re-formatting
           // the evidence.
@@ -2629,22 +2705,51 @@ export async function run() {
             (el) => el.textContent,
           ),
           next: box?.querySelector("[data-detail-stall-next]")?.textContent?.trim() ?? null,
+          command: box?.querySelector("[data-detail-stall-command]")?.textContent?.trim() ?? null,
+          hasCopy: box?.querySelector("[data-detail-stall-copy]") !== null,
           badge: badge?.querySelector("[data-detail-stall-badge-label]")?.textContent?.trim() ?? null,
           ariaLabel: badge?.getAttribute("aria-label") ?? null,
         };
       });
       stallCheck(stallNotice.present, "TD-9's drawer carries no [data-detail-stall] notice");
       stallCheck(
+        stallNotice.inHeader && !stallNotice.inDetailsPanel,
+        "TD-9's [data-detail-stall] banner must live in .td-drawer-head, not inside the Details tab",
+      );
+      stallCheck(
         stallNotice.reason === "Landing paused",
         `the stall reason reads ${JSON.stringify(stallNotice.reason)}, expected "Landing paused"`,
+      );
+      stallCheck(
+        stallNotice.kind === "Needs action",
+        `the stall intervention tag reads ${JSON.stringify(stallNotice.kind)}, expected "Needs action"`,
+      );
+      stallCheck(Boolean(stallNotice.duration), "the stall banner omitted elapsed duration");
+      stallCheck(
+        stallNotice.count === "4 retries",
+        `the stall retry count reads ${JSON.stringify(stallNotice.count)}, expected "4 retries"`,
+      );
+      stallCheck(
+        stallNotice.code === "WORKSPACE_TARGET_BUSY",
+        `the stall hold code reads ${JSON.stringify(stallNotice.code)}, expected "WORKSPACE_TARGET_BUSY"`,
+      );
+      stallCheck(
+        (stallNotice.projectDir ?? "").includes("/repo/taskpanel"),
+        `the stall project_dir reads ${JSON.stringify(stallNotice.projectDir)}, expected /repo/taskpanel`,
       );
       stallCheck(
         JSON.stringify(stallNotice.paths) === JSON.stringify([" M README.md"]),
         `the stall paths are ${JSON.stringify(stallNotice.paths)}, expected [" M README.md"]`,
       );
       stallCheck(
-        /commit, stash or clean/.test(stallNotice.next ?? ""),
-        `the next step reads ${JSON.stringify(stallNotice.next)}, expected the loop's sentence`,
+        /commit, stash or clean/.test(stallNotice.next ?? "") &&
+          /integration branch/i.test(stallNotice.next ?? "") &&
+          /Do not manually move/i.test(stallNotice.next ?? ""),
+        `the next step reads ${JSON.stringify(stallNotice.next)}, expected localized WORKSPACE_TARGET_BUSY guidance`,
+      );
+      stallCheck(
+        stallNotice.command === "cd /repo/taskpanel && git status" && stallNotice.hasCopy,
+        `the stall command reads ${JSON.stringify(stallNotice.command)} (copy=${stallNotice.hasCopy})`,
       );
       stallCheck(
         stallNotice.badge === "Stalled",
@@ -2654,6 +2759,46 @@ export async function run() {
         stallNotice.ariaLabel === "Stalled",
         `the head badge's aria-label is ${JSON.stringify(stallNotice.ariaLabel)}, expected "Stalled"`,
       );
+
+      // Switching to the Activity tab keeps the header stall banner visible.
+      await page.click('[data-detail-drawer] [data-detail-tab="activity"]');
+      await page.waitForTimeout(100);
+      const stallOnActivityTab = await page.evaluate(() => {
+        const box = document.querySelector("[data-detail-drawer] [data-detail-stall]");
+        return {
+          painted: !!box && box.getClientRects().length > 0,
+          activeTab: document.querySelector('[data-detail-drawer] [data-detail-tab][aria-selected="true"]')?.getAttribute("data-detail-tab") ?? null,
+        };
+      });
+      stallCheck(
+        stallOnActivityTab.activeTab === "activity" && stallOnActivityTab.painted,
+        `[data-detail-stall] must stay visible on the Activity tab (tab=${stallOnActivityTab.activeTab}, painted=${stallOnActivityTab.painted})`,
+      );
+
+      // Language switch (zh) updates drawer banner, card badge, and filter pill live; then restore en.
+      await page.evaluate(() => document.querySelector('[data-lang-option="zh"]')?.click());
+      await page.waitForTimeout(120);
+      const stallZh = await page.evaluate(() => ({
+        reason: document.querySelector("[data-detail-drawer] [data-detail-stall-reason]")?.textContent?.trim() ?? null,
+        kind: document.querySelector("[data-detail-drawer] [data-detail-stall-kind]")?.textContent?.trim() ?? null,
+        next: document.querySelector("[data-detail-drawer] [data-detail-stall-next]")?.textContent?.trim() ?? null,
+        cardLabel: document.querySelector('[data-board] [data-card][data-identifier="TD-9"] [data-card-stall-label]')?.textContent?.trim() ?? null,
+        filterText: document.querySelector("[data-filter-stall-text]")?.textContent?.trim() ?? null,
+      }));
+      stallCheck(
+        stallZh.reason === "落地暂停" && stallZh.kind === "需人工介入",
+        `zh stall header reads reason=${JSON.stringify(stallZh.reason)} kind=${JSON.stringify(stallZh.kind)}`,
+      );
+      stallCheck(
+        /非合入分支/.test(stallZh.next ?? "") && /请勿手动移动卡片状态/.test(stallZh.next ?? ""),
+        `zh guidance reads ${JSON.stringify(stallZh.next)}`,
+      );
+      stallCheck(
+        stallZh.cardLabel === "落地暂停" && stallZh.filterText === "已卡住",
+        `zh board stall reads card=${JSON.stringify(stallZh.cardLabel)} filter=${JSON.stringify(stallZh.filterText)}`,
+      );
+      await page.evaluate(() => document.querySelector('[data-lang-option="en"]')?.click());
+      await page.waitForTimeout(120);
 
       // The subtraction: an unmarked card has neither marker.
       await page.evaluate(() => {
@@ -2695,6 +2840,24 @@ export async function run() {
         laterTopBorder: topBorders.at(1) ?? null,
       };
     });
+    // TP-0823 — list row stall badge visibility on TD-9 (and absent on TD-6).
+    const listStall = await page.evaluate(() => {
+      const row = (id) =>
+        [...document.querySelectorAll("[data-list-rows] [data-list-row]")].find(
+          (el) => el.getAttribute("data-identifier") === id,
+        );
+      const td9Badge = row("TD-9")?.querySelector("[data-list-stall]");
+      return {
+        td9Label: td9Badge?.querySelector("[data-list-stall-label]")?.textContent?.trim() ?? null,
+        td9Title: td9Badge?.getAttribute("title") ?? null,
+        td6HasBadge: row("TD-6")?.querySelector("[data-list-stall]") !== null,
+      };
+    });
+    stallCheck(
+      listStall.td9Label === "Landing paused" && /1 file/.test(listStall.td9Title ?? ""),
+      `list view TD-9 stall badge reads label=${JSON.stringify(listStall.td9Label)} title=${JSON.stringify(listStall.td9Title)}`,
+    );
+    stallCheck(!listStall.td6HasBadge, "list view clean row TD-6 rendered a [data-list-stall] badge");
 
     /* TP-0094 — the list is a **server-paged** reading of its own.
      *
@@ -6706,6 +6869,8 @@ export async function run() {
         // TP-0234 — the bar's fifth field, Kind.
         "[data-filter-kind]",
         "[data-filter-label]",
+        // TP-0823 — stalled quick-filter & abnormal count entry.
+        "[data-filter-stall]",
         "[data-filter-clear]",
         "[data-filter-count]",
       ];
@@ -7076,7 +7241,7 @@ export async function run() {
       const childHook = (el) => {
         for (const hook of ["data-filter-assignee", "data-filter-priority",
           "data-filter-status", "data-filter-kind", "data-filter-label",
-          "data-filter-clear", "data-filter-count"]) {
+          "data-filter-stall", "data-filter-clear", "data-filter-count"]) {
           if (el.hasAttribute(hook)) return hook;
         }
         return el.tagName.toLowerCase();
@@ -7381,7 +7546,7 @@ export async function run() {
     r11Check(restR11.pressedOptions.length === 1 && restR11.pressedOptions[0] === "all", `at rest aria-pressed=${restR11.pressedOptions.join(",")}`);
     r11Check(restR11.statusDismiss === true, "[data-filter-status] must join the light-dismiss membership");
     r11Check(
-      JSON.stringify(restR11.barOrder) === JSON.stringify(["data-filter-assignee", "data-filter-priority", "data-filter-status", "data-filter-kind", "data-filter-label", "data-filter-clear", "data-filter-count"]),
+      JSON.stringify(restR11.barOrder) === JSON.stringify(["data-filter-assignee", "data-filter-priority", "data-filter-status", "data-filter-kind", "data-filter-label", "data-filter-stall", "data-filter-clear", "data-filter-count"]),
       `bar order ${restR11.barOrder.join(" · ")}`,
     );
     // R13 修订 A1/A2 — the roster items, one name button each, no `x` at all.

@@ -74,11 +74,26 @@ export function stallNotifyKey(record) {
 /** The compact JSON string persisted as `meta.stall` and projected by the wire. */
 export function stallMetaValue(record) {
   const paths = Array.isArray(record?.paths) ? record.paths.map(String) : [];
+  const projectDir =
+    typeof record?.project_dir === "string" && record.project_dir.trim() !== ""
+      ? record.project_dir.trim()
+      : null;
+  const holdCode =
+    typeof record?.hold_code === "string" && record.hold_code.trim() !== ""
+      ? record.hold_code.trim()
+      : null;
+  const rawCount = Number(record?.count);
+  const count = Number.isInteger(rawCount) && rawCount > 0 ? rawCount : null;
+  const needsHuman = typeof record?.needs_human === "boolean" ? record.needs_human : null;
   return JSON.stringify({
     reason: String(record?.reason ?? "unknown_stall"),
     since: typeof record?.since === "string" ? record.since : null,
     next_action: typeof record?.next_action === "string" ? record.next_action : null,
     ...(paths.length === 0 ? {} : { paths }),
+    ...(projectDir === null ? {} : { project_dir: projectDir }),
+    ...(holdCode === null ? {} : { hold_code: holdCode }),
+    ...(count === null ? {} : { count }),
+    ...(needsHuman === null ? {} : { needs_human: needsHuman }),
   });
 }
 
@@ -139,8 +154,27 @@ export function announceStalls(input) {
     const ref = String(record?.identifier ?? "");
     if (ref === "") continue;
     const key = stallNotifyKey(record);
-    if (ledger.cards[ref]?.key === key) continue;
-    const marker = invoke(["issue", "meta", ref, "--meta", `stall=${stallMetaValue(record)}`]);
+    const metaValue = stallMetaValue(record);
+    const existing = ledger.cards[ref];
+    if (existing?.key === key) {
+      // Same (card, round, reason): never duplicate the card comment, but keep
+      // `meta.stall` fresh when structured context (retry count, paths,
+      // `needs_human`) moves across ticks.
+      if (existing.meta !== undefined && existing.meta !== metaValue) {
+        const refreshed = invoke(["issue", "meta", ref, "--meta", `stall=${metaValue}`]);
+        if (!refreshed.ok) {
+          log(
+            `stall: could not refresh stall metadata on ${ref} (${refreshed.error ?? UNKNOWN_VALUE}) — the next tick retries`,
+            { level: "warn" },
+          );
+          continue;
+        }
+        ledger.cards[ref] = { ...existing, meta: metaValue };
+        dirty = true;
+      }
+      continue;
+    }
+    const marker = invoke(["issue", "meta", ref, "--meta", `stall=${metaValue}`]);
     if (!marker.ok) {
       log(
         `stall: could not mark ${ref} as stalled (${marker.error ?? UNKNOWN_VALUE}) — the next tick retries`,
@@ -164,6 +198,7 @@ export function announceStalls(input) {
       round: Number(record?.round ?? 1),
       reason: String(record?.reason ?? "unknown_stall"),
       key,
+      meta: metaValue,
       notified_at: isoNow(now),
     };
     commented += 1;

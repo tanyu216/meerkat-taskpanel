@@ -43,6 +43,17 @@ import { acceptanceRowsFor, deliverySummaryOf } from "../lib/acceptance.js";
 import { activityLine, relativeTime } from "../lib/activity.js";
 import { attachmentRows } from "../lib/attachments.js";
 import {
+  stallCount as stallCountOf,
+  stallDurationText as formatStallDuration,
+  stallGuidanceText,
+  stallHoldCode as stallHoldCodeOf,
+  stallInspectCommand,
+  stallNeedsHuman as stallNeedsHumanOf,
+  stallPathsOf,
+  stallProjectDir as stallProjectDirOf,
+  stallShortReasonText,
+} from "../lib/stall.js";
+import {
   ACCEPTANCE_MODE,
   COMMENT_KIND,
   PRIORITY,
@@ -172,15 +183,15 @@ export function createDetailStore() {
   const labelNames = computed(() => task.value?.labels ?? []);
 
   const stall = computed(() => task.value?.stall ?? null);
-  const stallReasonText = computed(() => {
-    const reason = stall.value?.reason ?? "";
-    if (reason === "") return "";
-    const key = `drawer.stall.reason.${reason}`;
-    const text = t(key);
-    return text === key ? reason : text;
-  });
-  const stallPaths = computed(() => (Array.isArray(stall.value?.paths) ? stall.value.paths : []));
-  const stallNextText = computed(() => stall.value?.next_action ?? "");
+  const stallNeedsHuman = computed(() => stallNeedsHumanOf(stall.value));
+  const stallReasonText = computed(() => stallShortReasonText(stall.value, t));
+  const stallDuration = computed(() => formatStallDuration(stall.value?.since, t));
+  const stallCount = computed(() => stallCountOf(stall.value));
+  const stallHoldCode = computed(() => stallHoldCodeOf(stall.value));
+  const stallProjectDir = computed(() => stallProjectDirOf(stall.value));
+  const stallPaths = computed(() => stallPathsOf(stall.value));
+  const stallNextText = computed(() => stallGuidanceText(stall.value, t));
+  const stallCommand = computed(() => stallInspectCommand(stall.value));
 
   const attachments = computed(() => attachmentRows(detail.value?.attachments));
   const readonly = computed(() => status.value === STATUS.DONE || status.value === STATUS.CANCELED);
@@ -799,9 +810,15 @@ export function createDetailStore() {
     activities,
     labelNames,
     stall,
+    stallNeedsHuman,
     stallReasonText,
+    stallDuration,
+    stallCount,
+    stallHoldCode,
+    stallProjectDir,
     stallPaths,
     stallNextText,
+    stallCommand,
     attachments,
     readonly,
     canEditAssignee,

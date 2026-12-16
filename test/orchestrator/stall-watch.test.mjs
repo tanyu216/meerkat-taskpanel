@@ -70,7 +70,56 @@ describe("planStalls — the reason taxonomy", () => {
     assert.equal(record.reason, "landing_hold");
     assert.deepEqual(record.paths, [" M README.md"]);
     assert.equal(record.since, ago(3 * 60 * 60_000));
+    assert.equal(record.project_dir, "/p");
+    assert.equal(record.hold_code, "WORKSPACE_TARGET_BUSY");
+    assert.equal(record.count, 4);
+    assert.equal(record.needs_human, true);
     assert.match(record.next_action, /commit, stash or clean/i);
+  });
+
+  it("distinguishes human-intervention stalls from self-healing merge conflicts", () => {
+    const conflictHold = {
+      identifier: "P-1",
+      round: 1,
+      kind: "conflict",
+      code: "WORKSPACE_MERGE_CONFLICT",
+      project_dir: "/repo/app",
+      conflicts: ["src/index.mjs"],
+      first_at: ago(10 * 60_000),
+      last_at: ago(60_000),
+      count: 1,
+    };
+    const original = task({ identifier: "P-1", status: "in_review" });
+    const activeResolution = task({
+      identifier: "P-9",
+      status: "in_progress",
+      live_session: true,
+      meta: { landing_resolution_of: "P-1" },
+    });
+    const [autoResolving] = plan([original, activeResolution], { landingHolds: [conflictHold] });
+    assert.equal(autoResolving.reason, "landing_hold");
+    assert.equal(autoResolving.project_dir, "/repo/app");
+    assert.equal(autoResolving.hold_code, "WORKSPACE_MERGE_CONFLICT");
+    assert.equal(autoResolving.count, 1);
+    assert.equal(autoResolving.needs_human, false, "active conflict resolution card marks the stall as system-handled");
+    assert.deepEqual(autoResolving.paths, ["src/index.mjs"]);
+
+    const doneResolution = task({
+      identifier: "P-9",
+      status: "done",
+      meta: { landing_resolution_of: "P-1" },
+    });
+    const [withoutActiveResolution] = plan([original, doneResolution], { landingHolds: [conflictHold] });
+    assert.equal(
+      withoutActiveResolution.needs_human,
+      true,
+      "a conflict hold with no active resolution card needs human attention",
+    );
+
+    const [awaiting] = plan([task({ status: "awaiting" })]);
+    assert.equal(awaiting.needs_human, true);
+    const [decision] = plan([task({ status: "blocked", blocked_reason: "decision", blocked_at: ago(4 * 60 * 60_000) })]);
+    assert.equal(decision.needs_human, true);
   });
 
   it("names a delivered-but-unapplied review past its own bound, and only then", () => {
@@ -244,7 +293,35 @@ describe("planStalls — the reason taxonomy", () => {
 });
 
 describe("stallOf — the wire projection of meta.stall", () => {
-  it("returns the stored record, and null when the card carries none", () => {
+  it("returns the stored record with structured landing context, and null when the card carries none", () => {
+    assert.deepEqual(
+      stallOf(
+        task({
+          meta: {
+            stall: JSON.stringify({
+              reason: "landing_hold",
+              since: "2026-11-24T09:00:00.000Z",
+              next_action: "clean it",
+              paths: [" M a.txt"],
+              project_dir: "/repo/app",
+              hold_code: "WORKSPACE_TARGET_BUSY",
+              count: 4,
+              needs_human: true,
+            }),
+          },
+        }),
+      ),
+      {
+        reason: "landing_hold",
+        since: "2026-11-24T09:00:00.000Z",
+        next_action: "clean it",
+        paths: [" M a.txt"],
+        project_dir: "/repo/app",
+        hold_code: "WORKSPACE_TARGET_BUSY",
+        count: 4,
+        needs_human: true,
+      },
+    );
     assert.deepEqual(
       stallOf(
         task({
@@ -263,7 +340,42 @@ describe("stallOf — the wire projection of meta.stall", () => {
         since: "2026-11-24T09:00:00.000Z",
         next_action: "clean it",
         paths: [" M a.txt"],
+        project_dir: null,
+        hold_code: null,
+        count: null,
+        needs_human: true,
       },
+      "legacy markers without structured landing fields default cleanly",
+    );
+    assert.equal(
+      stallOf(
+        task({
+          meta: {
+            stall: JSON.stringify({
+              reason: "landing_hold",
+              hold_code: "WORKSPACE_MERGE_CONFLICT",
+              count: 0,
+            }),
+          },
+        }),
+      ).needs_human,
+      false,
+      "merge conflict without explicit needs_human defaults to auto-resolving",
+    );
+    assert.equal(
+      stallOf(
+        task({
+          meta: {
+            stall: JSON.stringify({
+              reason: "landing_hold",
+              hold_code: "WORKSPACE_MERGE_CONFLICT",
+              count: 0,
+            }),
+          },
+        }),
+      ).count,
+      null,
+      "non-positive count reads as null",
     );
     assert.equal(stallOf(task()), null, "no marker, null");
     assert.equal(stallOf(task({ meta: { stall: "" } })), null, "an empty marker is clear");
@@ -327,6 +439,49 @@ describe("announceStalls — one note per (card, round, reason)", () => {
     });
     assert.equal(result.commented, 0);
     assert.deepEqual(second.calls, [], "no second comment, no second meta write");
+  });
+
+  it("refreshes meta.stall when landing_hold count or needs_human changes without adding a duplicate comment", () => {
+    const dir = tempDir();
+    const hold = (count) => ({
+      identifier: "P-1",
+      round: 1,
+      kind: "dirty",
+      code: "WORKSPACE_TARGET_BUSY",
+      project_dir: "/repo/app",
+      dirty: [" M README.md"],
+      first_at: ago(30 * 60_000),
+      last_at: ago(60_000),
+      count,
+    });
+    const first = sentinel();
+    const r1 = announceStalls({
+      invoke: first.invoke,
+      stateDir: dir,
+      records: plan([task({ status: "in_review" })], { landingHolds: [hold(3)] }),
+      now: NOW,
+    });
+    assert.equal(r1.commented, 1);
+    const meta1 = first.calls.find((args) => args[1] === "meta");
+    const parsed1 = JSON.parse(meta1[meta1.indexOf("--meta") + 1].slice("stall=".length));
+    assert.equal(parsed1.project_dir, "/repo/app");
+    assert.equal(parsed1.hold_code, "WORKSPACE_TARGET_BUSY");
+    assert.equal(parsed1.count, 3);
+    assert.equal(parsed1.needs_human, true);
+
+    const second = sentinel();
+    const r2 = announceStalls({
+      invoke: second.invoke,
+      stateDir: dir,
+      records: plan([task({ status: "in_review" })], { landingHolds: [hold(4)] }),
+      now: NOW + 60_000,
+    });
+    assert.equal(r2.commented, 0, "no duplicate comment on retry count bump");
+    assert.equal(second.calls.filter((args) => args[1] === "add").length, 0);
+    const meta2 = second.calls.find((args) => args[1] === "meta");
+    assert.ok(meta2, "meta.stall is refreshed with the updated retry count");
+    const parsed2 = JSON.parse(meta2[meta2.indexOf("--meta") + 1].slice("stall=".length));
+    assert.equal(parsed2.count, 4);
   });
 
   it("speaks again for a new round or a new reason", () => {
