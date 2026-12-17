@@ -465,16 +465,34 @@ describe("supervisor status — the host CPU gate", () => {
       now: () => NOW,
       run: noUnits(),
       cpuPct: 94,
+      diskFreeGb: 20,
     });
-    assert.deepEqual(over.host, { cpu_pct: 94, cpu_pause_pct: 90, cpu_paused: true });
+    assert.deepEqual(over.host, {
+      cpu_pct: 94,
+      cpu_pause_pct: 90,
+      cpu_paused: true,
+      disk_free_gb: 20,
+      disk_pause_free_gb: 2,
+      disk_resume_free_gb: 4,
+      disk_paused: false,
+    });
 
     const under = probeSupervisor(optsFor(dir), {
       isAlive: () => false,
       now: () => NOW,
       run: noUnits(),
       cpuPct: 41,
+      diskFreeGb: 20,
     });
-    assert.deepEqual(under.host, { cpu_pct: 41, cpu_pause_pct: 90, cpu_paused: false });
+    assert.deepEqual(under.host, {
+      cpu_pct: 41,
+      cpu_pause_pct: 90,
+      cpu_paused: false,
+      disk_free_gb: 20,
+      disk_pause_free_gb: 2,
+      disk_resume_free_gb: 4,
+      disk_paused: false,
+    });
 
     // Not sampled: console/doctor reuse the probe without a reading, and a
     // missing reading is null, never a fabricated zero.
@@ -482,8 +500,80 @@ describe("supervisor status — the host CPU gate", () => {
       isAlive: () => false,
       now: () => NOW,
       run: noUnits(),
+      diskFreeGb: null,
     });
-    assert.deepEqual(unsampled.host, { cpu_pct: null, cpu_pause_pct: 90, cpu_paused: false });
+    assert.deepEqual(unsampled.host, {
+      cpu_pct: null,
+      cpu_pause_pct: 90,
+      cpu_paused: false,
+      disk_free_gb: null,
+      disk_pause_free_gb: 2,
+      disk_resume_free_gb: 4,
+      disk_paused: false,
+    });
+  });
+
+  it("reports disk low-water backpressure and hysteresis in host state and human output", async () => {
+    const dir = tempDir();
+    const opts = parseArgs(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      {
+        HOME: dir,
+        MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB: "2",
+        MEERKAT_TASKPANEL_DISK_RESUME_FREE_GB: "4",
+      },
+    );
+    const low = probeSupervisor(opts, {
+      isAlive: () => false,
+      now: () => NOW,
+      run: noUnits(),
+      cpuPct: 30,
+      diskFreeGb: 1.5,
+    });
+    assert.equal(low.host.disk_free_gb, 1.5);
+    assert.equal(low.host.disk_pause_free_gb, 2);
+    assert.equal(low.host.disk_resume_free_gb, 4);
+    assert.equal(low.host.disk_paused, true);
+
+    // Persisted disk-gate pause keeps disk_paused=true inside hysteresis band [2, 4)
+    writeFileSync(join(dir, "disk-gate.json"), JSON.stringify({ version: 1, paused: true }));
+    const inBand = probeSupervisor(opts, {
+      isAlive: () => false,
+      now: () => NOW,
+      run: noUnits(),
+      cpuPct: 30,
+      diskFreeGb: 3.2,
+    });
+    assert.equal(inBand.host.disk_paused, true);
+
+    const recovered = probeSupervisor(opts, {
+      isAlive: () => false,
+      now: () => NOW,
+      run: noUnits(),
+      cpuPct: 30,
+      diskFreeGb: 4.5,
+    });
+    assert.equal(recovered.host.disk_paused, false);
+
+    const out = [];
+    const code = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      { isAlive: () => false, now: () => NOW, run: noUnits(), cpuPct: 30, diskFreeGb: 1.5 },
+      { out: (text) => out.push(text), err: () => {} },
+    );
+    assert.equal(code, 0);
+    assert.match(out.join(""), /^ {2}disk: {6}disk 1\.5GB free \(pause < 2GB, resume >= 4GB\) — paused$/m);
   });
 
   it("uses the configured threshold in both the verdict and the report", async () => {

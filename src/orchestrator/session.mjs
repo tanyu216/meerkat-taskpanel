@@ -48,6 +48,7 @@ import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 import { isAbsoluteForPlatform } from "../foundation/fs-atomic.mjs";
 import { createCpuSampler } from "../foundation/host-cpu.mjs";
+import { checkDiskGate, isEnospcError, isTransientIoError, readDiskFreeGb } from "../foundation/host-disk.mjs";
 import { acquireFileLock, releaseFileLock } from "../foundation/file-lock.mjs";
 import {
   loadRoles,
@@ -229,8 +230,11 @@ import {
   CPU_SAMPLE_WINDOW_MS,
   DEAD_ROW_SCAN_MS,
   DEFAULT_CPU_PAUSE_PCT,
+  DEFAULT_DISK_PAUSE_FREE_GB,
+  DEFAULT_DISK_RESUME_FREE_GB,
   DELIVERY_OUTCOME,
   DISPATCH_REJECT_REASON,
+  ENOSPC_PROBE_BACKOFF_MS,
   LEDGER_STATUS,
   OPENER_TIMEOUT_MS,
   ORPHAN_SCAN_MS,
@@ -242,6 +246,7 @@ import {
   QUEUE_STATUS,
   SESSION_DEFAULTS,
   SESSION_LOCK_FILE,
+  SETTLEMENT_RETRY_BACKOFF_MS,
   STATE_FILES,
   STALE_CLAIM_FALLBACK_MS,
   STOP_DRAIN_MS,
@@ -458,6 +463,12 @@ export function poolStatus(input = {}) {
     phase: verdict.phase,
     heartbeatAgeMs: verdict.heartbeatAgeMs,
     startAgeMs: verdict.startAgeMs,
+    ...(value.enospcCircuit && typeof value.enospcCircuit === "object"
+      ? { enospcCircuit: value.enospcCircuit }
+      : {}),
+    ...(Number.isInteger(value.pendingSettlements)
+      ? { pendingSettlements: value.pendingSettlements }
+      : {}),
   };
 }
 
@@ -565,6 +576,32 @@ export function createSessionPool(input = {}) {
   const getTurnIdleMs = () => Number(opts.turnIdleMs ?? SESSION_DEFAULTS.turnIdleMs);
   const getTurnToolMs = () => Number(opts.turnToolMs ?? SESSION_DEFAULTS.turnToolMs);
   const getCpuPausePct = () => Number(opts.cpuPausePct ?? DEFAULT_CPU_PAUSE_PCT);
+  const getDiskPauseFreeGb = () => Number(opts.diskPauseFreeGb ?? DEFAULT_DISK_PAUSE_FREE_GB);
+  const getDiskResumeFreeGb = () => Number(opts.diskResumeFreeGb ?? DEFAULT_DISK_RESUME_FREE_GB);
+  const readDiskFree =
+    typeof input.readDiskFreeGb === "function"
+      ? () => input.readDiskFreeGb(stateDir)
+      : typeof opts.readDiskFreeGb === "function"
+        ? () => opts.readDiskFreeGb(stateDir)
+        : input.diskFreeGb !== undefined
+          ? () => input.diskFreeGb
+          : opts.diskFreeGb !== undefined
+            ? () => opts.diskFreeGb
+            : () => readDiskFreeGb(stateDir);
+  const storeFs = input.fs ?? opts.fs ?? undefined;
+  const storeOpts = storeFs ? { fs: storeFs } : {};
+  const settlementRetryBackoffMs =
+    Array.isArray(input.settlementRetryBackoffMs) && input.settlementRetryBackoffMs.length > 0
+      ? input.settlementRetryBackoffMs
+      : SETTLEMENT_RETRY_BACKOFF_MS;
+  const enospcProbeBackoffMs =
+    Array.isArray(input.enospcProbeBackoffMs) && input.enospcProbeBackoffMs.length > 0
+      ? input.enospcProbeBackoffMs
+      : Number.isFinite(input.enospcProbeMs) && input.enospcProbeMs > 0
+        ? [Number(input.enospcProbeMs)]
+        : ENOSPC_PROBE_BACKOFF_MS;
+  const backoffFor = (attempt, ladder) =>
+    ladder[Math.min(Math.max(0, attempt - 1), ladder.length - 1)];
   const skillModeFor = typeof input.skillModeFor === "function" ? input.skillModeFor : skillLoadMode;
   // TP-0278 — the whole-host CPU gate. One reading per planning pass; the
   // threshold is a percentage of the machine, and an unreadable reading opens
@@ -578,6 +615,30 @@ export function createSessionPool(input = {}) {
         : createCpuSampler({ windowMs: CPU_SAMPLE_WINDOW_MS });
   // Set while the gate holds; the resume line reports how long it held.
   let cpuPausedSince = null;
+  let diskPausedSince = null;
+  let lastDiskGate = {
+    paused: false,
+    freeGb: null,
+    pauseFreeGb: getDiskPauseFreeGb(),
+    resumeFreeGb: getDiskResumeFreeGb(),
+  };
+  let stateDirty = false;
+  let ledgerDirty = false;
+  let lastStateWriteEnospc = false;
+  let lastLedgerWriteEnospc = false;
+  // TP-0828 — ENOSPC circuit breaker: trips on disk-full write failures to stop
+  // 1 s write/log storms and probes disk recovery at low frequency before
+  // prioritizing `pendingSettlements` replay.
+  const enospcCircuit = {
+    open: false,
+    openedAt: null,
+    nextProbeAt: null,
+    probeFailures: 0,
+    trips: 0,
+    lastError: null,
+    lastCode: null,
+  };
+  let probingEnospc = false;
 
   // One session's kind environment: the kind's own `bin/` leads PATH so its
   // `taskctl` shim (which bakes `--actor-kind`) is the one a tool call finds, and
@@ -654,7 +715,69 @@ export function createSessionPool(input = {}) {
   const inFlightCards = new Set();
   const inFlightKeys = new Set();
   let settlementChain = Promise.resolve();
-  const pendingSettlements = new Set();
+  const activeSettlements = new Set();
+  // TP-0828 — in-memory retry queue for card settlements whose durable queue
+  // write failed (ENOSPC or transient I/O / lock failure). Replayed with
+  // backoff (and prioritized immediately on ENOSPC recovery) until settled.
+  const pendingSettlements = new Map();
+  let drainingPendingSettlements = false;
+
+  const pendingSettlementRowIds = () =>
+    [...pendingSettlements.values()].map((entry) => String(entry.rowId));
+  const pendingSettlementKeys = () =>
+    [...pendingSettlements.values()].map((entry) => String(entry.key));
+  const pendingSettlementCards = () =>
+    new Set([...pendingSettlements.values()].map((entry) => String(entry.card)));
+
+  function openEnospcCircuit({ reason, code = "ENOSPC", source = "write" }) {
+    enospcCircuit.lastError = String(reason ?? "ENOSPC");
+    enospcCircuit.lastCode = typeof code === "string" && code !== "" ? code : "ENOSPC";
+    stateDirty = true;
+    if (enospcCircuit.open) return;
+    enospcCircuit.open = true;
+    enospcCircuit.openedAt = now();
+    enospcCircuit.probeFailures = 0;
+    enospcCircuit.trips += 1;
+    const probeMs = backoffFor(1, enospcProbeBackoffMs);
+    enospcCircuit.nextProbeAt = now() + probeMs;
+    if (diskPausedSince === null) diskPausedSince = now();
+    lastDiskGate = {
+      ...lastDiskGate,
+      paused: true,
+    };
+    log(
+      `session: ENOSPC circuit breaker opened (${source}: ${enospcCircuit.lastError}) — ` +
+        `throttling disk writes; next recovery probe in ${probeMs}ms`,
+      {
+        level: "error",
+        event: "enospc_circuit_opened",
+        source,
+        reason: enospcCircuit.lastError,
+        code: enospcCircuit.lastCode,
+        probeMs,
+        pendingSettlements: pendingSettlements.size,
+      },
+    );
+  }
+
+  function advanceEnospcProbe(reason, freeGb) {
+    enospcCircuit.probeFailures += 1;
+    const probeMs = backoffFor(enospcCircuit.probeFailures + 1, enospcProbeBackoffMs);
+    enospcCircuit.nextProbeAt = now() + probeMs;
+    log(
+      `session: ENOSPC recovery probe still blocked (${reason}, free ${
+        freeGb === null ? UNKNOWN_VALUE : `${freeGb}GB`
+      }) — next probe in ${probeMs}ms`,
+      {
+        level: "debug",
+        event: "enospc_probe_deferred",
+        reason,
+        freeGb,
+        probeMs,
+        pendingSettlements: pendingSettlements.size,
+      },
+    );
+  }
 
   /** A token is process-local and unique; a queue row id is not (requeue). */
   const registerDispatch = ({ rowId, key, card }) => {
@@ -677,6 +800,10 @@ export function createSessionPool(input = {}) {
 
   const releaseDispatch = (job) => {
     for (const token of job.tokens ?? []) releaseDispatchToken(token);
+    if (enospcCircuit.open) {
+      stateDirty = true;
+      return;
+    }
     persistState();
   };
 
@@ -1174,7 +1301,7 @@ export function createSessionPool(input = {}) {
     };
   }
 
-  const persistState = () => {
+  const persistState = (options = {}) => {
     // A stopped pool that no longer holds the lock must not publish: an
     // abandoned in-flight tick resumes after shutdown, and its state write
     // would clobber a new pool's file.
@@ -1202,6 +1329,13 @@ export function createSessionPool(input = {}) {
         closedAt: null,
       };
     }
+    state.projects = projects;
+    // TP-0828 — while the ENOSPC circuit breaker is open, suppress routine
+    // writes and error-log storms; keep in-memory state dirty for the probe.
+    if (enospcCircuit.open && options.fromProbe !== true) {
+      stateDirty = true;
+      return false;
+    }
     const next = {
       // 3 — worker sessions. The question lane is unchanged; a poll from this
       // release only enqueues question rows when the live pool advertises the
@@ -1226,23 +1360,43 @@ export function createSessionPool(input = {}) {
       controlMode,
       managedPids: activeManagedPids(),
       orphanScan: { ...orphanStats },
+      enospcCircuit: {
+        open: enospcCircuit.open,
+        openedAt: enospcCircuit.openedAt === null ? null : new Date(enospcCircuit.openedAt).toISOString(),
+        trips: enospcCircuit.trips,
+        lastCode: enospcCircuit.lastCode,
+      },
+      pendingSettlements: pendingSettlements.size,
       projects,
     };
-    state.projects = projects;
-    const written = writeJsonFile(sessionsFile(stateDir), next);
+    const written = writeJsonFile(sessionsFile(stateDir), next, storeFs);
     if (!written.ok) {
-      // TP-0347 — a full disk or an I/O error is reported, not thrown, so the
-      // heartbeat's `catch` never sees it. The write boundary is the one place
-      // that knows the failure: record it once, with its reason and errno,
-      // instead of a bare line (TS-32 — one record per incident).
-      log(`session: could not write state: ${written.error}`, {
-        level: "error",
-        event: "pool_heartbeat_failed",
-        reason: written.error,
-        code: written.code ?? null,
-      });
+      stateDirty = true;
+      lastStateWriteEnospc = isEnospcError(written);
+      if (options.suppressFailureLog !== true) {
+        // TP-0347 — a full disk or an I/O error is reported, not thrown, so the
+        // heartbeat's `catch` never sees it. The write boundary is the one place
+        // that knows the failure: record it once, with its reason and errno,
+        // instead of a bare line (TS-32 — one record per incident).
+        log(`session: could not write state: ${written.error}`, {
+          level: "error",
+          event: "pool_heartbeat_failed",
+          reason: written.error,
+          code: written.code ?? null,
+        });
+      }
+      if (lastStateWriteEnospc && options.fromProbe !== true) {
+        openEnospcCircuit({
+          reason: written.error,
+          code: written.code ?? "ENOSPC",
+          source: "sessions.state.json",
+        });
+      }
+      return false;
     }
-    return written.ok;
+    stateDirty = false;
+    lastStateWriteEnospc = false;
+    return true;
   };
 
   /** @param {string} key */
@@ -1900,9 +2054,33 @@ export function createSessionPool(input = {}) {
     }
   }
 
-  function writeLedgerState() {
-    const written = writeLedger(stateDir, ledger);
-    if (!written.ok) log(`session: could not write ledger: ${written.error}`);
+  function writeLedgerState(options = {}) {
+    if (enospcCircuit.open && options.fromProbe !== true) {
+      ledgerDirty = true;
+      return false;
+    }
+    const written = writeLedger(stateDir, ledger, storeOpts);
+    if (!written.ok) {
+      ledgerDirty = true;
+      lastLedgerWriteEnospc = isEnospcError(written);
+      if (options.suppressFailureLog !== true) {
+        log(`session: could not write ledger: ${written.error}`, {
+          level: "error",
+          code: written.code ?? null,
+        });
+      }
+      if (lastLedgerWriteEnospc && options.fromProbe !== true) {
+        openEnospcCircuit({
+          reason: written.error,
+          code: written.code ?? "ENOSPC",
+          source: "subagents.state.json",
+        });
+      }
+      return false;
+    }
+    ledgerDirty = false;
+    lastLedgerWriteEnospc = false;
+    return true;
   }
 
   /**
@@ -2264,6 +2442,7 @@ export function createSessionPool(input = {}) {
     closeBoardSession,
     settleAnalytics,
     boardSession,
+    fs: storeFs,
   });
 
   /**
@@ -2311,6 +2490,72 @@ export function createSessionPool(input = {}) {
     return true;
   }
 
+  /**
+   * TP-0828 — host disk low-water hysteresis gate. Mirrors `cpuGatePaused`:
+   * only blocks *starting* new sessions/turns; in-flight turns, settlements,
+   * `pendingSettlements` replay, interrupts, and recovery are untouched.
+   *
+   * @param {number} pendingRows
+   * @returns {boolean}
+   */
+  function diskGatePaused(pendingRows) {
+    const pauseFreeGb = getDiskPauseFreeGb();
+    const rawResumeFreeGb = getDiskResumeFreeGb();
+    const resumeFreeGb = pauseFreeGb > 0 ? Math.max(pauseFreeGb, rawResumeFreeGb) : rawResumeFreeGb;
+    const verdict = checkDiskGate({
+      stateDir,
+      pauseFreeGb,
+      resumeFreeGb,
+      readFreeGb: readDiskFree,
+      previouslyPaused: diskPausedSince !== null,
+      enospcOpen: enospcCircuit.open,
+      persist: !enospcCircuit.open,
+      now,
+    });
+    lastDiskGate = verdict;
+    const freeText = verdict.freeGb === null ? UNKNOWN_VALUE : `${verdict.freeGb}GB`;
+    if (!verdict.paused) {
+      if (diskPausedSince !== null || verdict.transition === "resumed") {
+        const pausedMs = diskPausedSince === null ? 0 : Math.max(0, now() - diskPausedSince);
+        diskPausedSince = null;
+        log(
+          `session: disk gate resumed (free ${freeText} >= ${verdict.resumeFreeGb}GB) — ` +
+            `dispatching again (paused_ms ${pausedMs}, ${pendingRows} row(s) pending)`,
+          {
+            level: "info",
+            event: "disk_gate_resumed",
+            freeGb: verdict.freeGb,
+            pauseFreeGb: verdict.pauseFreeGb,
+            resumeFreeGb: verdict.resumeFreeGb,
+            pausedMs,
+          },
+        );
+      }
+      return false;
+    }
+    if (diskPausedSince === null) {
+      diskPausedSince = now();
+      log(
+        `session: disk gate paused (free ${freeText} < ${verdict.pauseFreeGb}GB, ` +
+          `resume >= ${verdict.resumeFreeGb}GB) — no new sessions`,
+        {
+          level: "warn",
+          event: "disk_gate_paused",
+          freeGb: verdict.freeGb,
+          pauseFreeGb: verdict.pauseFreeGb,
+          resumeFreeGb: verdict.resumeFreeGb,
+        },
+      );
+    } else {
+      log(
+        `session: disk gate held (free ${freeText}, resume >= ${verdict.resumeFreeGb}GB) — ` +
+          `${pendingRows} row(s) pending, ${Math.max(0, now() - diskPausedSince)}ms paused`,
+        { level: "debug", event: "disk_gate_held" },
+      );
+    }
+    return true;
+  }
+
   const { routeQuestions, routeQuestionsNow } = createQuestionLane({
     opts,
     stateDir,
@@ -2320,6 +2565,7 @@ export function createSessionPool(input = {}) {
     now,
     log,
     cpuGatePaused,
+    diskGatePaused,
     ensureSession,
     closeEntry,
     ensureOpener,
@@ -2343,6 +2589,9 @@ export function createSessionPool(input = {}) {
    * @returns {Promise<{ok: boolean, error?: string, jobs: object[], sends: Promise<unknown>[]}>}
    */
   async function planCards() {
+    if (enospcCircuit.open) {
+      return { ok: true, jobs: [], sends: [] };
+    }
     const workerRecords = readWorkerSessions(stateDir).workers;
     const recovered = recoverStaleCards(stateDir, {
       isAlive,
@@ -2357,7 +2606,12 @@ export function createSessionPool(input = {}) {
         row.worker_key !== "" &&
         workerRecords[row.worker_key] !== undefined &&
         workerRecords[row.worker_key].blocked !== true,
+      ...storeOpts,
     });
+    if (recovered.ok === false && isEnospcError(recovered)) {
+      openEnospcCircuit({ reason: recovered.error, code: recovered.code ?? "ENOSPC", source: "recoverStaleCards" });
+      return { ok: true, jobs: [], sends: [] };
+    }
     // A silent requeue hides a dead worker; one line, only when something moved.
     if (recovered.recovered > 0) {
       log(`session: recovered ${recovered.recovered} stale claim(s)`, { level: "debug" });
@@ -2378,7 +2632,11 @@ export function createSessionPool(input = {}) {
     }
     // The queue is a work list, not a log: a terminal row is dropped after its
     // retention, and the board's card remains the durable record.
-    pruneCards(stateDir, { now: now() });
+    const pruned = pruneCards(stateDir, { now: now(), ...storeOpts });
+    if (pruned.ok === false && isEnospcError(pruned)) {
+      openEnospcCircuit({ reason: pruned.error, code: pruned.code ?? "ENOSPC", source: "pruneCards" });
+      return { ok: true, jobs: [], sends: [] };
+    }
     retireLegacyDispatched(stateDir);
     let read = readCards(stateDir);
     if (read.error !== null) {
@@ -2386,12 +2644,12 @@ export function createSessionPool(input = {}) {
       return { ok: false, error: read.error, jobs: [], sends: [] };
     }
     const pending = read.value.cards.filter((card) => card.status === QUEUE_STATUS.PENDING);
-    // TP-0278 — the gate sits after recovery/prune and before any session opens
-    // or any row is claimed: a paused pass leaves every row `pending` with its
-    // counters untouched, and touches neither in-flight turns nor the
-    // settlement chain. The reading is taken on every pass — even an empty
-    // queue — so a pause/resume transition is never delayed by an idle board.
+    // TP-0278 / TP-0828 — both host gates sit after recovery/prune and before
+    // any session opens or any row is claimed: a paused pass leaves every row
+    // `pending` with its counters untouched, and touches neither in-flight
+    // turns nor the settlement chain.
     const cpuPaused = cpuGatePaused(pending.length);
+    const diskPaused = diskGatePaused(pending.length);
     if (pending.length === 0) {
       return { ok: true, jobs: [], sends: [] };
     }
@@ -2410,7 +2668,7 @@ export function createSessionPool(input = {}) {
     if (handoffRows.length === 0) {
       return { ok: true, jobs: [], sends: [] };
     }
-    if (cpuPaused) {
+    if (cpuPaused || diskPaused) {
       // Nothing is claimed and no session is opened; the rows wait here with
       // `attempts`/`recoveries` unchanged — a pause is not a failed attempt.
       return { ok: true, jobs: [], sends: [] };
@@ -2506,7 +2764,7 @@ export function createSessionPool(input = {}) {
       // card whose turn is in flight (any round, any queue row) must not get a
       // second one. This guard binds before the per-key `busy` check: an r1
       // turn in flight holds the card, not merely its worker key.
-      if (cardInFlight(cards[0].card)) {
+      if (cardInFlight(cards[0].card) || pendingSettlementCards().has(String(cards[0].card ?? ""))) {
         log(`session: card ${cards[0].card} has a turn in flight — leaving its handoff pending`);
         continue;
       }
@@ -3349,7 +3607,24 @@ export function createSessionPool(input = {}) {
     return Number(result.updated ?? 0) > 0 && !isStaleCasResult(result);
   }
 
+  /**
+   * Apply one finished job to the ledger, the queue and the session record.
+   * Returns `{ dispatched, retryable?, error?, code? }`: `retryable: true`
+   * signals that the durable queue mutation failed (ENOSPC or transient I/O /
+   * lock failure) so the caller retains the job in `pendingSettlements` instead
+   * of dropping it.
+   *
+   * @param {object} job
+   * @param {{status: "fulfilled", value: unknown} | {status: "rejected", reason: unknown}} settledJob
+   * @returns {Promise<{dispatched: number, retryable?: boolean, error?: string|null, code?: string|null}>}
+   */
   async function settleOneJob(job, settledJob) {
+    const retryableFail = (error, code = null) => ({
+      dispatched: 0,
+      retryable: true,
+      error: String(error ?? "settlement persistence failed"),
+      code: code ?? null,
+    });
     let dispatched = 0;
     const { dir, lane, entry, cards: batch } = job;
     const row = batch[0];
@@ -3363,20 +3638,26 @@ export function createSessionPool(input = {}) {
     // have finalized the row; this path is the one that runs when the adapter
     // settled first.
     if (job.entry?.interrupted === true || entry.interrupted === true || isRowInterrupted(row)) {
-      settleInterrupted(row, job.entry ?? entry);
-      return dispatched;
+      const done = settleInterrupted(row, job.entry ?? entry);
+      if (done?.ok !== true) return retryableFail(done?.error, done?.code);
+      return { dispatched };
     }
     if (settledJob.status === "rejected") {
       const error = String(settledJob.reason?.message ?? settledJob.reason ?? "card turn failed");
       // A rejection can race the interrupt: re-check the token before it
       // spends an attempt.
       if (job.entry?.interrupted === true || entry.interrupted === true || isRowInterrupted(row)) {
-        settleInterrupted(row, job.entry ?? entry);
-        return dispatched;
+        const done = settleInterrupted(row, job.entry ?? entry);
+        if (done?.ok !== true) return retryableFail(done?.error, done?.code);
+        return { dispatched };
       }
       let stale = false;
       for (const failedCard of batch) {
         const res = await settleFailedHandoff(failedCard, lane === "reviewer", error);
+        if (res.ioFailed === true) {
+          entry.worker.status = "idle";
+          return retryableFail(res.error, res.code);
+        }
         if (res.stale === true) stale = true;
       }
       entry.worker.status = "idle";
@@ -3388,7 +3669,7 @@ export function createSessionPool(input = {}) {
           await closeEntry(entry, { dropSession: false, boardStatus: SESSION_STATUS.FAILED });
         }
       }
-      return dispatched;
+      return { dispatched };
     }
     const { outcome, plan = null, inPlaceReran = false } = settledJob.value;
     // BM-08 — a stale dispatch that lost its generation fence before turn start
@@ -3399,7 +3680,7 @@ export function createSessionPool(input = {}) {
         entry.worker.status = "idle";
       }
       persistState();
-      return dispatched;
+      return { dispatched };
     }
     // BM-08 — fail-closed when `startCardDispatch` could not verify the fence
     // (lock contention or queue read/write failure): no turn was sent, the card
@@ -3409,8 +3690,16 @@ export function createSessionPool(input = {}) {
       const released = resumeCards(stateDir, [row.id], {
         ...dispatchFenceOf(row),
         error,
+        ...storeOpts,
       });
-      if (released.ok === true && (released.resumed > 0 || released.failed > 0)) {
+      if (released.ok !== true) {
+        entry.busy = false;
+        if (entry.worker !== undefined && entry.worker !== null) {
+          entry.worker.status = "idle";
+        }
+        return retryableFail(released.error, released.code);
+      }
+      if (released.resumed > 0 || released.failed > 0) {
         closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
       }
       entry.busy = false;
@@ -3419,7 +3708,7 @@ export function createSessionPool(input = {}) {
         entry.worker.lastError = error;
       }
       if (!isStaleCasResult(released)) persistState();
-      return dispatched;
+      return { dispatched };
     }
     if (outcome?.ok === true) {
       // A review turn's whole deliverable is the verdict, so a "successful"
@@ -3431,12 +3720,13 @@ export function createSessionPool(input = {}) {
           const error = "review turn ended without delivering a verdict";
           const settleRes = await settleFailedHandoff(row, true, error);
           entry.worker.status = "idle";
+          if (settleRes.ioFailed === true) return retryableFail(settleRes.error, settleRes.code);
           if (settleRes.stale !== true) {
             entry.worker.lastError = error;
             closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
             persistState();
           }
-          return dispatched;
+          return { dispatched };
         }
       }
       // P7 — a worker turn's deliverable is the card's move: delivered
@@ -3463,12 +3753,13 @@ export function createSessionPool(input = {}) {
             const error = "worker turn ended without delivering or asking";
             const settleRes = await settleFailedHandoff(row, false, error);
             entry.worker.status = "idle";
+            if (settleRes.ioFailed === true) return retryableFail(settleRes.error, settleRes.code);
             if (settleRes.stale !== true) {
               entry.worker.lastError = error;
               closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
               persistState();
             }
-            return dispatched;
+            return { dispatched };
           }
         }
       }
@@ -3487,25 +3778,23 @@ export function createSessionPool(input = {}) {
           sessionKey: job.key,
           actorKind: opts.actorKind,
         },
+        ...storeOpts,
       });
       if (walked.ok !== true) {
-        log(`session: ${job.key} could not walk its queue row terminal: ${walked.error ?? "unknown error"}`, {
-          level: "error",
-        });
+        entry.worker.status = "idle";
+        return retryableFail(walked.error, walked.code);
       }
       // BM-08 — if queue CAS rejected our completion (stale generation or already
       // settled), never overwrite the ledger or close the newer generation's board session.
       if (!completedOwnRow(walked, row.id)) {
-        if (walked.ok === true) {
-          log(
-            `session: ${row.card} stale or already-settled completion skipped (gen ${row.dispatch_gen ?? 0}, updated=${walked.updated ?? 0}, stale=${walked.staleIds?.length ?? 0})`,
-            { level: "warn", event: "stale_dispatch_settle_skipped", card: row.card, gen: row.dispatch_gen ?? 0 },
-          );
-        }
+        log(
+          `session: ${row.card} stale or already-settled completion skipped (gen ${row.dispatch_gen ?? 0}, updated=${walked.updated ?? 0}, stale=${walked.staleIds?.length ?? 0})`,
+          { level: "warn", event: "stale_dispatch_settle_skipped", card: row.card, gen: row.dispatch_gen ?? 0 },
+        );
         entry.worker.status = "idle";
-        return dispatched;
+        return { dispatched };
       }
-      appendWorkerTurn(stateDir, job.key, { kind: "result", text: String(outcome.result ?? "") });
+      appendWorkerTurn(stateDir, job.key, { kind: "result", text: String(outcome.result ?? "") }, storeOpts);
       ledger = upsertSubagent(ledger, {
         sessionKey: job.key,
         lane: review ? "reviewer" : ROLE_LANE.WORKER,
@@ -3532,7 +3821,7 @@ export function createSessionPool(input = {}) {
       dispatched += 1;
       persistState();
       writeLedgerState();
-      return dispatched;
+      return { dispatched };
     }
     const error = String(outcome?.error ?? `${review ? "review" : ROLE_LANE.WORKER} turn failed`);
     const failureReason = classifyTurnError(outcome ?? error);
@@ -3562,7 +3851,10 @@ export function createSessionPool(input = {}) {
           { resumeRejected },
         );
         entry.worker.status = "idle";
-        if (transientSettle.stale === true) return dispatched;
+        if (transientSettle.ioFailed === true) {
+          return retryableFail(transientSettle.error, transientSettle.code);
+        }
+        if (transientSettle.stale === true) return { dispatched };
         entry.worker.lastError = error;
         // At the crash-recovery bound the card is parked; the conversation that
         // produced the clean exit must not be resumed. Below it the session is
@@ -3573,7 +3865,7 @@ export function createSessionPool(input = {}) {
           analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED),
         });
         persistState();
-        return dispatched;
+        return { dispatched };
       }
       if (review) {
         // A review has no question lane of its own: the session record is not
@@ -3587,7 +3879,10 @@ export function createSessionPool(input = {}) {
           { resumeRejected },
         );
         entry.worker.status = "idle";
-        if (failedSettle.stale === true) return dispatched;
+        if (failedSettle.ioFailed === true) {
+          return retryableFail(failedSettle.error, failedSettle.code);
+        }
+        if (failedSettle.stale === true) return { dispatched };
         if (poison.poisoned) retireEntrySession(entry, activeSessionId, poison.reason);
         entry.worker.lastError = error;
         await closeEntry(entry, {
@@ -3596,7 +3891,7 @@ export function createSessionPool(input = {}) {
           analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED),
         });
         persistState();
-        return dispatched;
+        return { dispatched };
       }
       // TP-0576 — the row walks terminal and `parkCard` holds the card below;
       // the record lets a crash between the two redeliver the hold.
@@ -3614,14 +3909,19 @@ export function createSessionPool(input = {}) {
             blockedReason: BLOCKED_REASON.RESOURCE,
           },
         },
+        ...storeOpts,
       });
+      if (walked.ok !== true) {
+        entry.worker.status = "idle";
+        return retryableFail(walked.error, walked.code);
+      }
       if (!completedOwnRow(walked, row.id)) {
         log(
           `session: worker ${row.card} stale or unwalked failed-resume skipped (gen ${row.dispatch_gen ?? 0}, ok=${walked.ok}, updated=${walked.updated ?? 0}, stale=${walked.staleIds?.length ?? 0})`,
           { level: "warn", event: "stale_dispatch_settle_skipped", card: row.card, gen: row.dispatch_gen ?? 0 },
         );
         entry.worker.status = "idle";
-        return dispatched;
+        return { dispatched };
       }
       if (poison.poisoned) retireEntrySession(entry, activeSessionId, poison.reason);
       entry.worker.lastError = error;
@@ -3635,7 +3935,7 @@ export function createSessionPool(input = {}) {
       parkCard(row.card, error);
       closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
       persistState();
-      return dispatched;
+      return { dispatched };
     }
     let stillWorkable = true;
     let staleSettlement = false;
@@ -3651,7 +3951,12 @@ export function createSessionPool(input = {}) {
           ...dispatchFenceOf(row),
           status: QUEUE_STATUS.DONE,
           error: `not re-dispatched: card is ${live.status}`,
+          ...storeOpts,
         });
+        if (walked.ok !== true) {
+          entry.worker.status = "idle";
+          return retryableFail(walked.error, walked.code);
+        }
         staleSettlement = !completedOwnRow(walked, row.id);
         entry.worker.status = "idle";
         stillWorkable = false;
@@ -3662,9 +3967,13 @@ export function createSessionPool(input = {}) {
         }
       }
     }
-    let settleResult = { terminal: false, stale: false };
+    let settleResult = { terminal: false, stale: false, ioFailed: false };
     if (stillWorkable) {
       settleResult = await settleFailedHandoff(row, review, error, outcome, { resumeRejected });
+      if (settleResult.ioFailed === true) {
+        entry.worker.status = "idle";
+        return retryableFail(settleResult.error, settleResult.code);
+      }
       if (settleResult.stale === true) staleSettlement = true;
     }
     if (staleSettlement) {
@@ -3673,7 +3982,7 @@ export function createSessionPool(input = {}) {
         { level: "warn", event: "stale_dispatch_settle_skipped", card: row.card, gen: row.dispatch_gen ?? 0 },
       );
       entry.worker.status = "idle";
-      return dispatched;
+      return { dispatched };
     }
     if (poison.poisoned) {
       retireEntrySession(entry, activeSessionId, poison.reason);
@@ -3698,7 +4007,290 @@ export function createSessionPool(input = {}) {
     entry.worker.status = "idle";
     entry.worker.lastError = error;
     persistState();
-    return dispatched;
+    return { dispatched };
+  }
+
+  /** Build a stable deduplication key for a deferred settlement entry. */
+  function pendingSettlementKey(job) {
+    const row = job?.cards?.[0] ?? null;
+    const rowId = String(row?.id ?? job?.key ?? "unknown");
+    const gen = Number(row?.dispatch_gen ?? 0);
+    return `${rowId}:${gen}`;
+  }
+
+  /**
+   * Retain a failed card settlement in the in-memory `pendingSettlements`
+   * queue for backoff retry (and trip the ENOSPC circuit breaker on disk-full).
+   */
+  function enqueuePendingSettlement(job, settledJob, failure) {
+    const row = job?.cards?.[0] ?? null;
+    const id = pendingSettlementKey(job);
+    const card = String(row?.card ?? job?.key ?? "");
+    const rowId = String(row?.id ?? "");
+    const error = String(failure?.error ?? "settlement persistence failed");
+    const code = typeof failure?.code === "string" && failure.code !== "" ? failure.code : null;
+    const enospc = isEnospcError({ error, code });
+    const existing = pendingSettlements.get(id);
+    const attempts = (existing?.attempts ?? 0) + 1;
+    const delayMs = backoffFor(attempts, settlementRetryBackoffMs);
+    const record = {
+      id,
+      rowId,
+      card,
+      key: job.key,
+      job,
+      settledJob,
+      attempts,
+      enqueuedAt: existing?.enqueuedAt ?? now(),
+      nextRetryAt: now() + delayMs,
+      lastError: error,
+      lastCode: code,
+      enospc,
+    };
+    pendingSettlements.set(id, record);
+    if (existing === undefined) {
+      log(
+        `session: deferred settlement for ${card || job.key} (row ${rowId || "?"}) into pendingSettlements: ${error}`,
+        {
+          level: enospc ? "error" : "warn",
+          event: "settlement_deferred",
+          card,
+          rowId,
+          code,
+          enospc,
+          retryInMs: delayMs,
+          pendingSettlements: pendingSettlements.size,
+        },
+      );
+    }
+    if (enospc) {
+      openEnospcCircuit({ reason: error, code: code ?? "ENOSPC", source: `settlement:${card || job.key}` });
+    }
+    return record;
+  }
+
+  /**
+   * Execute one settlement attempt and classify persistence errors into
+   * `pendingSettlements` (never dropping a finished card turn on I/O failure).
+   */
+  async function runSettlementAttempt(job, settledJob, options = {}) {
+    const isRetry = options.isRetry === true;
+    try {
+      const outcome = await settleOneJob(job, settledJob);
+      if (outcome?.retryable === true) {
+        const enospc = isEnospcError(outcome);
+        if (!isRetry) {
+          enqueuePendingSettlement(job, settledJob, outcome);
+        }
+        return {
+          settled: false,
+          dispatched: 0,
+          error: outcome.error ?? "settlement persistence failed",
+          code: outcome.code ?? null,
+          enospc,
+        };
+      }
+      return {
+        settled: true,
+        dispatched: Number(outcome?.dispatched ?? 0),
+        error: null,
+        code: null,
+        enospc: false,
+      };
+    } catch (err) {
+      const error = err?.message ?? String(err);
+      const code = err?.code ?? null;
+      const enospc = isEnospcError(err);
+      if (enospc || isTransientIoError(err)) {
+        if (!isRetry) {
+          enqueuePendingSettlement(job, settledJob, { error, code });
+        }
+        return { settled: false, dispatched: 0, error, code, enospc };
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Replay due entries from the in-memory `pendingSettlements` queue in FIFO
+   * order. Idempotent under BM-08's generation fence and terminal transitions.
+   */
+  async function drainPendingSettlements(options = {}) {
+    const force = options.force === true;
+    const fromProbe = options.fromProbe === true;
+    if (drainingPendingSettlements || pendingSettlements.size === 0) {
+      return {
+        ok: true,
+        replayed: 0,
+        remaining: pendingSettlements.size,
+        enospc: false,
+      };
+    }
+    if (enospcCircuit.open && !fromProbe) {
+      return {
+        ok: false,
+        replayed: 0,
+        remaining: pendingSettlements.size,
+        enospc: true,
+      };
+    }
+    drainingPendingSettlements = true;
+    let replayed = 0;
+    let hitEnospc = false;
+    try {
+      for (const item of [...pendingSettlements.values()]) {
+        if (!force && item.nextRetryAt > now()) continue;
+        const result = await runSettlementAttempt(item.job, item.settledJob, { isRetry: true });
+        if (result.settled === true) {
+          pendingSettlements.delete(item.id);
+          replayed += 1;
+          log(
+            `session: pending settlement replayed for ${item.card || item.key} (row ${item.rowId}, after ${item.attempts} deferred attempt(s))`,
+            {
+              level: "info",
+              event: "settlement_replayed",
+              card: item.card,
+              rowId: item.rowId,
+              attempts: item.attempts,
+              remaining: pendingSettlements.size,
+            },
+          );
+          continue;
+        }
+        item.attempts += 1;
+        item.lastError = result.error;
+        item.lastCode = result.code;
+        item.enospc = result.enospc;
+        if (result.enospc) {
+          hitEnospc = true;
+          if (!fromProbe) {
+            openEnospcCircuit({
+              reason: result.error,
+              code: result.code ?? "ENOSPC",
+              source: `settlement_replay:${item.card || item.key}`,
+            });
+          }
+          break;
+        }
+        const delayMs = backoffFor(item.attempts, settlementRetryBackoffMs);
+        item.nextRetryAt = now() + delayMs;
+        log(
+          `session: pending settlement retry #${item.attempts} deferred for ${item.card || item.key}: ${result.error}`,
+          {
+            level: "debug",
+            event: "settlement_retry_deferred",
+            card: item.card,
+            rowId: item.rowId,
+            code: result.code,
+            retryInMs: delayMs,
+          },
+        );
+      }
+      if (replayed > 0 && !hitEnospc && !enospcCircuit.open) {
+        ledger = prune(ledger, { now: now() });
+        writeLedgerState({ fromProbe });
+        persistState({ fromProbe });
+      }
+      return {
+        ok: !hitEnospc && pendingSettlements.size === 0,
+        replayed,
+        remaining: pendingSettlements.size,
+        enospc: hitEnospc,
+      };
+    } finally {
+      drainingPendingSettlements = false;
+    }
+  }
+
+  /**
+   * Low-frequency ENOSPC recovery probe: checks free disk space first (zero
+   * writes while still below `diskResumeFreeGb`), then prioritizes replaying
+   * `pendingSettlements` and flushing dirty state/ledger before closing the
+   * circuit breaker and resuming normal scheduling.
+   */
+  async function probeEnospcRecovery() {
+    if (!enospcCircuit.open) {
+      return { ok: true, open: false, replayed: 0, freeGb: lastDiskGate.freeGb };
+    }
+    if (probingEnospc) {
+      return { ok: false, open: true, replayed: 0, freeGb: lastDiskGate.freeGb };
+    }
+    probingEnospc = true;
+    try {
+      const pauseGb = getDiskPauseFreeGb();
+      const rawResumeGb = getDiskResumeFreeGb();
+      const resumeGb = pauseGb > 0 ? Math.max(pauseGb, rawResumeGb) : rawResumeGb;
+      let freeGb = null;
+      try {
+        const sampled = readDiskFree();
+        freeGb =
+          sampled !== null && sampled !== undefined && Number.isFinite(Number(sampled)) && Number(sampled) >= 0
+            ? Number(sampled)
+            : null;
+      } catch {
+        freeGb = null;
+      }
+      if (freeGb !== null && pauseGb > 0 && freeGb < resumeGb) {
+        lastDiskGate = { paused: true, freeGb, pauseFreeGb: pauseGb, resumeFreeGb: resumeGb };
+        advanceEnospcProbe("below_resume_watermark", freeGb);
+        return { ok: false, open: true, replayed: 0, freeGb };
+      }
+
+      // Priority 1: replay pendingSettlements before resuming any new dispatch.
+      let replayed = 0;
+      if (pendingSettlements.size > 0) {
+        const drained = await drainPendingSettlements({ force: true, fromProbe: true });
+        replayed = drained.replayed;
+        if (drained.enospc) {
+          advanceEnospcProbe("settlement_enospc", freeGb);
+          return { ok: false, open: true, replayed, freeGb };
+        }
+      }
+
+      // Priority 2: verify `sessions.state.json` is writable and flush dirty state.
+      const stateOk = persistState({ suppressFailureLog: true, fromProbe: true });
+      if (!stateOk && lastStateWriteEnospc) {
+        advanceEnospcProbe("state_write_enospc", freeGb);
+        return { ok: false, open: true, replayed, freeGb };
+      }
+
+      // Priority 3: flush dirty subagent ledger if needed.
+      if (ledgerDirty) {
+        const ledgerOk = writeLedgerState({ suppressFailureLog: true, fromProbe: true });
+        if (!ledgerOk && lastLedgerWriteEnospc) {
+          advanceEnospcProbe("ledger_write_enospc", freeGb);
+          return { ok: false, open: true, replayed, freeGb };
+        }
+      }
+
+      // Recovery confirmed — close circuit breaker and publish clean state!
+      const durationMs = Math.max(0, now() - (enospcCircuit.openedAt ?? now()));
+      enospcCircuit.open = false;
+      enospcCircuit.openedAt = null;
+      enospcCircuit.nextProbeAt = null;
+      enospcCircuit.probeFailures = 0;
+      enospcCircuit.lastError = null;
+      enospcCircuit.lastCode = null;
+      diskGatePaused(0);
+      persistState({ suppressFailureLog: true });
+      if (ledgerDirty) writeLedgerState({ suppressFailureLog: true });
+      log(
+        `session: ENOSPC circuit breaker closed after ${durationMs}ms` +
+          (replayed > 0 ? ` — replayed ${replayed} pending settlement(s)` : "") +
+          (freeGb !== null ? ` (free ${freeGb}GB)` : ""),
+        {
+          level: "info",
+          event: "enospc_circuit_closed",
+          durationMs,
+          replayed,
+          freeGb,
+          remainingPendingSettlements: pendingSettlements.size,
+        },
+      );
+      return { ok: true, open: false, replayed, freeGb };
+    } finally {
+      probingEnospc = false;
+    }
   }
 
   /** Turn a send promise into the settled shape `settleOneJob` reads. */
@@ -3718,7 +4310,8 @@ export function createSessionPool(input = {}) {
     let dispatched = 0;
     for (let index = 0; index < jobs.length; index += 1) {
       try {
-        dispatched += await settleOneJob(jobs[index], settled[index]);
+        const res = await runSettlementAttempt(jobs[index], settled[index]);
+        dispatched += res.dispatched;
       } finally {
         releaseDispatch(jobs[index]);
       }
@@ -3740,7 +4333,8 @@ export function createSessionPool(input = {}) {
         const link = settlementChain
           .then(async () => {
             try {
-              return await settleOneJob(job, settled);
+              const res = await runSettlementAttempt(job, settled);
+              return res.dispatched;
             } finally {
               releaseDispatch(job);
             }
@@ -3758,8 +4352,8 @@ export function createSessionPool(input = {}) {
         settlementChain = link;
         return link;
       });
-      pendingSettlements.add(done);
-      void done.finally(() => pendingSettlements.delete(done));
+      activeSettlements.add(done);
+      void done.finally(() => activeSettlements.delete(done));
     });
   }
 
@@ -3775,10 +4369,13 @@ export function createSessionPool(input = {}) {
   }
 
   async function evictIdle() {
+    const deferredKeys = new Set(pendingSettlementKeys());
     for (const entry of [...sessions.values()]) {
       if (entry.busy === true) continue;
       // TP-0275 — the turn may be between claim and send (`busy` not set yet).
       if (inFlightKeys.has(entry.key)) continue;
+      // TP-0828 — keep sessions whose settlement is awaiting retry intact.
+      if (deferredKeys.has(entry.key)) continue;
       if (isWorkerKey(entry.key)) {
         if (entry.worker?.status === "running") continue;
         const dir = entry.worker?.worktree ?? entry.cwd;
@@ -3895,6 +4492,9 @@ export function createSessionPool(input = {}) {
     // claim cycle, so this turn must not spend an attempt.
     if (isRowInterrupted(row)) {
       const done = settleInterrupted(row, sessions.get(row.worker_key));
+      if (done?.ok !== true) {
+        return { terminal: false, stale: false, ioFailed: true, error: done?.error, code: done?.code ?? null };
+      }
       return { terminal: true, stale: isStaleCasResult(done) };
     }
     const label = review ? "review " : "worker ";
@@ -3909,15 +4509,27 @@ export function createSessionPool(input = {}) {
       // unreadable board never moves a card, and the stale-claim recovery
       // owns the claim instead.
       const live = revalidateCard === null ? null : await revalidateCard({ card: row.card, row });
-      const closed = { ...dispatchFenceOf(row), status: QUEUE_STATUS.FAILED, error, failureReason: reason };
+      const closed = {
+        ...dispatchFenceOf(row),
+        status: QUEUE_STATUS.FAILED,
+        error,
+        failureReason: reason,
+        ...storeOpts,
+      };
       if (live?.ok === true && live.status !== STATUS_IN_PROGRESS) {
         const walked = completeCards(stateDir, [row.id], closed);
+        if (walked.ok !== true) {
+          return { terminal: false, stale: false, ioFailed: true, error: walked.error, code: walked.code ?? null };
+        }
         if (!completedOwnRow(walked, row.id)) return { terminal: false, stale: true };
         log(`session: ${label}${row.card} is ${live.status} after a ${reason} failure — row failed, card not held`);
         return { terminal: true, stale: false };
       }
       if (live?.ok === false) {
         const walked = completeCards(stateDir, [row.id], closed);
+        if (walked.ok !== true) {
+          return { terminal: false, stale: false, ioFailed: true, error: walked.error, code: walked.code ?? null };
+        }
         if (!completedOwnRow(walked, row.id)) return { terminal: false, stale: true };
         log(
           `session: ${label}${row.card} failed (${reason}) and could not be re-checked — row failed, the stale-claim recovery owns the claim`,
@@ -3926,6 +4538,9 @@ export function createSessionPool(input = {}) {
         return { terminal: true, stale: false };
       }
       const walked = completeCards(stateDir, [row.id], closed);
+      if (walked.ok !== true) {
+        return { terminal: false, stale: false, ioFailed: true, error: walked.error, code: walked.code ?? null };
+      }
       if (!completedOwnRow(walked, row.id)) {
         log(
           `session: ${label}${row.card} stale or unwalked ${reason} failure skipped (gen ${row.dispatch_gen ?? 0}, ok=${walked.ok}, updated=${walked.updated ?? 0}, stale=${walked.staleIds?.length ?? 0})`,
@@ -3963,12 +4578,16 @@ export function createSessionPool(input = {}) {
         report: error,
         hold: { code: "HANDOFF_FAILED", blockedReason: BLOCKED_REASON.RESOURCE },
       },
+      ...storeOpts,
     });
     if (result.ok !== true) {
-      log(`session: ${label}${row.card} could not record the failure: ${result.error ?? "unknown error"}`, {
-        level: "error",
-      });
-      return { terminal: false, stale: false };
+      return {
+        terminal: false,
+        stale: false,
+        ioFailed: true,
+        error: result.error ?? "unknown error",
+        code: result.code ?? null,
+      };
     }
     if (isStaleCasResult(result)) {
       log(`session: ${label}${row.card} stale failure requeue skipped (gen ${row.dispatch_gen ?? 0})`, {
@@ -4028,6 +4647,9 @@ export function createSessionPool(input = {}) {
     // neither an attempt nor a recovery.
     if (isRowInterrupted(row)) {
       const done = settleInterrupted(row, sessions.get(row.worker_key));
+      if (done?.ok !== true) {
+        return { terminal: false, stale: false, ioFailed: true, error: done?.error, code: done?.code ?? null };
+      }
       return { terminal: true, stale: isStaleCasResult(done) };
     }
     const label = review ? "review " : "worker ";
@@ -4036,13 +4658,16 @@ export function createSessionPool(input = {}) {
       error,
       failureReason: classifyTurnError(outcome ?? error),
       resumeRejected: options.resumeRejected ?? null,
+      ...storeOpts,
     });
     if (result.ok !== true) {
-      log(
-        `session: ${label}${row.card} could not record the clean exit: ${result.error ?? "unknown error"}`,
-        { level: "error" },
-      );
-      return { terminal: false, stale: false };
+      return {
+        terminal: false,
+        stale: false,
+        ioFailed: true,
+        error: result.error ?? "unknown error",
+        code: result.code ?? null,
+      };
     }
     if (isStaleCasResult(result)) {
       log(`session: ${label}${row.card} stale clean-exit resume skipped (gen ${row.dispatch_gen ?? 0})`, {
@@ -4396,7 +5021,7 @@ export function createSessionPool(input = {}) {
      * @returns {ReturnType<typeof recoverDeadRows>}
      */
     recoverDeadRowsNow() {
-      if (!started) {
+      if (!started || enospcCircuit.open) {
         return {
           ok: true,
           scanned: 0,
@@ -4406,10 +5031,14 @@ export function createSessionPool(input = {}) {
           parked: 0,
           failed: [],
           error: null,
+          ...(enospcCircuit.open ? { enospcPaused: true } : {}),
         };
       }
-      const skipIds = [...inFlightJobs.values()].map((job) => String(job.rowId));
-      const skipKeys = [...inFlightKeys];
+      const skipIds = [
+        ...[...inFlightJobs.values()].map((job) => String(job.rowId)),
+        ...pendingSettlementRowIds(),
+      ];
+      const skipKeys = [...inFlightKeys, ...pendingSettlementKeys()];
       for (const [key, entry] of sessions) {
         if (entry.busy === true) skipKeys.push(key);
       }
@@ -4418,7 +5047,16 @@ export function createSessionPool(input = {}) {
         poolPid: process.pid,
         skipIds,
         skipKeys,
+        ...storeOpts,
       });
+      if (result.ok === false && isEnospcError(result)) {
+        openEnospcCircuit({
+          reason: result.error,
+          code: result.code ?? "ENOSPC",
+          source: "recoverDeadRows",
+        });
+        return result;
+      }
       for (const failed of result.failed) {
         parkCard(failed.card, failed.reason, BLOCKED_REASON.RESOURCE, failed.code);
         log(`session: parked ${failed.card} after dead-row recovery: ${failed.code}`, {
@@ -4469,14 +5107,17 @@ export function createSessionPool(input = {}) {
         Number.isFinite(options.drainMs) && options.drainMs >= 0
           ? Number(options.drainMs)
           : STOP_DRAIN_MS;
-      if (pendingSettlements.size > 0) {
-        const drained = await drainInFlight(Promise.allSettled([...pendingSettlements]), drainMs);
+      if (activeSettlements.size > 0) {
+        const drained = await drainInFlight(Promise.allSettled([...activeSettlements]), drainMs);
         if (!drained) {
           log(`session: settlement chain outlived ${drainMs}ms — stopping anyway`, {
             level: "warn",
             event: "stop_drain_timeout",
           });
         }
+      }
+      if (pendingSettlements.size > 0 && !enospcCircuit.open) {
+        await drainInFlight(drainPendingSettlements({ force: true }), Math.min(drainMs, 2_000));
       }
       // Every kind's pool is ours to close. An injected pool (tests) is not:
       // its owner decides when it ends.
@@ -4630,9 +5271,44 @@ export function createSessionPool(input = {}) {
       return { ok: true };
     },
     async tick(options = {}) {
+      // TP-0828 — when the ENOSPC circuit breaker is open, suppress 1 s disk
+      // writes and error-log storms; probe disk recovery at low frequency and
+      // prioritize replaying `pendingSettlements` once space returns.
+      if (enospcCircuit.open) {
+        if (enospcCircuit.nextProbeAt !== null && now() < enospcCircuit.nextProbeAt) {
+          return {
+            cards: { ok: true, dispatched: 0, scheduled: 0, enospcPaused: true },
+            pendingSettlements: pendingSettlements.size,
+          };
+        }
+        const probe = await probeEnospcRecovery();
+        if (probe.open) {
+          return {
+            cards: { ok: true, dispatched: 0, scheduled: 0, enospcPaused: true },
+            pendingSettlements: pendingSettlements.size,
+          };
+        }
+      }
+      // Prioritize replaying any deferred in-memory settlements before claiming
+      // or dispatching new work.
+      if (pendingSettlements.size > 0) {
+        await drainPendingSettlements();
+        if (enospcCircuit.open) {
+          return {
+            cards: { ok: true, dispatched: 0, scheduled: 0, enospcPaused: true },
+            pendingSettlements: pendingSettlements.size,
+          };
+        }
+      }
       // Liveness does not depend on the pass: the heartbeat timer keeps beating
       // even while a card turn runs, so a long turn is never a wedge.
       persistState();
+      if (enospcCircuit.open) {
+        return {
+          cards: { ok: true, dispatched: 0, scheduled: 0, enospcPaused: true },
+          pendingSettlements: pendingSettlements.size,
+        };
+      }
       try {
         if (options.dispatchOnly === true) {
           // TP-0275 — the resident pool's shape: plan, start the sends, return.
@@ -4666,26 +5342,46 @@ export function createSessionPool(input = {}) {
         lastTickOkAt = nowIso(now);
         return { cards: cardResult };
       } finally {
-        persistState();
+        if (!enospcCircuit.open) persistState();
       }
     },
     async routeCards(options = {}) {
       return routeCards(options);
     },
     async routeQuestionsNow() {
+      if (enospcCircuit.open) return 0;
       return routeQuestionsNow();
     },
     /** TP-0125 — consume the cross-process interrupt requests. */
     async drainInterrupts() {
+      if (enospcCircuit.open) return { ok: true, interrupted: 0, pending: 0, skipped: 0, error: null };
       return drainInterrupts();
     },
     /** TP-0576 — consume the pending-delivery records a crash left behind. */
     async drainDeliveries() {
+      if (enospcCircuit.open) return { ok: true, delivered: 0, remaining: 0, error: null };
       return drainDeliveries();
     },
     /** BM-12 — consume cross-process mid-run steering supplements (always after drainInterrupts). */
     async drainSupplements() {
+      if (enospcCircuit.open) return { ok: true, delivered: 0, deferred: 0, failed: 0 };
       return drainSupplements();
+    },
+    /** TP-0828 — replay deferred in-memory settlements. */
+    async drainPendingSettlements(options = {}) {
+      return drainPendingSettlements(options);
+    },
+    /** TP-0828 — run one ENOSPC recovery probe. */
+    async probeEnospcRecovery() {
+      return probeEnospcRecovery();
+    },
+    /** TP-0828 — whether the ENOSPC circuit breaker is currently open. */
+    isEnospcOpen() {
+      return enospcCircuit.open === true;
+    },
+    /** TP-0828 — latest evaluated host disk gate snapshot. */
+    diskGateStatus() {
+      return { ...lastDiskGate };
     },
     /** BM-12 — backstop pull of open supplements for live runs (covers missed SSE frames). */
     async reconcileSupplements() {
@@ -4734,6 +5430,16 @@ export function createSessionPool(input = {}) {
         questionPending: cards.filter(
           (card) => String(card.queue_kind ?? "") === QUEUE_KIND.QUESTION && card.status === QUEUE_STATUS.PENDING,
         ).length,
+        pendingSettlements: pendingSettlements.size,
+        enospcCircuit: {
+          open: enospcCircuit.open,
+          openedAt: enospcCircuit.openedAt === null ? null : new Date(enospcCircuit.openedAt).toISOString(),
+          nextProbeAt: enospcCircuit.nextProbeAt === null ? null : new Date(enospcCircuit.nextProbeAt).toISOString(),
+          trips: enospcCircuit.trips,
+          lastError: enospcCircuit.lastError,
+          lastCode: enospcCircuit.lastCode,
+        },
+        diskGate: { ...lastDiskGate },
       };
     },
   };
@@ -4781,6 +5487,12 @@ export async function runSession(opts, deps = {}) {
     isAlive: deps.isAlive,
     orphanScanMs: deps.orphanScanMs,
     processInspector: deps.processInspector,
+    fs: deps.fs,
+    diskFreeGb: deps.diskFreeGb,
+    readDiskFreeGb: deps.readDiskFreeGb,
+    enospcProbeMs: deps.enospcProbeMs,
+    enospcProbeBackoffMs: deps.enospcProbeBackoffMs,
+    settlementRetryBackoffMs: deps.settlementRetryBackoffMs,
     revalidateCard: (input) => readCardForRedispatch(opts, input.card, log),
     readOpenQuestion: (input) => readOpenQuestionForCard(opts, input.card, log),
     readQuestionOutcome: (input) =>
@@ -4870,6 +5582,7 @@ export async function runSession(opts, deps = {}) {
       ? Number(deps.poolHeartbeatMs)
       : POOL_HEARTBEAT_MS;
   const heartbeat = setInterval(() => {
+    if (pool.isEnospcOpen()) return;
     try {
       // A reported failure records its own `pool_heartbeat_failed` at the write
       // boundary; only a thrown one (a throwing clock) reaches this `catch`.

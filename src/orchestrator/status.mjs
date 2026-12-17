@@ -35,10 +35,13 @@ import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { sampleCpuPctMs } from "../foundation/host-cpu.mjs";
+import { checkDiskGate } from "../foundation/host-disk.mjs";
 import { requestGracefulShutdown } from "../foundation/shutdown-control.mjs";
 import {
   CONTROL_MODE,
   DEFAULT_CPU_PAUSE_PCT,
+  DEFAULT_DISK_PAUSE_FREE_GB,
+  DEFAULT_DISK_RESUME_FREE_GB,
   POOL_VERDICT,
   SUPERVISOR_VERDICT,
   statePathsForDir,
@@ -249,16 +252,35 @@ export function probeSupervisor(opts, deps = {}) {
       typeof deps.listChildProcesses === "function" ? deps.listChildProcesses : undefined,
     nowMs: typeof now === "function" ? now() : Date.now(),
   });
-  // TP-0278 — the host CPU gate, as a read-only fact. `cpuPct` is sampled by
-  // `main` (a short window, one reading) and injected; a caller that does not
-  // sample (console, doctor, `takeOver`) reports `null` = "not sampled", never
-  // a fabricated zero. `cpu_paused` mirrors the pool's own predicate exactly.
+  // TP-0278 / TP-0828 — the host CPU and disk gates, as read-only facts.
+  // `cpuPct` is sampled by `main` (a short window, one reading) and injected;
+  // `disk_free_gb` is a synchronous `statfsSync` read (or injected via
+  // `deps.diskFreeGb` / `deps.readDiskFreeGb`) evaluated with the persisted
+  // hysteresis state (`disk-gate.json`, read-only).
   const cpuPct = Number.isFinite(deps.cpuPct) ? Number(deps.cpuPct) : null;
   const cpuPausePct = Number(opts.cpuPausePct ?? DEFAULT_CPU_PAUSE_PCT);
+  const diskPauseFreeGb = Number(opts.diskPauseFreeGb ?? DEFAULT_DISK_PAUSE_FREE_GB);
+  const rawDiskResumeFreeGb = Number(opts.diskResumeFreeGb ?? DEFAULT_DISK_RESUME_FREE_GB);
+  const diskResumeFreeGb =
+    diskPauseFreeGb > 0 ? Math.max(diskPauseFreeGb, rawDiskResumeFreeGb) : rawDiskResumeFreeGb;
+  const diskGate = checkDiskGate({
+    stateDir,
+    pauseFreeGb: diskPauseFreeGb,
+    resumeFreeGb: diskResumeFreeGb,
+    freeGb: deps.diskFreeGb,
+    readFreeGb: deps.readDiskFreeGb,
+    enospcOpen: sessions?.enospcCircuit?.open === true,
+    persist: false,
+    now,
+  });
   const host = {
     cpu_pct: cpuPct,
     cpu_pause_pct: cpuPausePct,
     cpu_paused: cpuPct !== null && cpuPct >= cpuPausePct,
+    disk_free_gb: diskGate.freeGb,
+    disk_pause_free_gb: diskGate.pauseFreeGb,
+    disk_resume_free_gb: diskGate.resumeFreeGb,
+    disk_paused: diskGate.paused,
   };
 
   let verdict;
@@ -320,6 +342,10 @@ export function probeSupervisor(opts, deps = {}) {
       starting,
       controlMode,
       lockPid: Number.isInteger(lock?.pid) ? lock.pid : null,
+      ...(sessions?.enospcCircuit ? { enospcCircuit: sessions.enospcCircuit } : {}),
+      ...(Number.isInteger(sessions?.pendingSettlements)
+        ? { pendingSettlements: sessions.pendingSettlements }
+        : {}),
     },
     continue: {
       oneShot: oneShot === null ? null : { pid: oneShot.pid ?? null, startedAt: oneShot.startedAt ?? null },
@@ -541,6 +567,10 @@ function humanReport(report) {
     `cpu ${report.host.cpu_pct === null ? UNKNOWN_VALUE : `${Math.round(report.host.cpu_pct)}%`}` +
     ` (pause at ${report.host.cpu_pause_pct}%)` +
     (report.host.cpu_paused ? " — paused" : "");
+  const diskLine =
+    `disk ${report.host.disk_free_gb === null ? UNKNOWN_VALUE : `${report.host.disk_free_gb}GB free`}` +
+    ` (pause < ${report.host.disk_pause_free_gb}GB, resume >= ${report.host.disk_resume_free_gb}GB)` +
+    (report.host.disk_paused ? " — paused" : "");
   return [
     `supervisor: ${report.verdict}`,
     `  platform:  ${report.platform} (~/${AGENT_DIRS[report.platform] ?? report.platform})`,
@@ -548,6 +578,7 @@ function humanReport(report) {
     ...(Array.isArray(report.roles) ? report.roles.map((line) => `  ${line}`) : []),
     `  pool:      ${pool}`,
     `  host:      ${cpuLine}`,
+    `  disk:      ${diskLine}`,
     `  health:    ${healthLine}`,
     ...((report.orphaned_children?.total ?? 0) > 0
       ? [

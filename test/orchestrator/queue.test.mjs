@@ -14,6 +14,7 @@ import {
   buildRetryCardRow,
   claimCards,
   completeCards,
+  dispatchFenceOf,
   enqueueCard,
   enqueueRetryCard,
   pinCardSession,
@@ -1388,5 +1389,61 @@ describe("BM-09 queue session pin (fill-empty-slot) and toxicity-based retry inh
     assert.equal(rejectedChild.poisoned, true);
     assert.equal(rejectedChild.row.session_id, null);
     assert.equal(rejectedChild.row.poisoned_sessions[0].reason, "resume_rejected");
+  });
+});
+
+describe("TP-0828 — queue write ENOSPC propagation and atomic safety", () => {
+  it("propagates code ENOSPC from completeCards, requeueCards and resumeCards without corrupting queue", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-enospc", role: "worker" });
+    const [claimed] = claimCards(dir, { claimedBy: "pool", limit: 1, ids: ["T-enospc-worker"] }).cards;
+    const enospcFs = {
+      writeFileSync() {
+        throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+      },
+    };
+
+    const doneRes = completeCards(dir, [claimed.id], {
+      ...dispatchFenceOf(claimed),
+      delivery: { outcome: "completed", report: "ok" },
+      fs: enospcFs,
+    });
+    assert.equal(doneRes.ok, false);
+    assert.equal(doneRes.code, "ENOSPC");
+    assert.equal(doneRes.updated, 0);
+
+    const requeueRes = requeueCards(dir, [claimed.id], {
+      ...dispatchFenceOf(claimed),
+      error: "turn failed",
+      fs: enospcFs,
+    });
+    assert.equal(requeueRes.ok, false);
+    assert.equal(requeueRes.code, "ENOSPC");
+    assert.equal(requeueRes.requeued, 0);
+    assert.equal(requeueRes.failed, 0);
+
+    const resumeRes = resumeCards(dir, [claimed.id], {
+      ...dispatchFenceOf(claimed),
+      error: "clean exit",
+      fs: enospcFs,
+    });
+    assert.equal(resumeRes.ok, false);
+    assert.equal(resumeRes.code, "ENOSPC");
+    assert.equal(resumeRes.resumed, 0);
+
+    // Queue file remains intact and row is still processing, ready for retry once disk recovers.
+    const after = readCards(dir).value.cards.find((entry) => entry.id === claimed.id);
+    assert.equal(after.status, "processing");
+    assert.equal(after.attempts, 0);
+    assert.equal(after.recoveries, 0);
+
+    // Retry without failing fs succeeds cleanly and idempotently.
+    const recovered = completeCards(dir, [claimed.id], {
+      ...dispatchFenceOf(claimed),
+      delivery: { outcome: "completed", report: "ok" },
+    });
+    assert.equal(recovered.ok, true);
+    assert.equal(recovered.updated, 1);
+    assert.equal(readCards(dir).value.cards.find((entry) => entry.id === claimed.id).status, "done");
   });
 });

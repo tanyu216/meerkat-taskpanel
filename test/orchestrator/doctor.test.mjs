@@ -3565,4 +3565,16 @@ describe("taskctl doctor — TP-0799 orphaned and leaked child processes", () =>
     assert.equal(sup.orphaned_children.total, 1);
     assert.equal(sup.orphaned_children.leaked[0].key, "leaked:server:codex:5555");
   });
+
+  it("exposes host.disk_paused and disk watermarks on supervisor.host (TP-0828)", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    const opts = { ...optsFor(dir, script), diskPauseFreeGb: 2, diskResumeFreeGb: 4 };
+    const report = doctorReport(opts, { HOME: dir }, deps({ diskFreeGb: 1.1 }));
+    assert.equal(report.supervisor.host.disk_free_gb, 1.1);
+    assert.equal(report.supervisor.host.disk_pause_free_gb, 2);
+    assert.equal(report.supervisor.host.disk_resume_free_gb, 4);
+    assert.equal(report.supervisor.host.disk_paused, true);
+  });
 });

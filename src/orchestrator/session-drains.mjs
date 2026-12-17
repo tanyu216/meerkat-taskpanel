@@ -155,6 +155,7 @@ export function createSessionDrains(deps) {
     supplementBackoffMs = SUPPLEMENT_BACKOFF_MS,
     supplementUnmatchedGraceMs = SUPPLEMENT_UNMATCHED_GRACE_MS,
     maxSupplementAttempts = null,
+    fs: storeFs = undefined,
   } = deps;
 
   let drainingInterrupts = false;
@@ -267,6 +268,7 @@ export function createSessionDrains(deps) {
       ...dispatchFenceOf(row),
       status: QUEUE_STATUS.INTERRUPTED,
       error: "card left its claim cycle",
+      ...(storeFs ? { fs: storeFs } : {}),
     });
     const stale = Array.isArray(completed.staleIds) && completed.staleIds.length > 0;
     if (completedOwnRow(completed, row.id)) {
@@ -285,7 +287,7 @@ export function createSessionDrains(deps) {
         entry.worker.status = "idle";
       }
     }
-    if (!stale) persistState();
+    if (completed.ok === true && !stale) persistState();
     return completed;
   }
 
