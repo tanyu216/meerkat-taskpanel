@@ -68,6 +68,7 @@ import {
 import { briefCards, openCardWatch, registerCardWatch, stopCardWatch } from "./card-watch.mjs";
 import { refreshOptsSnapshot } from "./config-reload.mjs";
 import { holdCard as holdOnBoard, releaseCard as releaseOnBoard } from "./holds.mjs";
+import { runHostDiskPatrol } from "./host-disk-patrol.mjs";
 import { sweepRuntimeDirs } from "./runtime-gc.mjs";
 import {
   createDeferralRecorder,
@@ -1636,10 +1637,28 @@ function laneSweepProjects(opts, stateDir, entryFor) {
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {Promise<number>} exit code
  */
-export async function runPatrolOnce(rawOpts, env = process.env) {
+export async function runPatrolOnce(rawOpts, env = process.env, deps = {}) {
   const opts = refreshOptsSnapshot(rawOpts, env);
   const log = createLogger(opts, env);
   const { config } = resolveLoopConfig(opts, env);
+  const stateDir = dirname(String(opts.state));
+
+  // TP-0826 — strictly read-only host data-volume low-watermark check. Runs
+  // before the board read so a full disk (`ENOSPC`) that impairs the board
+  // still emits a deduplicated operator alert with read-only inspection hints.
+  runHostDiskPatrol({
+    opts,
+    stateDir,
+    env,
+    log,
+    notify: deps.notify ?? null,
+    disk: deps.disk,
+    statfs: deps.statfs,
+    exists: deps.exists,
+    now: deps.now,
+    platform: deps.platform,
+    dryRun: opts.dryRun === true,
+  });
 
   // The two SLA settings a deployment has to get right are stated up front: a
   // mis-set leader identity silently changes which events count as "the leader
@@ -1652,7 +1671,6 @@ export async function runPatrolOnce(rawOpts, env = process.env) {
   const read = readBoard(opts, log);
   if (!read.ok) return 1;
   const tasks = read.data.tasks ?? [];
-  const stateDir = dirname(String(opts.state));
 
   // The judgements below this line are about live cards only — the read above
   // is the active scope. Cleanup is the one exception: a workspace record, a

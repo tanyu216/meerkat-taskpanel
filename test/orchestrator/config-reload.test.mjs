@@ -276,10 +276,16 @@ describe("orchestrator/config-reload — TS-29 atomic validation & dual-file man
     });
     track(() => manager.stop());
 
-    writeFileSync(cfg, "MEERKAT_TASKPANEL_MAX_CONCURRENCY=3\nMEERKAT_TASKPANEL_CPU_PAUSE_PCT=75\n");
-    await waitFor(() => opts.maxConcurrency === 3 && opts.cpuPausePct === 75);
+    writeFileSync(cfg, "MEERKAT_TASKPANEL_MAX_CONCURRENCY=3\nMEERKAT_TASKPANEL_CPU_PAUSE_PCT=75\nMEERKAT_TASKPANEL_DISK_WARN_FREE_GB=12.5\n");
+    await waitFor(() => opts.maxConcurrency === 3 && opts.cpuPausePct === 75 && opts.diskWarnFreeGb === 12.5);
     assert.equal(opts.projectConcurrency, 3);
     assert.ok(records.some((r) => r.event === "config_reloaded"));
+
+    // Invalid MEERKAT_TASKPANEL_DISK_WARN_FREE_GB is declined atomically.
+    const fails = records.filter((r) => r.event === "config_reload_failed").length;
+    writeAndBump(cfg, "MEERKAT_TASKPANEL_DISK_WARN_FREE_GB=-5\n");
+    await waitFor(() => records.filter((r) => r.event === "config_reload_failed").length > fails);
+    assert.equal(opts.diskWarnFreeGb, 12.5);
   });
 
   it("warns on restart-required STATE_DIR/REPO changes without blocking other keys or mutating process paths", async () => {

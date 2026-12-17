@@ -3566,3 +3566,116 @@ describe("taskctl doctor — TP-0799 orphaned and leaked child processes", () =>
     assert.equal(sup.orphaned_children.leaked[0].key, "leaked:server:codex:5555");
   });
 });
+
+describe("taskctl doctor — TP-0826 host disk monitoring (read-only)", () => {
+  const GIB = 1024 * 1024 * 1024;
+
+  it("exposes host disk free space, threshold, and low-watermark status in doctor --json and raises attention when low", async () => {
+    const dir = tempDir();
+    const { script, record } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    const sentinelFile = join(dir, "keep-me.tmp");
+    writeFileSync(sentinelFile, "host-file-untouched", "utf8");
+
+    const lowDisk = { path: dir, free_bytes: 2 * GIB, total_bytes: 100 * GIB };
+    const out = [];
+    const code = await main(
+      [
+        "--json",
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+        "--cli", script,
+      ],
+      { HOME: dir, TP_CALLS: record, MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "10" },
+      deps({ disk: lowDisk }),
+      { out: (text) => out.push(text), err: () => {} },
+    );
+    assert.equal(code, 0);
+    const report = JSON.parse(out.join(""));
+    assert.equal(report.read_only, true);
+    assert.equal(report.host.disk_path, dir);
+    assert.equal(report.host.disk_free_bytes, 2 * GIB);
+    assert.equal(report.host.disk_free_gb, 2);
+    assert.equal(report.host.disk_total_gb, 100);
+    assert.equal(report.host.disk_warn_free_gb, 10);
+    assert.equal(report.host.disk_low, true);
+    assert.equal(report.host.disk_status, "low");
+    assert.deepEqual(report.supervisor.host, report.host);
+    assert.equal(report.attention, true);
+    assert.ok(
+      report.attention_reasons.some((reason) => reason.startsWith("host_disk:")),
+      `expected host_disk attention reason in ${JSON.stringify(report.attention_reasons)}`,
+    );
+
+    // Human report includes disk warning and strictly read-only inspection directions.
+    const humanOut = [];
+    await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+        "--cli", script,
+      ],
+      { HOME: dir, TP_CALLS: record, MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "10" },
+      deps({ disk: lowDisk }),
+      { out: (text) => humanOut.push(text), err: () => {} },
+    );
+    const human = humanOut.join("");
+    assert.match(human, /host\s+disk 2 GB free \(warn < 10 GB\) — LOW/);
+    assert.match(human, /read-only alert \(no automatic host cleanup\)/);
+    assert.match(human, /worktree/i);
+
+    // Strictly read-only: host sentinel file untouched and no board writes.
+    assert.equal(readFileSync(sentinelFile, "utf8"), "host-file-untouched");
+  });
+
+  it("reports ok when free space meets threshold, unknown when unreadable, disabled at 0, and reads real host volume by default", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    const opts = optsFor(dir, script);
+
+    const healthy = doctorReport(opts, { HOME: dir }, deps({
+      disk: { path: dir, free_bytes: 20 * GIB, total_bytes: 100 * GIB },
+    }));
+    assert.equal(healthy.host.disk_low, false);
+    assert.equal(healthy.host.disk_status, "ok");
+    assert.equal(healthy.attention_reasons.some((r) => r.startsWith("host_disk:")), false);
+
+    const unknown = doctorReport(opts, { HOME: dir }, deps({ disk: null }));
+    assert.equal(unknown.host.disk_low, false);
+    assert.equal(unknown.host.disk_status, "unknown");
+    assert.equal(unknown.host.disk_free_bytes, null);
+    assert.equal(unknown.attention_reasons.some((r) => r.startsWith("host_disk:")), false);
+
+    const disabledOpts = parseArgs(
+      [
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+        "--cli", script,
+      ],
+      { HOME: dir, MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "0" },
+    );
+    const disabled = doctorReport(disabledOpts, { HOME: dir }, deps({
+      disk: { path: dir, free_bytes: 1024, total_bytes: 100 * GIB },
+    }));
+    assert.equal(disabled.host.disk_warn_free_gb, 0);
+    assert.equal(disabled.host.disk_low, false);
+    assert.equal(disabled.host.disk_status, "disabled");
+
+    // Live statfsSync path (no disk injection): real host bytes reported.
+    const live = doctorReport(opts, { HOME: dir }, deps());
+    assert.equal(typeof live.host.disk_free_bytes, "number");
+    assert.equal(typeof live.host.disk_free_gb, "number");
+    assert.equal(typeof live.host.disk_warn_free_gb, "number");
+    assert.equal(typeof live.host.disk_low, "boolean");
+  });
+});

@@ -63,6 +63,10 @@ import {
   EVOLUTION_HISTORY_LIMIT,
   evolutionFactsOf,
 } from "../foundation/evolution-facts.mjs";
+import {
+  diskInspectionHints,
+  formatHostDiskSummary,
+} from "../foundation/host-disk.mjs";
 
 import { explainDispatch } from "./dispatch-explain.mjs";
 import {
@@ -161,7 +165,8 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
   const agent =
     Array.isArray(opts.agents) && opts.agents.length > 0 ? opts.agents[0] : "agent";
   const now = (deps.now ?? Date.now)();
-  const supervisor = probeSupervisor(opts, deps);
+  const supervisor = probeSupervisor(opts, { ...deps, env: deps.env ?? env });
+  const host = supervisor.host;
   const errors = [];
   const questions = [];
 
@@ -452,6 +457,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
   return {
     ok: errors.length === 0,
     supervisor,
+    host,
     questions,
     pending_acceptance: pendingAcceptance,
     pending_intake: pendingIntake,
@@ -517,6 +523,17 @@ function humanReport(result) {
       (result.supervisor.pool?.live
         ? ` (pool pid ${result.supervisor.pool.poolPid})`
         : ""),
+    ...(result.host
+      ? [
+          `host: ${formatHostDiskSummary(result.host)}${result.host.disk_path ? ` on ${result.host.disk_path}` : ""}`,
+          ...(result.host.disk_low === true
+            ? [
+                "  read-only alert (no automatic host cleanup) — inspection directions:",
+                ...diskInspectionHints().map((hint) => `    - ${hint}`),
+              ]
+            : []),
+        ]
+      : []),
     dispatchLine(result.dispatch),
     `questions: ${result.questions.length}`,
   ];

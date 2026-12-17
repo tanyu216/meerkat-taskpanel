@@ -990,3 +990,85 @@ describe("the live-session console — the stall watchdog", () => {
     );
   });
 });
+
+describe("the live-session console — TP-0826 host disk monitoring (read-only)", () => {
+  const GIB = 1024 * 1024 * 1024;
+
+  it("exposes host disk free space, threshold, and low-watermark status in console --json and human output without writing", async () => {
+    const dir = tempDir();
+    const sentinelFile = join(dir, "host-cache.bin");
+    writeFileSync(sentinelFile, "keep-untouched", "utf8");
+    const { script, calls } = sentinelCli(dir, {
+      tasks: { awaiting: [], in_progress: [], in_review: [], blocked: [], backlog: [], todo: [] },
+      comments: {},
+    });
+    const lowDisk = { path: dir, free_bytes: 1.5 * GIB, total_bytes: 100 * GIB };
+
+    const jsonOut = [];
+    const code = await main(
+      [
+        "--json",
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+        "--cli", script,
+      ],
+      { HOME: dir, TP_CLI_CALLS: calls, MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "8" },
+      { run: noUnits, isAlive: () => false, now: () => NOW, disk: lowDisk },
+      { out: (text) => jsonOut.push(text), err: () => {} },
+    );
+    assert.equal(code, 0);
+    const parsed = JSON.parse(jsonOut.join(""));
+    assert.equal(parsed.host.disk_path, dir);
+    assert.equal(parsed.host.disk_free_bytes, 1.5 * GIB);
+    assert.equal(parsed.host.disk_free_gb, 1.5);
+    assert.equal(parsed.host.disk_total_gb, 100);
+    assert.equal(parsed.host.disk_warn_free_gb, 8);
+    assert.equal(parsed.host.disk_low, true);
+    assert.equal(parsed.host.disk_status, "low");
+    assert.deepEqual(parsed.supervisor.host, parsed.host);
+
+    const humanOut = [];
+    await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+        "--cli", script,
+      ],
+      { HOME: dir, TP_CLI_CALLS: calls, MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "8" },
+      { run: noUnits, isAlive: () => false, now: () => NOW, disk: lowDisk },
+      { out: (text) => humanOut.push(text), err: () => {} },
+    );
+    const human = humanOut.join("");
+    assert.match(human, /host: disk 1\.5 GB free \(warn < 8 GB\) — LOW/);
+    assert.match(human, /read-only alert \(no automatic host cleanup\)/);
+    assert.equal(readFileSync(sentinelFile, "utf8"), "keep-untouched");
+
+    // Healthy disk & live statfsSync path
+    const okResult = await consoleCycle(
+      optsFor(dir, script),
+      {
+        run: noUnits,
+        isAlive: () => false,
+        now: () => NOW,
+        disk: { path: dir, free_bytes: 25 * GIB, total_bytes: 100 * GIB },
+      },
+      { HOME: dir, MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "8" },
+    );
+    assert.equal(okResult.host.disk_low, false);
+    assert.equal(okResult.host.disk_status, "ok");
+
+    const liveResult = await consoleCycle(
+      optsFor(dir, script),
+      { run: noUnits, isAlive: () => false, now: () => NOW },
+      { HOME: dir },
+    );
+    assert.equal(typeof liveResult.host.disk_free_bytes, "number");
+    assert.equal(typeof liveResult.host.disk_free_gb, "number");
+    assert.equal(typeof liveResult.host.disk_warn_free_gb, "number");
+    assert.equal(typeof liveResult.host.disk_low, "boolean");
+  });
+});

@@ -64,6 +64,7 @@ import {
 import {
   CONTROL_MODE,
   DEFAULT_CPU_PAUSE_PCT,
+  DEFAULT_DISK_WARN_FREE_GB,
   DEFAULT_TURN_IDLE_MS,
   DEFAULT_TURN_TOOL_MS,
   STATE_FILES,
@@ -189,6 +190,26 @@ function resolvePercent(input, fallback) {
     if (!/^\d+$/.test(text)) continue;
     const parsed = Number(text);
     if (parsed >= 1 && parsed <= 100) return parsed;
+  }
+  return fallback;
+}
+
+/**
+ * First strict non-negative finite number (integer or decimal, e.g. `5`, `0.5`,
+ * `0`) among flag > env > config, else fallback. Rejects negatives, units like
+ * `5gb`, NaN, and Infinity so a typo falls back safely to the default.
+ */
+function resolveNonNegativeNumber(input, fallback) {
+  for (const value of [input.flag, input.env, input.file]) {
+    if (value === undefined || value === null || value === "") continue;
+    if (typeof value === "number") {
+      if (Number.isFinite(value) && value >= 0) return value;
+      continue;
+    }
+    const text = String(value).trim();
+    if (!/^\d+(?:\.\d+)?$/.test(text)) continue;
+    const parsed = Number(text);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
   }
   return fallback;
 }
@@ -334,6 +355,9 @@ function defaultOptions(env) {
     // The host CPU gate's threshold. No flag: install/environment policy, like
     // the kind order — a per-invocation value would make a pause unreproducible.
     cpuPausePct: undefined,
+    // Host data-volume free-space low-watermark alert threshold in GiB (TP-0826).
+    // Install/env policy (`MEERKAT_TASKPANEL_DISK_WARN_FREE_GB`); 0 disables.
+    diskWarnFreeGb: undefined,
     // BM-10 semantic turn watchdog budgets (ms; 0 disables). Install/env policy.
     turnIdleMs: undefined,
     turnToolMs: undefined,
@@ -514,6 +538,16 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     },
     DEFAULT_CPU_PAUSE_PCT,
   );
+  // Host data-volume low-watermark read-only alert threshold in GiB (TP-0826).
+  // 0 disables alerting; an invalid value falls back to DEFAULT_DISK_WARN_FREE_GB.
+  const diskWarnFreeGb = resolveNonNegativeNumber(
+    {
+      flag: rawFlags.diskWarnFreeGb,
+      env: env[LOOP_ENV.DISK_WARN_FREE_GB],
+      file: file[LOOP_ENV.DISK_WARN_FREE_GB],
+    },
+    DEFAULT_DISK_WARN_FREE_GB,
+  );
   // BM-10 semantic turn watchdog budgets: idle silence vs tool-in-flight (ms;
   // 0 disables that leg). Invalid values fall back to the recorded defaults.
   const turnIdleMs = resolveStrictNonNegative(
@@ -607,6 +641,7 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     projectConcurrency,
     projectIdleMs,
     cpuPausePct,
+    diskWarnFreeGb,
     turnIdleMs,
     turnToolMs,
     supplementMaxAttempts,
@@ -668,6 +703,7 @@ export function parseArgs(argv, env = process.env) {
     projectIdleMs: opts.projectIdleMs,
     maxConcurrency: opts.maxConcurrency,
     cpuPausePct: opts.cpuPausePct,
+    diskWarnFreeGb: opts.diskWarnFreeGb,
     turnIdleMs: opts.turnIdleMs,
     turnToolMs: opts.turnToolMs,
     supplementMaxAttempts: opts.supplementMaxAttempts,

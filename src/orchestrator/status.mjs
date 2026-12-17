@@ -35,10 +35,17 @@ import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { sampleCpuPctMs } from "../foundation/host-cpu.mjs";
+import {
+  evaluateDiskSpace,
+  formatHostDiskSummary,
+  resolveDiskWatchPath,
+  sampleDiskSpace,
+} from "../foundation/host-disk.mjs";
 import { requestGracefulShutdown } from "../foundation/shutdown-control.mjs";
 import {
   CONTROL_MODE,
   DEFAULT_CPU_PAUSE_PCT,
+  DEFAULT_DISK_WARN_FREE_GB,
   POOL_VERDICT,
   SUPERVISOR_VERDICT,
   statePathsForDir,
@@ -253,12 +260,25 @@ export function probeSupervisor(opts, deps = {}) {
   // `main` (a short window, one reading) and injected; a caller that does not
   // sample (console, doctor, `takeOver`) reports `null` = "not sampled", never
   // a fabricated zero. `cpu_paused` mirrors the pool's own predicate exactly.
+  // TP-0826 — host data-volume free-space probe, strictly read-only via statfs.
   const cpuPct = Number.isFinite(deps.cpuPct) ? Number(deps.cpuPct) : null;
   const cpuPausePct = Number(opts.cpuPausePct ?? DEFAULT_CPU_PAUSE_PCT);
+  const rawDiskWarn = opts.diskWarnFreeGb;
+  const diskWarnFreeGb =
+    rawDiskWarn !== undefined && rawDiskWarn !== null && Number.isFinite(Number(rawDiskWarn)) && Number(rawDiskWarn) >= 0
+      ? Number(rawDiskWarn)
+      : DEFAULT_DISK_WARN_FREE_GB;
+  const diskTarget = resolveDiskWatchPath(opts, deps.env ?? opts.rawEnv ?? process.env, deps);
+  const diskReading =
+    deps.disk !== undefined
+      ? deps.disk
+      : sampleDiskSpace(diskTarget, { statfs: deps.statfs, exists: deps.exists });
+  const disk = evaluateDiskSpace(diskReading, diskWarnFreeGb);
   const host = {
     cpu_pct: cpuPct,
     cpu_pause_pct: cpuPausePct,
     cpu_paused: cpuPct !== null && cpuPct >= cpuPausePct,
+    ...disk,
   };
 
   let verdict;
@@ -541,6 +561,7 @@ function humanReport(report) {
     `cpu ${report.host.cpu_pct === null ? UNKNOWN_VALUE : `${Math.round(report.host.cpu_pct)}%`}` +
     ` (pause at ${report.host.cpu_pause_pct}%)` +
     (report.host.cpu_paused ? " — paused" : "");
+  const diskLine = formatHostDiskSummary(report.host);
   return [
     `supervisor: ${report.verdict}`,
     `  platform:  ${report.platform} (~/${AGENT_DIRS[report.platform] ?? report.platform})`,
@@ -548,6 +569,7 @@ function humanReport(report) {
     ...(Array.isArray(report.roles) ? report.roles.map((line) => `  ${line}`) : []),
     `  pool:      ${pool}`,
     `  host:      ${cpuLine}`,
+    `  disk:      ${diskLine}`,
     `  health:    ${healthLine}`,
     ...((report.orphaned_children?.total ?? 0) > 0
       ? [
@@ -620,6 +642,7 @@ export async function main(argv, env = process.env, deps = {}, io = {}) {
 
   const report = probeSupervisor(opts, {
     ...deps,
+    env: deps.env ?? env,
     // TP-0278 — one short-window reading for the report. A caller that already
     // has a reading (or a test that must not touch the real CPU) injects
     // `deps.cpuPct`; `undefined` means "sample now".

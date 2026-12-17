@@ -154,6 +154,14 @@ function validateKindValue(key, value) {
     return text;
   }
 
+  if (key === LOOP_ENV.DISK_WARN_FREE_GB) {
+    const parsed = Number(text);
+    if (!/^\d+(?:\.\d+)?$/.test(text) || !Number.isFinite(parsed) || parsed < 0) {
+      throw configError(`${key} must be a non-negative number`, { key });
+    }
+    return text;
+  }
+
   if (NON_NEGATIVE_INT_KEYS.has(key)) {
     if (!/^\d+$/.test(text) || !Number.isSafeInteger(Number(text))) {
       throw configError(`${key} must be a non-negative integer`, { key });
