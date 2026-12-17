@@ -64,6 +64,8 @@ import {
 import {
   CONTROL_MODE,
   DEFAULT_CPU_PAUSE_PCT,
+  DEFAULT_DISK_PAUSE_FREE_GB,
+  DEFAULT_DISK_RESUME_FREE_GB,
   DEFAULT_TURN_IDLE_MS,
   DEFAULT_TURN_TOOL_MS,
   STATE_FILES,
@@ -189,6 +191,26 @@ function resolvePercent(input, fallback) {
     if (!/^\d+$/.test(text)) continue;
     const parsed = Number(text);
     if (parsed >= 1 && parsed <= 100) return parsed;
+  }
+  return fallback;
+}
+
+/**
+ * First finite non-negative number (integer or decimal) among flag > env > config,
+ * else fallback. Rejects negatives, scientific notation, and unit suffixes so a
+ * typo falls back cleanly instead of silently misconfiguring disk backpressure.
+ */
+function resolveNonNegativeFloat(input, fallback) {
+  for (const value of [input.flag, input.env, input.file]) {
+    if (value === undefined || value === null || value === "") continue;
+    if (typeof value === "number") {
+      if (Number.isFinite(value) && value >= 0) return value;
+      continue;
+    }
+    const text = String(value).trim();
+    if (!/^\d+(?:\.\d+)?$/.test(text)) continue;
+    const parsed = Number(text);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
   }
   return fallback;
 }
@@ -334,6 +356,9 @@ function defaultOptions(env) {
     // The host CPU gate's threshold. No flag: install/environment policy, like
     // the kind order — a per-invocation value would make a pause unreproducible.
     cpuPausePct: undefined,
+    // The host disk low-water hysteresis thresholds (GiB; 0 disables). Install/env policy.
+    diskPauseFreeGb: undefined,
+    diskResumeFreeGb: undefined,
     // BM-10 semantic turn watchdog budgets (ms; 0 disables). Install/env policy.
     turnIdleMs: undefined,
     turnToolMs: undefined,
@@ -514,6 +539,27 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     },
     DEFAULT_CPU_PAUSE_PCT,
   );
+  // The host disk low-water hysteresis thresholds (GiB; 0 disables pause gate).
+  // Clamp resume >= pause so an operator raising the pause mark never inverts
+  // the hysteresis band.
+  const diskPauseFreeGb = resolveNonNegativeFloat(
+    {
+      flag: rawFlags.diskPauseFreeGb,
+      env: env[LOOP_ENV.DISK_PAUSE_FREE_GB],
+      file: file[LOOP_ENV.DISK_PAUSE_FREE_GB],
+    },
+    DEFAULT_DISK_PAUSE_FREE_GB,
+  );
+  const rawDiskResumeFreeGb = resolveNonNegativeFloat(
+    {
+      flag: rawFlags.diskResumeFreeGb,
+      env: env[LOOP_ENV.DISK_RESUME_FREE_GB],
+      file: file[LOOP_ENV.DISK_RESUME_FREE_GB],
+    },
+    DEFAULT_DISK_RESUME_FREE_GB,
+  );
+  const diskResumeFreeGb =
+    diskPauseFreeGb > 0 ? Math.max(diskPauseFreeGb, rawDiskResumeFreeGb) : rawDiskResumeFreeGb;
   // BM-10 semantic turn watchdog budgets: idle silence vs tool-in-flight (ms;
   // 0 disables that leg). Invalid values fall back to the recorded defaults.
   const turnIdleMs = resolveStrictNonNegative(
@@ -607,6 +653,8 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     projectConcurrency,
     projectIdleMs,
     cpuPausePct,
+    diskPauseFreeGb,
+    diskResumeFreeGb,
     turnIdleMs,
     turnToolMs,
     supplementMaxAttempts,
@@ -668,6 +716,8 @@ export function parseArgs(argv, env = process.env) {
     projectIdleMs: opts.projectIdleMs,
     maxConcurrency: opts.maxConcurrency,
     cpuPausePct: opts.cpuPausePct,
+    diskPauseFreeGb: opts.diskPauseFreeGb,
+    diskResumeFreeGb: opts.diskResumeFreeGb,
     turnIdleMs: opts.turnIdleMs,
     turnToolMs: opts.turnToolMs,
     supplementMaxAttempts: opts.supplementMaxAttempts,
