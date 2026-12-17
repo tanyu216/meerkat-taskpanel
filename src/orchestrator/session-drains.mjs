@@ -106,6 +106,16 @@ export function deliveryHoldBody(record) {
       "It will not be dispatched again automatically. Fix the cause (the agent CLI, the session, the workspace), then move this card back to `todo` or `in_progress`.",
     ].join("\n");
   }
+  if (record.hold.code === DISPATCH_REJECT_REASON.ORPHAN_RECOVERY_EXHAUSTED) {
+    if (typeof record.report === "string" && record.report.trim() !== "") {
+      return record.report;
+    }
+    return [
+      `The supervisor stopped automatically recovering orphaned zombie sessions for this card (${record.error ?? "orphan recovery limit exceeded"}).`,
+      "",
+      "It will not be retried automatically. Fix the cause, then move this card back to `todo` or `in_progress`.",
+    ].join("\n");
+  }
   return null;
 }
 

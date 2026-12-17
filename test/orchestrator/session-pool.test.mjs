@@ -10229,3 +10229,88 @@ describe("TP-0828 — disk low-water backpressure, ENOSPC circuit breaker and pe
     assert.equal(pool.status().pendingSettlements, 0);
   });
 });
+
+describe("TP-0829 — scanOrphans delegates to reapOrphanedSessions", () => {
+  it("runs reapOrphanedSessions inside periodic scanOrphans() and surfaces session recovery summary", async (t) => {
+    const f = fixture(t);
+
+    const nowMs = Date.parse("2026-12-16T12:00:00.000Z");
+    const ago = (ms) => new Date(nowMs - ms).toISOString();
+    const key = workerKey("TP-SCAN-ORPHAN", 1);
+    const alivePids = new Set([7401]);
+    const signals = [];
+
+    enqueueCard(f.dir, {
+      ...card(f, "TP-SCAN-ORPHAN", f.app),
+      id: "TP-SCAN-ORPHAN-worker",
+      worker_key: key,
+      session_id: "sid-scan-1",
+    });
+    claimCards(f.dir, {
+      claimedBy: key,
+      pid: process.pid,
+      ids: ["TP-SCAN-ORPHAN-worker"],
+      now: ago(60 * 60_000),
+    });
+
+    const pool = createSessionPool({
+      opts: optsFor(f, { orphanIdleReapMs: 30 * 60_000, maxOrphanRecoveries: 2 }),
+      now: () => nowMs,
+      isAlive: (pid) => alivePids.has(pid),
+      readCardLiveness: async () => ({
+        ok: true,
+        status: "in_progress",
+        heartbeat_at: ago(25 * 60_000),
+        claimed_at: ago(60 * 60_000),
+        delivery_round: 1,
+      }),
+      processInspector: {
+        startToken: (pid) => (pid === 7401 ? "tok-7401" : null),
+        kill: (pid, sig) => {
+          signals.push({ pid, sig });
+          alivePids.delete(pid);
+        },
+        listChildProcesses: () => [],
+      },
+      orphanGraceMs: 20,
+      orphanKillGraceMs: 20,
+    });
+    t.after(() => pool.stop({ drainMs: 100 }));
+    assert.equal((await pool.start()).ok, true);
+
+    writeFileSync(
+      join(f.dir, "sessions.state.json"),
+      JSON.stringify({
+        version: 3,
+        poolPid: process.pid,
+        phase: "running",
+        heartbeatAt: ago(60_000),
+        projects: {
+          [key]: {
+            kind: "worker-session",
+            card: "TP-SCAN-ORPHAN",
+            cwd: f.app,
+            sessionId: "sid-scan-1",
+            pid: 7401,
+            pidStart: "tok-7401",
+            startedAt: ago(60 * 60_000),
+            lastActivityAt: ago(45 * 60_000),
+            lastUsedAt: ago(45 * 60_000),
+            status: "running",
+          },
+        },
+      }),
+    );
+
+    const scan = await pool.scanOrphans();
+    assert.equal(scan.scanned, true);
+    assert.equal(scan.sessionsRecovered, 1);
+    assert.equal(scan.sessionsEscalated, 0);
+    assert.deepEqual(signals, [{ pid: 7401, sig: "SIGTERM" }]);
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "pending");
+    assert.equal(row.session_id, "sid-scan-1");
+    assert.equal(row.resumed_from_orphan, true);
+  });
+});

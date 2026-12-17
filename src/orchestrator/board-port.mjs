@@ -73,6 +73,65 @@ export function readCardForRedispatch(opts, ref, log = () => {}, run = runCli) {
   return { ok: true, status: typeof status === "string" ? status : null, error: null };
 }
 
+/**
+ * Live card status and claim heartbeat snapshot for controlled orphan-session
+ * recovery (TP-0829). Reads through `taskctl issue get`, never directly from
+ * the database or HTTP API.
+ *
+ * @param {object} opts
+ * @param {string} ref
+ * @param {(line: string, meta?: object) => void} [log]
+ * @param {typeof runCli} [run]
+ * @returns {{
+ *   ok: boolean,
+ *   status: string|null,
+ *   heartbeat_at: string|null,
+ *   claimed_at: string|null,
+ *   status_changed_at: string|null,
+ *   delivery_round: number|null,
+ *   blocked_reason: string|null,
+ *   title: string|null,
+ *   error: string|null,
+ * }}
+ */
+export function readCardLiveness(opts, ref, log = () => {}, run = runCli) {
+  const empty = (error) => ({
+    ok: false,
+    status: null,
+    heartbeat_at: null,
+    claimed_at: null,
+    status_changed_at: null,
+    delivery_round: null,
+    blocked_reason: null,
+    title: null,
+    error,
+  });
+  const agent = primaryAgent(opts);
+  if (agent === null) return empty("no agent configured");
+  const read = run(opts, agent, ["issue", "get", String(ref), "--json"]);
+  if (!read.ok) {
+    log(`orphan liveness check for ${ref} failed: ${read.error}`, { level: "warn" });
+    return empty(read.error ?? "board read failed");
+  }
+  const task = read.data?.task ?? {};
+  const roundNum = Number(task.delivery_round);
+  return {
+    ok: true,
+    status: typeof task.status === "string" ? task.status : null,
+    heartbeat_at: typeof task.heartbeat_at === "string" && task.heartbeat_at !== "" ? task.heartbeat_at : null,
+    claimed_at: typeof task.claimed_at === "string" && task.claimed_at !== "" ? task.claimed_at : null,
+    status_changed_at:
+      typeof task.status_changed_at === "string" && task.status_changed_at !== ""
+        ? task.status_changed_at
+        : null,
+    delivery_round: Number.isInteger(roundNum) && roundNum > 0 ? roundNum : null,
+    blocked_reason:
+      typeof task.blocked_reason === "string" && task.blocked_reason !== "" ? task.blocked_reason : null,
+    title: typeof task.title === "string" && task.title !== "" ? task.title : null,
+    error: null,
+  };
+}
+
 /** Does one card still carry an open agent question? */
 export function readOpenQuestionForCard(opts, ref, log = () => {}, run = runCli) {
   const agent = primaryAgent(opts);
@@ -365,6 +424,7 @@ export function settleIntakeUnroutable(opts, row, reason, log = () => {}, run = 
 export function createBoardPort({ opts, run = runCli, log = () => {} }) {
   return {
     readCardForRedispatch: (ref) => readCardForRedispatch(opts, ref, log, run),
+    readCardLiveness: (ref) => readCardLiveness(opts, ref, log, run),
     readOpenQuestionForCard: (ref) => readOpenQuestionForCard(opts, ref, log, run),
     readRouteOutcome: (ref) => readRouteOutcome(opts, ref, log, run),
     readTriageOutcome: (ref, round) => readTriageOutcome(opts, ref, round, log, run),

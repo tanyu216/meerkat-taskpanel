@@ -32,8 +32,9 @@
 import { closeSync, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { TASK_KIND } from "../foundation/board-vocabulary.mjs";
+import { ROLE_LANE, TASK_KIND } from "../foundation/board-vocabulary.mjs";
 import {
+  HEARTBEAT_FRESH_MS,
   STATUS_AWAITING,
   STATUS_BACKLOG,
   STATUS_BLOCKED,
@@ -59,6 +60,8 @@ import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { markerMatches } from "../foundation/handoff-round.mjs";
 import {
   DEFAULT_CPU_PAUSE_PCT,
+  DEFAULT_MAX_ORPHAN_RECOVERIES,
+  DEFAULT_ORPHAN_IDLE_REAP_MS,
   LEDGER_STATUS,
   LONG_TURN_VISIBLE_MS,
   QUESTION_LANE_ROLE,
@@ -102,6 +105,12 @@ import {
 } from "./landing-holds.mjs";
 import { liveSubagents, readLedger } from "./ledger.mjs";
 import { parseArgs, resolveLoopConfig } from "./options.mjs";
+import {
+  evaluateHeartbeatStale,
+  latestActivityMs,
+  readOrphanRecoveryLedger,
+  summarizeOrphanRecoveryLedger,
+} from "./orphan-recovery.mjs";
 import { detectOrphanedChildren } from "./process-reaper.mjs";
 import { readCards, readJsonFile } from "./queue.mjs";
 import { isProcessAlive, readPeerMarker } from "./runtime.mjs";
@@ -1448,11 +1457,25 @@ export function doctorReport(opts, env = process.env, deps = {}) {
           .sort(byAgeDesc)
       : [];
 
+  const orphanRecoveryRead = readOrphanRecoveryLedger(stateDir);
+  if (orphanRecoveryRead.error !== null) {
+    errors.push(`orphan_recoveries: ${orphanRecoveryRead.error}`);
+  }
+  const orphanIdleReapMs = Number(opts?.orphanIdleReapMs ?? DEFAULT_ORPHAN_IDLE_REAP_MS);
+  const maxOrphanRecoveries = Number(opts?.maxOrphanRecoveries ?? DEFAULT_MAX_ORPHAN_RECOVERIES);
+  const orphanRecoverySummary = summarizeOrphanRecoveryLedger(orphanRecoveryRead.value);
+  const orphanRecovery = {
+    orphan_idle_reap_ms: orphanIdleReapMs,
+    max_orphan_recoveries: maxOrphanRecoveries,
+    ...orphanRecoverySummary,
+  };
+
   const orphanedRows = (() => {
     const read = readWorkerSessions(stateDir);
     const bound = STALE_CLAIM_FALLBACK_MS;
     const alive = typeof deps.isAlive === "function" ? deps.isAlive : isProcessAlive;
-    const owners = new Map();
+    const ownersByKey = new Map();
+    const ownersByCwd = new Map();
     for (const [key, record] of Object.entries(read.workers ?? {})) {
       const pid = Number(record?.pid);
       if (!Number.isInteger(pid) || pid <= 0 || !alive(pid)) continue;
@@ -1460,23 +1483,98 @@ export function doctorReport(opts, env = process.env, deps = {}) {
         String(record?.startedAt ?? record?.lastUsedAt ?? record?.lastHeartbeatAt ?? ""),
       );
       const age = Number.isFinite(since) ? Math.max(0, nowMs - since) : null;
-      const owner = { key, pid, age };
-      if (typeof record?.cwd === "string" && record.cwd !== "") owners.set(record.cwd, owner);
-      owners.set(key, owner);
+      const owner = { key, pid, age, record };
+      ownersByKey.set(key, owner);
+      if (typeof record?.cwd === "string" && record.cwd !== "") {
+        const list = ownersByCwd.get(record.cwd) ?? [];
+        list.push(owner);
+        ownersByCwd.set(record.cwd, list);
+      }
     }
+    const resolveOwner = (row, ref) => {
+      const rowRole = row?.role === "reviewer" || row?.review === true ? "reviewer" : ROLE_LANE.WORKER;
+      const keyOwnerMatches = (candidate) => {
+        if (candidate === undefined) return false;
+        const recCard =
+          typeof candidate.record?.card === "string" && candidate.record.card.trim() !== ""
+            ? candidate.record.card.trim()
+            : null;
+        return recCard === null || ref === null || recCard === ref;
+      };
+      const directKey =
+        typeof row?.worker_key === "string" && row.worker_key !== "" ? row.worker_key : null;
+      if (directKey !== null) {
+        const hit = ownersByKey.get(directKey);
+        if (keyOwnerMatches(hit)) return hit;
+      }
+      const claimedBy =
+        typeof row?.claimedBy === "string" && row.claimedBy !== "" ? row.claimedBy : null;
+      if (claimedBy !== null) {
+        const hit = ownersByKey.get(claimedBy);
+        if (keyOwnerMatches(hit)) return hit;
+      }
+      const targetDir =
+        typeof row?.target_dir === "string" && row.target_dir !== "" ? row.target_dir : null;
+      if (targetDir !== null && ref !== null) {
+        const candidates = ownersByCwd.get(targetDir) ?? [];
+        for (const candidate of candidates) {
+          const recCard =
+            typeof candidate.record?.card === "string" && candidate.record.card.trim() !== ""
+              ? candidate.record.card.trim()
+              : null;
+          if (recCard === null || recCard !== ref) continue;
+          const recRole =
+            typeof candidate.record?.role === "string" && candidate.record.role !== ""
+              ? candidate.record.role
+              : null;
+          if (recRole !== null && recRole !== rowRole) continue;
+          return candidate;
+        }
+      }
+      return undefined;
+    };
     const rows = [];
     for (const row of queueRows) {
       if (String(row?.status ?? "") !== QUEUE_STATUS.PROCESSING) continue;
       // A review card now runs in its own claimed session, so a stale review
       // handoff is the same finding as a stale worker one.
-      const owner = owners.get(String(row?.target_dir ?? row?.claimedBy ?? ""));
-      if (owner === undefined || owner.age === null || owner.age < bound) continue;
+      const ref = typeof row?.card === "string" && row.card.trim() !== "" ? row.card.trim() : null;
+      const owner = resolveOwner(row, ref);
+      if (owner === undefined) continue;
+      const boardTask = ref !== null ? (boardByRef.get(ref) ?? null) : null;
+      const lastActMs = latestActivityMs({ record: owner.record, row });
+      const idleMs = lastActMs === null ? null : Math.max(0, nowMs - lastActMs);
+      const hb =
+        boardTask !== null && String(boardTask.status ?? "") === STATUS_IN_PROGRESS
+          ? evaluateHeartbeatStale({
+              heartbeatAt: boardTask.heartbeat_at ?? null,
+              claimedAt: boardTask.claimed_at ?? null,
+              rowClaimedAt: row?.claimedAt ?? null,
+              startedAt: owner.record?.startedAt ?? row?.startedAt ?? null,
+              nowMs,
+              heartbeatStaleMs: HEARTBEAT_FRESH_MS,
+            })
+          : { stale: false, ageMs: null };
+      const pastFallback = owner.age !== null && owner.age >= bound;
+      const pastDualThreshold =
+        Number.isFinite(orphanIdleReapMs) &&
+        orphanIdleReapMs > 0 &&
+        idleMs !== null &&
+        idleMs >= orphanIdleReapMs &&
+        hb.stale === true;
+      if (!pastFallback && !pastDualThreshold) continue;
+      const cardRec = ref !== null ? (orphanRecoveryRead.value.cards?.[ref] ?? null) : null;
       rows.push({
-        ref: row?.card ?? null,
+        ref,
+        ...(boardTask?.title ? { title: boardTask.title } : {}),
         owner: owner.key,
         pid: owner.pid,
-        age_ms: owner.age,
-        bound_ms: bound,
+        age_ms: owner.age ?? idleMs,
+        bound_ms: pastFallback ? bound : orphanIdleReapMs,
+        idle_ms: idleMs,
+        heartbeat_age_ms: hb.ageMs,
+        orphan_recoveries: Number(cardRec?.count ?? 0),
+        max_orphan_recoveries: maxOrphanRecoveries,
       });
     }
     return rows.sort(byAgeDesc);
@@ -2002,6 +2100,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     workspaces,
     workers,
     orphaned_children: orphanedChildren,
+    orphan_recovery: orphanRecovery,
     errors,
     skipped,
   };
@@ -2107,6 +2206,25 @@ function humanReport(report) {
     for (const item of report.orphaned_children.untracked) {
       lines.push(
         `  pid ${item.pid}  untracked  ppid ${item.ppid}  ${oneLine(item.command)}`.trimEnd(),
+      );
+    }
+  }
+
+  if ((report.orphan_recovery?.total_events ?? 0) > 0 || (report.orphan_recovery?.cards?.length ?? 0) > 0) {
+    const rec = report.orphan_recovery;
+    lines.push(
+      `orphan-rec  ${rec.total_events} event(s) ` +
+        `(recovered ${rec.recovered}, settled ${rec.settled}, escalated ${rec.escalated}` +
+        (rec.skipped_pid_mismatch > 0 ? `, pid-mismatch ${rec.skipped_pid_mismatch}` : "") +
+        (rec.survivors > 0 ? `, survivors ${rec.survivors}` : "") +
+        ")",
+    );
+    for (const ev of rec.recent.slice(0, 5)) {
+      const pidText = ev.pid === null || ev.pid === undefined ? "?" : String(ev.pid);
+      lines.push(
+        `  ${ev.card ?? "?"}  ${ev.action}  pid ${pidText}  ${ev.signal_path ?? "none"}  ` +
+          `${ev.recovery_count ?? 0}/${ev.max_recoveries ?? rec.max_orphan_recoveries}  ` +
+          `${ev.at ?? ""}  ${oneLine(ev.reason ?? "")}`.trimEnd(),
       );
     }
   }
@@ -2324,9 +2442,13 @@ function humanReport(report) {
   }
   for (const card of report.looping.orphaned) {
     const age = card.age_ms === null ? "?" : minutes(card.age_ms);
+    const recTag =
+      Number(card.orphan_recoveries ?? 0) > 0
+        ? `  recoveries ${card.orphan_recoveries}/${card.max_orphan_recoveries ?? "?"}`
+        : "";
     lines.push(
       `  ${card.ref ?? "?"}  orphaned  pid ${card.pid}  ${age} > ${minutes(card.bound_ms)}` +
-        `  ${card.title ?? ""}`.trimEnd(),
+        `${recTag}  ${card.title ?? ""}`.trimEnd(),
     );
   }
   for (const card of report.looping.landing_conflicts) {

@@ -17,6 +17,8 @@ import {
   EVENT_DEBOUNCE_MAX_MS,
   EVENT_DEBOUNCE_MS,
   LOOP_ENV,
+  MAX_ORPHAN_RECOVERIES_ENV,
+  ORPHAN_IDLE_REAP_MS_ENV,
   RUNTIME_GC_ENV,
   SSE_SUBSCRIBE_IDLE_MS,
   SUPPLEMENT_MAX_ATTEMPTS_DEFAULT,
@@ -67,8 +69,11 @@ import {
   DEFAULT_DISK_PAUSE_FREE_GB,
   DEFAULT_DISK_RESUME_FREE_GB,
   DEFAULT_DISK_WARN_FREE_GB,
+  DEFAULT_MAX_ORPHAN_RECOVERIES,
+  DEFAULT_ORPHAN_IDLE_REAP_MS,
   DEFAULT_TURN_IDLE_MS,
   DEFAULT_TURN_TOOL_MS,
+  MAX_ORPHAN_RECOVERIES_CAP,
   STATE_FILES,
   statePathsForDir,
 } from "../foundation/loop-state.mjs";
@@ -366,6 +371,10 @@ function defaultOptions(env) {
     // BM-10 semantic turn watchdog budgets (ms; 0 disables). Install/env policy.
     turnIdleMs: undefined,
     turnToolMs: undefined,
+    // TP-0829 orphan-session controlled auto-reap idle threshold (ms; 0 disables)
+    // and per-card automatic recovery cap (0..10, default 2).
+    orphanIdleReapMs: undefined,
+    maxOrphanRecoveries: undefined,
     claimUnassigned: undefined,
     recoverStale: undefined,
     recoverWedged: undefined,
@@ -592,6 +601,28 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     },
     DEFAULT_TURN_TOOL_MS,
   );
+  // TP-0829 orphan-session controlled auto-reap threshold (ms; 0 disables)
+  // and per-card automatic recovery cap (0..10, default 2).
+  const orphanIdleReapMs = resolveStrictNonNegative(
+    {
+      flag: rawFlags.orphanIdleReapMs,
+      env: env[ORPHAN_IDLE_REAP_MS_ENV],
+      file: file[ORPHAN_IDLE_REAP_MS_ENV],
+    },
+    DEFAULT_ORPHAN_IDLE_REAP_MS,
+  );
+  const rawMaxOrphanRecoveries =
+    rawFlags.maxOrphanRecoveries ??
+    nonEmptyString(env[MAX_ORPHAN_RECOVERIES_ENV]) ??
+    nonEmptyString(file[MAX_ORPHAN_RECOVERIES_ENV]);
+  const rawOrphanText = String(rawMaxOrphanRecoveries ?? "").trim();
+  const parsedOrphanRecoveries = /^\d+$/.test(rawOrphanText) ? Number.parseInt(rawOrphanText, 10) : Number.NaN;
+  const maxOrphanRecoveries =
+    Number.isInteger(parsedOrphanRecoveries) &&
+    parsedOrphanRecoveries >= 0 &&
+    parsedOrphanRecoveries <= MAX_ORPHAN_RECOVERIES_CAP
+      ? parsedOrphanRecoveries
+      : DEFAULT_MAX_ORPHAN_RECOVERIES;
   // BM-12 run steering retry cap before `retryable` escalates to `failed`.
   const rawMaxAttempts =
     rawFlags.supplementMaxAttempts ??
@@ -672,6 +703,8 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     diskResumeFreeGb,
     turnIdleMs,
     turnToolMs,
+    orphanIdleReapMs,
+    maxOrphanRecoveries,
     supplementMaxAttempts,
     workspace: workspaceMode,
     landing,
@@ -736,6 +769,8 @@ export function parseArgs(argv, env = process.env) {
     diskResumeFreeGb: opts.diskResumeFreeGb,
     turnIdleMs: opts.turnIdleMs,
     turnToolMs: opts.turnToolMs,
+    orphanIdleReapMs: opts.orphanIdleReapMs,
+    maxOrphanRecoveries: opts.maxOrphanRecoveries,
     supplementMaxAttempts: opts.supplementMaxAttempts,
     claimUnassigned: opts.claimUnassigned,
     recoverStale: opts.recoverStale,

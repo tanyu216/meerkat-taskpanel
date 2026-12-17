@@ -40,6 +40,7 @@ import {
   STATUS_TODO,
   AGENT_ENV,
   AGENT_TURN_ENV,
+  HEARTBEAT_FRESH_MS,
   LANE_ENV,
   BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
@@ -64,6 +65,7 @@ import {
   REVIEWER_SYSTEM_PROMPT_FALLBACK,
   WORKER_SYSTEM_PROMPT_FALLBACK,
 } from "../foundation/scheduling.mjs";
+import { invokeInterrupt } from "./adapter-capabilities.mjs";
 import { createSupervisorConfigManager } from "./config-reload.mjs";
 import { holdCard } from "./holds.mjs";
 import {
@@ -76,6 +78,15 @@ import { createKindPool, invokeResumeRejected } from "./kind-session.mjs";
 import { syncModelCatalog } from "./model-catalog.mjs";
 import { agentPaths } from "./options.mjs";
 import {
+  ORPHAN_RECOVERY_ACTION,
+  ORPHAN_RECOVERY_EVENT,
+  classifyOrphanedSession,
+  formatOrphanEscalationBody,
+  latestActivityMs,
+  readOrphanRecoveryLedger,
+  recordOrphanRecoveryEvent,
+} from "./orphan-recovery.mjs";
+import {
   isAgentCliCommand,
   listChildProcesses,
   readProcessInfo,
@@ -83,7 +94,7 @@ import {
   verifyRecordReapEligibility,
 } from "./process-reaper.mjs";
 import { createQuestionLane } from "./question-lane.mjs";
-import { createSessionDrains } from "./session-drains.mjs";
+import { createSessionDrains, INTERRUPT_SETTLE_MS } from "./session-drains.mjs";
 import {
   advanceUsageSession,
   createSessionTelemetry,
@@ -91,6 +102,7 @@ import {
 } from "./session-telemetry.mjs";
 import {
   readCardForRedispatch,
+  readCardLiveness,
   readCheckpointOutcome,
   readIntakeOutcome,
   readOpenQuestionForCard,
@@ -140,6 +152,7 @@ import {
   completeCards,
   DEFAULT_CARD_MAX_ATTEMPTS,
   dispatchFenceOf,
+  enqueueCard,
   ensureStateDir,
   isQuestionRow,
   isTerminalCardRow,
@@ -493,6 +506,8 @@ export function createSessionPool(input = {}) {
   // A retry must re-read the board: a worker can deliver (or a human can move
   // the card) while the turn that was about to be retried is still unwinding.
   const revalidateCard = typeof input.revalidateCard === "function" ? input.revalidateCard : null;
+  const readCardLivenessFn =
+    typeof input.readCardLiveness === "function" ? input.readCardLiveness : null;
   // A successful worker turn has to prove it moved the card. `issue wait` is
   // the one legitimate reason a worker leaves it `in_progress`, so the card's
   // open question is read before a still-`in_progress` turn is called a miss.
@@ -553,11 +568,15 @@ export function createSessionPool(input = {}) {
       : (pid, signal) => process.kill(pid, signal);
   let lastOrphanScanAt = null;
   let scanningOrphans = false;
+  let reapingOrphanSessions = false;
   const orphanStats = {
     lastScanAt: null,
     reapedTotal: 0,
     killedTotal: 0,
     activeOrphans: 0,
+    sessionsSettled: 0,
+    sessionsRecovered: 0,
+    sessionsEscalated: 0,
   };
   // `internal` is the installed supervisor; `external` marks a pool started by a
   // live session (`taskctl loop --take-over`). It is an observational marker only:
@@ -575,6 +594,9 @@ export function createSessionPool(input = {}) {
   const getSessionMaxAgeMs = () => Number(opts.sessionMaxAgeMs ?? SESSION_DEFAULTS.sessionMaxAgeMs);
   const getTurnIdleMs = () => Number(opts.turnIdleMs ?? SESSION_DEFAULTS.turnIdleMs);
   const getTurnToolMs = () => Number(opts.turnToolMs ?? SESSION_DEFAULTS.turnToolMs);
+  const getOrphanIdleReapMs = () => Number(opts.orphanIdleReapMs ?? SESSION_DEFAULTS.orphanIdleReapMs);
+  const getMaxOrphanRecoveries = () =>
+    Number(opts.maxOrphanRecoveries ?? SESSION_DEFAULTS.maxOrphanRecoveries);
   const getCpuPausePct = () => Number(opts.cpuPausePct ?? DEFAULT_CPU_PAUSE_PCT);
   const getDiskPauseFreeGb = () => Number(opts.diskPauseFreeGb ?? DEFAULT_DISK_PAUSE_FREE_GB);
   const getDiskResumeFreeGb = () => Number(opts.diskResumeFreeGb ?? DEFAULT_DISK_RESUME_FREE_GB);
@@ -805,6 +827,22 @@ export function createSessionPool(input = {}) {
       return;
     }
     persistState();
+  };
+
+  /**
+   * Release any in-flight dispatch tokens owned by `rowId`. Idempotent: when
+   * an orphan reaper takes settlement ownership of a live in-memory turn,
+   * releasing here unblocks immediate resume while the late `finally` block's
+   * `releaseDispatch(job)` remains a safe no-op.
+   */
+  const releaseInFlightRow = (rowId) => {
+    const target = String(rowId ?? "");
+    if (target === "") return;
+    for (const [token, info] of [...inFlightJobs.entries()]) {
+      if (String(info?.rowId ?? "") === target) {
+        releaseDispatchToken(token);
+      }
+    }
   };
 
   const cardInFlight = (card) => inFlightCards.has(String(card ?? ""));
@@ -1199,6 +1237,7 @@ export function createSessionPool(input = {}) {
       }
 
       if (dirty) persistState();
+      const sessionReap = await reapOrphanedSessions();
       return {
         scanned: true,
         reaped: result.reaped.length,
@@ -1206,9 +1245,1034 @@ export function createSessionPool(input = {}) {
         survivors: result.survivors.length,
         leaked: verifiedLeaked.length,
         untracked: verifiedUntracked.length,
+        sessionsSettled: sessionReap.settled,
+        sessionsRecovered: sessionReap.recovered,
+        sessionsEscalated: sessionReap.escalated,
       };
     } finally {
       scanningOrphans = false;
+    }
+  }
+
+  function closeOrphanBoardSession(entry, row, record, { failed = false, outcome = null } = {}) {
+    if (opts?.dryRun === true) return;
+    if (entry !== null && entry !== undefined) {
+      closeBoardSession(
+        entry,
+        failed ? SESSION_STATUS.FAILED : SESSION_STATUS.CLOSED,
+        outcome ? settleAnalytics(entry, outcome) : undefined,
+      );
+      return;
+    }
+    const card = String(row?.card ?? record?.card ?? "").trim();
+    const owner = String(row?.agent ?? record?.agent ?? row?.agent_role ?? record?.agentRole ?? "").trim();
+    if (card === "" || owner === "") return;
+    const seg =
+      String(row?.role ?? record?.role ?? ROLE_LANE.WORKER) === ROLE_LANE.REVIEWER
+        ? ROLE_LANE.REVIEWER
+        : ROLE_LANE.WORKER;
+    const ownerKind = row?.actor_kind ?? record?.actorKind ?? opts?.actorKind ?? null;
+    boardSession.close({
+      card,
+      seg,
+      owner,
+      ...(ownerKind ? { ownerKind } : {}),
+      failed,
+    });
+  }
+
+  function recordOrphanLedger(row, key, status, lastResult) {
+    const isReviewer = String(row?.role ?? ROLE_LANE.WORKER) === "reviewer";
+    ledger = upsertSubagent(ledger, {
+      sessionKey: key ?? (typeof row?.worker_key === "string" ? row.worker_key : null),
+      lane: isReviewer ? "reviewer" : ROLE_LANE.WORKER,
+      actorKind: row?.actor_kind ?? opts.actorKind,
+      subagentId: null,
+      role: row?.role ?? ROLE_LANE.WORKER,
+      agentRole: row?.agent_role ?? null,
+      card: row?.card ?? null,
+      type: "card-session",
+      status,
+      lastResult,
+      queueId: row?.id ?? null,
+      project: row?.project ?? null,
+      projectDir: row?.project_dir ?? row?.target_dir ?? null,
+      workspace: row?.workspace?.path ?? row?.target_dir ?? null,
+      round: roundOf(row ?? {}),
+    });
+    writeLedgerState();
+  }
+
+  const boundedOrphanWait = (ms) =>
+    new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      if (typeof timer.unref === "function") timer.unref();
+    });
+
+  async function interruptHandleBounded(handle) {
+    if (!handle) return;
+    if (handle.capabilities !== undefined && handle.capabilities !== null) {
+      await Promise.race([
+        Promise.resolve(invokeInterrupt(handle)).catch(() => null),
+        boundedOrphanWait(INTERRUPT_SETTLE_MS).then(() => null),
+      ]);
+    } else if (typeof handle.interrupt === "function") {
+      await Promise.race([
+        Promise.resolve()
+          .then(() => handle.interrupt())
+          .catch(() => null),
+        boundedOrphanWait(INTERRUPT_SETTLE_MS),
+      ]);
+    }
+  }
+
+  /**
+   * Controlled automatic recovery of orphaned zombie sessions (TP-0829).
+   *
+   * Scans `processing` handoff rows whose worker/reviewer child PID is still
+   * alive yet has produced no output/event activity for `>= orphanIdleReapMs`.
+   * Checks the real board status and `heartbeat_at` before taking any action:
+   *   - Already delivered/terminal/parked → settle directly and free the row.
+   *   - Returned to `todo` → verify PID (or session-level interrupt on shared
+   *     servers), reap, mark `interrupted`, drop session.
+   *   - Still `in_progress` with fresh heartbeat → skip (never kill slow tasks).
+   *   - Still `in_progress` with expired heartbeat → for shared-server adapters
+   *     (`ownsProcess === false`) interrupt/close only that session without
+   *     signaling the shared server PID; otherwise verify PID+pidStart and that
+   *     the PID is not shared with any other active session/pool/row, then reap
+   *     via `SIGTERM` → grace → `SIGKILL`:
+   *       - below `maxOrphanRecoveries`: mark `interrupted`, record recovery,
+   *         and re-enqueue for automatic `resume`;
+   *       - at/over `maxOrphanRecoveries`: mark `failed` with hold witness and
+   *         escalate to `blocked` (`blocked_reason=decision`) with diagnostics.
+   */
+  async function reapOrphanedSessions() {
+    const empty = {
+      scanned: false,
+      checked: 0,
+      settled: 0,
+      interrupted: 0,
+      recovered: 0,
+      escalated: 0,
+      skippedPidMismatch: 0,
+      skippedSharedPid: 0,
+      survivors: 0,
+    };
+    if (reapingOrphanSessions) return empty;
+    const orphanIdleReapMs = getOrphanIdleReapMs();
+    if (!Number.isFinite(orphanIdleReapMs) || orphanIdleReapMs <= 0) return empty;
+    reapingOrphanSessions = true;
+    let dirty = false;
+    try {
+      const read = readCards(stateDir);
+      if (read.error !== null) {
+        log(`session: orphan session scan could not read card queue: ${read.error}`, {
+          level: "warn",
+          event: "orphan_session_scan_failed",
+        });
+        return empty;
+      }
+      const maxOrphanRecoveries = getMaxOrphanRecoveries();
+      const diskProjects = readSessionsState(stateDir)?.value?.projects ?? {};
+      const allProjects = { ...(state.projects ?? {}), ...diskProjects };
+      for (const [k] of sessions) {
+        if (state.projects?.[k] !== undefined) allProjects[k] = state.projects[k];
+      }
+      const ledgerState = readOrphanRecoveryLedger(stateDir).value;
+      const queueRows = read.value.cards;
+      let checked = 0;
+      let settled = 0;
+      let interrupted = 0;
+      let recovered = 0;
+      let escalated = 0;
+      let skippedPidMismatch = 0;
+      let skippedSharedPid = 0;
+      let survivors = 0;
+
+      const cardOfRecord = (rec, liveEntry) => {
+        if (typeof rec?.card === "string" && rec.card.trim() !== "") return rec.card.trim();
+        if (typeof liveEntry?.worker?.card === "string" && liveEntry.worker.card.trim() !== "") {
+          return liveEntry.worker.card.trim();
+        }
+        return null;
+      };
+
+      const roleOfRecord = (rec, liveEntry) => {
+        if (typeof rec?.role === "string" && rec.role !== "") return rec.role;
+        if (typeof liveEntry?.role === "string" && liveEntry.role !== "") return liveEntry.role;
+        return null;
+      };
+
+      const findSessionRecord = (row) => {
+        const rowCard = typeof row?.card === "string" && row.card.trim() !== "" ? row.card.trim() : null;
+        const rowRole = row?.role === "reviewer" || row?.review === true ? "reviewer" : ROLE_LANE.WORKER;
+        const keyCardMatches = (rec, liveEntry) => {
+          const recCard = cardOfRecord(rec, liveEntry);
+          return recCard === null || rowCard === null || recCard === rowCard;
+        };
+
+        // 1. Direct `worker_key` (`allProjects` then live `sessions`).
+        const directKey =
+          typeof row?.worker_key === "string" && row.worker_key !== "" ? row.worker_key : null;
+        if (directKey !== null) {
+          const liveEntry = sessions.get(directKey) ?? null;
+          if (Object.hasOwn(allProjects, directKey)) {
+            const rec = allProjects[directKey];
+            if (keyCardMatches(rec, liveEntry)) return { key: directKey, record: rec };
+          }
+          if (liveEntry !== null) {
+            const rec = state.projects?.[directKey] ?? null;
+            if (keyCardMatches(rec, liveEntry)) return { key: directKey, record: rec };
+          }
+        }
+
+        // 2. Exact `claimedBy` key (`allProjects` then live `sessions`), never cross-card.
+        const claimedBy =
+          typeof row?.claimedBy === "string" && row.claimedBy !== "" ? row.claimedBy : null;
+        if (claimedBy !== null) {
+          const liveEntry = sessions.get(claimedBy) ?? null;
+          if (Object.hasOwn(allProjects, claimedBy)) {
+            const rec = allProjects[claimedBy];
+            if (keyCardMatches(rec, liveEntry)) return { key: claimedBy, record: rec };
+          }
+          if (liveEntry !== null) {
+            const rec = state.projects?.[claimedBy] ?? null;
+            if (keyCardMatches(rec, liveEntry)) return { key: claimedBy, record: rec };
+          }
+        }
+
+        // 3. `target_dir` fallback ONLY when `rec.card === row.card` and role is
+        //    compatible — never mis-attributing another card's session in
+        //    `workspace=shared` or a shared worker/reviewer worktree.
+        const targetDir =
+          typeof row?.target_dir === "string" && row.target_dir !== "" ? row.target_dir : null;
+        if (targetDir !== null && rowCard !== null) {
+          for (const [k, rec] of Object.entries(allProjects)) {
+            if (!rec || typeof rec !== "object") continue;
+            if (rec.cwd !== targetDir) continue;
+            const liveEntry = sessions.get(k) ?? null;
+            if (cardOfRecord(rec, liveEntry) !== rowCard) continue;
+            const recRole = roleOfRecord(rec, liveEntry);
+            if (recRole !== null && recRole !== rowRole) continue;
+            return { key: k, record: rec };
+          }
+          for (const [k, liveEntry] of sessions) {
+            if (liveEntry?.cwd !== targetDir) continue;
+            const rec = state.projects?.[k] ?? null;
+            if (cardOfRecord(rec, liveEntry) !== rowCard) continue;
+            const recRole = roleOfRecord(rec, liveEntry);
+            if (recRole !== null && recRole !== rowRole) continue;
+            return { key: k, record: rec };
+          }
+        }
+
+        return { key: directKey, record: null };
+      };
+
+      const poolTracksPid = (pool, targetPid) => {
+        if (!pool || typeof pool !== "object") return false;
+        if (Array.isArray(pool.pids)) {
+          return pool.pids.some((p) => Number(p) === targetPid);
+        }
+        return Number(pool.pid) === targetPid;
+      };
+
+      /**
+       * Guard against collateral kills: verify `targetPid` is not shared by any
+       * other live tracked session, shared-server kind pool, active `processing`
+       * queue row, or running persisted session record.
+       */
+      const checkSharedPid = (targetPid, { selfKey, selfRowId, selfEntry, selfActorKind }) => {
+        if (selfEntry === null) {
+          if (activeTrackedPids().has(targetPid)) {
+            return { shared: true, reason: "active_tracked_pid" };
+          }
+        } else {
+          for (const [otherKey, otherEntry] of sessions) {
+            if (otherKey === selfKey) continue;
+            if (otherEntry.handle?.exited === true || otherEntry.handle?.closed === true) continue;
+            if (Number(otherEntry.handle?.pid) === targetPid) {
+              return { shared: true, reason: "shared_live_session" };
+            }
+          }
+          const checkPool = (pool, kind) => {
+            if (!pool || typeof pool !== "object") return false;
+            if (!poolTracksPid(pool, targetPid)) return false;
+            if (pool.ownsProcess === false || pool.sharedProcess === true) return true;
+            if (kind !== null && selfActorKind !== null && kind !== selfActorKind) return true;
+            return false;
+          };
+          if (checkPool(injectedKindPool, null)) {
+            return { shared: true, reason: "shared_kind_pool" };
+          }
+          for (const [kind, pool] of injectedKindPools) {
+            if (checkPool(pool, kind)) return { shared: true, reason: "shared_kind_pool" };
+          }
+          for (const [kind, pool] of kindPools) {
+            if (checkPool(pool, kind)) return { shared: true, reason: "shared_kind_pool" };
+          }
+        }
+        for (const otherRow of queueRows) {
+          if (String(otherRow?.id ?? "") === String(selfRowId ?? "")) continue;
+          if (otherRow?.status !== QUEUE_STATUS.PROCESSING) continue;
+          const otherMatch = findSessionRecord(otherRow);
+          if (otherMatch.key !== null && selfKey !== null && otherMatch.key === selfKey) continue;
+          const otherEntry = otherMatch.key !== null ? (sessions.get(otherMatch.key) ?? null) : null;
+          const otherPid = Number(otherEntry?.handle?.pid ?? otherMatch.record?.pid ?? NaN);
+          if (otherPid === targetPid) {
+            return { shared: true, reason: "shared_processing_row" };
+          }
+        }
+        for (const [otherKey, otherRec] of Object.entries(allProjects)) {
+          if (otherKey === selfKey) continue;
+          if (!otherRec || typeof otherRec !== "object") continue;
+          if (Number(otherRec.pid) !== targetPid) continue;
+          if (otherRec.status === SESSION_STATUS.RUNNING) {
+            return { shared: true, reason: "shared_persisted_session" };
+          }
+        }
+        return { shared: false, reason: null };
+      };
+
+      for (const row of queueRows) {
+        if (row?.status !== QUEUE_STATUS.PROCESSING) continue;
+        if (isQuestionRow(row)) continue;
+        const card = String(row?.card ?? "").trim();
+        if (card === "") continue;
+
+        const { key, record } = findSessionRecord(row);
+        const entry = key !== null ? (sessions.get(key) ?? null) : null;
+        const rawPid = entry?.handle?.pid ?? record?.pid ?? null;
+        const pid = Number(rawPid);
+        if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) continue;
+        if (!isAlive(pid)) continue;
+
+        // Pre-filter on session output/event inactivity before making any board CLI call.
+        const nowMs = now();
+        const lastActMs = latestActivityMs({
+          entry,
+          record,
+          row,
+          statMtimeMs: input.statMtimeMs,
+        });
+        if (lastActMs === null || nowMs - lastActMs < orphanIdleReapMs) continue;
+
+        checked += 1;
+        const board =
+          readCardLivenessFn !== null
+            ? await readCardLivenessFn({ card, row })
+            : revalidateCard !== null
+              ? await revalidateCard({ card, row })
+              : null;
+
+        const cardRecord = ledgerState.cards?.[card] ?? null;
+        const decision = classifyOrphanedSession({
+          row,
+          record,
+          entry,
+          board,
+          cardRecord,
+          orphanIdleReapMs,
+          maxOrphanRecoveries,
+          heartbeatStaleMs: HEARTBEAT_FRESH_MS,
+          nowMs: now(),
+          statMtimeMs: input.statMtimeMs,
+        });
+        if (decision.action === ORPHAN_RECOVERY_ACTION.SKIP) continue;
+
+        const pidStart =
+          entry !== null
+            ? (startTokenFor(entry, pid) ?? record?.pidStart ?? null)
+            : (record?.pidStart ?? null);
+        const actorKind =
+          entry?.actorKind ?? record?.actorKind ?? row.actor_kind ?? opts.actorKind ?? null;
+        const verifyRec = {
+          ...(record ?? {}),
+          pid,
+          pidStart,
+          cwd: entry?.cwd ?? record?.cwd ?? row.target_dir ?? null,
+          worktree: entry?.worker?.worktree ?? record?.worktree ?? row.target_dir ?? null,
+          actorKind,
+        };
+        const round = decision.boardStatus !== null && Number.isInteger(board?.delivery_round)
+          ? board.delivery_round
+          : roundOf(row);
+        const at = nowIso(now);
+        const isSharedServerEntry = entry !== null && entry.handle?.ownsProcess === false;
+        const isSharedRecord = record?.sharedProcess === true || record?.ownsProcess === false;
+
+        if (decision.action === ORPHAN_RECOVERY_ACTION.SETTLE) {
+          const completed = completeCards(stateDir, [row.id], {
+            ...dispatchFenceOf(row),
+            status: QUEUE_STATUS.DONE,
+            error: `orphan recovery: card already ${decision.boardStatus}`,
+          });
+          if (!completedOwnRow(completed, row.id)) continue;
+          const isTerminal =
+            decision.boardStatus === STATUS_DONE || decision.boardStatus === STATUS_CANCELED;
+          let signalPath = "none";
+          if (entry !== null) {
+            entry.orphanReaping = true;
+            entry.interrupted = true;
+            entry.busy = false;
+            if (entry.worker) entry.worker.status = "idle";
+            if (isSharedServerEntry) {
+              await interruptHandleBounded(entry.handle);
+              signalPath = "session_interrupt";
+            }
+            await closeEntry(entry, {
+              dropSession: isTerminal,
+              boardStatus: SESSION_STATUS.CLOSED,
+              analytics: settleAnalytics(entry, TURN_OUTCOME.COMPLETED),
+            }).catch(() => {});
+            sessions.delete(key);
+            releaseInFlightRow(row.id);
+          } else {
+            closeOrphanBoardSession(null, row, record, { failed: false });
+            const sharedCheck = isSharedRecord
+              ? { shared: true, reason: "shared_server_record" }
+              : checkSharedPid(pid, {
+                  selfKey: key,
+                  selfRowId: row.id,
+                  selfEntry: null,
+                  selfActorKind: actorKind,
+                });
+            if (sharedCheck.shared) {
+              signalPath = "skipped_shared_pid";
+              if (key !== null && (state.projects?.[key] !== undefined || record !== null)) {
+                state.projects[key] = {
+                  ...(state.projects?.[key] ?? record ?? {}),
+                  pid: null,
+                  pidStart: null,
+                  leaked: false,
+                  status: "idle",
+                  closedAt: at,
+                };
+                dirty = true;
+              }
+            } else {
+              const verdict = verifyRecordReapEligibility(verifyRec, {
+                isAlive,
+                startToken: getStartToken,
+                readProcessInfo: inspectProcessInfo,
+              });
+              if (verdict.eligible === true) {
+                const reap = await reapVerifiedPids([verdict.pid], {
+                  termGraceMs: orphanGraceMs,
+                  killGraceMs: orphanKillGraceMs,
+                  isAlive,
+                  kill: sendKill,
+                });
+                if (reap.killed.includes(verdict.pid)) signalPath = "sigkill";
+                else if (reap.reaped.includes(verdict.pid)) signalPath = "sigterm";
+                if (key !== null && (state.projects?.[key] !== undefined || record !== null)) {
+                  state.projects[key] = {
+                    ...(state.projects?.[key] ?? record ?? {}),
+                    ...(reap.survivors.includes(verdict.pid)
+                      ? { leaked: true, leakedAt: at }
+                      : { pid: null, pidStart: null, leaked: false }),
+                    status: "idle",
+                    closedAt: at,
+                  };
+                  dirty = true;
+                }
+              }
+            }
+          }
+          recordOrphanLedger(
+            row,
+            key,
+            LEDGER_STATUS.COMPLETED,
+            `orphan recovery: card already ${decision.boardStatus} — settled`,
+          );
+          recordOrphanRecoveryEvent(stateDir, {
+            at,
+            card,
+            round,
+            action: ORPHAN_RECOVERY_EVENT.SETTLED,
+            pid,
+            pid_start: pidStart,
+            signal_path: signalPath,
+            board_status: decision.boardStatus,
+            heartbeat_age_ms: decision.heartbeatAgeMs,
+            idle_ms: decision.idleMs,
+            prior_recoveries: decision.priorRecoveries,
+            max_recoveries: maxOrphanRecoveries,
+            queue_transition: "processing->done",
+            reason: decision.reason,
+          });
+          settled += 1;
+          orphanStats.sessionsSettled += 1;
+          log(
+            `session: orphan recovery settled ${card} (board is ${decision.boardStatus}, pid=${pid}, signal=${signalPath})`,
+            {
+              level: "info",
+              event: "orphan_session_settled",
+              card,
+              pid,
+              board_status: decision.boardStatus,
+              signal_path: signalPath,
+              idle_ms: decision.idleMs,
+            },
+          );
+          continue;
+        }
+
+        // Capture session ID before any session-level close mutates/evicts `entry`.
+        const preservedSessionId =
+          (entry !== null ? effectiveEntrySessionId(entry) : null) ??
+          (typeof record?.sessionId === "string" && record.sessionId !== "" ? record.sessionId : null) ??
+          (typeof row?.session_id === "string" && row.session_id !== "" ? row.session_id : null);
+
+        // Guard shared-server adapters (`ownsProcess === false`) and shared PIDs
+        // BEFORE any OS-level signal can ever be sent!
+        const sharedCheck = isSharedServerEntry
+          ? { shared: true, reason: "shared_server_adapter" }
+          : isSharedRecord
+            ? { shared: true, reason: "shared_server_record" }
+            : checkSharedPid(pid, {
+                selfKey: key,
+                selfRowId: row.id,
+                selfEntry: entry,
+                selfActorKind: actorKind,
+              });
+
+        const prevOrphanReaping = entry !== null ? entry.orphanReaping === true : false;
+        const prevInterrupted = entry !== null ? entry.interrupted === true : false;
+        const restoreEntryFlags = () => {
+          if (entry !== null) {
+            entry.orphanReaping = prevOrphanReaping;
+            entry.interrupted = prevInterrupted;
+          }
+        };
+
+        let targetPid = pid;
+        let survived = false;
+        let signalPath = "none";
+        let boardSessionClosed = false;
+
+        if (sharedCheck.shared) {
+          if (entry !== null) {
+            // Live session on a shared server (`antigravity`/`codex`) or shared
+            // PID: interrupt & close ONLY this session, never signaling the
+            // shared server PID so active sibling workers are untouched.
+            entry.orphanReaping = true;
+            entry.interrupted = true;
+            await interruptHandleBounded(entry.handle);
+            const dropOnClose = decision.action === ORPHAN_RECOVERY_ACTION.INTERRUPT_ONLY;
+            const closeBoardStatus =
+              decision.action === ORPHAN_RECOVERY_ACTION.INTERRUPT_ONLY
+                ? SESSION_STATUS.CLOSED
+                : SESSION_STATUS.FAILED;
+            const closeOutcome =
+              decision.action === ORPHAN_RECOVERY_ACTION.ESCALATE
+                ? TURN_OUTCOME.FAILED
+                : TURN_OUTCOME.INTERRUPTED;
+            const closeRes = await closeEntry(entry, {
+              dropSession: dropOnClose,
+              boardStatus: closeBoardStatus,
+              analytics: settleAnalytics(entry, closeOutcome),
+            });
+            boardSessionClosed = true;
+            if (closeRes?.ok !== true) {
+              survived = true;
+              signalPath = "session_close_failed";
+            } else {
+              entry.busy = false;
+              if (entry.worker) entry.worker.status = "idle";
+              signalPath = "session_interrupt";
+            }
+          } else {
+            // Disk-only record pointing at a PID owned by another active session
+            // or shared server: never signal the shared PID.
+            skippedSharedPid += 1;
+            log(
+              `session: orphan recovery skipped signaling ${card} pid=${pid}: shared PID (${sharedCheck.reason})`,
+              {
+                level: "warn",
+                event: "orphan_reap_shared_pid_skipped",
+                card,
+                pid,
+                pid_start: pidStart,
+                reason: sharedCheck.reason,
+              },
+            );
+            if (decision.action !== ORPHAN_RECOVERY_ACTION.ESCALATE) {
+              recordOrphanRecoveryEvent(stateDir, {
+                at,
+                card,
+                round,
+                action: ORPHAN_RECOVERY_EVENT.SKIPPED_SHARED_PID,
+                pid,
+                pid_start: pidStart,
+                signal_path: "skipped_shared_pid",
+                board_status: decision.boardStatus,
+                heartbeat_age_ms: decision.heartbeatAgeMs,
+                idle_ms: decision.idleMs,
+                prior_recoveries: decision.priorRecoveries,
+                max_recoveries: maxOrphanRecoveries,
+                reason: `shared PID (${sharedCheck.reason}) — signaling refused to protect sibling workers`,
+              });
+              continue;
+            }
+            signalPath = "skipped_shared_pid";
+          }
+        } else {
+          // Exclusive per-session process: verify PID + start token BEFORE sending
+          // any OS signal!
+          const verdict = verifyRecordReapEligibility(verifyRec, {
+            isAlive,
+            startToken: getStartToken,
+            readProcessInfo: inspectProcessInfo,
+          });
+          if (verdict.eligible !== true) {
+            if (verdict.reason === "not_alive") continue;
+            skippedPidMismatch += 1;
+            recordOrphanRecoveryEvent(stateDir, {
+              at,
+              card,
+              round,
+              action: ORPHAN_RECOVERY_EVENT.SKIPPED_PID_MISMATCH,
+              pid,
+              pid_start: pidStart,
+              signal_path: "none",
+              board_status: decision.boardStatus,
+              heartbeat_age_ms: decision.heartbeatAgeMs,
+              idle_ms: decision.idleMs,
+              prior_recoveries: decision.priorRecoveries,
+              max_recoveries: maxOrphanRecoveries,
+              reason: verdict.reason,
+            });
+            log(
+              `session: orphan recovery skipped signaling ${card} pid=${pid}: identity check refused (${verdict.reason})`,
+              {
+                level: "warn",
+                event: "orphan_reap_pid_mismatch",
+                card,
+                pid,
+                pid_start: pidStart,
+                reason: verdict.reason,
+              },
+            );
+            continue;
+          }
+          targetPid = verdict.pid;
+
+          if (entry !== null) {
+            entry.orphanReaping = true;
+            entry.interrupted = true;
+          }
+
+          const reap = await reapVerifiedPids([targetPid], {
+            termGraceMs: orphanGraceMs,
+            killGraceMs: orphanKillGraceMs,
+            isAlive,
+            kill: sendKill,
+          });
+          survived = reap.survivors.includes(targetPid);
+          signalPath = survived
+            ? "sigkill_survivor"
+            : reap.killed.includes(targetPid)
+              ? "sigkill"
+              : "sigterm";
+          if (reap.reaped.includes(targetPid)) orphanStats.reapedTotal += 1;
+          if (reap.killed.includes(targetPid)) orphanStats.killedTotal += 1;
+          if (!survived && entry !== null) {
+            entry.busy = false;
+            if (entry.worker) entry.worker.status = "idle";
+            sessions.delete(key);
+          }
+        }
+
+        if (decision.action === ORPHAN_RECOVERY_ACTION.INTERRUPT_ONLY) {
+          if (survived) {
+            restoreEntryFlags();
+            survivors += 1;
+            if (key !== null) {
+              state.projects[key] = {
+                ...(state.projects?.[key] ?? record ?? {}),
+                pid: targetPid,
+                pidStart,
+                leaked: true,
+                leakedAt: at,
+                lastCloseError:
+                  signalPath === "session_close_failed"
+                    ? "orphaned shared-server session failed to close"
+                    : "orphaned session survived SIGKILL",
+              };
+              dirty = true;
+            }
+            recordOrphanRecoveryEvent(stateDir, {
+              at,
+              card,
+              round,
+              action: ORPHAN_RECOVERY_EVENT.REAP_SURVIVOR,
+              pid: targetPid,
+              pid_start: pidStart,
+              signal_path: signalPath,
+              board_status: decision.boardStatus,
+              heartbeat_age_ms: decision.heartbeatAgeMs,
+              idle_ms: decision.idleMs,
+              prior_recoveries: decision.priorRecoveries,
+              max_recoveries: maxOrphanRecoveries,
+              reason:
+                signalPath === "session_close_failed"
+                  ? "orphaned shared-server session failed to close"
+                  : "orphaned session survived SIGKILL",
+            });
+            log(`session: orphan recovery could not terminate ${card} pid=${targetPid} (${signalPath})`, {
+              level: "error",
+              event: "orphan_reap_survivor",
+              card,
+              pid: targetPid,
+              signal_path: signalPath,
+            });
+            continue;
+          }
+          const completed = completeCards(stateDir, [row.id], {
+            ...dispatchFenceOf(row),
+            status: QUEUE_STATUS.INTERRUPTED,
+            error: "orphan recovery: card returned to todo",
+          });
+          if (!boardSessionClosed) {
+            closeOrphanBoardSession(entry, row, record, {
+              failed: false,
+              outcome: TURN_OUTCOME.INTERRUPTED,
+            });
+          }
+          if (key !== null) forgetSession(key);
+          releaseInFlightRow(row.id);
+          dirty = true;
+          if (completedOwnRow(completed, row.id)) {
+            recordOrphanLedger(
+              row,
+              key,
+              LEDGER_STATUS.INTERRUPTED,
+              "orphan recovery: card returned to todo — interrupted",
+            );
+            recordOrphanRecoveryEvent(stateDir, {
+              at,
+              card,
+              round,
+              action: ORPHAN_RECOVERY_EVENT.INTERRUPTED,
+              pid: targetPid,
+              pid_start: pidStart,
+              signal_path: signalPath,
+              board_status: decision.boardStatus,
+              heartbeat_age_ms: decision.heartbeatAgeMs,
+              idle_ms: decision.idleMs,
+              prior_recoveries: decision.priorRecoveries,
+              max_recoveries: maxOrphanRecoveries,
+              queue_transition: "processing->interrupted",
+              reason: decision.reason,
+            });
+            interrupted += 1;
+            log(
+              `session: orphan recovery interrupted ${card} (board is todo, pid=${targetPid}, signal=${signalPath})`,
+              {
+                level: "warn",
+                event: "orphan_session_interrupted",
+                card,
+                pid: targetPid,
+                signal_path: signalPath,
+              },
+            );
+          }
+          continue;
+        }
+
+        if (decision.action === ORPHAN_RECOVERY_ACTION.RECOVER_RESUME) {
+          if (survived) {
+            restoreEntryFlags();
+            survivors += 1;
+            if (key !== null) {
+              state.projects[key] = {
+                ...(state.projects?.[key] ?? record ?? {}),
+                pid: targetPid,
+                pidStart,
+                leaked: true,
+                leakedAt: at,
+                lastCloseError:
+                  signalPath === "session_close_failed"
+                    ? "orphaned shared-server session failed to close"
+                    : "orphaned session survived SIGKILL",
+              };
+              dirty = true;
+            }
+            recordOrphanRecoveryEvent(stateDir, {
+              at,
+              card,
+              round,
+              action: ORPHAN_RECOVERY_EVENT.REAP_SURVIVOR,
+              pid: targetPid,
+              pid_start: pidStart,
+              signal_path: signalPath,
+              board_status: decision.boardStatus,
+              heartbeat_age_ms: decision.heartbeatAgeMs,
+              idle_ms: decision.idleMs,
+              prior_recoveries: decision.priorRecoveries,
+              max_recoveries: maxOrphanRecoveries,
+              reason:
+                signalPath === "session_close_failed"
+                  ? "orphaned shared-server session failed to close — resume refused to prevent double-run"
+                  : "orphaned session survived SIGKILL — resume refused to prevent double-run",
+            });
+            log(
+              `session: orphan recovery could not terminate ${card} pid=${targetPid} (${signalPath}) — resume refused`,
+              {
+                level: "error",
+                event: "orphan_reap_survivor",
+                card,
+                pid: targetPid,
+                signal_path: signalPath,
+              },
+            );
+            continue;
+          }
+
+          if (!boardSessionClosed) {
+            closeOrphanBoardSession(entry, row, record, {
+              failed: true,
+              outcome: TURN_OUTCOME.INTERRUPTED,
+            });
+          }
+          if (key !== null) {
+            sessions.delete(key);
+            state.projects[key] = {
+              ...(state.projects?.[key] ?? record ?? {}),
+              kind: "worker-session",
+              card,
+              round,
+              sessionId: preservedSessionId,
+              pid: null,
+              pidStart: null,
+              leaked: false,
+              blocked: false,
+              status: "idle",
+              closedAt: at,
+              lastError: "orphaned session reaped; resuming",
+            };
+            dirty = true;
+          }
+
+          const nextCount = decision.priorRecoveries + 1;
+          const completed = completeCards(stateDir, [row.id], {
+            ...dispatchFenceOf(row),
+            status: QUEUE_STATUS.INTERRUPTED,
+            error: `orphaned session reaped (${nextCount}/${maxOrphanRecoveries}); resuming`,
+          });
+          releaseInFlightRow(row.id);
+          if (!completedOwnRow(completed, row.id)) continue;
+
+          recordOrphanLedger(
+            row,
+            key,
+            LEDGER_STATUS.INTERRUPTED,
+            `orphaned session reaped (${nextCount}/${maxOrphanRecoveries}, ${signalPath}); resuming`,
+          );
+          const recorded = recordOrphanRecoveryEvent(stateDir, {
+            at,
+            card,
+            round,
+            action: ORPHAN_RECOVERY_EVENT.REAPED_RESUMED,
+            pid: targetPid,
+            pid_start: pidStart,
+            signal_path: signalPath,
+            board_status: decision.boardStatus,
+            heartbeat_age_ms: decision.heartbeatAgeMs,
+            idle_ms: decision.idleMs,
+            prior_recoveries: decision.priorRecoveries,
+            max_recoveries: maxOrphanRecoveries,
+            queue_transition: "processing->interrupted->pending",
+            board_status_changed_at: board?.status_changed_at ?? null,
+            board_claimed_at: board?.claimed_at ?? null,
+            reason: `board heartbeat expired and session idle >= ${orphanIdleReapMs}ms`,
+          });
+
+          const {
+            status: _prevStatus,
+            completedAt: _prevCompletedAt,
+            claimedAt: _prevClaimedAt,
+            claimedBy: _prevClaimedBy,
+            claimedByPid: _prevClaimedByPid,
+            ...resumeSeed
+          } = row;
+          const enqueued = enqueueCard(stateDir, {
+            ...resumeSeed,
+            enqueuedAt: at,
+            dispatchedAt: null,
+            startedAt: null,
+            session_id: preservedSessionId,
+            session_inherited: preservedSessionId !== null ? true : null,
+            retry_of_id: String(row.id),
+            orphan_recoveries: recorded.ok ? recorded.count : nextCount,
+            resumed_from_orphan: true,
+          });
+          if (enqueued.ok !== true) {
+            log(
+              `session: orphan recovery interrupted ${card} but could not re-enqueue resume: ${enqueued.error}`,
+              {
+                level: "warn",
+                event: "orphan_resume_enqueue_failed",
+                card,
+                error: enqueued.error,
+              },
+            );
+          }
+
+          recovered += 1;
+          orphanStats.sessionsRecovered += 1;
+          log(
+            `session: orphan recovery reaped ${card} pid=${targetPid} (${signalPath}) and scheduled resume (${nextCount}/${maxOrphanRecoveries})`,
+            {
+              level: signalPath === "sigkill" ? "warn" : "info",
+              event: "orphan_session_recovered",
+              card,
+              pid: targetPid,
+              pid_start: pidStart,
+              signal_path: signalPath,
+              heartbeat_age_ms: decision.heartbeatAgeMs,
+              idle_ms: decision.idleMs,
+              recovery_count: nextCount,
+              max_recoveries: maxOrphanRecoveries,
+            },
+          );
+          continue;
+        }
+
+        if (decision.action === ORPHAN_RECOVERY_ACTION.ESCALATE) {
+          if (survived) survivors += 1;
+          if (!boardSessionClosed) {
+            closeOrphanBoardSession(entry, row, record, {
+              failed: true,
+              outcome: TURN_OUTCOME.FAILED,
+            });
+          }
+          if (key !== null) {
+            sessions.delete(key);
+            state.projects[key] = {
+              ...(state.projects?.[key] ?? record ?? {}),
+              kind: "worker-session",
+              card,
+              round,
+              ...(survived
+                ? {
+                    pid: targetPid,
+                    pidStart,
+                    leaked: true,
+                    leakedAt: at,
+                    lastCloseError:
+                      signalPath === "session_close_failed"
+                        ? "orphaned shared-server session failed to close during escalation"
+                        : "orphaned session survived SIGKILL during escalation",
+                  }
+                : { pid: null, pidStart: null, leaked: false }),
+              blocked: true,
+              status: "stale",
+              closedAt: at,
+              lastError: `orphan session recovery exhausted (${decision.priorRecoveries}/${maxOrphanRecoveries})`,
+            };
+            dirty = true;
+          }
+
+          const diagnosticBody = formatOrphanEscalationBody({
+            card,
+            round,
+            pid: targetPid,
+            pidStart,
+            signalPath,
+            survivedSigkill: survived,
+            heartbeatAgeMs: decision.heartbeatAgeMs,
+            idleMs: decision.idleMs,
+            priorRecoveries: decision.priorRecoveries,
+            maxOrphanRecoveries,
+            orphanIdleReapMs,
+            heartbeatAt: board?.heartbeat_at ?? null,
+            lastActivityAt: lastActMs !== null ? new Date(lastActMs).toISOString() : null,
+          });
+          const completed = completeCards(stateDir, [row.id], {
+            ...dispatchFenceOf(row),
+            status: QUEUE_STATUS.FAILED,
+            error: `orphan session recovery limit exceeded (${decision.priorRecoveries}/${maxOrphanRecoveries})`,
+            delivery: {
+              outcome: DELIVERY_OUTCOME.FAILED,
+              report: diagnosticBody,
+              error: `orphan session recovery limit exceeded (${decision.priorRecoveries}/${maxOrphanRecoveries})`,
+              hold: {
+                code: DISPATCH_REJECT_REASON.ORPHAN_RECOVERY_EXHAUSTED,
+                blockedReason: BLOCKED_REASON.DECISION,
+              },
+            },
+          });
+          releaseInFlightRow(row.id);
+          if (!completedOwnRow(completed, row.id)) continue;
+
+          recordOrphanLedger(
+            row,
+            key,
+            LEDGER_STATUS.FAILED,
+            `orphan session recovery limit exceeded (${decision.priorRecoveries}/${maxOrphanRecoveries}) — escalated to blocked(decision)`,
+          );
+          holdCard(opts, log, card, {
+            code: DISPATCH_REJECT_REASON.ORPHAN_RECOVERY_EXHAUSTED,
+            blockedReason: BLOCKED_REASON.DECISION,
+            reason: `orphan session recovery limit exceeded (${decision.priorRecoveries}/${maxOrphanRecoveries})`,
+            body: diagnosticBody,
+            now: () => at,
+          });
+          recordOrphanRecoveryEvent(stateDir, {
+            at,
+            card,
+            round,
+            action: ORPHAN_RECOVERY_EVENT.ESCALATED,
+            pid: targetPid,
+            pid_start: pidStart,
+            signal_path: signalPath,
+            board_status: decision.boardStatus,
+            heartbeat_age_ms: decision.heartbeatAgeMs,
+            idle_ms: decision.idleMs,
+            prior_recoveries: decision.priorRecoveries,
+            max_recoveries: maxOrphanRecoveries,
+            queue_transition: "processing->failed",
+            reason: `orphan recovery limit exceeded (${decision.priorRecoveries}/${maxOrphanRecoveries}); escalated to blocked(decision)`,
+          });
+          escalated += 1;
+          orphanStats.sessionsEscalated += 1;
+          log(
+            `session: orphan recovery escalated ${card} to blocked(decision) after ${decision.priorRecoveries}/${maxOrphanRecoveries} recoveries (pid=${targetPid}, signal=${signalPath})`,
+            {
+              level: "error",
+              event: "orphan_session_escalated",
+              card,
+              pid: targetPid,
+              pid_start: pidStart,
+              signal_path: signalPath,
+              survived_sigkill: survived,
+              heartbeat_age_ms: decision.heartbeatAgeMs,
+              idle_ms: decision.idleMs,
+              recovery_count: decision.priorRecoveries,
+              max_recoveries: maxOrphanRecoveries,
+              blocked_reason: BLOCKED_REASON.DECISION,
+              code: DISPATCH_REJECT_REASON.ORPHAN_RECOVERY_EXHAUSTED,
+            },
+          );
+        }
+      }
+
+      if (dirty) persistState();
+      return {
+        scanned: true,
+        checked,
+        settled,
+        interrupted,
+        recovered,
+        escalated,
+        skippedPidMismatch,
+        skippedSharedPid,
+        survivors,
+      };
+    } finally {
+      reapingOrphanSessions = false;
     }
   }
 
@@ -1277,6 +2341,7 @@ export function createSessionPool(input = {}) {
       poisonedSessions,
       pid,
       pidStart: startTokenFor(entry, pid),
+      ...(entry.handle?.ownsProcess === false ? { sharedProcess: true } : {}),
       leaked: false,
       dropped: false,
       generation: worker.generation ?? previous.generation ?? 1,
@@ -1290,6 +2355,16 @@ export function createSessionPool(input = {}) {
       startedAt: entry.startedAt,
       lastHeartbeatAt: nowIso(now),
       lastUsedAt: entry.lastUsedAt,
+      lastActivityAt: (() => {
+        const candidates = [
+          entry.handle?.lastActivityAt,
+          entry.lastActivityAt,
+          previous.lastActivityAt,
+          entry.lastUsedAt,
+        ].filter((v) => typeof v === "string" && Number.isFinite(Date.parse(v)));
+        if (candidates.length === 0) return null;
+        return candidates.sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+      })(),
       lastResumeAt: worker.lastResumeAt ?? previous.lastResumeAt ?? null,
       lastError: worker.lastError ?? null,
       openerFingerprint: entry.openerFingerprint ?? previous.openerFingerprint ?? null,
@@ -1739,6 +2814,7 @@ export function createSessionPool(input = {}) {
       sessionId: resumeId,
       startedAt: nowIso(now),
       lastUsedAt: nowIso(now),
+      lastActivityAt: nowIso(now),
       busy: false,
       fresh: plan.mode !== "resume",
       openerFingerprint:
@@ -1886,6 +2962,7 @@ export function createSessionPool(input = {}) {
       sessionId: resumeId,
       startedAt: nowIso(now),
       lastUsedAt: nowIso(now),
+      lastActivityAt: nowIso(now),
       busy: false,
       fresh: resumeId === null,
       openerFingerprint:
@@ -1949,7 +3026,9 @@ export function createSessionPool(input = {}) {
   function handleEvent(event) {
     const eventSession = matchEventSession(sessions.values(), event);
     if (eventSession !== null) {
-      eventSession.lastUsedAt = nowIso(now);
+      const activityIso = nowIso(now);
+      eventSession.lastUsedAt = activityIso;
+      eventSession.lastActivityAt = activityIso;
       // BM-09 — as soon as the adapter emits a session id, pin it into the
       // empty slot asynchronously (non-blocking, fill-empty-slot only). Never
       // overwrite or pin a mismatched session id emitted after a rejected resume.
@@ -3165,6 +4244,7 @@ export function createSessionPool(input = {}) {
       }
       const run = async (entry, planMode, { skipOpener = false } = {}) => {
         entry.busy = true;
+        entry.lastActivityAt = nowIso(now);
         entry.turnToolsObserved = 0;
         entry.worker.queueId = row.id;
         entry.worker.dispatchGen = Number(row.dispatch_gen ?? 0);
@@ -3632,6 +4712,12 @@ export function createSessionPool(input = {}) {
     // BM-09 — flush any in-flight async session pin before settlement reads or
     // mutates `row.session_id` (toxicity inheritance & provenance).
     await drainSessionPin(job.entry ?? entry);
+    // TP-0829 — a turn actively being reaped by `reapOrphanedSessions` yields
+    // settlement to the orphan reaper so `settleInterrupted` cannot race it
+    // and wipe the resumable session via `forgetSession`.
+    if (job.entry?.orphanReaping === true || entry?.orphanReaping === true) {
+      return { dispatched };
+    }
     // TP-0125 — settlement priority: a turn the pool (or the pulse, or a
     // marker consumer) declared dead never spends an attempt, a timeout or a
     // recovery, whether it resolved or rejected. `abortEntry` may already
@@ -5394,6 +6480,10 @@ export function createSessionPool(input = {}) {
     async scanOrphans() {
       return scanOrphans();
     },
+    /** TP-0829 — scan for stalled orphaned sessions and settle, reap+resume, or escalate. */
+    async reapOrphanedSessions() {
+      return reapOrphanedSessions();
+    },
     persistState,
     status() {
       const cards = readCards(stateDir).value.cards;
@@ -5494,6 +6584,7 @@ export async function runSession(opts, deps = {}) {
     enospcProbeBackoffMs: deps.enospcProbeBackoffMs,
     settlementRetryBackoffMs: deps.settlementRetryBackoffMs,
     revalidateCard: (input) => readCardForRedispatch(opts, input.card, log),
+    readCardLiveness: (input) => readCardLiveness(opts, input.card, log),
     readOpenQuestion: (input) => readOpenQuestionForCard(opts, input.card, log),
     readQuestionOutcome: (input) =>
       readQuestionOutcome(opts, input.card, input.questionId, log),

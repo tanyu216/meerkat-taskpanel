@@ -19,9 +19,12 @@ import {
   EVOLUTION_SLICE_ROUNDS_MAX,
 } from "../../src/foundation/constants.mjs";
 import {
+  DEFAULT_MAX_ORPHAN_RECOVERIES,
+  DEFAULT_ORPHAN_IDLE_REAP_MS,
   DEFAULT_TURN_IDLE_MS,
   DEFAULT_TURN_TOOL_MS,
   LONG_TURN_VISIBLE_MS,
+  MAX_ORPHAN_RECOVERIES_CAP,
   SESSION_DEFAULTS,
   STALE_CLAIM_FALLBACK_MS,
 } from "../../src/foundation/loop-state.mjs";
@@ -81,6 +84,12 @@ describe("recovery inventory", () => {
     assert.equal(DEFAULT_TURN_TOOL_MS, 4 * 60 * 60_000);
     assert.equal(SESSION_DEFAULTS.turnIdleMs, DEFAULT_TURN_IDLE_MS);
     assert.equal(SESSION_DEFAULTS.turnToolMs, DEFAULT_TURN_TOOL_MS);
+    // Controlled orphan-session auto-reap & per-card recovery cap (TP-0829).
+    assert.equal(DEFAULT_ORPHAN_IDLE_REAP_MS, 30 * 60_000);
+    assert.equal(DEFAULT_MAX_ORPHAN_RECOVERIES, 2);
+    assert.equal(MAX_ORPHAN_RECOVERIES_CAP, 10);
+    assert.equal(SESSION_DEFAULTS.orphanIdleReapMs, DEFAULT_ORPHAN_IDLE_REAP_MS);
+    assert.equal(SESSION_DEFAULTS.maxOrphanRecoveries, DEFAULT_MAX_ORPHAN_RECOVERIES);
 
     // The fleet's card-session cap (`docs/scheduling.md` § Capacity); the
     // resident pool's own fallback stays in step with it.

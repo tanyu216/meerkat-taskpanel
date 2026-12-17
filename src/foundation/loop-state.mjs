@@ -105,6 +105,9 @@ export const STATE_FILES = Object.freeze({
   llmRoutesCache: "llm-routes.cache.json",
   // TP-0749 / ADR 0055 · per-platform CLI model discovery hash/snapshot cache.
   modelCatalogCache: "model-catalog.cache.json",
+  // TP-0829 · per-card orphan-session recovery counters and bounded audit trail
+  // (`orchestrator/orphan-recovery.mjs`), read by `session`, `doctor`, and `console`.
+  orphanRecoveries: "orphan-recoveries.json",
   // TP-0828 · cross-process disk low-water hysteresis gate marker (written only on transitions).
   diskGate: "disk-gate.json",
 });
@@ -165,6 +168,20 @@ export const DEFAULT_TURN_TOOL_MS = 4 * 60 * 60 * 1000;
 export const WATCHDOG_TICK_MS = 5_000;
 export const WATCHDOG_SUSPEND_THRESHOLD_MS = 30_000;
 
+/**
+ * Controlled orphan-session recovery bounds (TP-0829).
+ *
+ * A `processing` row whose worker child PID is still alive is never reaped by
+ * age alone: BOTH the board `heartbeat_at` must be expired (> `HEARTBEAT_FRESH_MS`)
+ * AND session output/event activity must be idle for at least
+ * `DEFAULT_ORPHAN_IDLE_REAP_MS` (30 min; `0` disables). Each card is allowed at
+ * most `DEFAULT_MAX_ORPHAN_RECOVERIES` (2) automatic recoveries before the loop
+ * escalates it to `blocked` (`blocked_reason=decision`) for a human.
+ */
+export const DEFAULT_ORPHAN_IDLE_REAP_MS = 30 * 60 * 1000;
+export const DEFAULT_MAX_ORPHAN_RECOVERIES = 2;
+export const MAX_ORPHAN_RECOVERIES_CAP = 10;
+
 /** The resident pool's defaults; every CLI flag overrides one. */
 export const SESSION_DEFAULTS = Object.freeze({
   maxConcurrency: 8,
@@ -178,6 +195,8 @@ export const SESSION_DEFAULTS = Object.freeze({
   diskResumeFreeGb: DEFAULT_DISK_RESUME_FREE_GB,
   turnIdleMs: DEFAULT_TURN_IDLE_MS,
   turnToolMs: DEFAULT_TURN_TOOL_MS,
+  orphanIdleReapMs: DEFAULT_ORPHAN_IDLE_REAP_MS,
+  maxOrphanRecoveries: DEFAULT_MAX_ORPHAN_RECOVERIES,
 });
 
 /** The pool's exclusive lock, beside the queue files. */
@@ -462,6 +481,8 @@ export const DISPATCH_REJECT_REASON = Object.freeze({
   REVIEW_SESSION_UNRESTORABLE: "REVIEW_SESSION_UNRESTORABLE",
   /** A dead row whose attempt bound ran out before a live owner appeared. */
   STALE_CLAIM_EXHAUSTED: "STALE_CLAIM_EXHAUSTED",
+  /** An orphaned zombie session exceeded its per-card automatic recovery cap and escalated to blocked(decision). */
+  ORPHAN_RECOVERY_EXHAUSTED: "ORPHAN_RECOVERY_EXHAUSTED",
   // ---- session gating (claim identity / role routing, pre-claim) ---------------------
   /** Nobody can claim it: no scan/default identity, or a patrol alert age that cannot be read. */
   CLAIM_IDENTITY_MISSING: "CLAIM_IDENTITY_MISSING",
@@ -750,5 +771,6 @@ export function statePathsForDir(stateDir) {
     diskAlert: join(dir, STATE_FILES.diskAlert),
     diskGate: join(dir, STATE_FILES.diskGate),
     interrupts: join(dir, STATE_FILES.interrupts),
+    orphanRecoveries: join(dir, STATE_FILES.orphanRecoveries),
   };
 }

@@ -989,6 +989,88 @@ describe("the live-session console — the stall watchdog", () => {
       "no card is listed twice",
     );
   });
+
+  it("surfaces orphan-recovery escalations as blocked-decision questions and prints orphan recovery trail (TP-0829)", async () => {
+    const dir = tempDir();
+    const tasks = {
+      awaiting: [],
+      in_progress: [],
+      blocked: [
+        {
+          identifier: "T-829",
+          title: "Repeatedly orphaned task",
+          status: "blocked",
+          blocked_reason: "decision",
+          meta: { loop_hold_code: "ORPHAN_RECOVERY_EXHAUSTED" },
+        },
+      ],
+      in_review: [],
+      todo: [],
+    };
+    const comments = {
+      "T-829": [
+        {
+          kind: "question",
+          author_kind: "system",
+          body: "The supervisor stopped automatically recovering orphaned zombie sessions for `T-829` (2/2).",
+          created_at: "2025-12-31T23:55:00Z",
+        },
+      ],
+    };
+    writeFileSync(
+      join(dir, "orphan-recoveries.json"),
+      JSON.stringify({
+        version: 1,
+        cards: {
+          "T-829": { card: "T-829", round: 1, count: 2, max_recoveries: 2, escalated: true, last_action: "escalated", last_at: "2025-12-31T23:55:00Z" },
+        },
+        events: [
+          {
+            at: "2025-12-31T23:55:00Z",
+            card: "T-829",
+            round: 1,
+            action: "escalated",
+            pid: 7777,
+            signal_path: "sigkill",
+            recovery_count: 2,
+            max_recoveries: 2,
+            reason: "orphan recovery limit exceeded (2/2)",
+          },
+        ],
+      }),
+    );
+    const { script } = sentinelCli(dir, { tasks, comments });
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+    assert.equal(result.ok, true);
+    const q = result.questions.find((entry) => entry.ref === "T-829");
+    assert.ok(q, "escalated card surfaces in console questions");
+    assert.equal(q.kind, "blocked-decision");
+    assert.equal(q.code, "ORPHAN_RECOVERY_EXHAUSTED");
+    assert.equal(result.orphan_recovery.total_events, 1);
+    assert.equal(result.orphan_recovery.escalated, 1);
+
+    let out = "";
+    const code = await main(
+      [
+        "--state", join(dir, "supervisor.state.json"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      { run: noUnits, isAlive: () => false, now: () => NOW },
+      { out: (chunk) => { out += chunk; }, err: () => {} },
+    );
+    assert.equal(code, 0);
+    assert.match(out, /T-829 \[blocked-decision\]/);
+    assert.match(out, /orphan recovery: 1 event\(s\) \(recovered 0, settled 0, escalated 1\)/);
+  });
 });
 
 describe("the live-session console — TP-0826 host disk monitoring (read-only)", () => {
