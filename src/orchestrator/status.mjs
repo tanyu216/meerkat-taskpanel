@@ -38,6 +38,7 @@ import { sampleCpuPctMs } from "../foundation/host-cpu.mjs";
 import {
   evaluateDiskSpace,
   formatHostDiskSummary,
+  resolveDiskWarnFreeGb,
   resolveDiskWatchPath,
   sampleDiskSpace,
 } from "../foundation/host-disk.mjs";
@@ -45,7 +46,6 @@ import { requestGracefulShutdown } from "../foundation/shutdown-control.mjs";
 import {
   CONTROL_MODE,
   DEFAULT_CPU_PAUSE_PCT,
-  DEFAULT_DISK_WARN_FREE_GB,
   POOL_VERDICT,
   SUPERVISOR_VERDICT,
   statePathsForDir,
@@ -263,11 +263,7 @@ export function probeSupervisor(opts, deps = {}) {
   // TP-0826 — host data-volume free-space probe, strictly read-only via statfs.
   const cpuPct = Number.isFinite(deps.cpuPct) ? Number(deps.cpuPct) : null;
   const cpuPausePct = Number(opts.cpuPausePct ?? DEFAULT_CPU_PAUSE_PCT);
-  const rawDiskWarn = opts.diskWarnFreeGb;
-  const diskWarnFreeGb =
-    rawDiskWarn !== undefined && rawDiskWarn !== null && Number.isFinite(Number(rawDiskWarn)) && Number(rawDiskWarn) >= 0
-      ? Number(rawDiskWarn)
-      : DEFAULT_DISK_WARN_FREE_GB;
+  const diskWarnFreeGb = resolveDiskWarnFreeGb(opts.diskWarnFreeGb);
   const diskTarget = resolveDiskWatchPath(opts, deps.env ?? opts.rawEnv ?? process.env, deps);
   const diskReading =
     deps.disk !== undefined

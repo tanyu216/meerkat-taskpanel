@@ -19,16 +19,15 @@
 
 import { UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import {
+  DISK_ALERT_ACTION,
   emptyDiskAlertState,
   evaluateDiskSpace,
   planDiskAlert,
+  resolveDiskWarnFreeGb,
   resolveDiskWatchPath,
   sampleDiskSpace,
 } from "../foundation/host-disk.mjs";
-import {
-  DEFAULT_DISK_WARN_FREE_GB,
-  statePathsForDir,
-} from "../foundation/loop-state.mjs";
+import { statePathsForDir } from "../foundation/loop-state.mjs";
 import { readJsonFile, writeJsonFile } from "./loop-store.mjs";
 import { notifyReal } from "./runners.mjs";
 
@@ -100,14 +99,7 @@ export function runHostDiskPatrol(input) {
     dryRun = opts?.dryRun === true,
   } = input;
 
-  const rawWarn = opts?.diskWarnFreeGb;
-  const warnFreeGb =
-    rawWarn !== undefined &&
-    rawWarn !== null &&
-    Number.isFinite(Number(rawWarn)) &&
-    Number(rawWarn) >= 0
-      ? Number(rawWarn)
-      : DEFAULT_DISK_WARN_FREE_GB;
+  const warnFreeGb = resolveDiskWarnFreeGb(opts?.diskWarnFreeGb);
 
   const targetPath = resolveDiskWatchPath(opts, env);
   const reading =
@@ -132,20 +124,20 @@ export function runHostDiskPatrol(input) {
     logPath: opts?.log ?? null,
   });
 
-  if (plan.action === "noop") {
-    return { action: "noop", reason: plan.reason, disk: evaluated, alert: null, notified: false };
+  if (plan.action === DISK_ALERT_ACTION.NOOP) {
+    return { action: DISK_ALERT_ACTION.NOOP, reason: plan.reason, disk: evaluated, alert: null, notified: false };
   }
 
-  if (plan.action === "unknown") {
+  if (plan.action === DISK_ALERT_ACTION.UNKNOWN) {
     log(`patrol: host disk space unreadable on ${targetPath} — skipping low-disk alert`, {
       level: "warn",
       event: "host_disk_unreadable",
       path: targetPath,
     });
-    return { action: "unknown", reason: plan.reason, disk: evaluated, alert: null, notified: false };
+    return { action: DISK_ALERT_ACTION.UNKNOWN, reason: plan.reason, disk: evaluated, alert: null, notified: false };
   }
 
-  if (plan.action === "suppressed") {
+  if (plan.action === DISK_ALERT_ACTION.SUPPRESSED) {
     log(
       `patrol: host disk still low on ${evaluated.disk_path ?? UNKNOWN_VALUE} ` +
         `(${evaluated.disk_free_gb} GB free < ${evaluated.disk_warn_free_gb} GB) — alert already active`,
@@ -157,10 +149,10 @@ export function runHostDiskPatrol(input) {
         warn_free_gb: evaluated.disk_warn_free_gb,
       },
     );
-    return { action: "suppressed", reason: plan.reason, disk: evaluated, alert: null, notified: false };
+    return { action: DISK_ALERT_ACTION.SUPPRESSED, reason: plan.reason, disk: evaluated, alert: null, notified: false };
   }
 
-  if (plan.action === "clear") {
+  if (plan.action === DISK_ALERT_ACTION.CLEAR) {
     const detail =
       plan.reason === "disabled"
         ? "alerting disabled (disk_warn_free_gb=0)"
@@ -186,7 +178,7 @@ export function runHostDiskPatrol(input) {
       }
     }
     return {
-      action: "clear",
+      action: DISK_ALERT_ACTION.CLEAR,
       reason: plan.reason,
       dryRun,
       disk: evaluated,
@@ -195,7 +187,7 @@ export function runHostDiskPatrol(input) {
     };
   }
 
-  // plan.action === "alert"
+  // plan.action === DISK_ALERT_ACTION.ALERT
   const alert = plan.alert;
   log(
     `patrol: ${alert.message}${dryRun ? " [dry-run]" : ""}; hints: ${alert.hints.join(" | ")}`,
@@ -209,7 +201,7 @@ export function runHostDiskPatrol(input) {
     },
   );
   if (dryRun) {
-    return { action: "alert", reason: plan.reason, dryRun: true, disk: evaluated, alert, notified: false };
+    return { action: DISK_ALERT_ACTION.ALERT, reason: plan.reason, dryRun: true, disk: evaluated, alert, notified: false };
   }
 
   let delivered = true;
@@ -224,7 +216,7 @@ export function runHostDiskPatrol(input) {
       level: "warn",
       event: "host_disk_alert_undelivered",
     });
-    return { action: "alert", reason: plan.reason, disk: evaluated, alert, notified: false };
+    return { action: DISK_ALERT_ACTION.ALERT, reason: plan.reason, disk: evaluated, alert, notified: false };
   }
 
   const saved = writeDiskAlertState(stateDir, plan.nextState);
@@ -234,5 +226,5 @@ export function runHostDiskPatrol(input) {
       { level: "warn" },
     );
   }
-  return { action: "alert", reason: plan.reason, disk: evaluated, alert, notified: true };
+  return { action: DISK_ALERT_ACTION.ALERT, reason: plan.reason, disk: evaluated, alert, notified: true };
 }

@@ -18,6 +18,7 @@ import { tmpdir as osTmpdir } from "node:os";
 import { dirname } from "node:path";
 
 import { DATA_DIR_ENV, DB_PATH_ENV, UNKNOWN_VALUE } from "./constants.mjs";
+import { DEFAULT_DISK_WARN_FREE_GB } from "./loop-state.mjs";
 
 /** Binary GiB unit (1024^3 bytes), matching the repository's byte constants. */
 export const BYTES_PER_GB = 1024 * 1024 * 1024;
@@ -26,8 +27,17 @@ export const BYTES_PER_GB = 1024 * 1024 * 1024;
 export const DISK_STATUS = Object.freeze({
   OK: "ok",
   LOW: "low",
-  UNKNOWN: "unknown",
+  UNKNOWN: UNKNOWN_VALUE,
   DISABLED: "disabled",
+});
+
+/** Closed action vocabulary returned by `planDiskAlert` and `runHostDiskPatrol`. */
+export const DISK_ALERT_ACTION = Object.freeze({
+  ALERT: "alert",
+  SUPPRESSED: "suppressed",
+  CLEAR: "clear",
+  NOOP: "noop",
+  UNKNOWN: UNKNOWN_VALUE,
 });
 
 export const DISK_ALERT_STATE_VERSION = 1;
@@ -42,6 +52,32 @@ function nonEmptyPath(value) {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed === "" ? null : trimmed;
+}
+
+/**
+ * Normalize a configured `disk_warn_free_gb` threshold.
+ *
+ * Accepts a finite non-negative number (including `0`, which disables alerts)
+ * or a non-blank numeric string. Rejects `undefined`, `null`, booleans
+ * (`false` must not coerce to `0` / disabled), blank strings (`""`, `"   "`),
+ * NaN, Infinity, negative numbers and other non-numeric values by returning
+ * `fallback` (`DEFAULT_DISK_WARN_FREE_GB`).
+ *
+ * @param {unknown} value
+ * @param {number} [fallback]
+ * @returns {number}
+ */
+export function resolveDiskWarnFreeGb(value, fallback = DEFAULT_DISK_WARN_FREE_GB) {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value >= 0 ? value : fallback;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") return fallback;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+  }
+  return fallback;
 }
 
 /**
@@ -73,8 +109,9 @@ export function resolveExistingAncestor(targetPath, deps = {}) {
 /**
  * Resolve which host path anchors the data volume check.
  *
- * Precedence: explicit `deps.diskPath` > `dirname(TASKD_DB)` > `TASKD_DATA_DIR`
- * > `dirname(opts.state)` (loop state dir) > `opts.repo` > `cwd`.
+ * Precedence: explicit `deps.diskPath` > `dirname(TASKD_DB)` (from `env`, then
+ * `opts.sharedEnv`) > `TASKD_DATA_DIR` (from `env`, then `opts.sharedEnv`) >
+ * `dirname(opts.state)` (loop state dir) > `opts.repo` > `cwd`.
  *
  * @param {object} [opts]
  * @param {NodeJS.ProcessEnv} [env]
@@ -84,9 +121,10 @@ export function resolveExistingAncestor(targetPath, deps = {}) {
 export function resolveDiskWatchPath(opts = {}, env = {}, deps = {}) {
   const explicit = nonEmptyPath(deps.diskPath);
   if (explicit !== null) return explicit;
-  const dbPath = nonEmptyPath(env?.[DB_PATH_ENV]);
+  const sharedEnv = opts?.sharedEnv && typeof opts.sharedEnv === "object" ? opts.sharedEnv : null;
+  const dbPath = nonEmptyPath(env?.[DB_PATH_ENV]) ?? nonEmptyPath(sharedEnv?.[DB_PATH_ENV]);
   if (dbPath !== null) return dirname(dbPath);
-  const dataDir = nonEmptyPath(env?.[DATA_DIR_ENV]);
+  const dataDir = nonEmptyPath(env?.[DATA_DIR_ENV]) ?? nonEmptyPath(sharedEnv?.[DATA_DIR_ENV]);
   if (dataDir !== null) return dataDir;
   const statePath = nonEmptyPath(opts?.state);
   if (statePath !== null) return dirname(statePath);
@@ -286,7 +324,7 @@ export function planDiskAlert(input) {
   if (disk.disk_status === DISK_STATUS.DISABLED) {
     if (wasActive) {
       return {
-        action: "clear",
+        action: DISK_ALERT_ACTION.CLEAR,
         reason: "disabled",
         alert: null,
         nextState: {
@@ -300,17 +338,17 @@ export function planDiskAlert(input) {
         },
       };
     }
-    return { action: "noop", reason: "disabled", alert: null, nextState: prior };
+    return { action: DISK_ALERT_ACTION.NOOP, reason: "disabled", alert: null, nextState: prior };
   }
 
   if (disk.disk_status === DISK_STATUS.UNKNOWN) {
-    return { action: "unknown", reason: "unreadable", alert: null, nextState: prior };
+    return { action: DISK_ALERT_ACTION.UNKNOWN, reason: "unreadable", alert: null, nextState: prior };
   }
 
   if (disk.disk_status === DISK_STATUS.LOW) {
     if (wasActive) {
       return {
-        action: "suppressed",
+        action: DISK_ALERT_ACTION.SUPPRESSED,
         reason: "already_active",
         alert: null,
         nextState: prior,
@@ -342,7 +380,7 @@ export function planDiskAlert(input) {
       at: stamp,
     };
     return {
-      action: "alert",
+      action: DISK_ALERT_ACTION.ALERT,
       reason: "below_threshold",
       alert,
       nextState: {
@@ -363,7 +401,7 @@ export function planDiskAlert(input) {
   // disk_status === DISK_STATUS.OK
   if (wasActive) {
     return {
-      action: "clear",
+      action: DISK_ALERT_ACTION.CLEAR,
       reason: "recovered",
       alert: null,
       nextState: {
@@ -378,7 +416,7 @@ export function planDiskAlert(input) {
       },
     };
   }
-  return { action: "noop", reason: "healthy", alert: null, nextState: prior };
+  return { action: DISK_ALERT_ACTION.NOOP, reason: "healthy", alert: null, nextState: prior };
 }
 
 /**

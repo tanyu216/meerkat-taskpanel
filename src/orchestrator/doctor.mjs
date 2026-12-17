@@ -59,7 +59,6 @@ import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { markerMatches } from "../foundation/handoff-round.mjs";
 import {
   DEFAULT_CPU_PAUSE_PCT,
-  DEFAULT_DISK_WARN_FREE_GB,
   LEDGER_STATUS,
   LONG_TURN_VISIBLE_MS,
   QUESTION_LANE_ROLE,
@@ -74,6 +73,7 @@ import {
   diskInspectionHints,
   evaluateDiskSpace,
   formatHostDiskSummary,
+  resolveDiskWarnFreeGb,
   resolveDiskWatchPath,
   sampleDiskSpace,
 } from "../foundation/host-disk.mjs";
@@ -735,11 +735,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     supervisor?.host && typeof supervisor.host === "object"
       ? supervisor.host
       : (() => {
-          const rawWarn = opts.diskWarnFreeGb;
-          const warnFreeGb =
-            rawWarn !== undefined && rawWarn !== null && Number.isFinite(Number(rawWarn)) && Number(rawWarn) >= 0
-              ? Number(rawWarn)
-              : DEFAULT_DISK_WARN_FREE_GB;
+          const warnFreeGb = resolveDiskWarnFreeGb(opts.diskWarnFreeGb);
           const target = resolveDiskWatchPath(opts, deps.env ?? env, deps);
           const reading =
             deps.disk !== undefined

@@ -85,6 +85,7 @@ TS-12) derived from it. A call site references the named member, never the word.
 | landing tier | `src/foundation/board-vocabulary.mjs` (`LANDING_TIERS`) | the landing ladder: assignee → worker → human | `src/core/domain/enums.mjs` |
 | role lane | `src/foundation/board-vocabulary.mjs` (`ROLE_LANE`), re-exported by `roles.mjs` | the line a dispatch runs in: worker / reviewer | `roles.mjs` (`ROLE_LANES`) |
 | turn outcome | `src/foundation/board-vocabulary.mjs` (`TURN_OUTCOME` / `TURN_OUTCOMES`) | a settled turn's analytics outcome in `agent_sessions.meta_json`: completed / failed / interrupted | — (foundation cross-layer vocabulary) |
+| host disk status | `src/foundation/host-disk.mjs` (`DISK_STATUS`) | a host data-volume low-watermark status: ok / low / unknown / disabled (TP-0826) | — (foundation cross-layer vocabulary) |
 | actor kind `human` | `src/foundation/constants.mjs` (`HUMAN_KIND`) | the one reserved actor kind; everything else is an agent/platform | — (open column) |
 | display fallback `unknown` | `src/foundation/constants.mjs` (`UNKNOWN_VALUE`) | text a reader shows for an absent field | — |
 | queue / ledger / delivery-record outcomes, queue kinds, control modes, pool / supervisor verdicts | `src/foundation/loop-state.mjs` | the loop's own row vocabularies (not board card values) | — |
@@ -123,6 +124,8 @@ the substitution, and the do-not-bind names the trap.
 | `worker` | the role lane a dispatch runs in | `ROLE_LANE.WORKER` (`board-vocabulary.mjs`) | `LANDING_TIER.WORKER` |
 | `unknown` | a blocked reason the writer could not classify | `BLOCKED_REASON.UNKNOWN` (`board-vocabulary.mjs`) | `UNKNOWN_VALUE` |
 | `unknown` | the display fallback for an absent field | `UNKNOWN_VALUE` (`constants.mjs`) | `BLOCKED_REASON.UNKNOWN` |
+| `low` | a card's priority | `PRIORITY.LOW` (`board-vocabulary.mjs`) | `DISK_STATUS.LOW` |
+| `low` | a host data-volume low-watermark disk status | `DISK_STATUS.LOW` (`host-disk.mjs`, TP-0826) | `PRIORITY.LOW` |
 | `path` | an evidence anchor kind | `EVIDENCE_KIND.PATH` (`EVIDENCE_KINDS` member) | a file-path field name or CLI argument |
 | `path` | a field name / CLI name | the field or CLI surface's own source (e.g. `constants.mjs` for an option) | `EVIDENCE_KIND.PATH` |
 | `command` | an evidence anchor kind | `EVIDENCE_KIND.COMMAND` (`EVIDENCE_KINDS` member) | a CLI command name |

@@ -14,11 +14,13 @@ import { after, describe, it } from "node:test";
 
 import {
   BYTES_PER_GB,
+  DISK_ALERT_ACTION,
   DISK_STATUS,
   diskInspectionHints,
   evaluateDiskSpace,
   formatHostDiskSummary,
   planDiskAlert,
+  resolveDiskWarnFreeGb,
   resolveDiskWatchPath,
   resolveExistingAncestor,
   sampleDiskSpace,
@@ -88,6 +90,59 @@ describe("host-disk — resolveExistingAncestor & resolveDiskWatchPath", () => {
     );
     assert.equal(resolveDiskWatchPath({ repo: "/repo" }, {}, { cwd: "/cwd" }), "/repo");
     assert.equal(resolveDiskWatchPath({}, {}, { cwd: "/cwd" }), "/cwd");
+  });
+
+  it("falls back to opts.sharedEnv for TASKD_DB and TASKD_DATA_DIR in long-lived supervisor mode", () => {
+    assert.equal(
+      resolveDiskWatchPath(
+        {
+          state: "/state/loop/supervisor.state.json",
+          sharedEnv: { TASKD_DB: "/shared-db/board.sqlite", TASKD_DATA_DIR: "/shared-data" },
+        },
+        {},
+        { cwd: "/cwd" },
+      ),
+      "/shared-db",
+    );
+    assert.equal(
+      resolveDiskWatchPath(
+        {
+          state: "/state/loop/supervisor.state.json",
+          sharedEnv: { TASKD_DATA_DIR: "/shared-data" },
+        },
+        {},
+        { cwd: "/cwd" },
+      ),
+      "/shared-data",
+    );
+    // Explicit env still wins over opts.sharedEnv.
+    assert.equal(
+      resolveDiskWatchPath(
+        {
+          state: "/state/loop/supervisor.state.json",
+          sharedEnv: { TASKD_DB: "/shared-db/board.sqlite" },
+        },
+        { TASKD_DB: "/direct-db/board.sqlite" },
+        { cwd: "/cwd" },
+      ),
+      "/direct-db",
+    );
+  });
+});
+
+describe("host-disk — resolveDiskWarnFreeGb", () => {
+  it("accepts non-negative finite numbers and numeric strings, including 0 (disabled)", () => {
+    assert.equal(resolveDiskWarnFreeGb(0), 0);
+    assert.equal(resolveDiskWarnFreeGb("0"), 0);
+    assert.equal(resolveDiskWarnFreeGb(12), 12);
+    assert.equal(resolveDiskWarnFreeGb(" 2.5 "), 2.5);
+  });
+
+  it("rejects blanks, booleans, nullish, negative, and non-finite inputs with default fallback", () => {
+    for (const invalid of [undefined, null, "", "   ", false, true, -1, "-5", NaN, Infinity, -Infinity, "abc", [], {}]) {
+      assert.equal(resolveDiskWarnFreeGb(invalid), 5, `expected default for ${JSON.stringify(invalid)}`);
+      assert.equal(resolveDiskWarnFreeGb(invalid, 7), 7, `expected custom fallback for ${JSON.stringify(invalid)}`);
+    }
   });
 });
 
@@ -279,11 +334,11 @@ describe("host-disk — planDiskAlert (dedup & recovery)", () => {
   it("keeps active state on transient unknown reading and clears when disabled", () => {
     const active = planDiskAlert({ state: null, disk: lowDisk, now: NOW1 }).nextState;
     const onUnknown = planDiskAlert({ state: active, disk: unknownDisk, now: NOW2 });
-    assert.equal(onUnknown.action, "unknown");
+    assert.equal(onUnknown.action, DISK_ALERT_ACTION.UNKNOWN);
     assert.equal(onUnknown.nextState.active, true);
 
     const onDisabled = planDiskAlert({ state: active, disk: disabledDisk, now: NOW3 });
-    assert.equal(onDisabled.action, "clear");
+    assert.equal(onDisabled.action, DISK_ALERT_ACTION.CLEAR);
     assert.equal(onDisabled.nextState.active, false);
   });
 });

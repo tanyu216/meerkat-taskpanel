@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
-import { BYTES_PER_GB } from "../../src/foundation/host-disk.mjs";
+import { BYTES_PER_GB, DISK_ALERT_ACTION } from "../../src/foundation/host-disk.mjs";
 import { STATE_FILES } from "../../src/foundation/loop-state.mjs";
 import {
   diskAlertPath,
@@ -272,5 +272,41 @@ describe("host-disk-patrol — deduplicated alerting, recovery clear, and strict
     // Pass 3: recovered -> alert state cleared.
     await runPatrolOnce(opts, process.env, { disk: ok });
     assert.equal(readDiskAlertState(stateDir).value.active, false);
+  });
+
+  it("rejects blank/boolean diskWarnFreeGb (uses default 5 GB) and honors opts.sharedEnv watch path", () => {
+    const dir = tempDir();
+    const stateDir = join(dir, "loop");
+    mkdirSync(stateDir, { recursive: true });
+    let sampledPath = null;
+    const res = runHostDiskPatrol({
+      opts: {
+        state: join(stateDir, STATE_FILES.supervisor),
+        diskWarnFreeGb: "",
+        sharedEnv: { TASKD_DATA_DIR: dir },
+        dryRun: true,
+      },
+      stateDir,
+      env: {},
+      exists: () => true,
+      statfs: (p) => {
+        sampledPath = p;
+        return { bsize: 4096, blocks: 26_214_400, bavail: 524_288 }; // 2 GiB free
+      },
+      log: () => {},
+    });
+    assert.equal(sampledPath, dir);
+    assert.equal(res.disk.disk_warn_free_gb, 5);
+    assert.equal(res.action, DISK_ALERT_ACTION.ALERT);
+
+    const resBool = runHostDiskPatrol({
+      opts: { state: join(stateDir, STATE_FILES.supervisor), diskWarnFreeGb: false, dryRun: true },
+      stateDir,
+      env: {},
+      disk: null,
+      log: () => {},
+    });
+    assert.equal(resBool.disk.disk_warn_free_gb, 5);
+    assert.equal(resBool.action, DISK_ALERT_ACTION.UNKNOWN);
   });
 });
