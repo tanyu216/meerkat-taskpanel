@@ -3566,6 +3566,7 @@ describe("taskctl doctor — TP-0799 orphaned and leaked child processes", () =>
     assert.equal(sup.orphaned_children.leaked[0].key, "leaked:server:codex:5555");
   });
 
+<<<<<<< HEAD
   it("surfaces orphan-session recovery/escalation trail and dual-condition orphaned rows in doctor JSON and human output (TP-0829)", async () => {
     const dir = tempDir();
     const { script } = sentinel(dir, {
@@ -3694,5 +3695,17 @@ describe("taskctl doctor — TP-0799 orphaned and leaked child processes", () =>
     assert.match(text, /orphan-rec\s+2 event\(s\)/);
     assert.match(text, /T-829-2\s+escalated/);
     assert.match(text, /recoveries 1\/2/);
+  });
+
+  it("exposes host.disk_paused and disk watermarks on supervisor.host (TP-0828)", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    const opts = { ...optsFor(dir, script), diskPauseFreeGb: 2, diskResumeFreeGb: 4 };
+    const report = doctorReport(opts, { HOME: dir }, deps({ diskFreeGb: 1.1 }));
+    assert.equal(report.supervisor.host.disk_free_gb, 1.1);
+    assert.equal(report.supervisor.host.disk_pause_free_gb, 2);
+    assert.equal(report.supervisor.host.disk_resume_free_gb, 4);
+    assert.equal(report.supervisor.host.disk_paused, true);
   });
 });

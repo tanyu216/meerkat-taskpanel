@@ -88,6 +88,11 @@ const POSITIVE_INT_KEYS = new Set([
   LOOP_ENV.REWORK_MAX_ROUNDS,
 ]);
 
+const NON_NEGATIVE_FLOAT_KEYS = new Set([
+  LOOP_ENV.DISK_PAUSE_FREE_GB,
+  LOOP_ENV.DISK_RESUME_FREE_GB,
+]);
+
 const BOUNDED_INT_KEYS = Object.freeze({
   [LOOP_ENV.CPU_PAUSE_PCT]: [1, 100],
   [MAX_ORPHAN_RECOVERIES_ENV]: [0, MAX_ORPHAN_RECOVERIES_CAP],
@@ -170,6 +175,14 @@ function validateKindValue(key, value) {
     const parsed = Number(text);
     if (!/^\d+$/.test(text) || !Number.isSafeInteger(parsed) || parsed <= 0) {
       throw configError(`${key} must be a positive integer`, { key });
+    }
+    return text;
+  }
+
+  if (NON_NEGATIVE_FLOAT_KEYS.has(key)) {
+    const parsed = Number(text);
+    if (!/^\d+(?:\.\d+)?$/.test(text) || !Number.isFinite(parsed) || parsed < 0) {
+      throw configError(`${key} must be a non-negative number`, { key });
     }
     return text;
   }

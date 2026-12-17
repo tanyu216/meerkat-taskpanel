@@ -36,7 +36,10 @@ import {
   COMMENT_KIND,
   LLM_MODEL_ACTOR_KINDS,
 } from "../foundation/board-vocabulary.mjs";
+import { checkDiskGate } from "../foundation/host-disk.mjs";
 import {
+  DEFAULT_DISK_PAUSE_FREE_GB,
+  DEFAULT_DISK_RESUME_FREE_GB,
   DISPATCH_REJECT_REASON,
   QUESTION_LANE_ROLE,
   QUEUE_KIND,
@@ -1069,6 +1072,63 @@ export async function runPollOnce(rawOpts, env = process.env) {
   if (!pool.live) {
     log(`poll: skipped — no resident session pool (${pool.reason ?? UNKNOWN_VALUE}); 0 cards claimed`);
     if (!opts.dryRun) notifyNoResident(opts, log, pool);
+    return 0;
+  }
+
+  // TP-0828 — host disk low-water hysteresis backpressure: pause claiming and
+  // dispatching new cards below `diskPauseFreeGb`, stay paused through
+  // `[diskPauseFreeGb, diskResumeFreeGb)`, and resume automatically once free
+  // space reaches `diskResumeFreeGb`.
+  const diskPauseFreeGb = Number(opts.diskPauseFreeGb ?? DEFAULT_DISK_PAUSE_FREE_GB);
+  const rawDiskResumeFreeGb = Number(opts.diskResumeFreeGb ?? DEFAULT_DISK_RESUME_FREE_GB);
+  const diskResumeFreeGb =
+    diskPauseFreeGb > 0 ? Math.max(diskPauseFreeGb, rawDiskResumeFreeGb) : rawDiskResumeFreeGb;
+  const diskGate = checkDiskGate({
+    stateDir,
+    pauseFreeGb: diskPauseFreeGb,
+    resumeFreeGb: diskResumeFreeGb,
+    freeGb: opts.diskFreeGb,
+    readFreeGb: opts.readDiskFreeGb,
+    enospcOpen: pool.enospcCircuit?.open === true,
+    persist: !opts.dryRun,
+  });
+  const freeGbText = diskGate.freeGb === null ? UNKNOWN_VALUE : `${diskGate.freeGb}GB`;
+  if (diskGate.transition === "resumed") {
+    log(
+      `poll: disk gate resumed (free ${freeGbText} >= ${diskGate.resumeFreeGb}GB) — dispatching again`,
+      {
+        level: "info",
+        event: "disk_gate_resumed",
+        freeGb: diskGate.freeGb,
+        pauseFreeGb: diskGate.pauseFreeGb,
+        resumeFreeGb: diskGate.resumeFreeGb,
+      },
+    );
+  }
+  if (diskGate.paused) {
+    if (diskGate.transition === "paused") {
+      log(
+        `poll: disk gate paused (free ${freeGbText} < ${diskGate.pauseFreeGb}GB, resume >= ${diskGate.resumeFreeGb}GB) — skipping new card dispatch`,
+        {
+          level: "warn",
+          event: "disk_gate_paused",
+          freeGb: diskGate.freeGb,
+          pauseFreeGb: diskGate.pauseFreeGb,
+          resumeFreeGb: diskGate.resumeFreeGb,
+        },
+      );
+    } else {
+      log(
+        `poll: disk gate held (free ${freeGbText}, resume >= ${diskGate.resumeFreeGb}GB) — skipping new card dispatch`,
+        {
+          level: "debug",
+          event: "disk_gate_held",
+          freeGb: diskGate.freeGb,
+          pauseFreeGb: diskGate.pauseFreeGb,
+          resumeFreeGb: diskGate.resumeFreeGb,
+        },
+      );
+    }
     return 0;
   }
 
