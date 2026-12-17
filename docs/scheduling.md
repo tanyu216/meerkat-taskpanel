@@ -329,6 +329,7 @@ workflow suites; this table records the classification and its reason.
 | evolution checkpoint cadence | `evolutionSliceRounds` 1..12 | knob | a cadence, not a budget (ADR 0027) |
 | lane read caps | `--board-limit` 500, `--trail-limit` | knob | pagination; the workflow and SLA snapshots stay complete by design |
 | host CPU brake | `cpuPausePct` | knob | hardware-dependent; it pauses dispatch, never loops it |
+| host disk low-watermark alert | `diskWarnFreeGb` (default 5 GiB, `0` = off) | knob | alerts only, strictly read-only; never cleans host files or pauses dispatch (TP-0826) |
 | policy switches | `claimUnassigned`, `recoverStale`, `recoverWedged`, `continue`, `eventContinue`, `workflow`, `patrolLlm`, `workspace`, `landing`, … | knob | on/off behaviour, not numeric limits; switching recovery off stalls visibly, never loops |
 
 ## The board's own health
@@ -522,6 +523,23 @@ at 86–89%, which is exactly the "resume below 90" rule inverted (ADR [0034](ad
   (unsampled is `null`) and the human report prints one `host:` line; the transition logs are
   `session: cpu gate paused (usage … >= …%) — no new sessions` and
   `session: cpu gate resumed (usage … < …%) — dispatching again (paused_ms …, N row(s) pending)`.
+
+### Host disk low-watermark monitoring (read-only)
+
+To warn operators before a full volume triggers `ENOSPC`, the loop samples the host data volume
+with `fs.statfsSync` (`foundation/host-disk.mjs`, cross-platform on macOS/Linux/Windows) against
+`MEERKAT_TASKPANEL_DISK_WARN_FREE_GB` (default **5** GiB; `0` disables). It is **strictly
+read-only** — it never deletes caches, temp files, logs, or worktrees, and does not gate
+dispatch.
+
+- **Visibility** — `taskctl loop --json`, `taskctl doctor --json` and `taskctl console --json`
+  expose `host.{disk_path,disk_free_bytes,disk_free_gb,disk_total_bytes,disk_total_gb,disk_warn_free_gb,disk_low,disk_status}`;
+  low disk space raises `attention` in `taskctl doctor`.
+- **Patrol alerting** — `runPatrolOnce` runs the check (`orchestrator/host-disk-patrol.mjs`)
+  before the board read so an `ENOSPC`-impaired board cannot silence it. Entering low space
+  emits one deduplicated alert (`host_disk_low` + optional `--notify`) with read-only inspection
+  directions (temp dirs, system caches, logs, worktrees), suppresses repeats while low via
+  `disk-alert.json`, and logs `host_disk_recovered` and clears the state once space recovers.
 
 ### Per-card workspace isolation
 

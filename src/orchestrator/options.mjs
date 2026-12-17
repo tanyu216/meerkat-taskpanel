@@ -68,6 +68,7 @@ import {
   DEFAULT_CPU_PAUSE_PCT,
   DEFAULT_DISK_PAUSE_FREE_GB,
   DEFAULT_DISK_RESUME_FREE_GB,
+  DEFAULT_DISK_WARN_FREE_GB,
   DEFAULT_MAX_ORPHAN_RECOVERIES,
   DEFAULT_ORPHAN_IDLE_REAP_MS,
   DEFAULT_TURN_IDLE_MS,
@@ -201,9 +202,9 @@ function resolvePercent(input, fallback) {
 }
 
 /**
- * First finite non-negative number (integer or decimal) among flag > env > config,
- * else fallback. Rejects negatives, scientific notation, and unit suffixes so a
- * typo falls back cleanly instead of silently misconfiguring disk backpressure.
+ * First finite non-negative number (integer or decimal, e.g. `5`, `1.5`, `0`)
+ * among flag > env > config, else fallback. Rejects negatives, scientific
+ * notation, and unit suffixes like `5gb` so a typo falls back safely.
  */
 function resolveNonNegativeFloat(input, fallback) {
   for (const value of [input.flag, input.env, input.file]) {
@@ -361,7 +362,10 @@ function defaultOptions(env) {
     // The host CPU gate's threshold. No flag: install/environment policy, like
     // the kind order — a per-invocation value would make a pause unreproducible.
     cpuPausePct: undefined,
-    // The host disk low-water hysteresis thresholds (GiB; 0 disables). Install/env policy.
+    // Host data-volume free-space low-watermark alert threshold in GiB (TP-0826).
+    // Install/env policy (`MEERKAT_TASKPANEL_DISK_WARN_FREE_GB`); 0 disables.
+    diskWarnFreeGb: undefined,
+    // The host disk low-water hysteresis thresholds (GiB; 0 disables, TP-0828). Install/env policy.
     diskPauseFreeGb: undefined,
     diskResumeFreeGb: undefined,
     // BM-10 semantic turn watchdog budgets (ms; 0 disables). Install/env policy.
@@ -548,7 +552,17 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     },
     DEFAULT_CPU_PAUSE_PCT,
   );
-  // The host disk low-water hysteresis thresholds (GiB; 0 disables pause gate).
+  // Host data-volume low-watermark read-only alert threshold in GiB (TP-0826).
+  // 0 disables alerting; an invalid value falls back to DEFAULT_DISK_WARN_FREE_GB.
+  const diskWarnFreeGb = resolveNonNegativeFloat(
+    {
+      flag: rawFlags.diskWarnFreeGb,
+      env: env[LOOP_ENV.DISK_WARN_FREE_GB],
+      file: file[LOOP_ENV.DISK_WARN_FREE_GB],
+    },
+    DEFAULT_DISK_WARN_FREE_GB,
+  );
+  // The host disk low-water hysteresis thresholds (GiB; 0 disables pause gate, TP-0828).
   // Clamp resume >= pause so an operator raising the pause mark never inverts
   // the hysteresis band.
   const diskPauseFreeGb = resolveNonNegativeFloat(
@@ -684,6 +698,7 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     projectConcurrency,
     projectIdleMs,
     cpuPausePct,
+    diskWarnFreeGb,
     diskPauseFreeGb,
     diskResumeFreeGb,
     turnIdleMs,
@@ -749,6 +764,7 @@ export function parseArgs(argv, env = process.env) {
     projectIdleMs: opts.projectIdleMs,
     maxConcurrency: opts.maxConcurrency,
     cpuPausePct: opts.cpuPausePct,
+    diskWarnFreeGb: opts.diskWarnFreeGb,
     diskPauseFreeGb: opts.diskPauseFreeGb,
     diskResumeFreeGb: opts.diskResumeFreeGb,
     turnIdleMs: opts.turnIdleMs,

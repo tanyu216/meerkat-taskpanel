@@ -458,6 +458,22 @@ describe("supervisor status", () => {
 });
 
 describe("supervisor status — the host CPU gate", () => {
+  const HEALTHY_DISK = {
+    path: "/data",
+    free_bytes: 20 * 1024 * 1024 * 1024,
+    total_bytes: 100 * 1024 * 1024 * 1024,
+  };
+  const HEALTHY_DISK_FIELDS = {
+    disk_path: "/data",
+    disk_free_bytes: 20 * 1024 * 1024 * 1024,
+    disk_free_gb: 20,
+    disk_total_bytes: 100 * 1024 * 1024 * 1024,
+    disk_total_gb: 100,
+    disk_warn_free_gb: 5,
+    disk_low: false,
+    disk_status: "ok",
+  };
+
   it("reports the injected reading, the threshold and the paused verdict", () => {
     const dir = tempDir();
     const over = probeSupervisor(optsFor(dir), {
@@ -465,13 +481,13 @@ describe("supervisor status — the host CPU gate", () => {
       now: () => NOW,
       run: noUnits(),
       cpuPct: 94,
-      diskFreeGb: 20,
+      disk: HEALTHY_DISK,
     });
     assert.deepEqual(over.host, {
       cpu_pct: 94,
       cpu_pause_pct: 90,
       cpu_paused: true,
-      disk_free_gb: 20,
+      ...HEALTHY_DISK_FIELDS,
       disk_pause_free_gb: 2,
       disk_resume_free_gb: 4,
       disk_paused: false,
@@ -482,13 +498,13 @@ describe("supervisor status — the host CPU gate", () => {
       now: () => NOW,
       run: noUnits(),
       cpuPct: 41,
-      diskFreeGb: 20,
+      disk: HEALTHY_DISK,
     });
     assert.deepEqual(under.host, {
       cpu_pct: 41,
       cpu_pause_pct: 90,
       cpu_paused: false,
-      disk_free_gb: 20,
+      ...HEALTHY_DISK_FIELDS,
       disk_pause_free_gb: 2,
       disk_resume_free_gb: 4,
       disk_paused: false,
@@ -506,11 +522,64 @@ describe("supervisor status — the host CPU gate", () => {
       cpu_pct: null,
       cpu_pause_pct: 90,
       cpu_paused: false,
+      disk_path: null,
+      disk_free_bytes: null,
       disk_free_gb: null,
+      disk_total_bytes: null,
+      disk_total_gb: null,
+      disk_warn_free_gb: 5,
+      disk_low: false,
+      disk_status: "unknown",
       disk_pause_free_gb: 2,
       disk_resume_free_gb: 4,
       disk_paused: false,
     });
+  });
+
+  it("reports low host disk space, configured threshold and disk line in human output (TP-0826)", async () => {
+    const dir = tempDir();
+    const out = [];
+    const lowDisk = {
+      path: dir,
+      free_bytes: 2 * 1024 * 1024 * 1024,
+      total_bytes: 100 * 1024 * 1024 * 1024,
+    };
+    const code = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir, MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "10" },
+      { isAlive: () => false, now: () => NOW, run: noUnits(), cpuPct: 25, disk: lowDisk },
+      { out: (text) => out.push(text), err: () => {} },
+    );
+    assert.equal(code, 0);
+    assert.match(
+      out.join(""),
+      /^ {2}disk: {6}disk 2 GB free \(warn < 10 GB\) — LOW · pause < 2 GB, resume >= 4 GB$/m,
+    );
+
+    const jsonOut = [];
+    const jsonCode = await main(
+      [
+        "--json",
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir, MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "10" },
+      { isAlive: () => false, now: () => NOW, run: noUnits(), cpuPct: 25, disk: lowDisk },
+      { out: (text) => jsonOut.push(text), err: () => {} },
+    );
+    assert.equal(jsonCode, 0);
+    const parsed = JSON.parse(jsonOut.join(""));
+    assert.equal(parsed.host.disk_free_gb, 2);
+    assert.equal(parsed.host.disk_warn_free_gb, 10);
+    assert.equal(parsed.host.disk_low, true);
+    assert.equal(parsed.host.disk_status, "low");
   });
 
   it("reports disk low-water backpressure and hysteresis in host state and human output", async () => {
@@ -573,7 +642,10 @@ describe("supervisor status — the host CPU gate", () => {
       { out: (text) => out.push(text), err: () => {} },
     );
     assert.equal(code, 0);
-    assert.match(out.join(""), /^ {2}disk: {6}disk 1\.5GB free \(pause < 2GB, resume >= 4GB\) — paused$/m);
+    assert.match(
+      out.join(""),
+      /^ {2}disk: {6}disk 1\.5 GB free \(warn < 5 GB\) — LOW · pause < 2 GB, resume >= 4 GB — paused$/m,
+    );
   });
 
   it("uses the configured threshold in both the verdict and the report", async () => {

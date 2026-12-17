@@ -102,7 +102,11 @@ resumed (usage N% < T%) — dispatching again (paused_ms M, R row(s) pending)` w
 A pass that is merely still paused logs `session: cpu gate held` at `debug`, so a long pause is
 two `info` lines rather than a flood. The live value is also on `taskctl loop --json` under
 `host` (`cpu_pct`, `cpu_pause_pct`, `cpu_paused`), which is the cheapest way to answer "why is
-nothing starting?" without grepping the log.
+nothing starting?" without grepping the log. The same `host` object (also exposed at top level
+by `taskctl doctor --json` and `taskctl console --json`) carries the read-only host data-volume
+disk watermark (`disk_path`, `disk_free_bytes`, `disk_free_gb`, `disk_total_bytes`,
+`disk_total_gb`, `disk_warn_free_gb`, `disk_low`, `disk_status`), and patrol logs deduplicated
+`event=host_disk_low` / `event=host_disk_recovered` transitions (TP-0826).
 
 The loop's logger passes **every field the call site names** through as a logfmt field, so an
 event's data is on the line rather than folded into the prose: `reattach_timeout` carries

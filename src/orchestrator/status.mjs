@@ -35,7 +35,14 @@ import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { sampleCpuPctMs } from "../foundation/host-cpu.mjs";
-import { checkDiskGate } from "../foundation/host-disk.mjs";
+import {
+  checkDiskGate,
+  evaluateDiskSpace,
+  formatHostDiskSummary,
+  resolveDiskWarnFreeGb,
+  resolveDiskWatchPath,
+  sampleDiskSpace,
+} from "../foundation/host-disk.mjs";
 import { requestGracefulShutdown } from "../foundation/shutdown-control.mjs";
 import {
   CONTROL_MODE,
@@ -252,32 +259,77 @@ export function probeSupervisor(opts, deps = {}) {
       typeof deps.listChildProcesses === "function" ? deps.listChildProcesses : undefined,
     nowMs: typeof now === "function" ? now() : Date.now(),
   });
-  // TP-0278 / TP-0828 — the host CPU and disk gates, as read-only facts.
-  // `cpuPct` is sampled by `main` (a short window, one reading) and injected;
-  // `disk_free_gb` is a synchronous `statfsSync` read (or injected via
-  // `deps.diskFreeGb` / `deps.readDiskFreeGb`) evaluated with the persisted
-  // hysteresis state (`disk-gate.json`, read-only).
+  // TP-0278 / TP-0826 / TP-0828 — the host CPU and disk gates, as read-only
+  // facts. `cpuPct` is sampled by `main` (a short window, one reading) and
+  // injected; host disk space is read synchronously via `statfsSync` (or
+  // injected via `deps.disk` / `deps.diskFreeGb` / `deps.readDiskFreeGb` /
+  // `deps.statfs`), evaluated against both the read-only warn watermark
+  // (`disk_warn_free_gb`) and the persisted hysteresis pause gate
+  // (`disk-gate.json`, read-only).
   const cpuPct = Number.isFinite(deps.cpuPct) ? Number(deps.cpuPct) : null;
   const cpuPausePct = Number(opts.cpuPausePct ?? DEFAULT_CPU_PAUSE_PCT);
+  const diskWarnFreeGb = resolveDiskWarnFreeGb(opts.diskWarnFreeGb);
   const diskPauseFreeGb = Number(opts.diskPauseFreeGb ?? DEFAULT_DISK_PAUSE_FREE_GB);
   const rawDiskResumeFreeGb = Number(opts.diskResumeFreeGb ?? DEFAULT_DISK_RESUME_FREE_GB);
   const diskResumeFreeGb =
     diskPauseFreeGb > 0 ? Math.max(diskPauseFreeGb, rawDiskResumeFreeGb) : rawDiskResumeFreeGb;
-  const diskGate = checkDiskGate({
-    stateDir,
-    pauseFreeGb: diskPauseFreeGb,
-    resumeFreeGb: diskResumeFreeGb,
-    freeGb: deps.diskFreeGb,
-    readFreeGb: deps.readDiskFreeGb,
-    enospcOpen: sessions?.enospcCircuit?.open === true,
-    persist: false,
-    now,
-  });
+  const diskTarget = resolveDiskWatchPath(opts, deps.env ?? opts.rawEnv ?? process.env, deps);
+  const enospcOpen = sessions?.enospcCircuit?.open === true;
+  const gateInjected =
+    deps.disk === undefined &&
+    (deps.diskFreeGb !== undefined || typeof deps.readDiskFreeGb === "function");
+
+  let disk;
+  let diskGate;
+  if (gateInjected) {
+    diskGate = checkDiskGate({
+      stateDir,
+      pauseFreeGb: diskPauseFreeGb,
+      resumeFreeGb: diskResumeFreeGb,
+      freeGb: deps.diskFreeGb,
+      readFreeGb: deps.readDiskFreeGb,
+      enospcOpen,
+      persist: false,
+      now,
+    });
+    const synthesizedReading =
+      diskGate.freeGb === null ? null : { path: diskTarget, free_gb: diskGate.freeGb };
+    disk = evaluateDiskSpace(synthesizedReading, diskWarnFreeGb);
+  } else {
+    const diskReading =
+      deps.disk !== undefined
+        ? deps.disk
+        : sampleDiskSpace(diskTarget, { statfs: deps.statfs, exists: deps.exists });
+    disk = evaluateDiskSpace(diskReading, diskWarnFreeGb);
+    const reuseSampledFreeGb =
+      deps.disk !== undefined ||
+      deps.statfs !== undefined ||
+      deps.exists !== undefined ||
+      diskTarget === stateDir;
+    diskGate = checkDiskGate({
+      stateDir,
+      pauseFreeGb: diskPauseFreeGb,
+      resumeFreeGb: diskResumeFreeGb,
+      freeGb:
+        deps.diskFreeGb !== undefined
+          ? deps.diskFreeGb
+          : typeof deps.readDiskFreeGb === "function"
+            ? undefined
+            : reuseSampledFreeGb
+              ? disk.disk_free_gb
+              : undefined,
+      readFreeGb: deps.readDiskFreeGb,
+      enospcOpen,
+      persist: false,
+      now,
+    });
+  }
   const host = {
     cpu_pct: cpuPct,
     cpu_pause_pct: cpuPausePct,
     cpu_paused: cpuPct !== null && cpuPct >= cpuPausePct,
-    disk_free_gb: diskGate.freeGb,
+    ...disk,
+    ...(gateInjected ? { disk_free_gb: diskGate.freeGb } : {}),
     disk_pause_free_gb: diskGate.pauseFreeGb,
     disk_resume_free_gb: diskGate.resumeFreeGb,
     disk_paused: diskGate.paused,
@@ -567,10 +619,10 @@ function humanReport(report) {
     `cpu ${report.host.cpu_pct === null ? UNKNOWN_VALUE : `${Math.round(report.host.cpu_pct)}%`}` +
     ` (pause at ${report.host.cpu_pause_pct}%)` +
     (report.host.cpu_paused ? " — paused" : "");
-  const diskLine =
-    `disk ${report.host.disk_free_gb === null ? UNKNOWN_VALUE : `${report.host.disk_free_gb}GB free`}` +
-    ` (pause < ${report.host.disk_pause_free_gb}GB, resume >= ${report.host.disk_resume_free_gb}GB)` +
+  const diskGateSummary =
+    `pause < ${report.host.disk_pause_free_gb} GB, resume >= ${report.host.disk_resume_free_gb} GB` +
     (report.host.disk_paused ? " — paused" : "");
+  const diskLine = `${formatHostDiskSummary(report.host)} · ${diskGateSummary}`;
   return [
     `supervisor: ${report.verdict}`,
     `  platform:  ${report.platform} (~/${AGENT_DIRS[report.platform] ?? report.platform})`,
@@ -651,6 +703,7 @@ export async function main(argv, env = process.env, deps = {}, io = {}) {
 
   const report = probeSupervisor(opts, {
     ...deps,
+    env: deps.env ?? env,
     // TP-0278 — one short-window reading for the report. A caller that already
     // has a reading (or a test that must not touch the real CPU) injects
     // `deps.cpuPct`; `undefined` means "sample now".

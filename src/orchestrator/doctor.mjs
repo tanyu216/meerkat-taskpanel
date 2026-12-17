@@ -59,6 +59,7 @@ import {
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { markerMatches } from "../foundation/handoff-round.mjs";
 import {
+  DEFAULT_CPU_PAUSE_PCT,
   DEFAULT_MAX_ORPHAN_RECOVERIES,
   DEFAULT_ORPHAN_IDLE_REAP_MS,
   LEDGER_STATUS,
@@ -71,6 +72,14 @@ import {
   SUPERVISOR_VERDICT,
   statePathsForDir,
 } from "../foundation/loop-state.mjs";
+import {
+  diskInspectionHints,
+  evaluateDiskSpace,
+  formatHostDiskSummary,
+  resolveDiskWarnFreeGb,
+  resolveDiskWatchPath,
+  sampleDiskSpace,
+} from "../foundation/host-disk.mjs";
 import { resolveWakeTarget } from "../foundation/project-dir.mjs";
 import { reviewIdentityOf } from "../foundation/review-identity.mjs";
 import { isContainer } from "../foundation/task-kind.mjs";
@@ -722,10 +731,32 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   // stop the report: the local files are still worth reading.
   let supervisor = null;
   try {
-    supervisor = probeSupervisor(opts, deps);
+    supervisor = probeSupervisor(opts, { ...deps, env: deps.env ?? env });
   } catch (error) {
     errors.push(`supervisor: ${error.message}`);
   }
+
+  // TP-0826 — expose host resource state (CPU + read-only disk watermark) at
+  // the top level of `doctor --json` alongside `supervisor.host`. If the
+  // supervisor probe failed above, sample host disk directly so low-disk
+  // conditions remain visible.
+  const host =
+    supervisor?.host && typeof supervisor.host === "object"
+      ? supervisor.host
+      : (() => {
+          const warnFreeGb = resolveDiskWarnFreeGb(opts.diskWarnFreeGb);
+          const target = resolveDiskWatchPath(opts, deps.env ?? env, deps);
+          const reading =
+            deps.disk !== undefined
+              ? deps.disk
+              : sampleDiskSpace(target, { statfs: deps.statfs, exists: deps.exists });
+          return {
+            cpu_pct: null,
+            cpu_pause_pct: Number(opts.cpuPausePct ?? DEFAULT_CPU_PAUSE_PCT),
+            cpu_paused: false,
+            ...evaluateDiskSpace(reading, warnFreeGb),
+          };
+        })();
 
   // The scan set is discovered roles plus the reviewer. A writer identity is not
   // a claim identity, so `--agent` never stands in for it; when nothing is
@@ -2011,6 +2042,11 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   if (supervisor?.verdict === SUPERVISOR_VERDICT.ABSENT || supervisor?.verdict === SUPERVISOR_VERDICT.PARTIAL) {
     attentionReasons.push(`supervisor: ${supervisor.verdict}`);
   }
+  if (host.disk_low === true) {
+    attentionReasons.push(
+      `host_disk: low free space (${host.disk_free_gb} GB < ${host.disk_warn_free_gb} GB)`,
+    );
+  }
   if (board.error !== null) {
     attentionReasons.push(`board: read failed${board.code === null ? "" : ` (${board.code})`}`);
   }
@@ -2032,6 +2068,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     attention_reasons: attentionReasons,
     generated_at: new Date(nowMs).toISOString(),
     supervisor,
+    host,
     agents,
     // Where each discovered role is installed and where it will run; the same
     // report `taskctl loop` prints, carried here so a daily inspection can see a
@@ -2086,6 +2123,16 @@ function humanReport(report) {
     `supervisor  ${report.supervisor?.verdict ?? UNKNOWN_VALUE}` +
       (pool?.live === true ? `  pool pid ${pool.poolPid}` : ""),
   );
+  if (report.host) {
+    const pathSuffix = report.host.disk_path ? ` on ${report.host.disk_path}` : "";
+    lines.push(`host        ${formatHostDiskSummary(report.host)}${pathSuffix}`);
+    if (report.host.disk_low === true) {
+      lines.push("  read-only alert (no automatic host cleanup) — inspection directions:");
+      for (const hint of diskInspectionHints({ logPath: report.log?.path ?? null })) {
+        lines.push(`    - ${hint}`);
+      }
+    }
+  }
   lines.push(`agents      ${report.agents.length > 0 ? report.agents.join(", ") : "(none resolved)"}`);
 
   const patrolDetail = [];

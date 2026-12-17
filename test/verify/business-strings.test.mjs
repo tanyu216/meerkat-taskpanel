@@ -41,6 +41,7 @@ import {
 import * as enums from "../../src/core/domain/enums.mjs";
 import * as boardVocabulary from "../../src/foundation/board-vocabulary.mjs";
 import { LANDING_TIER, LANDING_TIERS } from "../../src/foundation/board-vocabulary.mjs";
+import { DISK_STATUS } from "../../src/foundation/host-disk.mjs";
 import { ROLE_LANE, ROLE_LANES } from "../../src/foundation/roles.mjs";
 
 const roots = [];
@@ -261,6 +262,18 @@ describe("business-strings — the candidate values are derived", () => {
       false,
       "the declaring foundation module is never self-counted",
     );
+  });
+
+  it("owns DISK_STATUS in host-disk without widening candidates or counting host-disk-patrol (TP-0826)", () => {
+    const values = candidateValues();
+    assert.deepEqual(Object.values(DISK_STATUS), ["ok", "low", "unknown", "disabled"]);
+    assert.ok(values.get("low")?.has("src/foundation/host-disk.mjs"), "host-disk owns DISK_STATUS.LOW");
+    assert.equal(values.has("ok"), false, "ok stays foundation-only");
+    assert.equal(values.has("disabled"), false, "disabled stays foundation-only");
+    const { rows } = scan(ROOT);
+    assert.equal(rows.has(`low\0src/foundation/host-disk.mjs`), false, "host-disk declaration is exempt");
+    assert.equal(rows.has(`unknown\0src/foundation/host-disk.mjs`), false, "host-disk uses UNKNOWN_VALUE");
+    assert.equal(rows.has(`unknown\0src/orchestrator/host-disk-patrol.mjs`), false, "host-disk-patrol uses DISK_ALERT_ACTION");
   });
 });
 

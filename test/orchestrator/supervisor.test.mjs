@@ -3024,6 +3024,61 @@ describe("parseArgs — the host CPU pause threshold", () => {
   });
 });
 
+describe("parseArgs — the host disk low-watermark threshold (TP-0826)", () => {
+  const ENV = { HOME: "/home/alice" };
+
+  it("defaults to 5 GiB and resolves env > per-kind config > default", () => {
+    assert.equal(parseArgs(["--actor-kind", "claude", "--once"], ENV).diskWarnFreeGb, 5);
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "12.5",
+      }).diskWarnFreeGb,
+      12.5,
+    );
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "0",
+      }).diskWarnFreeGb,
+      0,
+      "0 disables low-disk alerting",
+    );
+    const dir = mkdtempSync(join(tmpdir(), "tp-disk-config-"));
+    try {
+      const config = join(dir, "config.env");
+      writeFileSync(config, "MEERKAT_TASKPANEL_DISK_WARN_FREE_GB=10\n");
+      assert.equal(
+        parseArgs(["--actor-kind", "claude", "--once", "--config", config], ENV).diskWarnFreeGb,
+        10,
+      );
+      assert.equal(
+        parseArgs(["--actor-kind", "claude", "--once", "--config", config], {
+          ...ENV,
+          MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "15",
+        }).diskWarnFreeGb,
+        15,
+        "env outranks per-kind config",
+      );
+    } finally {
+      rmSyncSafe(dir);
+    }
+  });
+
+  it("falls back to 5 GiB on invalid values", () => {
+    for (const value of ["-1", "NaN", "5gb", "abc", ""]) {
+      assert.equal(
+        parseArgs(["--actor-kind", "claude", "--once"], {
+          ...ENV,
+          MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: value,
+        }).diskWarnFreeGb,
+        5,
+        `'${value}' falls back to default`,
+      );
+    }
+  });
+});
+
 describe("parseArgs — host disk low-water hysteresis thresholds (TP-0828)", () => {
   const ENV = { HOME: "/home/alice" };
 

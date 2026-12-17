@@ -87,6 +87,9 @@ export const STATE_FILES = Object.freeze({
   // ping is one-shot, so the consecutive `/health` failure count has to outlive
   // the process that measured it.
   boardHealth: "board-health.json",
+  // TP-0826 · the patrol's host-disk low-watermark alert dedup/recovery state
+  // (`orchestrator/host-disk-patrol.mjs`). Strictly read-only monitoring.
+  diskAlert: "disk-alert.json",
   // TP-0125 · the cross-process turn-interrupt channel (`orchestrator/
   // interrupts.mjs`). A directory, not a file: one request per card target.
   interrupts: "interrupts",
@@ -117,6 +120,13 @@ export const STATE_FILES = Object.freeze({
  */
 export const CPU_SAMPLE_WINDOW_MS = 5_000;
 export const DEFAULT_CPU_PAUSE_PCT = 90;
+
+/**
+ * Host data-volume free-space low-watermark alert threshold in GiB (TP-0826).
+ * `0` disables the alert; `MEERKAT_TASKPANEL_DISK_WARN_FREE_GB` overrides it.
+ * Strictly read-only alerting — never triggers host cleanup or dispatch gating.
+ */
+export const DEFAULT_DISK_WARN_FREE_GB = 5;
 
 /**
  * The host disk low-water hysteresis gate defaults (TP-0828).
@@ -758,6 +768,7 @@ export function statePathsForDir(stateDir) {
     poolWedge: join(dir, STATE_FILES.poolWedge),
     health: join(dir, STATE_FILES.health),
     boardHealth: join(dir, STATE_FILES.boardHealth),
+    diskAlert: join(dir, STATE_FILES.diskAlert),
     diskGate: join(dir, STATE_FILES.diskGate),
     interrupts: join(dir, STATE_FILES.interrupts),
     orphanRecoveries: join(dir, STATE_FILES.orphanRecoveries),
