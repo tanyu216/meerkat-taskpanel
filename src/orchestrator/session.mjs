@@ -4013,7 +4013,7 @@ export function createSessionPool(input = {}) {
   /** Build a stable deduplication key for a deferred settlement entry. */
   function pendingSettlementKey(job) {
     const row = job?.cards?.[0] ?? null;
-    const rowId = String(row?.id ?? job?.key ?? "unknown");
+    const rowId = String(row?.id ?? job?.key ?? UNKNOWN_VALUE);
     const gen = Number(row?.dispatch_gen ?? 0);
     return `${rowId}:${gen}`;
   }

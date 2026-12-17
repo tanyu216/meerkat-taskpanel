@@ -16,6 +16,7 @@ import {
   DEFAULT_CPU_PAUSE_PCT,
   DEFAULT_DISK_PAUSE_FREE_GB,
   DEFAULT_DISK_RESUME_FREE_GB,
+  DEFAULT_DISK_WARN_FREE_GB,
   DEFAULT_TURN_IDLE_MS,
   DEFAULT_TURN_TOOL_MS,
   DISPATCH_REJECT_REASON,
@@ -57,6 +58,8 @@ describe("loop-state — the loop's state vocabulary", () => {
       poolWedge: join("/state", "pool-wedge.json"),
       health: join("/state", "supervisor.health.json"),
       boardHealth: join("/state", "board-health.json"),
+      // TP-0826 — host-disk low-watermark alert dedup/recovery state.
+      diskAlert: join("/state", "disk-alert.json"),
       // TP-0828 — cross-process disk low-water hysteresis gate marker.
       diskGate: join("/state", "disk-gate.json"),
       // TP-0125 — the cross-process interrupt channel is a directory.
@@ -72,6 +75,7 @@ describe("loop-state — the loop's state vocabulary", () => {
     assert.equal(STATE_FILES.poolWedge, "pool-wedge.json");
     assert.equal(STATE_FILES.health, "supervisor.health.json");
     assert.equal(STATE_FILES.boardHealth, "board-health.json");
+    assert.equal(STATE_FILES.diskAlert, "disk-alert.json");
     assert.equal(STATE_FILES.diskGate, "disk-gate.json");
     assert.equal(STATE_FILES.interrupts, "interrupts");
   });
@@ -108,6 +112,7 @@ describe("loop-state — the loop's state vocabulary", () => {
     // there is deliberately no hysteresis band.
     assert.equal(CPU_SAMPLE_WINDOW_MS, 5_000);
     assert.equal(DEFAULT_CPU_PAUSE_PCT, 90);
+    assert.equal(DEFAULT_DISK_WARN_FREE_GB, 5);
     // The host disk low-water hysteresis gate: pause < 2 GB, resume >= 4 GB.
     assert.equal(DEFAULT_DISK_PAUSE_FREE_GB, 2);
     assert.equal(DEFAULT_DISK_RESUME_FREE_GB, 4);
