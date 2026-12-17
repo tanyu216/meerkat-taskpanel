@@ -3079,6 +3079,68 @@ describe("parseArgs — the host disk low-watermark threshold (TP-0826)", () => 
   });
 });
 
+describe("parseArgs — host disk low-water hysteresis thresholds (TP-0828)", () => {
+  const ENV = { HOME: "/home/alice" };
+
+  it("defaults to 2 GB pause / 4 GB resume and has no CLI flags", () => {
+    const opts = parseArgs(["--actor-kind", "claude", "--once"], ENV);
+    assert.equal(opts.diskPauseFreeGb, 2);
+    assert.equal(opts.diskResumeFreeGb, 4);
+    assert.throws(
+      () => parseArgs(["--actor-kind", "claude", "--once", "--disk-pause-free-gb", "3"], ENV),
+      /unknown option/,
+    );
+  });
+
+  it("reads env > per-kind config > default, accepts decimals and 0, and clamps resume >= pause", () => {
+    const fromEnv = parseArgs(["--actor-kind", "claude", "--once"], {
+      ...ENV,
+      MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB: "1.5",
+      MEERKAT_TASKPANEL_DISK_RESUME_FREE_GB: "3.5",
+    });
+    assert.equal(fromEnv.diskPauseFreeGb, 1.5);
+    assert.equal(fromEnv.diskResumeFreeGb, 3.5);
+
+    const clamped = parseArgs(["--actor-kind", "claude", "--once"], {
+      ...ENV,
+      MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB: "6",
+      MEERKAT_TASKPANEL_DISK_RESUME_FREE_GB: "3",
+    });
+    assert.equal(clamped.diskPauseFreeGb, 6);
+    assert.equal(clamped.diskResumeFreeGb, 6, "resume is clamped to at least pause");
+
+    const disabled = parseArgs(["--actor-kind", "claude", "--once"], {
+      ...ENV,
+      MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB: "0",
+    });
+    assert.equal(disabled.diskPauseFreeGb, 0);
+
+    const dir = mkdtempSync(join(tmpdir(), "tp-disk-config-"));
+    try {
+      const config = join(dir, "config.env");
+      writeFileSync(
+        config,
+        "MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB=2.5\nMEERKAT_TASKPANEL_DISK_RESUME_FREE_GB=5\n",
+      );
+      const fromFile = parseArgs(["--actor-kind", "claude", "--once", "--config", config], ENV);
+      assert.equal(fromFile.diskPauseFreeGb, 2.5);
+      assert.equal(fromFile.diskResumeFreeGb, 5);
+    } finally {
+      rmSyncSafe(dir);
+    }
+
+    for (const bad of ["-1", "NaN", "2gb", "abc", ""]) {
+      const fallback = parseArgs(["--actor-kind", "claude", "--once"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB: bad,
+        MEERKAT_TASKPANEL_DISK_RESUME_FREE_GB: bad,
+      });
+      assert.equal(fallback.diskPauseFreeGb, 2);
+      assert.equal(fallback.diskResumeFreeGb, 4);
+    }
+  });
+});
+
 describe("parseArgs — BM-10 semantic turn watchdog budgets", () => {
   const ENV = { HOME: "/home/alice" };
 

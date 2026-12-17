@@ -14,6 +14,8 @@ import {
 import {
   CPU_SAMPLE_WINDOW_MS,
   DEFAULT_CPU_PAUSE_PCT,
+  DEFAULT_DISK_PAUSE_FREE_GB,
+  DEFAULT_DISK_RESUME_FREE_GB,
   DEFAULT_DISK_WARN_FREE_GB,
   DEFAULT_TURN_IDLE_MS,
   DEFAULT_TURN_TOOL_MS,
@@ -58,6 +60,8 @@ describe("loop-state — the loop's state vocabulary", () => {
       boardHealth: join("/state", "board-health.json"),
       // TP-0826 — host-disk low-watermark alert dedup/recovery state.
       diskAlert: join("/state", "disk-alert.json"),
+      // TP-0828 — cross-process disk low-water hysteresis gate marker.
+      diskGate: join("/state", "disk-gate.json"),
       // TP-0125 — the cross-process interrupt channel is a directory.
       interrupts: join("/state", "interrupts"),
       // TP-0175 — a landing blocked on a dirty project checkout.
@@ -72,6 +76,7 @@ describe("loop-state — the loop's state vocabulary", () => {
     assert.equal(STATE_FILES.health, "supervisor.health.json");
     assert.equal(STATE_FILES.boardHealth, "board-health.json");
     assert.equal(STATE_FILES.diskAlert, "disk-alert.json");
+    assert.equal(STATE_FILES.diskGate, "disk-gate.json");
     assert.equal(STATE_FILES.interrupts, "interrupts");
   });
 
@@ -108,6 +113,9 @@ describe("loop-state — the loop's state vocabulary", () => {
     assert.equal(CPU_SAMPLE_WINDOW_MS, 5_000);
     assert.equal(DEFAULT_CPU_PAUSE_PCT, 90);
     assert.equal(DEFAULT_DISK_WARN_FREE_GB, 5);
+    // The host disk low-water hysteresis gate: pause < 2 GB, resume >= 4 GB.
+    assert.equal(DEFAULT_DISK_PAUSE_FREE_GB, 2);
+    assert.equal(DEFAULT_DISK_RESUME_FREE_GB, 4);
     // BM-10 semantic turn watchdog: default no wall clock; 2 h idle, 4 h tool-in-flight.
     assert.equal(DEFAULT_TURN_IDLE_MS, 2 * 60 * 60 * 1000);
     assert.equal(DEFAULT_TURN_TOOL_MS, 4 * 60 * 60 * 1000);
@@ -121,6 +129,8 @@ describe("loop-state — the loop's state vocabulary", () => {
       sessionMaxAgeMs: 24 * 60 * 60 * 1000,
       pollMs: 1000,
       cpuPausePct: 90,
+      diskPauseFreeGb: 2,
+      diskResumeFreeGb: 4,
       turnIdleMs: DEFAULT_TURN_IDLE_MS,
       turnToolMs: DEFAULT_TURN_TOOL_MS,
     });

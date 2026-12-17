@@ -101,12 +101,17 @@ const deliveryMailbox = createDirectoryMailbox({
  * @param {object} record
  * @returns {{ok: boolean, file: string|null, error: string|null}}
  */
-export function writeDeliveryRecord(stateDir, record) {
+export function writeDeliveryRecord(stateDir, record, options = {}) {
   const normalised = normaliseDeliveryRecord(record);
   if (normalised === null) {
-    return { ok: false, file: null, error: `refused an undeliverable record: ${JSON.stringify(record)}` };
+    return {
+      ok: false,
+      file: null,
+      error: `refused an undeliverable record: ${JSON.stringify(record)}`,
+      code: null,
+    };
   }
-  return deliveryMailbox.write(stateDir, `${normalised.id}.json`, normalised);
+  return deliveryMailbox.write(stateDir, `${normalised.id}.json`, normalised, options);
 }
 
 /**

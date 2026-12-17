@@ -867,4 +867,40 @@ describe("orchestrator/config-reload — pool, question-lane, subscribe, daemon,
       "process env TASKD_URL still outranks newly created shared .env",
     );
   });
+
+  it("hot-reloads disk low-water hysteresis thresholds and rejects invalid values atomically (TP-0828)", async () => {
+    const dir = tempDir();
+    const cfg = join(dir, ".env.claude");
+    writeFileSync(
+      cfg,
+      "MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB=2\nMEERKAT_TASKPANEL_DISK_RESUME_FREE_GB=4\n",
+    );
+    const baseEnv = { HOME: dir };
+    const opts = parseArgs(["--actor-kind", "claude", "--config", cfg], baseEnv);
+    assert.equal(opts.diskPauseFreeGb, 2);
+    assert.equal(opts.diskResumeFreeGb, 4);
+
+    const events = [];
+    const manager = createSupervisorConfigManager({
+      opts,
+      env: baseEnv,
+      log: (_line, meta) => events.push(meta?.event ?? null),
+      intervalMs: 15,
+    });
+    track(() => manager.stop());
+
+    writeAndBump(
+      cfg,
+      "MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB=1.5\nMEERKAT_TASKPANEL_DISK_RESUME_FREE_GB=3.5\n",
+    );
+    await waitFor(() => opts.diskPauseFreeGb === 1.5 && opts.diskResumeFreeGb === 3.5);
+
+    writeAndBump(
+      cfg,
+      "MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB=-2\nMEERKAT_TASKPANEL_DISK_RESUME_FREE_GB=5\n",
+    );
+    await waitFor(() => events.includes("config_reload_failed"));
+    assert.equal(opts.diskPauseFreeGb, 1.5, "invalid reload keeps last valid pause threshold");
+    assert.equal(opts.diskResumeFreeGb, 3.5, "invalid reload keeps last valid resume threshold");
+  });
 });

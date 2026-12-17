@@ -105,6 +105,8 @@ export const STATE_FILES = Object.freeze({
   llmRoutesCache: "llm-routes.cache.json",
   // TP-0749 / ADR 0055 · per-platform CLI model discovery hash/snapshot cache.
   modelCatalogCache: "model-catalog.cache.json",
+  // TP-0828 · cross-process disk low-water hysteresis gate marker (written only on transitions).
+  diskGate: "disk-gate.json",
 });
 
 /**
@@ -122,6 +124,31 @@ export const DEFAULT_CPU_PAUSE_PCT = 90;
  * Strictly read-only alerting — never triggers host cleanup or dispatch gating.
  */
 export const DEFAULT_DISK_WARN_FREE_GB = 5;
+
+/**
+ * The host disk low-water hysteresis gate defaults (TP-0828).
+ *
+ * When available space on the loop state filesystem falls below
+ * `DEFAULT_DISK_PAUSE_FREE_GB`, `poll` and the resident pool pause new card
+ * dispatch (`host.disk_paused = true`) and remain paused until free space
+ * recovers to at least `DEFAULT_DISK_RESUME_FREE_GB`. Setting
+ * `MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB=0` disables the watermark check.
+ */
+export const DEFAULT_DISK_PAUSE_FREE_GB = 2;
+export const DEFAULT_DISK_RESUME_FREE_GB = 4;
+
+/**
+ * Retry backoff schedule for deferred in-memory card settlements
+ * (`pendingSettlements`, TP-0828) on transient I/O or lock errors.
+ */
+export const SETTLEMENT_RETRY_BACKOFF_MS = Object.freeze([1_000, 2_000, 5_000, 10_000, 30_000]);
+
+/**
+ * Low-frequency disk recovery probe cadence while the ENOSPC circuit breaker
+ * is open (TP-0828): throttles 1 s disk writes and error-log storms until
+ * space recovers.
+ */
+export const ENOSPC_PROBE_BACKOFF_MS = Object.freeze([15_000, 30_000, 60_000]);
 
 /**
  * BM-10 semantic turn watchdog defaults (TP-0583).
@@ -147,6 +174,8 @@ export const SESSION_DEFAULTS = Object.freeze({
   sessionMaxAgeMs: 24 * 60 * 60 * 1000,
   pollMs: 1000,
   cpuPausePct: DEFAULT_CPU_PAUSE_PCT,
+  diskPauseFreeGb: DEFAULT_DISK_PAUSE_FREE_GB,
+  diskResumeFreeGb: DEFAULT_DISK_RESUME_FREE_GB,
   turnIdleMs: DEFAULT_TURN_IDLE_MS,
   turnToolMs: DEFAULT_TURN_TOOL_MS,
 });
@@ -719,6 +748,7 @@ export function statePathsForDir(stateDir) {
     health: join(dir, STATE_FILES.health),
     boardHealth: join(dir, STATE_FILES.boardHealth),
     diskAlert: join(dir, STATE_FILES.diskAlert),
+    diskGate: join(dir, STATE_FILES.diskGate),
     interrupts: join(dir, STATE_FILES.interrupts),
   };
 }

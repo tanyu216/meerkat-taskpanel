@@ -4441,3 +4441,82 @@ describe("dispatch reject codes at the admission and dispatch branches (TP-0601)
     assert.ok(warnings.some((line) => /hold T-1: failed/.test(line)), "the refusal is logged as a warning");
   });
 });
+
+describe("TP-0828 — poll disk low-water backpressure with hysteresis", () => {
+  it("pauses new card claims below diskPauseFreeGb, holds through hysteresis band, and resumes at >= diskResumeFreeGb", async () => {
+    const dir = tempDir("tp-poll-disk-gate-");
+    const app = join(dir, "app");
+    mkdirSync(app, { recursive: true });
+    writeFileSync(join(dir, "projects.json"), JSON.stringify({ projects: [{ project: "P", local_path: app }] }));
+    writeLivePool(dir, { version: 2, capabilities: [] });
+    const home = join(dir, "home");
+    seedRole(home, "claude", "developer", "Developer");
+    const record = join(dir, "calls.jsonl");
+    const script = join(dir, "poll-disk-cli.mjs");
+    writeFileSync(
+      script,
+      [
+        'import { appendFileSync } from "node:fs";',
+        "const argv = process.argv.slice(2);",
+        "appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(argv)}\\n`);",
+        "let data = { candidates: [], tasks: [], actions: [], comments: [], reports: [] };",
+        "if (argv.includes('candidates')) {",
+        "  data = { candidates: [{ identifier: 'T-DISK-1', id: 'uuid-d1', project: 'P', assignee: 'Developer', assignee_kind: 'agent', status: 'todo', reason: 'ready', version: 1, delivery_round: 1 }] };",
+        "}",
+        'process.stdout.write(`${JSON.stringify({ ok: true, data })}\\n`);',
+      ].join("\n"),
+      "utf8",
+    );
+    let freeGb = 1.2;
+    const baseOpts = {
+      actorKind: "claude",
+      agents: ["Developer"],
+      home,
+      cli: script,
+      repo: dir,
+      workspace: "shared",
+      projectsJson: join(dir, "projects.json"),
+      state: join(dir, "state.json"),
+      log: join(dir, "supervisor.log"),
+      config: join(dir, ".env.claude"),
+      cliEnv: { TP_SENTINEL: record },
+      kindAvailable: (kind) => kind === "claude",
+      watchCards: async () => ({ ok: true, running: true, owned: false, cards: [] }),
+      dryRun: false,
+      diskPauseFreeGb: 2,
+      diskResumeFreeGb: 4,
+      readDiskFreeGb: () => freeGb,
+    };
+
+    // 1) Below pause threshold (1.2 < 2): poll skips claiming new cards and persists disk-gate pause.
+    assert.equal(await runPollOnce(baseOpts), 0);
+    assert.equal(existsSync(join(dir, "cards.queue.json")), false, "no card enqueued while disk paused");
+    assert.equal(
+      calls(record).filter((argv) => argv.includes("issue") && argv.includes("claim")).length,
+      0,
+      "no issue claim while disk paused",
+    );
+    const gateAfterPause = JSON.parse(readFileSync(join(dir, "disk-gate.json"), "utf8"));
+    assert.equal(gateAfterPause.paused, true);
+
+    // 2) Inside hysteresis band (3.0 in [2, 4)): poll remains paused.
+    freeGb = 3.0;
+    assert.equal(await runPollOnce(baseOpts), 0);
+    assert.equal(existsSync(join(dir, "cards.queue.json")), false, "still paused inside hysteresis band");
+    assert.equal(
+      calls(record).filter((argv) => argv.includes("issue") && argv.includes("claim")).length,
+      0,
+    );
+
+    // 3) Recovered to high-water mark (4.2 >= 4): poll resumes automatically and claims/enqueues T-DISK-1.
+    freeGb = 4.2;
+    assert.equal(await runPollOnce(baseOpts), 0);
+    const claimCalls = calls(record).filter((argv) => argv.includes("issue") && argv.includes("claim"));
+    assert.equal(claimCalls.length, 1, "poll resumes claiming once free disk reaches resume threshold");
+    const queue = JSON.parse(readFileSync(join(dir, "cards.queue.json"), "utf8"));
+    assert.equal(queue.cards.length, 1);
+    assert.equal(queue.cards[0].card, "T-DISK-1");
+    const gateAfterResume = JSON.parse(readFileSync(join(dir, "disk-gate.json"), "utf8"));
+    assert.equal(gateAfterResume.paused, false);
+  });
+});

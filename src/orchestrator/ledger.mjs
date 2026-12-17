@@ -52,9 +52,9 @@ export function readLedger(stateDir) {
   return { value: normalise(read.value), error: read.error };
 }
 
-/** @param {string} stateDir @param {{version: number, subagents: object[]}} ledger */
-export function writeLedger(stateDir, ledger) {
-  return writeJsonFile(ledgerPath(stateDir), normalise(ledger));
+/** @param {string} stateDir @param {{version: number, subagents: object[]}} ledger @param {{fs?: object}} [options] */
+export function writeLedger(stateDir, ledger, options = {}) {
+  return writeJsonFile(ledgerPath(stateDir), normalise(ledger), options.fs);
 }
 
 /** @param {object} entry */

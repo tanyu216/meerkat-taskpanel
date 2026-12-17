@@ -46,16 +46,20 @@ export function readJsonFile(file, fallback = null) {
  * @param {*} value
  * @returns {{ok: boolean, error: string|null, code: string|null}}
  */
-export function writeJsonFile(file, value) {
+export function writeJsonFile(file, value, fs = {}) {
+  const mkdir = typeof fs?.mkdirSync === "function" ? fs.mkdirSync : mkdirSync;
+  const writeFile = typeof fs?.writeFileSync === "function" ? fs.writeFileSync : writeFileSync;
+  const rename = typeof fs?.renameSync === "function" ? fs.renameSync : undefined;
+  const rm = typeof fs?.rmSync === "function" ? fs.rmSync : rmSync;
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   try {
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-    renameSyncWithRetry(tmp, file);
+    mkdir(dirname(file), { recursive: true });
+    writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+    renameSyncWithRetry(tmp, file, rename ? { rename } : undefined);
     return { ok: true, error: null, code: null };
   } catch (err) {
     try {
-      rmSync(tmp, { force: true });
+      rm(tmp, { force: true });
     } catch {
       // A stale temp file must not hide the real write error.
     }
@@ -232,12 +236,12 @@ export function createDirectoryMailbox({ dirOf, normalise }) {
    * @param {object} payload
    * @returns {{ok: boolean, file: string|null, error: string|null}}
    */
-  function write(stateDir, filename, payload) {
+  function write(stateDir, filename, payload, options = {}) {
     const dir = dirOf(stateDir);
     const file = join(dir, filename);
-    const written = writeJsonFile(file, payload);
-    if (!written.ok) return { ok: false, file: null, error: written.error };
-    return { ok: true, file, error: null };
+    const written = writeJsonFile(file, payload, options.fs);
+    if (!written.ok) return { ok: false, file: null, error: written.error, code: written.code ?? null };
+    return { ok: true, file, error: null, code: null };
   }
 
   /**

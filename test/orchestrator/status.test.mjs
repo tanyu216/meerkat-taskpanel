@@ -488,6 +488,9 @@ describe("supervisor status — the host CPU gate", () => {
       cpu_pause_pct: 90,
       cpu_paused: true,
       ...HEALTHY_DISK_FIELDS,
+      disk_pause_free_gb: 2,
+      disk_resume_free_gb: 4,
+      disk_paused: false,
     });
 
     const under = probeSupervisor(optsFor(dir), {
@@ -502,6 +505,9 @@ describe("supervisor status — the host CPU gate", () => {
       cpu_pause_pct: 90,
       cpu_paused: false,
       ...HEALTHY_DISK_FIELDS,
+      disk_pause_free_gb: 2,
+      disk_resume_free_gb: 4,
+      disk_paused: false,
     });
 
     // Not sampled: console/doctor reuse the probe without a reading, and a
@@ -510,13 +516,23 @@ describe("supervisor status — the host CPU gate", () => {
       isAlive: () => false,
       now: () => NOW,
       run: noUnits(),
-      disk: HEALTHY_DISK,
+      diskFreeGb: null,
     });
     assert.deepEqual(unsampled.host, {
       cpu_pct: null,
       cpu_pause_pct: 90,
       cpu_paused: false,
-      ...HEALTHY_DISK_FIELDS,
+      disk_path: null,
+      disk_free_bytes: null,
+      disk_free_gb: null,
+      disk_total_bytes: null,
+      disk_total_gb: null,
+      disk_warn_free_gb: 5,
+      disk_low: false,
+      disk_status: "unknown",
+      disk_pause_free_gb: 2,
+      disk_resume_free_gb: 4,
+      disk_paused: false,
     });
   });
 
@@ -540,7 +556,10 @@ describe("supervisor status — the host CPU gate", () => {
       { out: (text) => out.push(text), err: () => {} },
     );
     assert.equal(code, 0);
-    assert.match(out.join(""), /^ {2}disk: {6}disk 2 GB free \(warn < 10 GB\) — LOW$/m);
+    assert.match(
+      out.join(""),
+      /^ {2}disk: {6}disk 2 GB free \(warn < 10 GB\) — LOW · pause < 2 GB, resume >= 4 GB$/m,
+    );
 
     const jsonOut = [];
     const jsonCode = await main(
@@ -561,6 +580,72 @@ describe("supervisor status — the host CPU gate", () => {
     assert.equal(parsed.host.disk_warn_free_gb, 10);
     assert.equal(parsed.host.disk_low, true);
     assert.equal(parsed.host.disk_status, "low");
+  });
+
+  it("reports disk low-water backpressure and hysteresis in host state and human output", async () => {
+    const dir = tempDir();
+    const opts = parseArgs(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      {
+        HOME: dir,
+        MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB: "2",
+        MEERKAT_TASKPANEL_DISK_RESUME_FREE_GB: "4",
+      },
+    );
+    const low = probeSupervisor(opts, {
+      isAlive: () => false,
+      now: () => NOW,
+      run: noUnits(),
+      cpuPct: 30,
+      diskFreeGb: 1.5,
+    });
+    assert.equal(low.host.disk_free_gb, 1.5);
+    assert.equal(low.host.disk_pause_free_gb, 2);
+    assert.equal(low.host.disk_resume_free_gb, 4);
+    assert.equal(low.host.disk_paused, true);
+
+    // Persisted disk-gate pause keeps disk_paused=true inside hysteresis band [2, 4)
+    writeFileSync(join(dir, "disk-gate.json"), JSON.stringify({ version: 1, paused: true }));
+    const inBand = probeSupervisor(opts, {
+      isAlive: () => false,
+      now: () => NOW,
+      run: noUnits(),
+      cpuPct: 30,
+      diskFreeGb: 3.2,
+    });
+    assert.equal(inBand.host.disk_paused, true);
+
+    const recovered = probeSupervisor(opts, {
+      isAlive: () => false,
+      now: () => NOW,
+      run: noUnits(),
+      cpuPct: 30,
+      diskFreeGb: 4.5,
+    });
+    assert.equal(recovered.host.disk_paused, false);
+
+    const out = [];
+    const code = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      { isAlive: () => false, now: () => NOW, run: noUnits(), cpuPct: 30, diskFreeGb: 1.5 },
+      { out: (text) => out.push(text), err: () => {} },
+    );
+    assert.equal(code, 0);
+    assert.match(
+      out.join(""),
+      /^ {2}disk: {6}disk 1\.5 GB free \(warn < 5 GB\) — LOW · pause < 2 GB, resume >= 4 GB — paused$/m,
+    );
   });
 
   it("uses the configured threshold in both the verdict and the report", async () => {

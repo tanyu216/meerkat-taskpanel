@@ -189,10 +189,19 @@ export function acquireFileLock(path, options = {}) {
     };
     try {
       const fd = openSync(path, "wx");
+      let wrote = false;
       try {
         writeFileSync(fd, `${JSON.stringify(holder)}\n`);
+        wrote = true;
       } finally {
         closeSync(fd);
+        if (!wrote) {
+          try {
+            unlinkSync(path);
+          } catch {
+            // Best-effort cleanup of half-written lock we just created with O_EXCL.
+          }
+        }
       }
       held.set(path, { depth: 1, token, holder });
       return { acquired: true, token, holder, reentrant: false };
