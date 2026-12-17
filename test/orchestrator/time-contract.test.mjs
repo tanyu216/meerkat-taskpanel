@@ -35,6 +35,7 @@ import {
   planPatrol,
 } from "../../src/foundation/scheduling.mjs";
 import {
+  DEFAULT_ORPHAN_IDLE_REAP_MS,
   DEFAULT_TURN_IDLE_MS,
   DEFAULT_TURN_TOOL_MS,
   LONG_TURN_VISIBLE_MS,
@@ -155,6 +156,14 @@ describe("scheduling/time-contract — the process-level clocks relate", () => {
     assert.ok(
       LONG_TURN_VISIBLE_MS < STALE_CLAIM_FALLBACK_MS,
       "the doctor names a long turn before the fallback requeues a vanished one",
+    );
+    assert.ok(
+      HEARTBEAT_FRESH_MS < DEFAULT_ORPHAN_IDLE_REAP_MS,
+      "orphan-session idle reap threshold sits above one heartbeat fresh window",
+    );
+    assert.ok(
+      DEFAULT_ORPHAN_IDLE_REAP_MS < STALE_CLAIM_FALLBACK_MS,
+      "controlled orphan-session reaping acts well before the 2h stale-claim fallback",
     );
   });
 

@@ -165,6 +165,7 @@ process-level or semantic-liveness fact.
 | `HEARTBEAT_FRESH_MS` / `CLAIM_STALE_SAME_MS` / `CLAIM_STALE_ANY_MS` | 10 min / 30 min / 6 h | `foundation/constants.mjs` |
 | continue (tick) cadence | 10 min | `options.mjs` |
 | queue `recoverStaleCards` fallback | 2 h (`STALE_CLAIM_FALLBACK_MS`) | `loop-state.mjs`, `queue.mjs` |
+| orphan-session idle reap threshold | 30 min (`DEFAULT_ORPHAN_IDLE_REAP_MS`, `MEERKAT_TASKPANEL_ORPHAN_IDLE_REAP_MS`; `0` = off) | `loop-state.mjs`, `orphan-recovery.mjs`, `session.mjs` |
 | dead-row scan (`DEAD_ROW_SCAN_MS`) | 1 s | `loop-state.mjs`, `session.mjs` |
 | pool `wedged` verdict (starting phase) | 5 min (`POOL_START_BUDGET_MS`) | `loop-state.mjs` |
 | pool stale heartbeat → `unresponsive` | 90 s (`POOL_STALE_MS`) | `loop-state.mjs` |
@@ -313,6 +314,7 @@ workflow suites; this table records the classification and its reason.
 | evolution default cap | `EVOLUTION_MAX_ROUNDS_DEFAULT` = 12 (hard cap 64 needs an ADR) | constitution (tighten-only default fill) | the environment must not mint what only a person may freeze: 13..64 stays reachable only through a card's own `max_rounds`, which always wins |
 | verdict re-dispatch retries | `DEFAULT_REVIEW_REOPEN_MAX` = 2 | constitution | no transport plumbs an override; the planner-internal `config.reviewReopenMax` clamps the same way |
 | queue dispatch attempts / crash recoveries | `DEFAULT_CARD_MAX_ATTEMPTS` / `DEFAULT_RECOVERY_MAX` = 3 / 3 | constitution | `orchestrator/queue.mjs` constants; never configurable |
+| orphan-session auto-recoveries per card | `DEFAULT_MAX_ORPHAN_RECOVERIES` = 2 (`MAX_ORPHAN_RECOVERIES_CAP` = 10, `MEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES`) | bounded knob (0..10) | `foundation/loop-state.mjs`, `orchestrator/orphan-recovery.mjs`; exceeding the cap escalates to `blocked(decision)` (`ORPHAN_RECOVERY_EXHAUSTED`) |
 | director-lane attempts | `DIRECTOR_MAX_ATTEMPTS` = 2 | constitution | `orchestrator/session.mjs` |
 | deferral ladder | alert 3 / hold 5 / dispatch-hold 3 | constitution | `orchestrator/deferrals.mjs` |
 | boot failures + backoff ladder | 3 then 5s/15s/60s/300s | constitution | `orchestrator/boot-health.mjs` |

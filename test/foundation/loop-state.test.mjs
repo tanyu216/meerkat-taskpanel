@@ -61,6 +61,8 @@ describe("loop-state — the loop's state vocabulary", () => {
       landingHolds: join("/state", "landing-holds.json"),
       // TP-0392 — the stall watchdog's notification ledger.
       stallNotified: join("/state", "stall-notified.json"),
+      // TP-0829 — per-card orphan-session recovery counters and trail.
+      orphanRecoveries: join("/state", "orphan-recoveries.json"),
     });
     assert.equal(STATE_FILES.deferrals, "deferrals.json");
     assert.equal(STATE_FILES.landingHolds, "landing-holds.json");
@@ -118,6 +120,8 @@ describe("loop-state — the loop's state vocabulary", () => {
       cpuPausePct: 90,
       turnIdleMs: DEFAULT_TURN_IDLE_MS,
       turnToolMs: DEFAULT_TURN_TOOL_MS,
+      orphanIdleReapMs: 30 * 60 * 1000,
+      maxOrphanRecoveries: 2,
     });
   });
 });
@@ -356,7 +360,7 @@ describe("loop-state — dispatch reject reasons (TP-0601)", () => {
   it("is a frozen vocabulary whose values are unique SCREAMING_SNAKE words", () => {
     assert.equal(Object.isFrozen(DISPATCH_REJECT_REASON), true);
     const values = Object.values(DISPATCH_REJECT_REASON);
-    assert.equal(values.length, 22, "admission, dispatch, session recovery and gating, one face");
+    assert.equal(values.length, 23, "admission, dispatch, session recovery and gating, one face");
     assert.equal(new Set(values).size, values.length, "one spelling per reason");
     for (const value of values) {
       assert.match(value, /^[A-Z][A-Z0-9_]*$/, `${value} is a SCREAMING_SNAKE word`);
@@ -380,6 +384,7 @@ describe("loop-state — dispatch reject reasons (TP-0601)", () => {
       "WORKER_SESSION_UNRESTORABLE",
       "REVIEW_SESSION_UNRESTORABLE",
       "STALE_CLAIM_EXHAUSTED",
+      "ORPHAN_RECOVERY_EXHAUSTED",
     ]) {
       assert.ok(
         Object.values(DISPATCH_REJECT_REASON).includes(member),

@@ -256,6 +256,19 @@ export const TURN_IDLE_MS_ENV = "MEERKAT_TASKPANEL_TURN_IDLE_MS";
  */
 export const TURN_TOOL_MS_ENV = "MEERKAT_TASKPANEL_TURN_TOOL_MS";
 /**
+ * Orphaned zombie-session idle threshold, in milliseconds (TP-0829).
+ * A `processing` session with a live child PID is eligible for controlled reaping
+ * only when BOTH the board `heartbeat_at` is expired AND session output/event
+ * activity has been idle for at least this duration. 0 disables auto-reaping.
+ */
+export const ORPHAN_IDLE_REAP_MS_ENV = "MEERKAT_TASKPANEL_ORPHAN_IDLE_REAP_MS";
+/**
+ * Per-card cap on automatic orphan-session recoveries before escalating the card
+ * to `blocked` (`blocked_reason=decision`) for human intervention (TP-0829).
+ * Range 0..10, default 2.
+ */
+export const MAX_ORPHAN_RECOVERIES_ENV = "MEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES";
+/**
  * Maximum effective mid-run supplements per run `(session_id, dispatch_gen)` (BM-12 / ADR 0056).
  * Effective count excludes terminal `failed` rows; range 1..10, default 3.
  */
@@ -339,6 +352,8 @@ export const LOOP_ENV = Object.freeze({
   EVOLUTION_SLICE_ROUNDS: "MEERKAT_TASKPANEL_EVOLUTION_SLICE_ROUNDS",
   LANDING: "MEERKAT_TASKPANEL_LANDING",
   MAX_CONCURRENCY: "MEERKAT_TASKPANEL_MAX_CONCURRENCY",
+  MAX_ORPHAN_RECOVERIES: MAX_ORPHAN_RECOVERIES_ENV,
+  ORPHAN_IDLE_REAP_MS: ORPHAN_IDLE_REAP_MS_ENV,
   PING_INTERVAL: "MEERKAT_TASKPANEL_PING_INTERVAL",
   PROJECT_CONCURRENCY: "MEERKAT_TASKPANEL_PROJECT_CONCURRENCY",
   PROJECT_IDLE_MS: "MEERKAT_TASKPANEL_PROJECT_IDLE_MS",
