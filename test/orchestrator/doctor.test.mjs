@@ -3566,7 +3566,6 @@ describe("taskctl doctor — TP-0799 orphaned and leaked child processes", () =>
     assert.equal(sup.orphaned_children.leaked[0].key, "leaked:server:codex:5555");
   });
 
-<<<<<<< HEAD
   it("surfaces orphan-session recovery/escalation trail and dual-condition orphaned rows in doctor JSON and human output (TP-0829)", async () => {
     const dir = tempDir();
     const { script } = sentinel(dir, {
@@ -3707,5 +3706,116 @@ describe("taskctl doctor — TP-0799 orphaned and leaked child processes", () =>
     assert.equal(report.supervisor.host.disk_pause_free_gb, 2);
     assert.equal(report.supervisor.host.disk_resume_free_gb, 4);
     assert.equal(report.supervisor.host.disk_paused, true);
+  });
+
+  it("guards shared target_dir lookups in looping.orphaned by card and role ownership (TP-0829)", () => {
+    const dir = tempDir();
+    const sharedDir = join(dir, "shared-repo");
+    mkdirSync(sharedDir, { recursive: true });
+    const { script } = sentinel(dir, {
+      tasks: [
+        {
+          id: "t-shared-stalled",
+          identifier: "T-SHARED-STALLED",
+          title: "Stalled row without worker_key in shared workspace",
+          status: "in_progress",
+          heartbeat_at: at(45 * MIN),
+          claimed_at: at(60 * MIN),
+          delivery_round: 1,
+        },
+        {
+          id: "t-shared-active",
+          identifier: "T-SHARED-ACTIVE",
+          title: "Active card sharing the same cwd",
+          status: "in_progress",
+          heartbeat_at: at(1 * MIN),
+          claimed_at: at(180 * MIN),
+          delivery_round: 1,
+        },
+        {
+          id: "t-shared-review",
+          identifier: "T-SHARED-REVIEW",
+          title: "Stalled review sharing the same worktree",
+          status: "in_progress",
+          heartbeat_at: at(45 * MIN),
+          claimed_at: at(60 * MIN),
+          delivery_round: 1,
+        },
+      ],
+    });
+    seedState(dir, {
+      cards: [
+        {
+          id: "T-SHARED-STALLED-worker",
+          card: "T-SHARED-STALLED",
+          role: "worker",
+          target_dir: sharedDir,
+          status: "processing",
+          claimedAt: at(60 * MIN),
+        },
+        {
+          id: "T-SHARED-ACTIVE-worker",
+          card: "T-SHARED-ACTIVE",
+          role: "worker",
+          target_dir: sharedDir,
+          status: "processing",
+          claimedAt: at(180 * MIN),
+        },
+        {
+          id: "T-SHARED-REVIEW-reviewer",
+          card: "T-SHARED-REVIEW",
+          role: "reviewer",
+          target_dir: sharedDir,
+          status: "processing",
+          claimedAt: at(60 * MIN),
+        },
+      ],
+    });
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: process.pid,
+      phase: "running",
+      heartbeatAt: new Date(NOW).toISOString(),
+      projects: {
+        // Active card's session record is >2h old (past STALE_CLAIM_FALLBACK_MS),
+        // but belongs ONLY to T-SHARED-ACTIVE, never T-SHARED-STALLED.
+        "worker:T-SHARED-ACTIVE:r1": {
+          kind: "worker-session",
+          role: "worker",
+          card: "T-SHARED-ACTIVE",
+          cwd: sharedDir,
+          pid: 7101,
+          startedAt: at(180 * MIN),
+          lastActivityAt: at(1 * MIN),
+          status: "running",
+        },
+        "worker:T-SHARED-REVIEW:r1": {
+          kind: "worker-session",
+          role: "reviewer",
+          card: "T-SHARED-REVIEW",
+          cwd: sharedDir,
+          pid: 7102,
+          startedAt: at(60 * MIN),
+          lastActivityAt: at(45 * MIN),
+          status: "running",
+        },
+      },
+    });
+    const customDeps = deps({ isAlive: (pid) => pid === process.pid || pid === 7101 || pid === 7102 });
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, customDeps);
+
+    assert.equal(
+      report.looping.orphaned.some((r) => r.ref === "T-SHARED-STALLED"),
+      false,
+      "stalled row without its own record must never borrow another card's session via shared target_dir",
+    );
+    const activeEntry = report.looping.orphaned.find((r) => r.ref === "T-SHARED-ACTIVE");
+    assert.ok(activeEntry, "T-SHARED-ACTIVE resolves to its own worker record");
+    assert.equal(activeEntry.owner, "worker:T-SHARED-ACTIVE:r1");
+    assert.equal(activeEntry.pid, 7101);
+    const reviewEntry = report.looping.orphaned.find((r) => r.ref === "T-SHARED-REVIEW");
+    assert.ok(reviewEntry, "T-SHARED-REVIEW resolves to its own reviewer record in the shared worktree");
+    assert.equal(reviewEntry.owner, "worker:T-SHARED-REVIEW:r1");
+    assert.equal(reviewEntry.pid, 7102);
   });
 });

@@ -37,6 +37,7 @@ import {
   STATUS_IN_PROGRESS,
   STATUS_IN_REVIEW,
   STATUS_TODO,
+  UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
 import { withFileLock } from "../foundation/file-lock.mjs";
 import {
@@ -62,6 +63,7 @@ export const ORPHAN_RECOVERY_EVENT = Object.freeze({
   INTERRUPTED: "interrupted",
   ESCALATED: "escalated",
   SKIPPED_PID_MISMATCH: "skipped_pid_mismatch",
+  SKIPPED_SHARED_PID: "skipped_shared_pid",
   REAP_SURVIVOR: "reap_survivor",
 });
 
@@ -521,7 +523,7 @@ export function summarizeOrphanRecoveryLedger(ledger, options = {}) {
 }
 
 function formatDurationMinutes(ms) {
-  if (!Number.isFinite(ms) || ms < 0) return "unknown";
+  if (!Number.isFinite(ms) || ms < 0) return UNKNOWN_VALUE;
   if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
   return `${Math.round(ms / 60_000)}m`;
 }
@@ -552,7 +554,7 @@ export function formatOrphanEscalationBody(info) {
     `The supervisor stopped automatically recovering orphaned zombie sessions for \`${info.card}\` (round ${info.round ?? 1}) after reaching the per-card limit (${info.priorRecoveries}/${info.maxOrphanRecoveries}).`,
     "",
     "Diagnostics:",
-    `- Child process: pid ${info.pid ?? "unknown"}${info.pidStart ? ` (start token \`${info.pidStart}\`)` : ""}`,
+    `- Child process: pid ${info.pid ?? UNKNOWN_VALUE}${info.pidStart ? ` (start token \`${info.pidStart}\`)` : ""}`,
     `- Termination path: ${info.survivedSigkill === true ? "SIGKILL survivor (process still alive — manual kill required)" : (info.signalPath ?? "none")}`,
     `- Board heartbeat age: ${formatDurationMinutes(info.heartbeatAgeMs)}${info.heartbeatAt ? ` (last \`${info.heartbeatAt}\`)` : ""}`,
     `- Session output inactivity: ${formatDurationMinutes(info.idleMs)}${info.orphanIdleReapMs ? ` (threshold ${formatDurationMinutes(info.orphanIdleReapMs)})` : ""}${info.lastActivityAt ? ` (last \`${info.lastActivityAt}\`)` : ""}`,

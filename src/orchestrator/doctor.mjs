@@ -32,7 +32,7 @@
 import { closeSync, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { TASK_KIND } from "../foundation/board-vocabulary.mjs";
+import { ROLE_LANE, TASK_KIND } from "../foundation/board-vocabulary.mjs";
 import {
   HEARTBEAT_FRESH_MS,
   STATUS_AWAITING,
@@ -1443,7 +1443,8 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     const read = readWorkerSessions(stateDir);
     const bound = STALE_CLAIM_FALLBACK_MS;
     const alive = typeof deps.isAlive === "function" ? deps.isAlive : isProcessAlive;
-    const owners = new Map();
+    const ownersByKey = new Map();
+    const ownersByCwd = new Map();
     for (const [key, record] of Object.entries(read.workers ?? {})) {
       const pid = Number(record?.pid);
       if (!Number.isInteger(pid) || pid <= 0 || !alive(pid)) continue;
@@ -1452,19 +1453,63 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       );
       const age = Number.isFinite(since) ? Math.max(0, nowMs - since) : null;
       const owner = { key, pid, age, record };
-      if (typeof record?.cwd === "string" && record.cwd !== "") owners.set(record.cwd, owner);
-      owners.set(key, owner);
+      ownersByKey.set(key, owner);
+      if (typeof record?.cwd === "string" && record.cwd !== "") {
+        const list = ownersByCwd.get(record.cwd) ?? [];
+        list.push(owner);
+        ownersByCwd.set(record.cwd, list);
+      }
     }
+    const resolveOwner = (row, ref) => {
+      const rowRole = row?.role === "reviewer" || row?.review === true ? "reviewer" : ROLE_LANE.WORKER;
+      const keyOwnerMatches = (candidate) => {
+        if (candidate === undefined) return false;
+        const recCard =
+          typeof candidate.record?.card === "string" && candidate.record.card.trim() !== ""
+            ? candidate.record.card.trim()
+            : null;
+        return recCard === null || ref === null || recCard === ref;
+      };
+      const directKey =
+        typeof row?.worker_key === "string" && row.worker_key !== "" ? row.worker_key : null;
+      if (directKey !== null) {
+        const hit = ownersByKey.get(directKey);
+        if (keyOwnerMatches(hit)) return hit;
+      }
+      const claimedBy =
+        typeof row?.claimedBy === "string" && row.claimedBy !== "" ? row.claimedBy : null;
+      if (claimedBy !== null) {
+        const hit = ownersByKey.get(claimedBy);
+        if (keyOwnerMatches(hit)) return hit;
+      }
+      const targetDir =
+        typeof row?.target_dir === "string" && row.target_dir !== "" ? row.target_dir : null;
+      if (targetDir !== null && ref !== null) {
+        const candidates = ownersByCwd.get(targetDir) ?? [];
+        for (const candidate of candidates) {
+          const recCard =
+            typeof candidate.record?.card === "string" && candidate.record.card.trim() !== ""
+              ? candidate.record.card.trim()
+              : null;
+          if (recCard === null || recCard !== ref) continue;
+          const recRole =
+            typeof candidate.record?.role === "string" && candidate.record.role !== ""
+              ? candidate.record.role
+              : null;
+          if (recRole !== null && recRole !== rowRole) continue;
+          return candidate;
+        }
+      }
+      return undefined;
+    };
     const rows = [];
     for (const row of queueRows) {
       if (String(row?.status ?? "") !== QUEUE_STATUS.PROCESSING) continue;
       // A review card now runs in its own claimed session, so a stale review
       // handoff is the same finding as a stale worker one.
-      const owner =
-        owners.get(String(row?.worker_key ?? "")) ??
-        owners.get(String(row?.target_dir ?? row?.claimedBy ?? ""));
+      const ref = typeof row?.card === "string" && row.card.trim() !== "" ? row.card.trim() : null;
+      const owner = resolveOwner(row, ref);
       if (owner === undefined) continue;
-      const ref = row?.card ?? null;
       const boardTask = ref !== null ? (boardByRef.get(ref) ?? null) : null;
       const lastActMs = latestActivityMs({ record: owner.record, row });
       const idleMs = lastActMs === null ? null : Math.max(0, nowMs - lastActMs);

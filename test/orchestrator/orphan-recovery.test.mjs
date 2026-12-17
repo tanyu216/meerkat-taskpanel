@@ -456,6 +456,8 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
       cli: cli.script,
       orphanIdleReapMs: 30 * MIN,
       maxOrphanRecoveries: 2,
+      cpuSampler: { sample: () => 10 },
+      readDiskFreeGb: () => 50,
     };
     const boardMap = new Map([
       ["T-SLOW", { ok: true, status: "in_progress", heartbeat_at: ago(3 * MIN), claimed_at: ago(60 * MIN), delivery_round: 1 }],
@@ -569,6 +571,8 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
       cli: cli.script,
       orphanIdleReapMs: 30 * MIN,
       maxOrphanRecoveries: 2,
+      cpuSampler: { sample: () => 10 },
+      readDiskFreeGb: () => 50,
     };
 
     const pool = createSessionPool({
@@ -652,6 +656,8 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
       cli: cli.script,
       orphanIdleReapMs: 30 * MIN,
       maxOrphanRecoveries: 2,
+      cpuSampler: { sample: () => 10 },
+      readDiskFreeGb: () => 50,
     };
 
     let currentNow = NOW;
@@ -800,5 +806,691 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
     assert.equal(ledger.events[2].signal_path, "sigkill");
     assert.ok(logs.some((entry) => entry.meta?.event === "orphan_session_recovered"));
     assert.ok(logs.some((entry) => entry.meta?.event === "orphan_session_escalated"));
+  });
+
+  it("never signals shared-server PID on ownsProcess=false adapters (antigravity/codex); interrupts & closes only the stalled session while sparing active sibling", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-orphan-shared-srv-"));
+    const appA = join(dir, "app-a");
+    const appB = join(dir, "app-b");
+    mkdirSync(appA, { recursive: true });
+    mkdirSync(appB, { recursive: true });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+    const cli = makeFakeCli(dir);
+    const logs = [];
+    const signals = [];
+    const sharedServerPid = 7777;
+    const alivePids = new Set([sharedServerPid]);
+    let currentNow = NOW;
+    const agoCur = (ms) => new Date(currentNow - ms).toISOString();
+
+    const handles = new Map();
+    const gates = new Map();
+    const resumedSends = [];
+
+    const sharedKindPool = {
+      pids: [sharedServerPid],
+      openSession(openOpts) {
+        const isA = openOpts.cwd === appA;
+        const label = isA ? "A" : "B";
+        const sid = openOpts.sessionId ?? `sid-shared-${label}`;
+        let closed = false;
+        let interrupted = 0;
+        let closeCalls = 0;
+        const handle = {
+          actorKind: "antigravity",
+          ownsProcess: false,
+          get pid() {
+            return sharedServerPid;
+          },
+          get closed() {
+            return closed;
+          },
+          get exited() {
+            return !alivePids.has(sharedServerPid);
+          },
+          sessionId: sid,
+          lastActivityAt: agoCur(0),
+          capabilities: {
+            interrupt: () => handle.interrupt(),
+          },
+          async interrupt() {
+            interrupted += 1;
+            const release = gates.get(label);
+            if (release) {
+              gates.delete(label);
+              release({ ok: false, error: "interrupted" });
+            }
+          },
+          async send(prompt) {
+            if (openOpts.sessionId === "sid-shared-A") {
+              resumedSends.push({ sessionId: openOpts.sessionId, prompt });
+              return { ok: true, sessionId: sid };
+            }
+            return new Promise((resolve) => {
+              gates.set(label, resolve);
+            });
+          },
+          async close() {
+            closeCalls += 1;
+            closed = true;
+            return { ok: true, method: "clean", sharedProcess: true };
+          },
+          get stats() {
+            return { interrupted, closeCalls };
+          },
+        };
+        if (!handles.has(label)) handles.set(label, handle);
+        return handle;
+      },
+      async close() {},
+      size: 0,
+    };
+
+    const opts = {
+      state: join(dir, "supervisor.state.json"),
+      home: dir,
+      agents: ["Developer"],
+      actorKind: "antigravity",
+      cli: cli.script,
+      maxConcurrency: 4,
+      orphanIdleReapMs: 30 * MIN,
+      maxOrphanRecoveries: 2,
+      cpuSampler: { sample: () => 10 },
+      readDiskFreeGb: () => 50,
+    };
+
+    const pool = createSessionPool({
+      opts,
+      kindPool: sharedKindPool,
+      log: (line, meta) => logs.push({ line, meta }),
+      now: () => currentNow,
+      isAlive: (pid) => alivePids.has(pid),
+      readCardLiveness: async ({ card }) => {
+        if (card === "T-SHARED-A") {
+          return {
+            ok: true,
+            status: "in_progress",
+            heartbeat_at: agoCur(25 * MIN),
+            claimed_at: agoCur(50 * MIN),
+            delivery_round: 1,
+          };
+        }
+        return {
+          ok: true,
+          status: "in_progress",
+          heartbeat_at: agoCur(1 * MIN),
+          claimed_at: agoCur(50 * MIN),
+          delivery_round: 1,
+        };
+      },
+      revalidateCard: async () => ({ ok: true, status: "in_progress" }),
+      processInspector: {
+        startToken: (pid) => (pid === sharedServerPid ? "tok-shared-srv" : null),
+        kill: (pid, sig) => {
+          signals.push({ pid, sig });
+          alivePids.delete(pid);
+        },
+        listChildProcesses: () => [],
+      },
+      orphanGraceMs: 20,
+      orphanKillGraceMs: 20,
+    });
+    t.after(() => {
+      for (const release of gates.values()) release({ ok: true });
+      return pool.stop({ drainMs: 100 });
+    });
+    await pool.start();
+
+    enqueueCard(dir, {
+      id: "T-SHARED-A-worker",
+      card: "T-SHARED-A",
+      role: "worker",
+      agent: "Developer",
+      actor_kind: "antigravity",
+      round: 1,
+      target_dir: appA,
+      handoff: "work A",
+    });
+    enqueueCard(dir, {
+      id: "T-SHARED-B-worker",
+      card: "T-SHARED-B",
+      role: "worker",
+      agent: "Developer",
+      actor_kind: "antigravity",
+      round: 1,
+      target_dir: appB,
+      handoff: "work B",
+    });
+
+    await pool.tick({ dispatchOnly: true });
+    const keyA = workerKey("T-SHARED-A", 1);
+    const keyB = workerKey("T-SHARED-B", 1);
+    assert.ok(pool.sessions.has(keyA), "session A is live in memory");
+    assert.ok(pool.sessions.has(keyB), "session B is live in memory");
+
+    // Advance 40 min: session A has gone silent, session B keeps emitting output!
+    currentNow += 40 * MIN;
+    handles.get("B").lastActivityAt = agoCur(30_000);
+    pool.sessions.get(keyB).lastActivityAt = agoCur(30_000);
+
+    const res = await pool.reapOrphanedSessions();
+    assert.equal(res.recovered, 1);
+    assert.equal(res.survivors, 0);
+    assert.deepEqual(
+      signals,
+      [],
+      "shared server PID must NEVER receive SIGTERM/SIGKILL when reaping a single stalled session",
+    );
+    assert.equal(alivePids.has(sharedServerPid), true, "shared server remains alive");
+    assert.equal(handles.get("A").stats.interrupted, 1, "stalled session A was interrupted");
+    assert.equal(handles.get("A").stats.closeCalls, 1, "stalled session A was closed");
+    assert.equal(handles.get("B").stats.interrupted, 0, "active sibling B was NOT interrupted");
+    assert.equal(handles.get("B").stats.closeCalls, 0, "active sibling B was NOT closed");
+    assert.equal(pool.sessions.has(keyB), true, "active sibling B remains live in pool");
+
+    // Stalled row A was re-enqueued with preserved sessionId and resumes cleanly on next tick!
+    const rows = readCards(dir).value.cards;
+    const rowA = rows.find((r) => r.card === "T-SHARED-A");
+    assert.equal(rowA.status, QUEUE_STATUS.PENDING);
+    assert.equal(rowA.session_id, "sid-shared-A");
+    assert.equal(rowA.resumed_from_orphan, true);
+
+    const recoveredLog = logs.find((e) => e.meta?.event === "orphan_session_recovered");
+    assert.ok(recoveredLog);
+    assert.equal(recoveredLog.meta.signal_path, "session_interrupt");
+
+    // Release B before verifying resume tick on A.
+    gates.get("B")?.({ ok: true, sessionId: "sid-shared-B" });
+    await pool.tick();
+    assert.equal(resumedSends.length, 1, "session A automatically resumes with preserved sessionId");
+    assert.equal(resumedSends[0].sessionId, "sid-shared-A");
+  });
+
+  it("refuses to signal a disk-only orphan PID that is shared with an active tracked session/pool or processing row", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-orphan-shared-pid-"));
+    const appDir = join(dir, "app");
+    mkdirSync(appDir, { recursive: true });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+    const cli = makeFakeCli(dir);
+    const logs = [];
+    const signals = [];
+    const sharedPid = 8888;
+    const alivePids = new Set([sharedPid]);
+    const keyOrphan = workerKey("T-DISK-ORPHAN", 1);
+
+    enqueueCard(dir, {
+      id: "T-DISK-ORPHAN-worker",
+      card: "T-DISK-ORPHAN",
+      role: "worker",
+      agent: "Developer",
+      actor_kind: "codex",
+      round: 1,
+      worker_key: keyOrphan,
+      target_dir: appDir,
+      handoff: "work orphan",
+    });
+    claimCards(dir, { claimedBy: keyOrphan, pid: process.pid, ids: ["T-DISK-ORPHAN-worker"], now: ago(60 * MIN) });
+
+    // Live kindPool owns sharedPid (e.g., active codex/antigravity shared server).
+    const pool = createSessionPool({
+      opts: {
+        state: join(dir, "supervisor.state.json"),
+        home: dir,
+        agents: ["Developer"],
+        actorKind: "codex",
+        cli: cli.script,
+        orphanIdleReapMs: 30 * MIN,
+        maxOrphanRecoveries: 2,
+        cpuSampler: { sample: () => 10 },
+        readDiskFreeGb: () => 50,
+      },
+      kindPool: {
+        pids: [sharedPid],
+        openSession() {
+          throw new Error("should not open");
+        },
+        async close() {},
+        size: 1,
+      },
+      log: (line, meta) => logs.push({ line, meta }),
+      now: () => NOW,
+      isAlive: (pid) => alivePids.has(pid),
+      readCardLiveness: async () => ({
+        ok: true,
+        status: "in_progress",
+        heartbeat_at: ago(25 * MIN),
+        claimed_at: ago(60 * MIN),
+        delivery_round: 1,
+      }),
+      processInspector: {
+        startToken: (pid) => (pid === sharedPid ? "tok-8888" : null),
+        kill: (pid, sig) => {
+          signals.push({ pid, sig });
+          alivePids.delete(pid);
+        },
+        listChildProcesses: () => [],
+      },
+      orphanGraceMs: 20,
+      orphanKillGraceMs: 20,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    writeFileSync(
+      join(dir, "sessions.state.json"),
+      JSON.stringify({
+        version: 3,
+        poolPid: process.pid,
+        phase: "running",
+        heartbeatAt: ago(1 * MIN),
+        projects: {
+          [keyOrphan]: {
+            kind: "worker-session",
+            card: "T-DISK-ORPHAN",
+            cwd: appDir,
+            pid: sharedPid,
+            pidStart: "tok-8888",
+            startedAt: ago(60 * MIN),
+            lastActivityAt: ago(45 * MIN),
+            lastUsedAt: ago(45 * MIN),
+            status: "running",
+          },
+        },
+      }),
+    );
+
+    const res = await pool.reapOrphanedSessions();
+    assert.equal(res.skippedSharedPid, 1);
+    assert.equal(res.recovered, 0);
+    assert.deepEqual(signals, [], "never signals a PID owned by activeTrackedPids()");
+    assert.equal(alivePids.has(sharedPid), true);
+    assert.ok(logs.some((e) => e.meta?.event === "orphan_reap_shared_pid_skipped"));
+  });
+
+  it("never mis-attributes or kills another card's worker via shared target_dir fallback (workspace=shared / shared worktree)", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-orphan-shared-cwd-"));
+    const sharedDir = join(dir, "shared-repo");
+    mkdirSync(sharedDir, { recursive: true });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+    const cli = makeFakeCli(dir);
+    const signals = [];
+    const alivePids = new Set([9101, 9102]);
+    const activeKey = workerKey("T-ACTIVE-CARD", 1);
+
+    // T-STALLED-CARD has NO worker_key (forcing target_dir fallback) and shares
+    // target_dir with T-ACTIVE-CARD.
+    enqueueCard(dir, {
+      id: "T-STALLED-CARD-worker",
+      card: "T-STALLED-CARD",
+      role: "worker",
+      agent: "Developer",
+      actor_kind: "claude",
+      round: 1,
+      target_dir: sharedDir,
+      handoff: "work stalled",
+    });
+    claimCards(dir, { claimedBy: "worker:T-STALLED-CARD:r1", pid: process.pid, ids: ["T-STALLED-CARD-worker"], now: ago(60 * MIN) });
+
+    const pool = createSessionPool({
+      opts: {
+        state: join(dir, "supervisor.state.json"),
+        home: dir,
+        agents: ["Developer"],
+        actorKind: "claude",
+        cli: cli.script,
+        orphanIdleReapMs: 30 * MIN,
+        maxOrphanRecoveries: 2,
+        cpuSampler: { sample: () => 10 },
+        readDiskFreeGb: () => 50,
+      },
+      now: () => NOW,
+      isAlive: (pid) => alivePids.has(pid),
+      readCardLiveness: async () => ({
+        ok: true,
+        status: "in_progress",
+        heartbeat_at: ago(25 * MIN),
+        claimed_at: ago(60 * MIN),
+        delivery_round: 1,
+      }),
+      processInspector: {
+        startToken: (pid) => `tok-${pid}`,
+        kill: (pid, sig) => {
+          signals.push({ pid, sig });
+          alivePids.delete(pid);
+        },
+        listChildProcesses: () => [],
+      },
+      orphanGraceMs: 20,
+      orphanKillGraceMs: 20,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    writeFileSync(
+      join(dir, "sessions.state.json"),
+      JSON.stringify({
+        version: 3,
+        poolPid: process.pid,
+        phase: "running",
+        heartbeatAt: ago(1 * MIN),
+        projects: {
+          // Only T-ACTIVE-CARD's session record exists at sharedDir!
+          [activeKey]: {
+            kind: "worker-session",
+            role: "worker",
+            card: "T-ACTIVE-CARD",
+            cwd: sharedDir,
+            pid: 9101,
+            pidStart: "tok-9101",
+            startedAt: ago(60 * MIN),
+            lastActivityAt: ago(45 * MIN),
+            lastUsedAt: ago(45 * MIN),
+            status: "running",
+          },
+          // Also a reviewer record for T-STALLED-CARD at sharedDir (wrong role!).
+          "reviewer:T-STALLED-CARD:r1": {
+            kind: "worker-session",
+            role: "reviewer",
+            card: "T-STALLED-CARD",
+            cwd: sharedDir,
+            pid: 9102,
+            pidStart: "tok-9102",
+            startedAt: ago(60 * MIN),
+            lastActivityAt: ago(45 * MIN),
+            lastUsedAt: ago(45 * MIN),
+            status: "running",
+          },
+        },
+      }),
+    );
+
+    const res = await pool.reapOrphanedSessions();
+    assert.equal(res.checked, 0, "must not match another card's or mismatched-role's record via target_dir");
+    assert.equal(res.recovered, 0);
+    assert.deepEqual(signals, [], "neither T-ACTIVE-CARD (9101) nor reviewer (9102) may be killed");
+    assert.equal(alivePids.has(9101), true);
+    assert.equal(alivePids.has(9102), true);
+  });
+
+  it("reaps an actual live in-memory entry !== null with an in-flight turn without settleOneJob race and cleanly releases inFlightKeys for resume", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-orphan-live-entry-"));
+    const appDir = join(dir, "app");
+    mkdirSync(appDir, { recursive: true });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+    const cli = makeFakeCli(dir);
+    const logs = [];
+    const signals = [];
+    const alivePids = new Set([6501]);
+    let currentNow = NOW;
+    const agoCur = (ms) => new Date(currentNow - ms).toISOString();
+
+    let firstTurnRelease = null;
+    const resumedSends = [];
+    let opens = 0;
+
+    const fakeKindPool = {
+      openSession(openOpts) {
+        opens += 1;
+        const turnNo = opens;
+        if (turnNo === 1) {
+          return {
+            actorKind: "claude",
+            ownsProcess: true,
+            get pid() {
+              return 6501;
+            },
+            get exited() {
+              return !alivePids.has(6501);
+            },
+            sessionId: "sid-live-1",
+            closed: false,
+            lastActivityAt: agoCur(0),
+            send() {
+              return new Promise((resolve) => {
+                firstTurnRelease = resolve;
+              });
+            },
+            async close() {
+              alivePids.delete(6501);
+              return { ok: true, method: "clean" };
+            },
+          };
+        }
+        return {
+          actorKind: "claude",
+          ownsProcess: true,
+          pid: 6502,
+          sessionId: openOpts.sessionId ?? "sid-live-fallback",
+          closed: false,
+          async send(prompt) {
+            resumedSends.push({ sessionId: openOpts.sessionId, prompt });
+            return { ok: true, sessionId: openOpts.sessionId ?? "sid-live-1" };
+          },
+          async close() {
+            return { ok: true, method: "clean" };
+          },
+        };
+      },
+      async close() {},
+      size: 0,
+    };
+
+    const pool = createSessionPool({
+      opts: {
+        state: join(dir, "supervisor.state.json"),
+        home: dir,
+        agents: ["Developer"],
+        actorKind: "claude",
+        cli: cli.script,
+        orphanIdleReapMs: 30 * MIN,
+        maxOrphanRecoveries: 2,
+        cpuSampler: { sample: () => 10 },
+        readDiskFreeGb: () => 50,
+      },
+      kindPool: fakeKindPool,
+      log: (line, meta) => logs.push({ line, meta }),
+      now: () => currentNow,
+      isAlive: (pid) => alivePids.has(pid),
+      readCardLiveness: async () => ({
+        ok: true,
+        status: "in_progress",
+        heartbeat_at: agoCur(25 * MIN),
+        claimed_at: agoCur(50 * MIN),
+        delivery_round: 1,
+      }),
+      revalidateCard: async () => ({ ok: true, status: "in_progress" }),
+      processInspector: {
+        startToken: (pid) => (pid === 6501 ? "tok-6501" : null),
+        kill: (pid, sig) => {
+          signals.push({ pid, sig });
+          alivePids.delete(pid);
+        },
+        listChildProcesses: () => [],
+      },
+      orphanGraceMs: 20,
+      orphanKillGraceMs: 20,
+    });
+    t.after(() => {
+      firstTurnRelease?.({ ok: false, error: "teardown" });
+      return pool.stop({ drainMs: 100 });
+    });
+    await pool.start();
+
+    enqueueCard(dir, {
+      id: "T-LIVE-REAP-worker",
+      card: "T-LIVE-REAP",
+      role: "worker",
+      agent: "Developer",
+      actor_kind: "claude",
+      round: 1,
+      target_dir: appDir,
+      handoff: "work live",
+    });
+
+    // Dispatch genuinely in-flight so pool.sessions has live entry !== null & inFlightKeys is populated.
+    await pool.tick({ dispatchOnly: true });
+    const key = workerKey("T-LIVE-REAP", 1);
+    const liveEntry = pool.sessions.get(key);
+    assert.ok(liveEntry, "live in-memory entry must exist in pool.sessions");
+    assert.ok(firstTurnRelease, "turn 1 send() is actively in-flight");
+
+    // Advance clock past orphan threshold and reap the live entry!
+    currentNow += 40 * MIN;
+    const res = await pool.reapOrphanedSessions();
+    assert.equal(res.recovered, 1);
+    assert.equal(liveEntry.orphanReaping, true, "reaped live entry keeps orphanReaping=true to block settleOneJob race");
+    assert.deepEqual(signals, [{ pid: 6501, sig: "SIGTERM" }]);
+    assert.equal(pool.sessions.has(key), false, "reaped entry evicted from live sessions map");
+
+    // Simulate the killed adapter's send() promise rejecting AFTER reapOrphanedSessions:
+    // settleOneJob must yield without wiping the preserved session via forgetSession!
+    firstTurnRelease({ ok: false, error: "child exited on SIGTERM" });
+    await new Promise((r) => setTimeout(r, 30));
+
+    const persisted = JSON.parse(readFileSync(join(dir, "sessions.state.json"), "utf8"));
+    assert.equal(
+      persisted.projects?.[key]?.sessionId,
+      "sid-live-1",
+      "late settleOneJob must not wipe preserved sessionId via forgetSession",
+    );
+
+    // Next tick immediately dispatches the resumed row (proving inFlightKeys/inFlightCards were released)!
+    await pool.tick();
+    assert.equal(resumedSends.length, 1, "resumed row dispatches cleanly after inFlightKeys release");
+    assert.equal(resumedSends[0].sessionId, "sid-live-1");
+  });
+
+  it("restores entry.orphanReaping and entry.interrupted when SIGKILL leaves a live in-memory survivor, allowing later settlement", async (t) => {
+    for (const boardStatus of ["in_progress", "todo"]) {
+      const dir = mkdtempSync(join(tmpdir(), `tp-orphan-survivor-${boardStatus}-`));
+      const appDir = join(dir, "app");
+      mkdirSync(appDir, { recursive: true });
+      t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+      const cli = makeFakeCli(dir);
+      const signals = [];
+      let currentNow = NOW;
+      const agoCur = (ms) => new Date(currentNow - ms).toISOString();
+      let turnRelease = null;
+
+      const fakeKindPool = {
+        openSession() {
+          return {
+            actorKind: "claude",
+            ownsProcess: true,
+            pid: 6601,
+            exited: false,
+            sessionId: "sid-surv-1",
+            closed: false,
+            lastActivityAt: agoCur(0),
+            send() {
+              return new Promise((resolve) => {
+                turnRelease = resolve;
+              });
+            },
+            async close() {
+              return { ok: true, method: "clean" };
+            },
+          };
+        },
+        async close() {},
+        size: 0,
+      };
+
+      const pool = createSessionPool({
+        opts: {
+          state: join(dir, "supervisor.state.json"),
+          home: dir,
+          agents: ["Developer"],
+          actorKind: "claude",
+          cli: cli.script,
+          orphanIdleReapMs: 30 * MIN,
+          maxOrphanRecoveries: 2,
+          cpuSampler: { sample: () => 10 },
+          readDiskFreeGb: () => 50,
+        },
+        kindPool: fakeKindPool,
+        now: () => currentNow,
+        // Unkillable survivor: isAlive stays true even after SIGKILL.
+        isAlive: (pid) => pid === 6601,
+        readCardLiveness: async () => ({
+          ok: true,
+          status: boardStatus,
+          heartbeat_at: agoCur(25 * MIN),
+          claimed_at: agoCur(50 * MIN),
+          delivery_round: 1,
+        }),
+        revalidateCard: async () => ({ ok: true, status: "in_progress" }),
+        processInspector: {
+          startToken: (pid) => (pid === 6601 ? "tok-6601" : null),
+          kill: (pid, sig) => {
+            signals.push({ pid, sig });
+          },
+          listChildProcesses: () => [],
+        },
+        orphanGraceMs: 15,
+        orphanKillGraceMs: 15,
+      });
+      t.after(() => {
+        turnRelease?.({ ok: true, sessionId: "sid-surv-1" });
+        return pool.stop({ drainMs: 100 });
+      });
+      await pool.start();
+
+      enqueueCard(dir, {
+        id: "T-SURV-worker",
+        card: "T-SURV",
+        role: "worker",
+        agent: "Developer",
+        actor_kind: "claude",
+        round: 1,
+        target_dir: appDir,
+        handoff: "work survivor",
+      });
+
+      await pool.tick({ dispatchOnly: true });
+      const key = workerKey("T-SURV", 1);
+      const liveEntry = pool.sessions.get(key);
+      assert.ok(liveEntry);
+
+      currentNow += 40 * MIN;
+      const res = await pool.reapOrphanedSessions();
+      assert.equal(res.survivors, 1, `${boardStatus}: survivor counted`);
+      assert.equal(res.recovered, 0);
+      assert.equal(res.interrupted, 0);
+      assert.ok(signals.some((s) => s.sig === "SIGKILL"), `${boardStatus}: SIGKILL attempted`);
+      assert.equal(
+        liveEntry.orphanReaping,
+        false,
+        `${boardStatus}: entry.orphanReaping must be restored to false on survivor abort`,
+      );
+      assert.equal(
+        liveEntry.interrupted,
+        false,
+        `${boardStatus}: entry.interrupted must be restored to false on survivor abort`,
+      );
+      const [stillProcessing] = readCards(dir).value.cards;
+      assert.equal(stillProcessing.status, QUEUE_STATUS.PROCESSING);
+
+      // Now simulate the survivor finally finishing on its own: settleOneJob MUST
+      // settle the row instead of silently swallowing it!
+      turnRelease({ ok: true, sessionId: "sid-surv-1" });
+      const deadline = Date.now() + 1000;
+      while (Date.now() < deadline) {
+        const [cur] = readCards(dir).value.cards;
+        if (cur.status !== QUEUE_STATUS.PROCESSING) break;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      const [settledRow] = readCards(dir).value.cards;
+      assert.equal(
+        settledRow.status,
+        QUEUE_STATUS.DONE,
+        `${boardStatus}: late exit after survivor abort must settle the queue row cleanly`,
+      );
+    }
   });
 });

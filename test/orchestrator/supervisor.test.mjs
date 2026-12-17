@@ -4144,3 +4144,24 @@ describe("daemon shutdown — the in-flight continue is drained, never abandoned
     }
   });
 });
+
+describe("parseArgs — orphan-session recovery bounds (TP-0829)", () => {
+  it("resolves defaults and env overrides for MEERKAT_TASKPANEL_ORPHAN_IDLE_REAP_MS and MEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-sup-orphan-opts-"));
+    try {
+      const defaults = parseArgs(["--actor-kind", "claude"], { HOME: dir });
+      assert.equal(defaults.orphanIdleReapMs, 30 * 60 * 1000);
+      assert.equal(defaults.maxOrphanRecoveries, 2);
+
+      const configured = parseArgs(["--actor-kind", "claude"], {
+        HOME: dir,
+        MEERKAT_TASKPANEL_ORPHAN_IDLE_REAP_MS: "600000",
+        MEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES: "3",
+      });
+      assert.equal(configured.orphanIdleReapMs, 600_000);
+      assert.equal(configured.maxOrphanRecoveries, 3);
+    } finally {
+      rmSyncSafe(dir);
+    }
+  });
+});
