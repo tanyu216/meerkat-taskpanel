@@ -2807,3 +2807,130 @@ describe("server/routes — sessions summary (TP-0612)", () => {
     assert.equal(refused.body.error.details.field, "window");
   });
 });
+
+describe("server/routes — hold & settle preserve existing task meta (TP-0839)", () => {
+  const SYSTEM = { "x-taskctl-actor": JSON.stringify({ kind: "system", id: "Board" }) };
+  const AGENT_HDR = { "x-taskctl-actor": JSON.stringify({ kind: "agent", id: "dev" }) };
+  const REV_HDR = { "x-taskctl-actor": JSON.stringify({ kind: "agent", id: "reviewer" }) };
+
+  it("POST /hold preserves Delta review meta and acceptance alongside loop_hold_* markers", async () => {
+    dataOf(await call("POST", "/api/v1/projects", { id: "hmet", name: "Hold Meta" }));
+    const orig = dataOf(
+      await call("POST", "/api/v1/tasks", {
+        project_id: "hmet",
+        title: "Original card",
+        acceptance_mode: "human",
+        meta: {
+          acceptance: ["a"],
+          target: "src/core",
+          flow: "B",
+        },
+        allow_dup: true,
+      }),
+    ).task;
+    await deliverCard(orig.identifier);
+
+    const deltaMeta = {
+      review_scope: "merge_resolution",
+      landing_resolution_ref: "HMET-0099",
+      landing_resolution_round: "1",
+      review_lane: "lane/HMET-0099",
+      review_base_sha: "aaaa111",
+      review_target_sha: "bbbb222",
+      flow: "B",
+      target: "src/core",
+    };
+    const rev = dataOf(
+      await call(
+        "POST",
+        "/api/v1/tasks",
+        {
+          project_id: "hmet",
+          title: "Delta review",
+          review_of: orig.identifier,
+          review_round: 1,
+          assignee: "reviewer",
+          assignee_kind: "agent",
+          meta: deltaMeta,
+        },
+        SYSTEM,
+      ),
+    ).task;
+    dataOf(await call("POST", `/api/v1/tasks/${rev.identifier}/claim`, {}, REV_HDR));
+
+    const held = dataOf(
+      await call(
+        "POST",
+        `/api/v1/tasks/${rev.identifier}/hold`,
+        {
+          code: "agent_no_delivery",
+          blocked_reason: "resource",
+          body: "No delivery on delta review.",
+          hold_at: "2026-12-18T10:00:00.000Z",
+        },
+        SYSTEM,
+      ),
+    ).task;
+
+    assert.equal(held.status, "blocked");
+    assert.equal(held.meta.loop_hold_code, "agent_no_delivery");
+    assert.equal(held.meta.loop_hold_at, "2026-12-18T10:00:00.000Z");
+    assert.equal(held.meta.review_of, orig.identifier);
+    assert.equal(held.meta.review_round, 1);
+    for (const [k, v] of Object.entries(deltaMeta)) {
+      assert.equal(held.meta[k], v, `POST /hold must preserve meta.${k}`);
+    }
+
+    // POST /settle on the original card preserves its pre-existing meta (acceptance, target, flow).
+    const settled = dataOf(
+      await call(
+        "POST",
+        `/api/v1/tasks/${orig.identifier}/settle`,
+        {
+          outcome: "record_verdict",
+          meta: { review_verdict: "approve", review_verdict_round: "1" },
+          body: "Verdict recorded over HTTP.",
+        },
+        SYSTEM,
+      ),
+    ).task;
+
+    assert.equal(settled.status, "in_review");
+    assert.deepEqual(settled.meta.acceptance, ["a"]);
+    assert.equal(settled.meta.target, "src/core");
+    assert.equal(settled.meta.flow, "B");
+    assert.equal(settled.meta.review_verdict, "approve");
+    assert.equal(settled.meta.review_verdict_round, "1");
+
+    // Regular card with frozen meta.acceptance survives POST /hold as well.
+    const regular = dataOf(
+      await call(
+        "POST",
+        "/api/v1/tasks",
+        {
+          project_id: "hmet",
+          title: "Regular held card",
+          assignee: "dev",
+          assignee_kind: "agent",
+          meta: { acceptance: ["item 1"], target: "src/server", custom: "yes" },
+          allow_dup: true,
+        },
+        AGENT_HDR,
+      ),
+    ).task;
+    dataOf(await call("POST", `/api/v1/tasks/${regular.identifier}/claim`, {}, AGENT_HDR));
+    const heldRegular = dataOf(
+      await call(
+        "POST",
+        `/api/v1/tasks/${regular.identifier}/hold`,
+        { code: "HANDOFF_FAILED", hold_at: "2026-12-18T10:15:00.000Z" },
+        SYSTEM,
+      ),
+    ).task;
+    assert.deepEqual(heldRegular.meta.acceptance, ["item 1"]);
+    assert.equal(heldRegular.meta.target, "src/server");
+    assert.equal(heldRegular.meta.custom, "yes");
+    assert.equal(heldRegular.meta.loop_hold_code, "HANDOFF_FAILED");
+    assert.equal(heldRegular.meta.loop_hold_at, "2026-12-18T10:15:00.000Z");
+  });
+});
