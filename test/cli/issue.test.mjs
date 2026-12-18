@@ -1646,6 +1646,103 @@ describe("cli/issue — `issue meta` is a merge, not a replace", () => {
   });
 });
 
+describe("cli/issue — `issue hold` and `issue settle` merge meta rather than replacing it (TP-0839)", () => {
+  it("preserves Delta review meta and acceptance across issue hold and issue settle", async () => {
+    await board(async ({ run }) => {
+      const orig = createIssue(run, [
+        "--acceptance", "a",
+        "--target", "src/core",
+        "--meta", "flow=B",
+        "--acceptance-mode", "human",
+      ]);
+      deliverIssue(run, orig.task.identifier);
+
+      const rev = createIssue(run, [
+        "--title", "Delta review",
+        "--review-of", orig.task.identifier,
+        "--review-round", "1",
+        "--assignee", "reviewer",
+        "--assignee-kind", "agent",
+        "--target", "src/core",
+        "--meta", "review_scope=merge_resolution",
+        "--meta", "landing_resolution_ref=DEMO-0099",
+        "--meta", "landing_resolution_round=1",
+        "--meta", "review_lane=lane/DEMO-0099",
+        "--meta", "review_base_sha=1111111",
+        "--meta", "review_target_sha=2222222",
+        "--meta", "flow=B",
+      ]);
+      dataOf(run(["issue", "claim", rev.task.identifier, "--agent", "reviewer", "--json"]));
+
+      const held = dataOf(
+        run([
+          "issue", "hold", rev.task.identifier,
+          "--code", "agent_no_delivery",
+          "--blocked-reason", "resource",
+          "--body", "No delivery produced.",
+          "--hold-at", "2026-12-18T10:00:00.000Z",
+          "--json",
+        ]),
+      ).task;
+
+      assert.equal(held.status, "blocked");
+      assert.equal(held.meta.loop_hold_code, "agent_no_delivery");
+      assert.equal(held.meta.loop_hold_at, "2026-12-18T10:00:00.000Z");
+      assert.equal(held.meta.review_of, orig.task.identifier);
+      assert.equal(held.meta.review_round, 1);
+      assert.equal(held.meta.review_scope, "merge_resolution");
+      assert.equal(held.meta.landing_resolution_ref, "DEMO-0099");
+      assert.equal(held.meta.landing_resolution_round, "1");
+      assert.equal(held.meta.review_lane, "lane/DEMO-0099");
+      assert.equal(held.meta.review_base_sha, "1111111");
+      assert.equal(held.meta.review_target_sha, "2222222");
+      assert.equal(held.meta.flow, "B");
+      assert.equal(held.meta.target, "src/core");
+
+      // Regular card with frozen acceptance + target also survives `issue hold`.
+      const regular = createIssue(run, [
+        "--title", "Regular card",
+        "--acceptance", "keep acceptance",
+        "--target", "src/cli",
+        "--meta", "stage_handoff=required",
+        "--allow-dup",
+      ]);
+      dataOf(run(["issue", "move", regular.task.identifier, "in_progress", "--json"]));
+      const heldRegular = dataOf(
+        run([
+          "issue", "hold", regular.task.identifier,
+          "--code", "HANDOFF_FAILED",
+          "--hold-at", "2026-12-18T10:15:00.000Z",
+          "--json",
+        ]),
+      ).task;
+      assert.deepEqual(heldRegular.meta.acceptance, ["keep acceptance"]);
+      assert.equal(heldRegular.meta.target, "src/cli");
+      assert.equal(heldRegular.meta.stage_handoff, "required");
+      assert.equal(heldRegular.meta.loop_hold_code, "HANDOFF_FAILED");
+      assert.equal(heldRegular.meta.loop_hold_at, "2026-12-18T10:15:00.000Z");
+
+      // `issue settle` on the original card preserves existing meta alongside verdict keys.
+      const settled = dataOf(
+        run([
+          "issue", "settle", orig.task.identifier,
+          "--outcome", "record_verdict",
+          "--meta", "review_verdict=approve",
+          "--meta", "review_verdict_round=1",
+          "--body", "Verdict recorded via CLI.",
+          "--json",
+        ]),
+      ).task;
+      assert.equal(settled.status, "in_review");
+      assert.deepEqual(settled.meta.acceptance, ["a"]);
+      assert.equal(settled.meta.target, "src/core");
+      assert.equal(settled.meta.flow, "B");
+      assert.equal(settled.meta.review_verdict, "approve");
+      assert.equal(settled.meta.review_verdict_round, "1");
+    });
+  });
+});
+
 describe("cli/issue — claim and stale recovery", () => {
   /** Age a card's heartbeat directly; no CLI verb exists for making one stale. */
   function ageHeartbeat(dataDir, identifier, iso) {
