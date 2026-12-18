@@ -50,6 +50,7 @@ import {
   DEFAULT_MODEL_SYNC_MS,
   PLATFORM_WATCH_DEBOUNCE_MS,
   PLATFORM_WATCH_INTERVAL_MS,
+  SUPERVISOR_VERDICT,
 } from "../foundation/loop-state.mjs";
 import { effectiveKindOrder, loadRoles } from "../foundation/roles.mjs";
 
@@ -69,7 +70,7 @@ function statSignature(filePath, statFn) {
     const info = statFn(filePath);
     return `${info.mtimeMs}:${info.ctimeMs}:${info.size}`;
   } catch {
-    return "absent";
+    return SUPERVISOR_VERDICT.ABSENT;
   }
 }
 
