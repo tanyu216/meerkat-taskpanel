@@ -638,6 +638,13 @@ function humanReport(report) {
             `(leaked ${report.orphaned_children.leaked.length}, untracked ${report.orphaned_children.untracked.length})`,
         ]
       : []),
+    ...((report.orphaned_children?.leaked_processes ?? 0) > 0
+      ? [
+          `  leaked:    leaked processes: ${report.orphaned_children.leaked_processes} ` +
+            `(live children ${report.orphaned_children.live_children ?? 0}, ` +
+            `running sessions ${report.orphaned_children.running_sessions ?? 0})`,
+        ]
+      : []),
     ...(workerRecords.length > 0 ? [`  sessions:  ${workerLine}`] : []),
     `  continue:  ${report.continue.oneShot ? `one-shot pid ${report.continue.oneShot.pid}` : "idle"}`,
     `  subscribe: ${report.subscribe.live ? `running (pid ${report.subscribe.pid})` : "not running"}`,

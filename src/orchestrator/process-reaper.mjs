@@ -18,6 +18,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
 import { pidAlive, pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 
 /** Default grace period after `SIGTERM` before escalating to `SIGKILL`. */
@@ -524,6 +525,7 @@ export function detectOrphanedChildren(input = {}) {
   const leaked = [];
   const leakedPids = new Set();
   const activeTrackedPids = new Set();
+  let derivedRunningSessions = 0;
 
   for (const [key, record] of Object.entries(projects)) {
     if (!record || typeof record !== "object") continue;
@@ -562,10 +564,14 @@ export function detectOrphanedChildren(input = {}) {
       if (pid !== null) leakedPids.add(pid);
     } else if (pid !== null) {
       activeTrackedPids.add(pid);
+      if (record.closedAt == null && record.status === SESSION_STATUS.RUNNING) {
+        derivedRunningSessions += 1;
+      }
     }
   }
 
   const untracked = [];
+  let liveChildren = 0;
   const poolPid = Number(input.poolPid);
   if (Array.isArray(input.managedPids)) {
     for (const raw of input.managedPids) {
@@ -587,8 +593,9 @@ export function detectOrphanedChildren(input = {}) {
       const ppid = Number(child?.ppid);
       if (!Number.isInteger(pid) || pid <= 1 || pid === poolPid) continue;
       if (ppid !== poolPid) continue;
-      if (activeTrackedPids.has(pid) || leakedPids.has(pid)) continue;
       if (!isAgentCliCommand(child?.command)) continue;
+      liveChildren += 1;
+      if (activeTrackedPids.has(pid) || leakedPids.has(pid)) continue;
       untracked.push({
         kind: "untracked",
         pid,
@@ -598,9 +605,21 @@ export function detectOrphanedChildren(input = {}) {
     }
   }
 
+  const runningSessions =
+    Number.isInteger(input.runningSessions) && input.runningSessions >= 0
+      ? input.runningSessions
+      : derivedRunningSessions;
+  const excessChildren =
+    input.poolLive === true ? Math.max(0, liveChildren - runningSessions) : 0;
+  const total = leaked.length + untracked.length;
+
   return {
-    total: leaked.length + untracked.length,
+    total,
     leaked,
     untracked,
+    live_children: liveChildren,
+    running_sessions: runningSessions,
+    excess_children: excessChildren,
+    leaked_processes: Math.max(total, excessChildren),
   };
 }

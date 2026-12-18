@@ -3566,6 +3566,81 @@ describe("taskctl doctor — TP-0799 orphaned and leaked child processes", () =>
     assert.equal(sup.orphaned_children.leaked[0].key, "leaked:server:codex:5555");
   });
 
+  it("exposes leaked_processes delta (live children vs running sessions) in doctor JSON and human output even when all children are in managedPids", async () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: 4001,
+      phase: "running",
+      heartbeatAt: new Date(NOW).toISOString(),
+      managedPids: [5101, 5102, 5103],
+      projects: {
+        "worker:T-1:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "T-1",
+          cwd: "/tmp/wt-1",
+          worktree: dir,
+          pid: 5101,
+          pidStart: "tok-5101",
+          status: "running",
+        },
+        "worker:T-2:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "T-2",
+          cwd: "/tmp/wt-2",
+          worktree: dir,
+          pid: 5102,
+          pidStart: "tok-5102",
+          status: "idle",
+        },
+        "worker:T-3:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "T-3",
+          cwd: "/tmp/wt-3",
+          worktree: dir,
+          pid: 5103,
+          pidStart: "tok-5103",
+          status: "idle",
+        },
+      },
+    });
+
+    const customDeps = deps({
+      isAlive: (pid) => pid === 4001 || pid === 5101 || pid === 5102 || pid === 5103,
+      startToken: (pid) => `tok-${pid}`,
+      listChildProcesses: (ppid) =>
+        ppid === 4001
+          ? [
+              { pid: 5101, ppid: 4001, command: "claude -p --input-format stream-json" },
+              { pid: 5102, ppid: 4001, command: "claude -p --input-format stream-json" },
+              { pid: 5103, ppid: 4001, command: "claude -p --input-format stream-json" },
+            ]
+          : [],
+    });
+
+    const opts = optsFor(dir, script);
+    const report = doctorReport(opts, { HOME: dir }, customDeps);
+    assert.equal(report.orphaned_children.total, 0);
+    assert.equal(report.orphaned_children.live_children, 3);
+    assert.equal(report.orphaned_children.running_sessions, 1);
+    assert.equal(report.orphaned_children.excess_children, 2);
+    assert.equal(report.orphaned_children.leaked_processes, 2);
+
+    let stdout = "";
+    await main(
+      ["--state", join(dir, "state.json"), "--config", join(dir, "config.env"), "--cli", script],
+      { HOME: dir },
+      customDeps,
+      { out: (chunk) => { stdout += chunk; }, err: () => {} },
+    );
+    assert.match(stdout, /leaked processes: 2 \(live children 3, running sessions 1\)/);
+  });
+
   it("surfaces orphan-session recovery/escalation trail and dual-condition orphaned rows in doctor JSON and human output (TP-0829)", async () => {
     const dir = tempDir();
     const { script } = sentinel(dir, {

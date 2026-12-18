@@ -1905,6 +1905,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
         managedPids,
         poolPid: supervisor?.pool?.poolPid ?? null,
         poolLive: supervisor?.pool?.live === true,
+        runningSessions: workers.running,
         isAlive: typeof deps.isAlive === "function" ? deps.isAlive : isProcessAlive,
         startToken: typeof deps.startToken === "function" ? deps.startToken : undefined,
         listChildren:
@@ -1914,7 +1915,16 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       return { ...detected, error: null };
     } catch (error) {
       errors.push(`orphaned_children: ${error.message}`);
-      return { total: 0, leaked: [], untracked: [], error: error.message };
+      return {
+        total: 0,
+        leaked: [],
+        untracked: [],
+        live_children: 0,
+        running_sessions: workers.running,
+        excess_children: 0,
+        leaked_processes: 0,
+        error: error.message,
+      };
     }
   })();
 
@@ -2192,6 +2202,18 @@ function humanReport(report) {
         ? ` (blocked ${report.workers.blocked.length}, stale ${report.workers.stale.length})`
         : ""),
   );
+  const leakedProcesses = Number(report.orphaned_children?.leaked_processes ?? 0);
+  if (
+    report.supervisor?.pool?.live === true ||
+    leakedProcesses > 0 ||
+    (report.orphaned_children?.total ?? 0) > 0
+  ) {
+    lines.push(
+      `leaked      leaked processes: ${leakedProcesses} ` +
+        `(live children ${report.orphaned_children?.live_children ?? 0}, ` +
+        `running sessions ${report.orphaned_children?.running_sessions ?? 0})`,
+    );
+  }
   if ((report.orphaned_children?.total ?? 0) > 0) {
     lines.push(
       `orphans     ${report.orphaned_children.total} orphaned/leaked child process(es) ` +
