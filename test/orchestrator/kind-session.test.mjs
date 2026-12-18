@@ -2285,3 +2285,227 @@ describe("TP-0800 — process-group kill, sessions Set cleanup, and JSON-RPC ser
     assert.equal(unhandled.length, 0, "failed background eviction must not emit unhandledRejection");
   });
 });
+
+describe("TP-0837 — drain-on-config-change recycling in per-session and JSON-RPC pools", () => {
+  function isPidAlive(pid) {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  async function waitUntil(pred, timeoutMs = 2_000, stepMs = 15) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (pred()) return true;
+      await new Promise((r) => setTimeout(r, stepMs));
+    }
+    return pred();
+  }
+
+  it("per-session pool.invalidate() immediately closes idle workers and drains busy workers after turn completion without interrupting", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-kind-invalidate-per-"));
+    t.after(() => rmSyncSafe(dir));
+
+    const bin = writeFakeCli(
+      dir,
+      "fake-per-drain",
+      `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.delayMs) {
+    setTimeout(() => {
+      process.stdout.write(JSON.stringify({ type: "done", pid: process.pid, text: "slow:" + msg.prompt }) + "\\n");
+    }, msg.delayMs);
+    return;
+  }
+  process.stdout.write(JSON.stringify({ type: "done", pid: process.pid, text: "fast:" + msg.prompt }) + "\\n");
+});
+`,
+    );
+
+    const createAdapterPool = createPerSessionAdapter({
+      actorKind: "claude",
+      defaultBin: "claude",
+      args: () => [],
+      send(prompt, ctx) {
+        const delayMs = prompt === "slow-turn" ? 250 : 0;
+        ctx.writeJson({ prompt, delayMs });
+      },
+      onLine(msg, ctx) {
+        if (msg.type === "done") {
+          ctx.finish({ ok: true, terminal: true, result: msg.text });
+        }
+      },
+    });
+
+    const pool = createAdapterPool({
+      bin,
+      opts: { closeStdinGraceMs: 300, closeTermGraceMs: 200, closeKillGraceMs: 200 },
+    });
+    t.after(() => pool.close().catch(() => {}));
+
+    const idleSession = pool.openSession({ cwd: dir });
+    const busySession = pool.openSession({ cwd: dir });
+    const idlePid = idleSession.pid;
+    const busyPid = busySession.pid;
+    assert.ok(idlePid && busyPid && idlePid !== busyPid);
+
+    // Complete one fast turn on idleSession so it is warm & idle.
+    const fastRes = await idleSession.send("warmup");
+    assert.equal(fastRes.ok, true);
+    assert.equal(idleSession.inFlight, false);
+
+    // Start a slow turn on busySession.
+    const slowTurnPromise = busySession.send("slow-turn");
+    assert.equal(busySession.inFlight, true);
+
+    // Invalidate pool while one worker is idle and one is mid-turn.
+    const inv = await pool.invalidate({ reason: "llm_config_changed" });
+    assert.equal(inv.ok, true);
+    assert.equal(inv.closed, 1, "idle worker closed immediately");
+    assert.equal(inv.draining, 1, "busy worker marked draining without killing");
+    assert.equal(idleSession.closed, true);
+    assert.equal(busySession.closed, false, "in-flight worker stays alive");
+    assert.equal(busySession.draining, true);
+    assert.equal(isPidAlive(idlePid), false, "idle worker process exited");
+
+    // In-flight turn completes normally and then auto-closes the draining worker.
+    const slowRes = await slowTurnPromise;
+    assert.equal(slowRes.ok, true);
+    assert.equal(slowRes.result, "slow:slow-turn");
+
+    const drainedClosed = await waitUntil(() => busySession.closed && !isPidAlive(busyPid) && pool.size === 0, 2_000);
+    assert.equal(drainedClosed, true, "busy worker auto-closed right after turn completion");
+  });
+
+  it("JSON-RPC pool.invalidate() immediately closes idle servers, detaches busy servers so new turns spawn fresh servers, and evicts draining servers when their last turn closes", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-kind-invalidate-rpc-"));
+    t.after(() => rmSyncSafe(dir));
+
+    const bin = writeFakeCli(
+      dir,
+      "fake-rpc-drain",
+      `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+let seq = 0;
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { pid: process.pid } }) + "\\n");
+    return;
+  }
+  if (msg.method === "open") {
+    const id = "t-" + process.pid + "-" + (++seq);
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { id } }) + "\\n");
+    return;
+  }
+  if (msg.method === "turn") {
+    const delayMs = msg.params.prompt === "slow" ? 250 : 5;
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { ok: true } }) + "\\n");
+    setTimeout(() => {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "done",
+        params: { id: msg.params.id, text: "pid:" + process.pid + ":" + msg.params.prompt },
+      }) + "\\n");
+    }, delayMs);
+    return;
+  }
+  if (msg.method === "close") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { ok: true } }) + "\\n");
+  }
+});
+`,
+    );
+
+    const createRpcPool = createJsonRpcAdapter({
+      actorKind: "codex",
+      defaultBin: "codex",
+      serverArgs: () => [],
+      initState: () => ({ id: null }),
+      async handshake({ requestRaw }) {
+        await requestRaw("initialize", {});
+      },
+      routeKey: (_m, params) => params?.id,
+      async open(_input, ctx) {
+        const res = await ctx.rpc.request("open", {});
+        ctx.state.id = res.id;
+        ctx.setRouteId(res.id);
+        ctx.learnSessionId(res.id);
+        return { ok: true };
+      },
+      send(prompt, ctx) {
+        return ctx.rpc.request("turn", { id: ctx.state.id, prompt });
+      },
+      onNotification(method, params, ctx) {
+        if (method === "done") ctx.finish({ ok: true, terminal: true, result: params.text });
+      },
+      async closeSession(ctx, sid) {
+        if (sid) await ctx.rpc.request("close", { id: sid }).catch(() => {});
+      },
+    });
+
+    // Use a long serverIdleGraceMs to prove invalidate() bypasses idle grace and closes immediately.
+    const pool = createRpcPool({
+      bin,
+      opts: { serverIdleGraceMs: 60_000, closeStdinGraceMs: 300, closeTermGraceMs: 200, closeKillGraceMs: 200 },
+    });
+    t.after(() => pool.close().catch(() => {}));
+
+    // 1. Idle server (0 sessions, sitting in 60s idle grace) is closed immediately by invalidate().
+    const sWarm = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "idle-agent" } });
+    assert.equal((await sWarm.send("hi")).ok, true);
+    const idleServerPid = sWarm.pid;
+    await sWarm.close();
+    assert.equal(pool.size, 0);
+    assert.deepEqual(pool.pids, [idleServerPid], "server still alive in idleGraceMs");
+
+    const invIdle = await pool.invalidate({ reason: "llm_config_changed" });
+    assert.equal(invIdle.serversClosed, 1);
+    assert.equal(invIdle.serversDraining, 0);
+    assert.equal(await waitUntil(() => !isPidAlive(idleServerPid) && pool.pids.length === 0, 2_000), true);
+
+    // 2. Busy server with 1 in-flight session + 1 idle session:
+    //    invalidate() closes idle session, keeps busy turn running, lets new openSession spawn a fresh server,
+    //    and auto-evicts the old draining server when the busy turn completes.
+    const sBusy = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "dev" } });
+    const sAlsoIdle = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "dev" } });
+    assert.equal((await sAlsoIdle.send("ping")).ok, true);
+    const oldServerPid = sBusy.pid;
+    assert.equal(sAlsoIdle.pid, oldServerPid, "same agentEnv shares JSON-RPC server");
+
+    const busyPromise = sBusy.send("slow");
+    await waitUntil(() => sBusy.inFlight, 500);
+
+    const invBusy = await pool.invalidate({ reason: "llm_config_changed" });
+    assert.equal(invBusy.closed, 1, "idle session on busy server closed");
+    assert.equal(invBusy.draining, 1, "busy session marked draining");
+    assert.equal(invBusy.serversDraining, 1, "busy server moved to drainingServers");
+    assert.equal(sAlsoIdle.closed, true);
+    assert.equal(sBusy.closed, false);
+    assert.ok(pool.pids.includes(oldServerPid), "draining server PID remains tracked in pool.pids");
+
+    // A new session for the SAME agentEnv immediately spawns a fresh JSON-RPC server!
+    const sFresh = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "dev" } });
+    const freshServerPid = sFresh.pid;
+    assert.ok(freshServerPid && freshServerPid !== oldServerPid, "new session gets a fresh JSON-RPC server");
+    const freshRes = await sFresh.send("fast");
+    assert.equal(freshRes.ok, true);
+    assert.equal(freshRes.result, `pid:${freshServerPid}:fast`);
+
+    // Meanwhile the old in-flight turn completes cleanly and auto-evicts the old server!
+    const busyRes = await busyPromise;
+    assert.equal(busyRes.ok, true);
+    assert.equal(busyRes.result, `pid:${oldServerPid}:slow`);
+
+    const oldEvicted = await waitUntil(() => !isPidAlive(oldServerPid) && !pool.pids.includes(oldServerPid), 2_000);
+    assert.equal(oldEvicted, true, "old draining JSON-RPC server evicted automatically after last turn finished");
+    assert.deepEqual(pool.pids, [freshServerPid], "only the fresh server remains live");
+    await pool.close();
+  });
+});

@@ -177,28 +177,46 @@ function readJsonIfExists(filePath) {
   }
 }
 
-/** Local config files watched by `configMtimeFingerprint` for cooldown invalidation. */
-export function modelCatalogConfigPaths(home) {
-  return [
-    join(home, ".claude", "settings.json"),
-    join(home, ".claude", "settings.local.json"),
-    join(home, ".codex", "config.toml"),
-    join(home, ".pi", "agent", "settings.json"),
-    join(home, ".pi", "settings.json"),
-    join(home, ".pi", "agent", "models.json"),
-    join(home, ".pi", "models.json"),
-    join(home, ".agents", "settings.json"),
-    join(home, ".agents", "pi.json"),
-  ];
+/** Local LLM config files grouped by `actor_kind` (configless kinds like `antigravity` map to `[]`). */
+export function modelCatalogConfigPathsByKind(home) {
+  return {
+    claude: [
+      join(home, ".claude", "settings.json"),
+      join(home, ".claude", "settings.local.json"),
+    ],
+    codex: [
+      join(home, ".codex", "config.toml"),
+    ],
+    pi: [
+      join(home, ".pi", "agent", "settings.json"),
+      join(home, ".pi", "settings.json"),
+      join(home, ".pi", "agent", "models.json"),
+      join(home, ".pi", "models.json"),
+      join(home, ".agents", "settings.json"),
+      join(home, ".agents", "pi.json"),
+    ],
+    antigravity: [],
+  };
 }
 
-/** Best-effort mtime fingerprint for local config files (for cheap freshness checks). */
+/** Local LLM config files watched for one `actor_kind`. */
+export function modelCatalogConfigPathsForKind(home, kind) {
+  const byKind = modelCatalogConfigPathsByKind(home);
+  return Array.isArray(byKind[kind]) ? [...byKind[kind]] : [];
+}
+
+/** Local config files watched by `configMtimeFingerprint` for cooldown invalidation. */
+export function modelCatalogConfigPaths(home) {
+  return Object.values(modelCatalogConfigPathsByKind(home)).flat();
+}
+
+/** Best-effort mtime/ctime/size fingerprint for local config files (for cheap freshness checks). */
 export function configMtimeFingerprint(paths) {
   const parts = [];
   for (const filePath of paths) {
     try {
       const st = statSync(filePath);
-      parts.push(`${filePath}:${st.mtimeMs}:${st.size}`);
+      parts.push(`${filePath}:${st.mtimeMs}:${st.ctimeMs}:${st.size}`);
     } catch {
       parts.push(`${filePath}:absent`);
     }
@@ -1586,6 +1604,8 @@ export async function syncModelCatalog(input = {}) {
 
   const settled = await Promise.allSettled(probeTasks);
   const results = {};
+  const changedKinds = [];
+  const updatedKindEntries = {};
   let synced = 0;
   let unchanged = 0;
   let failed = 0;
@@ -1641,12 +1661,15 @@ export async function syncModelCatalog(input = {}) {
 
     if (cliResult?.ok === true) {
       synced += 1;
-      cache.kinds[kind] = {
+      changedKinds.push(kind);
+      const nextEntry = {
         hash,
         models: probed.models,
         syncedAt: new Date(now()).toISOString(),
         status: probed.status,
       };
+      cache.kinds[kind] = nextEntry;
+      updatedKindEntries[kind] = nextEntry;
       cacheDirty = true;
       results[kind] = {
         ...probed,
@@ -1667,10 +1690,20 @@ export async function syncModelCatalog(input = {}) {
     }
   }
 
+  const coversAllKinds = LLM_MODEL_ACTOR_KINDS.every((kind) => kinds.includes(kind));
   if (cachePath !== null && (cacheDirty || minIntervalMs > 0)) {
-    cache.lastProbeAtMs = nowMs;
-    cache.configFingerprint = configFingerprint;
-    writeJsonFile(cachePath, cache);
+    // Re-read synchronously before writing so concurrent per-kind fast-path
+    // syncs never clobber each other's updated `kinds` entries.
+    const latest = readJsonFile(cachePath, { version: 1, kinds: {} }).value;
+    if (latest.kinds === null || typeof latest.kinds !== "object") latest.kinds = {};
+    for (const [kind, entry] of Object.entries(updatedKindEntries)) {
+      latest.kinds[kind] = entry;
+    }
+    if (coversAllKinds || minIntervalMs > 0) {
+      latest.lastProbeAtMs = nowMs;
+      latest.configFingerprint = configFingerprint;
+    }
+    writeJsonFile(cachePath, latest);
   }
 
   return {
@@ -1678,6 +1711,7 @@ export async function syncModelCatalog(input = {}) {
     synced,
     unchanged,
     failed,
+    changedKinds,
     results,
   };
 }

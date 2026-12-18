@@ -607,4 +607,128 @@ describe("semantic-router — zero-tool isolated CLI invocation across platforms
     assert.equal(calls.length, 2);
     assert.equal(active.modelsByKind.codex[0].model_id, "o3");
   });
+
+  it("warns on enabled rules targeting offline/unavailable models, degrades fail-soft, and never hits stale Gate 4 cache (TP-0837)", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "tp-semantic-router-unavail-"));
+    try {
+      const rules = [
+        {
+          id: "r-codex-o3",
+          rank: 0,
+          enabled: true,
+          name: "Deep Codex o3",
+          match_roles: ["Linus"],
+          condition_prompt: "Complex database locking",
+          target_actor_kind: "codex",
+          target_model: "o3",
+        },
+        {
+          id: "r-claude-sonnet",
+          rank: 1,
+          enabled: true,
+          name: "Claude fallback",
+          match_roles: ["Linus"],
+          condition_prompt: "General backend change",
+          target_actor_kind: "claude",
+          target_model: "claude-sonnet-4-6",
+        },
+      ];
+      const item = {
+        card: { id: "u-50", identifier: "TP-50", kind: "task", version: 1, title: "Fix WAL lock" },
+        role: "Linus",
+        installedOn: ["claude", "codex"],
+        availableKinds: ["claude", "codex"],
+      };
+      const onlineCatalog = {
+        claude: [{ model_id: "claude-sonnet-4-6", available: true, source: "config" }],
+        codex: [{ model_id: "o3", available: true, source: "cli_probe" }],
+      };
+
+      let routerCalls = 0;
+      const invokeRouter = async ({ items }) => {
+        routerCalls += 1;
+        const candidateIds = items[0].candidates.map((r) => r.id);
+        return {
+          ok: true,
+          text: JSON.stringify({
+            decisions: [
+              {
+                card: "TP-50",
+                rule_id: candidateIds.includes("r-codex-o3") ? "r-codex-o3" : null,
+                reason: "classified",
+              },
+            ],
+          }),
+        };
+      };
+
+      // 1. Prime Gate 4 cache while codex:o3 is available
+      const warm = await routeCardsBatch({
+        items: [item],
+        rules,
+        modelsByKind: onlineCatalog,
+        primaryKind: "claude",
+        stateDir,
+        invokeRouter,
+      });
+      assert.equal(warm.get("TP-50").actorKind, "codex");
+      assert.equal(warm.get("TP-50").requestedModel, "o3");
+      assert.equal(routerCalls, 1);
+
+      // 2. Now codex:o3 becomes unavailable (`available: false`) -> MUST warn, MUST NOT hit stale Gate 4 cache, MUST fail-soft to default!
+      const warnings = [];
+      const degradedCatalog = {
+        claude: [{ model_id: "claude-sonnet-4-6", available: true, source: "config" }],
+        codex: [{ model_id: "o3", available: false, source: "cli_probe" }],
+      };
+      const degraded = await routeCardsBatch({
+        items: [item],
+        rules,
+        modelsByKind: degradedCatalog,
+        primaryKind: "claude",
+        stateDir,
+        invokeRouter,
+        log: (line, meta) => warnings.push({ line, meta }),
+      });
+      assert.ok(
+        warnings.some(
+          (w) =>
+            w.meta?.level === "warn" &&
+            w.meta?.event === "routing_rule_model_unavailable" &&
+            w.meta?.ruleId === "r-codex-o3" &&
+            w.meta?.targetModel === "o3",
+        ),
+        "must emit structured routing_rule_model_unavailable warn log",
+      );
+      const dec = degraded.get("TP-50");
+      assert.equal(dec.cacheHit, false, "must NOT hit stale Gate 4 cache when model became unavailable");
+      assert.equal(dec.actorKind, "claude", "fails soft to primary default platform");
+      assert.equal(dec.requestedModel, null, "fails soft to default CLI model");
+      assert.equal(routerCalls, 2, "re-evaluated surviving candidates instead of reusing stale codex:o3 cache");
+
+      // 3. If codex CLI itself goes offline -> warns platform_unavailable and never hits stale cache
+      const offlineWarnings = [];
+      const offlineRes = await routeCardsBatch({
+        items: [{ ...item, availableKinds: ["claude"] }],
+        rules: [rules[0]],
+        modelsByKind: onlineCatalog,
+        primaryKind: "claude",
+        stateDir,
+        invokeRouter,
+        log: (line, meta) => offlineWarnings.push({ line, meta }),
+      });
+      assert.ok(
+        offlineWarnings.some(
+          (w) =>
+            w.meta?.event === "routing_rule_model_unavailable" &&
+            w.meta?.reason === "platform_unavailable",
+        ),
+      );
+      assert.equal(offlineRes.get("TP-50").actorKind, "claude");
+      assert.equal(offlineRes.get("TP-50").requestedModel, null);
+      assert.equal(offlineRes.get("TP-50").gate, ROUTING_GATE.GATE3_NO_MATCH);
+    } finally {
+      rmSyncSafe(stateDir);
+    }
+  });
 });

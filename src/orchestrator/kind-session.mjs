@@ -609,6 +609,8 @@ function createSessionHarness({
   let isClosed = false;
   let current = null;
   let awaitingReady = false;
+  let drainAfterTurn = false;
+  let drainAutoClose = false;
   let toolsObservedInTurn = 0;
   const seenToolIdsInTurn = new Set();
   let lastActivityAt = new Date().toISOString();
@@ -789,6 +791,7 @@ function createSessionHarness({
       cleanExit: rest.cleanExit === true,
       resumeFailed: rest.resumeFailed,
     });
+    const shouldAutoClose = drainAfterTurn && drainAutoClose;
     active.resolve({
       ...rest,
       resumeFailed: rest.resumeFailed === true || resumeMismatch === true,
@@ -801,6 +804,15 @@ function createSessionHarness({
       sessionId,
       cwd,
     });
+    if (shouldAutoClose && !isClosed) {
+      Promise.resolve()
+        .then(() => {
+          if (!isClosed && current === null && !awaitingReady) {
+            return handle.close();
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   const learnSessionId = (id, options = {}) => {
@@ -872,6 +884,19 @@ function createSessionHarness({
     },
     set closed(value) {
       isClosed = Boolean(value);
+    },
+    get inFlight() {
+      return current !== null || awaitingReady;
+    },
+    get draining() {
+      return drainAfterTurn;
+    },
+    markDrainAfterTurn({ autoClose = true } = {}) {
+      if (isClosed) return false;
+      if (current === null && !awaitingReady) return false;
+      drainAfterTurn = true;
+      if (autoClose) drainAutoClose = true;
+      return true;
     },
     get ready() {
       return ready;
@@ -1505,6 +1530,41 @@ export function createPerSessionAdapter(spec) {
         if (!driver.closed) sessions.add(handle);
         return handle;
       },
+      async invalidate(options = {}) {
+        const closeIdleSessions = options.closeIdleSessions !== false;
+        const autoCloseDraining = options.autoCloseDraining !== false;
+        let closed = 0;
+        let draining = 0;
+        for (const session of [...sessions]) {
+          if (session.closed) continue;
+          if (session.inFlight) {
+            if (autoCloseDraining) session.markDrainAfterTurn({ autoClose: true });
+            draining += 1;
+            continue;
+          }
+          if (closeIdleSessions) {
+            try {
+              await session.close();
+              closed += 1;
+            } catch (err) {
+              log(`${spec.actorKind}: invalidate close failed: ${err?.message ?? String(err)}`, {
+                level: "warn",
+                event: "pool_invalidate_close_failed",
+                actorKind: spec.actorKind,
+                pid: session.pid ?? null,
+              });
+            }
+          }
+        }
+        return {
+          ok: true,
+          actorKind: spec.actorKind,
+          closed,
+          draining,
+          serversClosed: 0,
+          serversDraining: 0,
+        };
+      },
       async close() {
         const list = [...sessions];
         const settled = await Promise.allSettled(list.map((session) => session.close()));
@@ -1582,6 +1642,7 @@ export function createJsonRpcAdapter(spec) {
     let initError = null;
     let initCleanExit = false;
     let closing = false;
+    let retired = false;
     let closePromise = null;
     const serverMeta = { runtimeVersion: null };
     const exitLabel = spec.exitLabel ?? spec.actorKind;
@@ -1734,6 +1795,15 @@ export function createJsonRpcAdapter(spec) {
       get closing() {
         return closing;
       },
+      get retired() {
+        return retired;
+      },
+      markRetired() {
+        retired = true;
+      },
+      listSessions() {
+        return [...sessions].map((entry) => entry.handle).filter(Boolean);
+      },
       get initFailed() {
         return initError !== null;
       },
@@ -1753,7 +1823,7 @@ export function createJsonRpcAdapter(spec) {
         });
         const state = spec.initState ? spec.initState({ cwd, role, opts }) : {};
 
-        const item = { routeId: null, driver: null, ctx: null };
+        const item = { routeId: null, driver: null, ctx: null, handle: null };
 
         const maybeEvictAfterOpenFailure = async () => {
           const removed = sessions.delete(item);
@@ -1895,6 +1965,7 @@ export function createJsonRpcAdapter(spec) {
 
         item.driver = driver;
         item.ctx = ctx;
+        item.handle = handle;
         if (!driver.closed && !closing && !proc.exited) sessions.add(item);
         return handle;
       },
@@ -1942,6 +2013,7 @@ export function createJsonRpcAdapter(spec) {
     const opts = poolInput.opts ?? {};
     const servers = new Map();
     const idleTimers = new Map();
+    const drainingServers = new Set();
     const evictingServers = new Map();
     const leakedServers = new Set();
     const idleGraceMs = boundedGrace(opts.serverIdleGraceMs, 0);
@@ -1959,6 +2031,7 @@ export function createJsonRpcAdapter(spec) {
         clearIdleTimer(key);
         servers.delete(key);
       }
+      drainingServers.delete(targetServer);
       const existing = evictingServers.get(targetServer);
       if (existing !== undefined) return existing;
       const closeTask = targetServer.close();
@@ -2013,18 +2086,25 @@ export function createJsonRpcAdapter(spec) {
               clearIdleTimer(key);
               servers.delete(key);
             }
+            drainingServers.delete(created);
             leakedServers.delete(created);
           },
           onIdle: async () => {
-            if (servers.get(key) !== created || created.size > 0 || created.closing) {
+            const isActiveSlot = servers.get(key) === created;
+            const isDraining = drainingServers.has(created);
+            if ((!isActiveSlot && !isDraining) || created.size > 0 || created.closing) {
               return { evicted: false };
             }
             if (created.exited) {
-              clearIdleTimer(key);
-              servers.delete(key);
+              if (isActiveSlot) {
+                clearIdleTimer(key);
+                servers.delete(key);
+              }
+              drainingServers.delete(created);
               return { evicted: false };
             }
-            if (idleGraceMs <= 0 || created.initFailed) {
+            if (isDraining || created.retired || idleGraceMs <= 0 || created.initFailed) {
+              drainingServers.delete(created);
               const res = await evictServer(key, created);
               return { evicted: true, method: res?.method ?? "clean" };
             }
@@ -2055,6 +2135,9 @@ export function createJsonRpcAdapter(spec) {
       get pid() {
         return servers.get("")?.pid ?? null;
       },
+      get drainingServerCount() {
+        return drainingServers.size;
+      },
       openSession(options) {
         return serverFor(options.agentEnv).openSession({
           cwd: options.cwd,
@@ -2065,6 +2148,103 @@ export function createJsonRpcAdapter(spec) {
           systemPrompt: options.systemPrompt ?? null,
         });
       },
+      async invalidate(options = {}) {
+        const closeIdleSessions = options.closeIdleSessions !== false;
+        const autoCloseDraining = options.autoCloseDraining !== false;
+        const log = poolInput.log ?? (() => {});
+        const detached = [...servers.entries()];
+        servers.clear();
+        for (const [key] of detached) clearIdleTimer(key);
+
+        let closed = 0;
+        let draining = 0;
+        let serversClosed = 0;
+        let serversDraining = 0;
+
+        for (const [key, server] of detached) {
+          server.markRetired();
+          if (server.exited) continue;
+          if (server.size === 0) {
+            try {
+              await evictServer(key, server);
+              serversClosed += 1;
+            } catch (err) {
+              log(`${spec.actorKind}: invalidate server close failed: ${err?.message ?? String(err)}`, {
+                level: "warn",
+                event: "pool_invalidate_close_failed",
+                actorKind: spec.actorKind,
+                pid: server.pid ?? null,
+              });
+            }
+            continue;
+          }
+          drainingServers.add(server);
+          if (closeIdleSessions) {
+            for (const session of server.listSessions()) {
+              if (session.closed) continue;
+              if (session.inFlight) {
+                if (autoCloseDraining) session.markDrainAfterTurn({ autoClose: true });
+                draining += 1;
+                continue;
+              }
+              try {
+                await session.close();
+                closed += 1;
+              } catch (err) {
+                log(`${spec.actorKind}: invalidate session close failed: ${err?.message ?? String(err)}`, {
+                  level: "warn",
+                  event: "pool_invalidate_close_failed",
+                  actorKind: spec.actorKind,
+                  pid: server.pid ?? null,
+                });
+              }
+            }
+          } else {
+            for (const session of server.listSessions()) {
+              if (!session.closed && session.inFlight) draining += 1;
+            }
+          }
+          if (server.size === 0 && !server.exited && !server.closing) {
+            try {
+              await evictServer(key, server);
+              serversClosed += 1;
+            } catch (err) {
+              log(`${spec.actorKind}: invalidate server close failed: ${err?.message ?? String(err)}`, {
+                level: "warn",
+                event: "pool_invalidate_close_failed",
+                actorKind: spec.actorKind,
+                pid: server.pid ?? null,
+              });
+            }
+          } else if (server.exited || !drainingServers.has(server)) {
+            serversClosed += 1;
+          } else {
+            serversDraining += 1;
+          }
+        }
+
+        for (const server of [...drainingServers]) {
+          if (server.exited) {
+            drainingServers.delete(server);
+          } else if (server.size === 0 && !server.closing) {
+            try {
+              await evictServer("", server);
+              serversClosed += 1;
+            } catch {
+              // Tracked by evictServer / leakedServers.
+            }
+          }
+        }
+
+        return {
+          ok: true,
+          actorKind: spec.actorKind,
+          closed,
+          draining,
+          serversClosed,
+          serversDraining,
+        };
+      },
       async close() {
         for (const timer of idleTimers.values()) clearTimeout(timer);
         idleTimers.clear();
@@ -2072,10 +2252,13 @@ export function createJsonRpcAdapter(spec) {
           if (server.exited) leakedServers.delete(server);
         }
         const entries = [...servers.entries()];
+        const drainingList = [...drainingServers].filter((server) => !server.exited && !evictingServers.has(server));
+        drainingServers.clear();
         const inFlight = [...evictingServers.entries()];
         const leaked = [...leakedServers].filter((server) => !server.exited && !evictingServers.has(server));
         const settled = await Promise.allSettled([
           ...entries.map(([, server]) => server.close()),
+          ...drainingList.map((server) => server.close()),
           ...inFlight.map(([, task]) => task),
           ...leaked.map((server) => server.close()),
         ]);
@@ -2090,6 +2273,16 @@ export function createJsonRpcAdapter(spec) {
             else leakedServers.delete(server);
           } else {
             if (servers.get(key) === server) servers.delete(key);
+            leakedServers.delete(server);
+          }
+        }
+        for (const server of drainingList) {
+          const outcome = settled[idx++];
+          if (outcome.status === "rejected") {
+            errors.push(outcome.reason);
+            if (!server.exited) leakedServers.add(server);
+            else leakedServers.delete(server);
+          } else {
             leakedServers.delete(server);
           }
         }
@@ -2122,6 +2315,7 @@ export function createJsonRpcAdapter(spec) {
           }
         };
         for (const server of servers.values()) collect(server);
+        for (const server of drainingServers) collect(server);
         for (const server of evictingServers.keys()) collect(server);
         for (const server of leakedServers) collect(server);
         return [...live];
@@ -2129,6 +2323,7 @@ export function createJsonRpcAdapter(spec) {
       get size() {
         let total = 0;
         for (const server of servers.values()) total += server.size;
+        for (const server of drainingServers) total += server.size;
         return total;
       },
     };

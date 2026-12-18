@@ -25,7 +25,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { installEntryCrashGuard, registerLongLivedEntry } from "../foundation/crash-guard.mjs";
-import { CLI_EXIT, DIRECTOR_SKILL_NAME, VERSION } from "../foundation/constants.mjs";
+import { CLI_EXIT, DIRECTOR_SKILL_NAME, LOOP_ENV, VERSION } from "../foundation/constants.mjs";
 import { readJsonFile, writeJsonFile } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { statePathsForDir, STOP_DRAIN_MS } from "../foundation/loop-state.mjs";
@@ -41,6 +41,7 @@ import { availableKinds, isKindAvailable } from "./platforms.mjs";
 import { loadRoles } from "../foundation/roles.mjs";
 import { describeRolePlatforms } from "../foundation/role-platforms.mjs";
 import { runContinueOnce } from "./passes.mjs";
+import { syncRoleCatalogAsync } from "./role-sync.mjs";
 import {
   boardProbeUrl,
   createLogger,
@@ -201,7 +202,7 @@ export async function runDaemon(opts, env, log, hooks = {}) {
     processEnv: hooks.processEnv,
     log,
     intervalMs: hooks.configWatchIntervalMs ?? opts?.configWatchIntervalMs,
-    onKindReload: ({ opts: updated, loopConfig }) => {
+    onKindReload: ({ opts: updated, loopConfig, changed }) => {
       if (stopping) return;
       if (updated.pingInterval !== currentPingInterval) {
         currentPingInterval = updated.pingInterval;
@@ -219,6 +220,49 @@ export async function runDaemon(opts, env, log, hooks = {}) {
           `scheduler: rescheduled continue timer to every ${currentContinueInterval}s ` +
             `(${currentContinueEnabled ? "enabled" : "disabled"})`,
         );
+      }
+      const changedList = Array.isArray(changed) ? changed : [];
+      if (
+        changedList.includes(LOOP_ENV.AGENT_KIND_ORDER) ||
+        changedList.includes(LOOP_ENV.ROLES_DIR)
+      ) {
+        try {
+          const roleSet = loadRoles({
+            home: typeof updated.home === "string" ? updated.home : null,
+            primaryKind: updated.actorKind,
+            kindOrder: updated.kindOrder,
+            explicitDir: updated.rolesDir ?? null,
+          });
+          const lines = describeRolePlatforms(roleSet.roles, {
+            primaryKind: updated.actorKind,
+            order: updated.kindOrder,
+            available: availableKinds({ env: configWatch.sharedEnv() }),
+          });
+          log(
+            lines.length > 0
+              ? `roles: refreshed after config reload (${lines.join("; ")})`
+              : "roles: refreshed after config reload (none discovered)",
+            {
+              level: "info",
+              event: "role_catalog_changed",
+              reason: "config_reloaded",
+              count: roleSet.roles.length,
+              changed: changedList,
+            },
+          );
+          if (updated.dryRun !== true) {
+            const syncFn =
+              typeof hooks.syncRoleCatalog === "function"
+                ? hooks.syncRoleCatalog
+                : syncRoleCatalogAsync;
+            void Promise.resolve(syncFn({ opts: updated, roleSet, log })).catch(() => {});
+          }
+        } catch (err) {
+          log(
+            `roles: refresh after config reload failed (${err instanceof Error ? err.message : String(err)})`,
+            { level: "warn", event: "role_catalog_refresh_failed", reason: "config_reloaded" },
+          );
+        }
       }
     },
   });
