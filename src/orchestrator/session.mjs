@@ -5602,6 +5602,8 @@ export function createSessionPool(input = {}) {
 
     let serversClosed = 0;
     let serversDraining = 0;
+    let untrackedServersDraining = 0;
+    const trackedDrainingPools = [];
     const targetPools = new Set();
     if (kindPools.has(targetKind)) targetPools.add(kindPools.get(targetKind));
     if (injectedKindPools.has(targetKind)) targetPools.add(injectedKindPools.get(targetKind));
@@ -5620,8 +5622,21 @@ export function createSessionPool(input = {}) {
           closeIdleSessions: false,
           autoCloseDraining: false,
         });
-        serversClosed += Number(res?.serversClosed ?? 0);
-        serversDraining += Number(res?.serversDraining ?? 0);
+        const closedCount = Number(res?.serversClosed ?? 0);
+        const drainingCount = Number(res?.serversDraining ?? 0);
+        serversClosed += closedCount;
+        serversDraining += drainingCount;
+        if (drainingCount > 0) {
+          if (typeof targetPool.drainingServerCount === "number") {
+            trackedDrainingPools.push({
+              pool: targetPool,
+              drainingBefore: targetPool.drainingServerCount,
+              reportedDraining: drainingCount,
+            });
+          } else {
+            untrackedServersDraining += drainingCount;
+          }
+        }
       } catch (err) {
         log(`session: kind pool invalidate failed for ${targetKind}: ${err?.message ?? String(err)}`, {
           level: "warn",
@@ -5653,10 +5668,17 @@ export function createSessionPool(input = {}) {
       closedSessions += 1;
     }
 
-    // Closing idle sessions on a draining JSON-RPC server may have evicted it already.
-    if (serversDraining > 0 && drainingSessions === 0) {
-      serversClosed += serversDraining;
-      serversDraining = 0;
+    // Closing idle sessions on draining JSON-RPC servers may have evicted some
+    // or all of them via `onIdle()` even while other servers stay busy.
+    for (const tracked of trackedDrainingPools) {
+      const after = Math.max(0, Number(tracked.pool.drainingServerCount ?? 0));
+      const evicted = Math.max(0, Math.min(tracked.reportedDraining, tracked.drainingBefore - after));
+      serversClosed += evicted;
+      serversDraining -= evicted;
+    }
+    if (untrackedServersDraining > 0 && drainingSessions === 0) {
+      serversClosed += untrackedServersDraining;
+      serversDraining -= untrackedServersDraining;
     }
 
     lastRecycle = {

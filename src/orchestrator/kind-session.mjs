@@ -2135,6 +2135,9 @@ export function createJsonRpcAdapter(spec) {
       get pid() {
         return servers.get("")?.pid ?? null;
       },
+      get drainingServerCount() {
+        return drainingServers.size;
+      },
       openSession(options) {
         return serverFor(options.agentEnv).openSession({
           cwd: options.cwd,

@@ -613,6 +613,66 @@ describe("domain/llm-routing — Gate 1 & Gate 3 pure 0 ms pre-filter", () => {
     );
     assert.notDeepEqual(sigBefore, sigAfter);
   });
+
+  it("detects unavailable target_actor_kind=auto rules across offline, marked-unavailable, and missing catalog states (TP-0837)", () => {
+    // 1. No online platforms -> platform_unavailable
+    const noOnline = findUnavailableRoutingRules({
+      rules: [{ id: "auto-no-online", enabled: true, name: "Any", target_actor_kind: "auto", target_model: "claude-sonnet-4-6" }],
+      modelsByKind: { claude: [{ modelId: "claude-sonnet-4-6", available: true }] },
+      availableKinds: [],
+    });
+    assert.deepEqual(noOnline.map((w) => [w.ruleId, w.reason]), [["auto-no-online", "platform_unavailable"]]);
+
+    // 2. Mixed online/offline catalog covering: available on online, marked unavailable,
+    //    only on offline platform, and absent from all populated online catalogs.
+    const mixedCatalog = {
+      claude: [{ modelId: "claude-sonnet-4-6", available: true, source: "config" }],
+      codex: [
+        { modelId: "o3", available: false, source: "cli_probe" },
+        { modelId: "gpt-5.3-codex", available: true, source: "cli_probe" },
+      ],
+      pi: [{ modelId: "pi-exclusive", available: true, source: "config" }],
+    };
+    const mixedWarnings = findUnavailableRoutingRules({
+      rules: [
+        { id: "auto-ok", enabled: true, target_actor_kind: "auto", target_model: "gpt-5.3-codex" },
+        { id: "auto-unavail", enabled: true, target_actor_kind: "auto", target_model: "o3" },
+        { id: "auto-offline-only", enabled: true, target_actor_kind: "auto", target_model: "pi-exclusive" },
+        { id: "auto-missing", enabled: true, target_actor_kind: "auto", target_model: "unknown-model" },
+      ],
+      modelsByKind: mixedCatalog,
+      availableKinds: ["claude", "codex"],
+    });
+    assert.deepEqual(
+      mixedWarnings.map((w) => [w.ruleId, w.reason]),
+      [
+        ["auto-unavail", "model_unavailable"],
+        ["auto-offline-only", "model_unavailable"],
+        ["auto-missing", "model_not_in_catalog"],
+      ],
+    );
+
+    // 3. All online platforms report every model unavailable -> model_unavailable
+    const allDownWarnings = findUnavailableRoutingRules({
+      rules: [{ id: "auto-all-down", enabled: true, target_actor_kind: "auto", target_model: "custom-model" }],
+      modelsByKind: {
+        codex: [{ modelId: "o3", available: false }],
+      },
+      availableKinds: ["codex"],
+    });
+    assert.deepEqual(allDownWarnings.map((w) => [w.ruleId, w.reason]), [["auto-all-down", "model_unavailable"]]);
+
+    // 4. At least one online platform has an empty/unpopulated catalog -> do not false-positive missing
+    const partialCatalogWarnings = findUnavailableRoutingRules({
+      rules: [{ id: "auto-unpopulated", enabled: true, target_actor_kind: "auto", target_model: "gateway-custom" }],
+      modelsByKind: {
+        claude: [{ modelId: "claude-sonnet-4-6", available: true }],
+        codex: [],
+      },
+      availableKinds: ["claude", "codex"],
+    });
+    assert.deepEqual(partialCatalogWarnings, []);
+  });
 });
 
 describe("domain/llm-routing — bootstrap validators (0018 / TP-0751)", () => {

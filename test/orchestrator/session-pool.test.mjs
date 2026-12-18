@@ -10447,9 +10447,14 @@ describe("orphan process leak prevention — terminal park, fresh re-dispatch, a
     });
     claudePool.actorKind = "claude";
     let claudeInvalidates = 0;
+    Object.defineProperty(claudePool, "drainingServerCount", {
+      get() {
+        return claudePool.opened.filter((h) => h.role === "worker" && !h.closed).length;
+      },
+    });
     claudePool.invalidate = async () => {
       claudeInvalidates += 1;
-      return { ok: true, actorKind: "claude", closed: 0, draining: 0, serversClosed: 1, serversDraining: 0 };
+      return { ok: true, actorKind: "claude", closed: 0, draining: 1, serversClosed: 0, serversDraining: 2 };
     };
 
     const codexPool = fakePool();
@@ -10495,6 +10500,8 @@ describe("orphan process leak prevention — terminal park, fresh re-dispatch, a
     assert.equal(inv.generation, 1);
     assert.equal(inv.closedSessions, 1);
     assert.equal(inv.drainingSessions, 1);
+    assert.equal(inv.serversClosed, 1, "idle draining server evicted during closeEntry counted as closed");
+    assert.equal(inv.serversDraining, 1, "busy draining server remains counted as draining");
     assert.equal(claudeInvalidates, 1);
     assert.equal(idleClaude.closed, true, "idle claude worker closed immediately");
     assert.equal(idleCodex.closed, false, "untouched codex worker stays open");
