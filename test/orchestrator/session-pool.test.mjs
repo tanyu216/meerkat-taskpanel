@@ -10314,3 +10314,119 @@ describe("TP-0829 — scanOrphans delegates to reapOrphanedSessions", () => {
     assert.equal(row.resumed_from_orphan, true);
   });
 });
+
+describe("orphan process leak prevention — terminal park, fresh re-dispatch, and idle eviction", () => {
+  it("closes the worker handle and removes its PID from managedPids when agent_no_delivery parks the card (keeping resume id)", async (t) => {
+    const f = fixture(t);
+    const fake = fakePool();
+    const origOpen = fake.openSession;
+    let nextPid = 41001;
+    fake.openSession = (opts) => {
+      const handle = origOpen(opts);
+      handle.pid = nextPid++;
+      return handle;
+    };
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      revalidateCard: () => ({ ok: true, status: "in_progress", error: null }),
+      readOpenQuestion: () => ({ ok: true, open: false, error: null }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(join(f.dir), card(f, "T-LEAK-1", f.app));
+    await pool.tick();
+
+    const worker = fake.opened.find((h) => h.role === "worker");
+    assert.ok(worker, "worker session opened");
+    assert.equal(worker.closed, true, "parked agent_no_delivery worker handle must close immediately");
+
+    const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.ok(
+      !(state.managedPids ?? []).includes(worker.pid),
+      `closed parked worker pid ${worker.pid} must not remain in managedPids`,
+    );
+    const key = workerKey("T-LEAK-1", 1);
+    assert.equal(state.projects[key]?.pid, null, "persisted pid cleared after close");
+    assert.equal(state.projects[key]?.status, "idle");
+    assert.ok(state.projects[key]?.sessionId, "resume id preserved for future re-dispatch");
+  });
+
+  it("closes an idle worker whose turn ended even when stray handle events arrive while non-busy", async (t) => {
+    const f = fixture(t);
+    let clockMs = Date.parse("2026-12-18T03:00:00.000Z");
+    const fake = fakePool();
+    const origOpen = fake.openSession;
+    fake.openSession = (opts) => {
+      const handle = origOpen(opts);
+      handle.pid = 41002;
+      return handle;
+    };
+    const pool = createSessionPool({
+      opts: optsFor(f, { projectIdleMs: 60_000 }),
+      kindPool: fake,
+      now: () => clockMs,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(join(f.dir), card(f, "T-IDLE-1", f.app));
+    await pool.tick();
+
+    const worker = fake.opened.find((h) => h.role === "worker");
+    assert.ok(worker, "worker session opened");
+    assert.equal(worker.closed, false, "completed turn stays warm until idle window expires");
+
+    // Advance 40s and emit stray background-subprocess output while the session is idle (busy=false).
+    clockMs += 40_000;
+    fake.onEvent?.({ type: "output", cwd: f.app, sessionId: worker.sessionId, text: "maven noise" });
+
+    // Advance another 30s (total 70s > 60s projectIdleMs): stray event must NOT have reset lastUsedAt.
+    clockMs += 30_000;
+    await pool.evictIdle();
+
+    assert.equal(worker.closed, true, "evictIdle closes idle worker despite stray non-busy events");
+    const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.ok(
+      !(state.managedPids ?? []).includes(worker.pid),
+      "evicted worker pid removed from managedPids",
+    );
+  });
+
+  it("closes an already-open worker entry before opening a fresh session on force_fresh re-dispatch", async (t) => {
+    const f = fixture(t);
+    const fake = fakePool();
+    const origOpen = fake.openSession;
+    let nextPid = 41010;
+    fake.openSession = (opts) => {
+      const handle = origOpen(opts);
+      handle.pid = nextPid++;
+      return handle;
+    };
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    // First turn leaves the warm worker entry open in memory.
+    enqueueCard(join(f.dir), { ...card(f, "T-FRESH-1", f.app), id: "row-1" });
+    await pool.tick();
+    const first = fake.opened.find((h) => h.role === "worker");
+    assert.equal(first.closed, false);
+
+    // Second turn on the same worker_key with force_fresh=true must close `first` and open a new handle.
+    enqueueCard(join(f.dir), {
+      ...card(f, "T-FRESH-1", f.app),
+      id: "row-2",
+      force_fresh: true,
+    });
+    await pool.tick();
+
+    const workers = fake.opened.filter((h) => h.role === "worker");
+    assert.equal(workers.length, 2, "a fresh handle was opened");
+    assert.equal(first.closed, true, "old handle closed before opening fresh handle");
+    assert.equal(workers[1].prompts.length, 1, "new handle received the prompt");
+    const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.ok(!(state.managedPids ?? []).includes(first.pid), "old pid removed from managedPids");
+  });
+});

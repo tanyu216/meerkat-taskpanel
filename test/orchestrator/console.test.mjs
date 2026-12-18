@@ -1071,6 +1071,86 @@ describe("the live-session console — the stall watchdog", () => {
     assert.match(out, /T-829 \[blocked-decision\]/);
     assert.match(out, /orphan recovery: 1 event\(s\) \(recovered 0, settled 0, escalated 1\)/);
   });
+
+  it("reports leaked_processes in console --json and prints leaked processes line in human output", async () => {
+    const dir = tempDir();
+    const { script, calls } = sentinelCli(dir, {
+      tasks: { awaiting: [], in_progress: [], in_review: [], blocked: [], backlog: [], todo: [] },
+      comments: {},
+    });
+    writeFileSync(
+      join(dir, "sessions.state.json"),
+      JSON.stringify({
+        version: 3,
+        poolPid: 4201,
+        phase: "running",
+        heartbeatAt: new Date(NOW).toISOString(),
+        managedPids: [5201, 5202, 5203],
+        projects: {
+          "worker:T-1:r1": {
+            kind: "worker-session",
+            actorKind: "claude",
+            card: "T-1",
+            cwd: dir,
+            pid: 5201,
+            pidStart: "tok-5201",
+            status: "running",
+          },
+        },
+      }),
+    );
+
+    const customDeps = {
+      run: noUnits,
+      isAlive: (pid) => pid === 4201 || pid === 5201 || pid === 5202 || pid === 5203,
+      startToken: (pid) => `tok-${pid}`,
+      listChildProcesses: (ppid) =>
+        ppid === 4201
+          ? [
+              { pid: 5201, ppid: 4201, command: "claude -p --input-format stream-json" },
+              { pid: 5202, ppid: 4201, command: "claude -p --input-format stream-json" },
+              { pid: 5203, ppid: 4201, command: "claude -p --input-format stream-json" },
+            ]
+          : [],
+      now: () => NOW,
+    };
+
+    let jsonOut = "";
+    const jsonCode = await main(
+      [
+        "--json",
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+        "--cli", script,
+      ],
+      { HOME: dir, TP_CLI_CALLS: calls },
+      customDeps,
+      { out: (chunk) => { jsonOut += chunk; }, err: () => {} },
+    );
+    assert.equal(jsonCode, 0);
+    const parsed = JSON.parse(jsonOut);
+    assert.equal(parsed.leaked_processes, 2);
+    assert.equal(parsed.orphaned_children.live_children, 3);
+    assert.equal(parsed.orphaned_children.running_sessions, 1);
+
+    let humanOut = "";
+    const humanCode = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+        "--cli", script,
+      ],
+      { HOME: dir, TP_CLI_CALLS: calls },
+      customDeps,
+      { out: (chunk) => { humanOut += chunk; }, err: () => {} },
+    );
+    assert.equal(humanCode, 0);
+    assert.match(humanOut, /leaked processes: 2 \(live children 3, running sessions 1\)/);
+  });
 });
 
 describe("the live-session console — TP-0826 host disk monitoring (read-only)", () => {

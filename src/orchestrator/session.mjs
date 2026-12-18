@@ -3008,9 +3008,13 @@ export function createSessionPool(input = {}) {
       if (
         entry.handle?.resumeMismatch === true ||
         (liveId !== null && isPoisonedSession(poisoned, liveId)) ||
+        (options?.worker?.row?.force_fresh === true &&
+          entry.worker.queueId !== options.worker.row.id) ||
+        entry.worker.blocked === true ||
+        entry.worker.status === "stale" ||
         (options?.worker?.row?.session_inherited === false && entry.worker.planMode === "resume")
       ) {
-        await closeEntry(entry, { dropSession: false });
+        await closeEntry(entry, { dropSession: options?.worker?.row?.force_fresh === true });
         entry = null;
       }
     }
@@ -3027,7 +3031,11 @@ export function createSessionPool(input = {}) {
     const eventSession = matchEventSession(sessions.values(), event);
     if (eventSession !== null) {
       const activityIso = nowIso(now);
-      eventSession.lastUsedAt = activityIso;
+      // Only a busy turn refreshes the idle-eviction clock; stray output from a
+      // detached background child after turn end must not keep an idle session alive.
+      if (eventSession.busy === true) {
+        eventSession.lastUsedAt = activityIso;
+      }
       eventSession.lastActivityAt = activityIso;
       // BM-09 — as soon as the adapter emits a session id, pin it into the
       // empty slot asynchronously (non-blocking, fill-empty-slot only). Never
@@ -3281,8 +3289,8 @@ export function createSessionPool(input = {}) {
       confirmedExited = false;
     } else if (sharedProcess) {
       confirmedExited = true;
-    } else if (typeof entry.handle?.exited === "boolean") {
-      confirmedExited = entry.handle.exited;
+    } else if (entry.handle?.exited === false) {
+      confirmedExited = false;
     } else if (pid !== null && pid !== process.pid) {
       confirmedExited = !pidMatches(pid, pidStart, { isAlive, startToken: getStartToken });
     } else {
@@ -3412,7 +3420,9 @@ export function createSessionPool(input = {}) {
         // (`status:"running"`) keeps the card out of the stale re-claim.
         ...(isWorkerKey(entry.key)
           ? {
-              status: "idle",
+              status: entry.worker?.status === "stale" ? "stale" : "idle",
+              ...(entry.worker?.blocked === true ? { blocked: true } : {}),
+              ...(entry.worker?.lastError !== undefined ? { lastError: entry.worker.lastError } : {}),
               poisonedSessions,
               needsReplay:
                 entry.worker?.needsReplay === true || state.projects[entry.key].needsReplay === true,
@@ -3925,6 +3935,10 @@ export function createSessionPool(input = {}) {
         if (stored?.blocked === true && revalidateCard !== null) {
           const live = await revalidateCard({ card: cards[0].card, row: cards[0] });
           if (live?.ok === true && (live.status === STATUS_TODO || live.status === STATUS_IN_PROGRESS)) {
+            const staleEntry = sessions.get(key);
+            if (staleEntry !== undefined && staleEntry.busy !== true && !inFlightKeys.has(key)) {
+              await closeEntry(staleEntry, { dropSession: true });
+            }
             delete state.projects[key];
             persistState();
             log(
@@ -4738,6 +4752,7 @@ export function createSessionPool(input = {}) {
         return { dispatched };
       }
       let stale = false;
+      let terminal = false;
       for (const failedCard of batch) {
         const res = await settleFailedHandoff(failedCard, lane === "reviewer", error);
         if (res.ioFailed === true) {
@@ -4745,14 +4760,20 @@ export function createSessionPool(input = {}) {
           return retryableFail(res.error, res.code);
         }
         if (res.stale === true) stale = true;
+        if (res.terminal === true) terminal = true;
       }
       entry.worker.status = "idle";
       if (!stale) {
         entry.worker.lastError = error;
-        closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
-        persistState();
-        if (/closed|exited|spawn error|timed out/.test(error)) {
-          await closeEntry(entry, { dropSession: false, boardStatus: SESSION_STATUS.FAILED });
+        if (terminal || /closed|exited|spawn error|timed out/.test(error)) {
+          await closeEntry(entry, {
+            dropSession: false,
+            boardStatus: SESSION_STATUS.FAILED,
+            analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED),
+          });
+        } else {
+          closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
+          persistState();
         }
       }
       return { dispatched };
@@ -4809,8 +4830,16 @@ export function createSessionPool(input = {}) {
           if (settleRes.ioFailed === true) return retryableFail(settleRes.error, settleRes.code);
           if (settleRes.stale !== true) {
             entry.worker.lastError = error;
-            closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
-            persistState();
+            if (settleRes.terminal === true) {
+              await closeEntry(entry, {
+                dropSession: false,
+                boardStatus: SESSION_STATUS.FAILED,
+                analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED),
+              });
+            } else {
+              closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
+              persistState();
+            }
           }
           return { dispatched };
         }
@@ -4842,8 +4871,16 @@ export function createSessionPool(input = {}) {
             if (settleRes.ioFailed === true) return retryableFail(settleRes.error, settleRes.code);
             if (settleRes.stale !== true) {
               entry.worker.lastError = error;
-              closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
-              persistState();
+              if (settleRes.terminal === true) {
+                await closeEntry(entry, {
+                  dropSession: false,
+                  boardStatus: SESSION_STATUS.FAILED,
+                  analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED),
+                });
+              } else {
+                closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
+                persistState();
+              }
             }
             return { dispatched };
           }
@@ -5019,8 +5056,11 @@ export function createSessionPool(input = {}) {
       // Stop the 30-minute re-dispatch loop: the card is parked for a human
       // instead of leaving the claim `in_progress` for the stale recovery.
       parkCard(row.card, error);
-      closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
-      persistState();
+      await closeEntry(entry, {
+        dropSession: false,
+        boardStatus: SESSION_STATUS.FAILED,
+        analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED),
+      });
       return { dispatched };
     }
     let stillWorkable = true;
@@ -5073,26 +5113,31 @@ export function createSessionPool(input = {}) {
     if (poison.poisoned) {
       retireEntrySession(entry, activeSessionId, poison.reason);
     }
-    closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
+    // The turn settled; the record must not keep saying `running` (a failed
+    // turn is retried on the next tick, and the guard reads `busy`).
+    entry.worker.status = "idle";
+    entry.worker.lastError = error;
     if (
+      !stillWorkable ||
+      settleResult.terminal === true ||
       poison.poisoned ||
       /closed|exited|spawn error|timed out/.test(error) ||
       outcome?.cleanExit === true ||
       outcome?.timedOut === true
     ) {
-      // TP-0125 / BM-09 / BM-10 — a transient exit that reached its bound parks
-      // the card; a poisoned or timed-out session is closed with its retirement
-      // recorded so the retry opens a fresh/replay handle instead of reusing it.
+      // TP-0125 / BM-09 / BM-10 — terminal/parked/non-workable failures,
+      // poisoned sessions, and timed-out/exited handles close the child process
+      // immediately (keeping the resume id unless the transient crash bound
+      // dropped it) so parked or finished cards never leak a resident CLI child.
       await closeEntry(entry, {
         dropSession: isTransientTurnError(outcome) && settleResult.terminal === true,
         boardStatus: SESSION_STATUS.FAILED,
+        analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED),
       });
+    } else {
+      closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
+      persistState();
     }
-    // The turn settled; the record must not keep saying `running` (a failed
-    // turn is retried on the next tick, and the guard reads `busy`).
-    entry.worker.status = "idle";
-    entry.worker.lastError = error;
-    persistState();
     return { dispatched };
   }
 
@@ -5454,16 +5499,45 @@ export function createSessionPool(input = {}) {
     return { ok: true, dispatched };
   }
 
+  const evictSkipReasons = new Map();
+
   async function evictIdle() {
     const deferredKeys = new Set(pendingSettlementKeys());
+    const noteSkip = (entry, reason) => {
+      if (evictSkipReasons.get(entry.key) === reason) return;
+      evictSkipReasons.set(entry.key, reason);
+      log(`session: evictIdle skipped ${entry.key} (reason=${reason})`, {
+        level: "debug",
+        event: "evict_idle_skipped",
+        key: entry.key,
+        reason,
+        pid: entry.handle?.pid ?? null,
+      });
+    };
+    for (const key of [...evictSkipReasons.keys()]) {
+      if (!sessions.has(key)) evictSkipReasons.delete(key);
+    }
     for (const entry of [...sessions.values()]) {
-      if (entry.busy === true) continue;
+      if (entry.busy === true) {
+        noteSkip(entry, "busy");
+        continue;
+      }
       // TP-0275 — the turn may be between claim and send (`busy` not set yet).
-      if (inFlightKeys.has(entry.key)) continue;
+      if (inFlightKeys.has(entry.key)) {
+        noteSkip(entry, "in_flight");
+        continue;
+      }
       // TP-0828 — keep sessions whose settlement is awaiting retry intact.
-      if (deferredKeys.has(entry.key)) continue;
+      if (deferredKeys.has(entry.key)) {
+        noteSkip(entry, "deferred_settlement");
+        continue;
+      }
       if (isWorkerKey(entry.key)) {
-        if (entry.worker?.status === "running") continue;
+        if (entry.worker?.status === "running") {
+          noteSkip(entry, "worker_running");
+          continue;
+        }
+        evictSkipReasons.delete(entry.key);
         const dir = entry.worker?.worktree ?? entry.cwd;
         const age = now() - Date.parse(String(entry.startedAt));
         const idle = now() - Date.parse(String(entry.lastUsedAt));
