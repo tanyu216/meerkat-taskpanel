@@ -263,6 +263,7 @@ import {
   STATE_FILES,
   STALE_CLAIM_FALLBACK_MS,
   STOP_DRAIN_MS,
+  SUPERVISOR_VERDICT,
   poolVerdict,
 } from "../foundation/loop-state.mjs";
 import { readOnlyDeniedToolsTable } from "../foundation/actor-kinds.mjs";
@@ -5519,7 +5520,7 @@ export function createSessionPool(input = {}) {
     }
     for (const entry of [...sessions.values()]) {
       if (entry.busy === true) {
-        noteSkip(entry, "busy");
+        noteSkip(entry, SUPERVISOR_VERDICT.BUSY);
         continue;
       }
       // TP-0275 — the turn may be between claim and send (`busy` not set yet).
