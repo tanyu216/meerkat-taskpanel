@@ -513,6 +513,9 @@ describe("cli/llm — models list|sync and rules list|set", () => {
           method: "POST",
           headers: {
             "content-type": "application/json",
+            // Avoid undici reusing a keep-alive socket that taskd closed while
+            // synchronous `spawnSync` CLI calls blocked the test event loop.
+            connection: "close",
             authorization: `Bearer ${token}`,
             "x-actor-kind": "human",
             "x-actor-id": "Terry",
