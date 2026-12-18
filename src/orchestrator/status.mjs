@@ -398,6 +398,9 @@ export function probeSupervisor(opts, deps = {}) {
       ...(Number.isInteger(sessions?.pendingSettlements)
         ? { pendingSettlements: sessions.pendingSettlements }
         : {}),
+      ...(sessions?.runtimeWatch && typeof sessions.runtimeWatch === "object"
+        ? { runtimeWatch: sessions.runtimeWatch }
+        : {}),
     },
     continue: {
       oneShot: oneShot === null ? null : { pid: oneShot.pid ?? null, startedAt: oneShot.startedAt ?? null },

@@ -182,6 +182,21 @@ export const DEFAULT_ORPHAN_IDLE_REAP_MS = 30 * 60 * 1000;
 export const DEFAULT_MAX_ORPHAN_RECOVERIES = 2;
 export const MAX_ORPHAN_RECOVERIES_CAP = 10;
 
+/**
+ * Real-time platform / role-skill / LLM-config watch and slow-path model
+ * catalog sync bounds (TP-0837).
+ *
+ * Fast-path stat polling checks local LLM config files (`claude`, `codex`,
+ * `pi`), CLI availability (`availableKinds`), and role skill directories every
+ * `PLATFORM_WATCH_INTERVAL_MS` (1.5 s, never `fs.watch`, TS-29), coalescing
+ * rapid edits through `PLATFORM_WATCH_DEBOUNCE_MS` (400 ms). Configless and
+ * dynamic platforms (e.g. `antigravity`) fall back to `DEFAULT_MODEL_SYNC_MS`
+ * (2 min, configurable via `MEERKAT_TASKPANEL_MODEL_SYNC_MS`).
+ */
+export const DEFAULT_MODEL_SYNC_MS = 2 * 60 * 1000;
+export const PLATFORM_WATCH_INTERVAL_MS = 1_500;
+export const PLATFORM_WATCH_DEBOUNCE_MS = 400;
+
 /** The resident pool's defaults; every CLI flag overrides one. */
 export const SESSION_DEFAULTS = Object.freeze({
   maxConcurrency: 8,
@@ -197,6 +212,7 @@ export const SESSION_DEFAULTS = Object.freeze({
   turnToolMs: DEFAULT_TURN_TOOL_MS,
   orphanIdleReapMs: DEFAULT_ORPHAN_IDLE_REAP_MS,
   maxOrphanRecoveries: DEFAULT_MAX_ORPHAN_RECOVERIES,
+  modelSyncMs: DEFAULT_MODEL_SYNC_MS,
 });
 
 /** The pool's exclusive lock, beside the queue files. */

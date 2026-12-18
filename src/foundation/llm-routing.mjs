@@ -160,9 +160,68 @@ function catalogHasModel(list, modelId) {
   });
 }
 
+/** True iff `list` explicitly records `modelId` as unavailable (`available: false`). */
+function catalogMarksModelUnavailable(list, modelId) {
+  if (!Array.isArray(list) || catalogHasModel(list, modelId)) return false;
+  return list.some((entry) => {
+    const id = entry?.modelId ?? entry?.model_id;
+    const available = entry?.available !== false && entry?.available !== 0;
+    return id === modelId && !available;
+  });
+}
+
+/** True iff `list` is non-empty and every entry is marked unavailable (`available: false`). */
+function catalogAllModelsUnavailable(list) {
+  if (!Array.isArray(list) || list.length === 0) return false;
+  return list.every((entry) => entry?.available === false || entry?.available === 0);
+}
+
+/** True iff `list` carries authoritative live `cli_probe` entries. */
+function catalogIsAuthoritativeProbe(list) {
+  if (!Array.isArray(list) || list.length === 0) return false;
+  return list.some((entry) => entry?.source === LLM_MODEL_SOURCE.CLI_PROBE);
+}
+
+/**
+ * Deterministic, pure availability signature for `modelsByKind` across `carriers`.
+ * Included in Gate 4 route cache keys so any model availability change (offline,
+ * removed, or switched provider) invalidates stale cached routing decisions.
+ *
+ * @param {Record<string, readonly object[]>|null|undefined} modelsByKind
+ * @param {readonly string[]} [carriers]
+ * @returns {Record<string, string[]>|null}
+ */
+export function catalogAvailabilitySignature(modelsByKind, carriers = LLM_MODEL_ACTOR_KINDS) {
+  if (modelsByKind === null || modelsByKind === undefined || typeof modelsByKind !== "object") {
+    return null;
+  }
+  const kinds = Array.isArray(carriers) ? carriers : LLM_MODEL_ACTOR_KINDS;
+  const sig = {};
+  for (const kind of kinds) {
+    const list = modelsByKind[kind];
+    if (!Array.isArray(list)) continue;
+    const entries = [];
+    for (const item of list) {
+      const id = String(item?.modelId ?? item?.model_id ?? "").trim();
+      if (id === "") continue;
+      const available = item?.available !== false && item?.available !== 0 ? "1" : "0";
+      const source = typeof item?.source === "string" ? item.source : "";
+      entries.push(`${id}:${available}:${source}`);
+    }
+    entries.sort();
+    sig[kind] = entries;
+  }
+  return sig;
+}
+
 /**
  * Resolve a rule's `(targetActorKind, targetModel)` against feasible `carriers`
  * and an optional `modelsByKind` catalog.
+ *
+ * Rejects offline platforms, models explicitly marked `available: false`,
+ * platforms whose entire catalog is marked unavailable, and targets absent from
+ * an authoritative `cli_probe` catalog — while preserving custom gateway models
+ * entered on `auto` / config-based platforms.
  *
  * @param {object} rule
  * @param {readonly string[]} carriers
@@ -173,12 +232,20 @@ export function resolveRuleTargetKind(rule, carriers, modelsByKind = null) {
   if (!Array.isArray(carriers) || carriers.length === 0) return null;
   const targetKind = rule.targetActorKind ?? rule.target_actor_kind ?? LLM_ROUTING_TARGET_AUTO;
   const targetModel = rule.targetModel ?? rule.target_model;
+  const hasCatalog = modelsByKind !== null && typeof modelsByKind === "object";
 
   if (targetKind !== LLM_ROUTING_TARGET_AUTO) {
-    return carriers.includes(targetKind) ? targetKind : null;
+    if (!carriers.includes(targetKind)) return null;
+    if (hasCatalog) {
+      const list = modelsByKind[targetKind];
+      if (catalogMarksModelUnavailable(list, targetModel)) return null;
+      if (catalogAllModelsUnavailable(list)) return null;
+      if (catalogIsAuthoritativeProbe(list) && !catalogHasModel(list, targetModel)) return null;
+    }
+    return targetKind;
   }
 
-  if (modelsByKind !== null && typeof modelsByKind === "object") {
+  if (hasCatalog) {
     for (const kind of carriers) {
       if (catalogHasModel(modelsByKind[kind], targetModel)) return kind;
     }
@@ -186,8 +253,142 @@ export function resolveRuleTargetKind(rule, carriers, modelsByKind = null) {
       ([kind, list]) => !carriers.includes(kind) && catalogHasModel(list, targetModel),
     );
     if (knownElsewhere) return null;
+    const explicitlyUnavailableAnywhere = Object.values(modelsByKind).some((list) =>
+      catalogMarksModelUnavailable(list, targetModel),
+    );
+    if (explicitlyUnavailableAnywhere) return null;
+    const allCarriersClosed = carriers.every((kind) => {
+      const list = modelsByKind[kind];
+      return catalogAllModelsUnavailable(list) || catalogIsAuthoritativeProbe(list);
+    });
+    if (allCarriersClosed) return null;
   }
   return carriers[0];
+}
+
+/**
+ * Identify enabled routing rules whose target platform or target model is
+ * currently offline, explicitly unavailable, or absent from the latest
+ * populated model catalog. Pure diagnostic: never mutates or deletes rules.
+ *
+ * @param {{
+ *   rules?: readonly object[],
+ *   modelsByKind?: Record<string, readonly object[]>|null,
+ *   availableKinds?: Iterable<string>|null,
+ * }} [input]
+ * @returns {Array<{ruleId: string, ruleName: string, targetActorKind: string, targetModel: string, reason: "platform_unavailable"|"model_unavailable"|"model_not_in_catalog"}>}
+ */
+export function findUnavailableRoutingRules(input = {}) {
+  const rules = Array.isArray(input.rules) ? input.rules : [];
+  const modelsByKind =
+    input.modelsByKind !== null && typeof input.modelsByKind === "object"
+      ? input.modelsByKind
+      : null;
+  const availableSet =
+    input.availableKinds !== null && input.availableKinds !== undefined
+      ? new Set([...input.availableKinds].map((k) => String(k ?? "").trim()).filter(Boolean))
+      : null;
+  const onlineKinds =
+    availableSet !== null
+      ? LLM_MODEL_ACTOR_KINDS.filter((kind) => availableSet.has(kind))
+      : [...LLM_MODEL_ACTOR_KINDS];
+
+  const warnings = [];
+  for (const raw of rules) {
+    if (raw === null || typeof raw !== "object") continue;
+    if (raw.enabled === false || raw.enabled === 0) continue;
+    const ruleId = String(raw.id ?? "").trim();
+    const ruleName = String(raw.name ?? "").trim();
+    const targetKind = String(
+      raw.targetActorKind ?? raw.target_actor_kind ?? LLM_ROUTING_TARGET_AUTO,
+    ).trim();
+    const targetModel = String(raw.targetModel ?? raw.target_model ?? "").trim();
+    if (targetModel === "") continue;
+
+    if (targetKind !== LLM_ROUTING_TARGET_AUTO) {
+      if (availableSet !== null && !availableSet.has(targetKind)) {
+        warnings.push({
+          ruleId,
+          ruleName,
+          targetActorKind: targetKind,
+          targetModel,
+          reason: "platform_unavailable",
+        });
+        continue;
+      }
+      if (modelsByKind !== null) {
+        const list = modelsByKind[targetKind];
+        if (catalogMarksModelUnavailable(list, targetModel) || catalogAllModelsUnavailable(list)) {
+          warnings.push({
+            ruleId,
+            ruleName,
+            targetActorKind: targetKind,
+            targetModel,
+            reason: "model_unavailable",
+          });
+        } else if (Array.isArray(list) && list.length > 0 && !catalogHasModel(list, targetModel)) {
+          warnings.push({
+            ruleId,
+            ruleName,
+            targetActorKind: targetKind,
+            targetModel,
+            reason: "model_not_in_catalog",
+          });
+        }
+      }
+      continue;
+    }
+
+    // target_actor_kind === "auto"
+    if (availableSet !== null && onlineKinds.length === 0) {
+      warnings.push({
+        ruleId,
+        ruleName,
+        targetActorKind: targetKind,
+        targetModel,
+        reason: "platform_unavailable",
+      });
+      continue;
+    }
+    if (modelsByKind !== null) {
+      const availableOnOnline = onlineKinds.some((kind) =>
+        catalogHasModel(modelsByKind[kind], targetModel),
+      );
+      if (availableOnOnline) continue;
+      const markedUnavailable = Object.values(modelsByKind).some((list) =>
+        catalogMarksModelUnavailable(list, targetModel),
+      );
+      const onlyOnOfflinePlatform = Object.entries(modelsByKind).some(
+        ([kind, list]) => !onlineKinds.includes(kind) && catalogHasModel(list, targetModel),
+      );
+      const allOnlineUnavailable =
+        onlineKinds.length > 0 &&
+        onlineKinds.every((kind) => catalogAllModelsUnavailable(modelsByKind[kind]));
+      if (markedUnavailable || onlyOnOfflinePlatform || allOnlineUnavailable) {
+        warnings.push({
+          ruleId,
+          ruleName,
+          targetActorKind: targetKind,
+          targetModel,
+          reason: "model_unavailable",
+        });
+        continue;
+      }
+      const allOnlinePopulated =
+        onlineKinds.length > 0 &&
+        onlineKinds.every((kind) => Array.isArray(modelsByKind[kind]) && modelsByKind[kind].length > 0);
+      if (allOnlinePopulated) {
+        warnings.push({
+          ruleId,
+          ruleName,
+          targetActorKind: targetKind,
+          targetModel,
+          reason: "model_not_in_catalog",
+        });
+      }
+    }
+  }
+  return warnings;
 }
 
 /** Extract camelCase/snake_case fields from a rule uniformly so callers can pass either shape. */

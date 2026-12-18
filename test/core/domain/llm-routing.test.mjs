@@ -19,7 +19,9 @@ import {
   LLM_ROUTING_TARGET_KINDS,
   assertValidModelActorKind,
   assertValidModelId,
+  catalogAvailabilitySignature,
   computeFeasibleCarriers,
+  findUnavailableRoutingRules,
   groupModelsByKind,
   isValidModelId,
   normalizeBootstrapFailureReason,
@@ -544,6 +546,72 @@ describe("domain/llm-routing — Gate 1 & Gate 3 pure 0 ms pre-filter", () => {
       resolveRuleTargetKind({ targetActorKind: "auto", targetModel: "gpt-5.3-codex" }, ["claude", "codex"], null),
       "claude",
     );
+  });
+
+  it("rejects explicitly unavailable models, all-offline catalogs, and models missing from authoritative cli_probe catalogs (TP-0837)", () => {
+    const offlineCatalog = {
+      claude: [{ modelId: "claude-sonnet-4-6", available: true, source: "config" }],
+      codex: [
+        { modelId: "o3", available: false, source: "cli_probe" },
+        { modelId: "gpt-5.3-codex", available: true, source: "cli_probe" },
+      ],
+      antigravity: [{ modelId: "gemini-3-pro", available: false, source: "cli_probe" }],
+    };
+
+    assert.equal(
+      resolveRuleTargetKind({ targetActorKind: "codex", targetModel: "o3" }, ["claude", "codex"], offlineCatalog),
+      null,
+    );
+    assert.equal(
+      resolveRuleTargetKind({ targetActorKind: "codex", targetModel: "removed-model" }, ["claude", "codex"], offlineCatalog),
+      null,
+    );
+    assert.equal(
+      resolveRuleTargetKind({ targetActorKind: "antigravity", targetModel: "gemini-3-pro" }, ["antigravity"], offlineCatalog),
+      null,
+    );
+    assert.equal(
+      resolveRuleTargetKind({ targetActorKind: "auto", targetModel: "o3" }, ["claude", "codex"], offlineCatalog),
+      null,
+    );
+    assert.equal(
+      resolveRuleTargetKind({ targetActorKind: "auto", targetModel: "custom/gw-v1" }, ["claude", "codex"], offlineCatalog),
+      "claude",
+    );
+    assert.equal(
+      resolveRuleTargetKind({ targetActorKind: "codex", targetModel: "gpt-5.3-codex" }, ["claude", "codex"], offlineCatalog),
+      "codex",
+    );
+
+    const warnings = findUnavailableRoutingRules({
+      rules: [
+        { id: "r-disabled", enabled: false, target_actor_kind: "pi", target_model: "gone" },
+        { id: "r-ok", enabled: true, target_actor_kind: "codex", target_model: "gpt-5.3-codex" },
+        { id: "r-offline-plat", enabled: true, name: "Pi fast", target_actor_kind: "pi", target_model: "pi-fast" },
+        { id: "r-unavail", enabled: true, name: "Codex o3", target_actor_kind: "codex", target_model: "o3" },
+        { id: "r-missing", enabled: true, name: "Removed", target_actor_kind: "claude", target_model: "old-claude" },
+      ],
+      modelsByKind: offlineCatalog,
+      availableKinds: ["claude", "codex"],
+    });
+    assert.deepEqual(
+      warnings.map((w) => [w.ruleId, w.reason]),
+      [
+        ["r-offline-plat", "platform_unavailable"],
+        ["r-unavail", "model_unavailable"],
+        ["r-missing", "model_not_in_catalog"],
+      ],
+    );
+
+    const sigBefore = catalogAvailabilitySignature(
+      { codex: [{ model_id: "o3", available: true, source: "cli_probe" }] },
+      ["codex"],
+    );
+    const sigAfter = catalogAvailabilitySignature(
+      { codex: [{ model_id: "o3", available: false, source: "cli_probe" }] },
+      ["codex"],
+    );
+    assert.notDeepEqual(sigBefore, sigAfter);
   });
 });
 

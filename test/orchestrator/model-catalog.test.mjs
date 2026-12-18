@@ -27,7 +27,10 @@ import {
   MODEL_PROBE_TIMEOUT_MS,
   configMtimeFingerprint,
   isCustomAnthropicGateway,
+  modelCatalogCacheFile,
   modelCatalogConfigPaths,
+  modelCatalogConfigPathsByKind,
+  modelCatalogConfigPathsForKind,
   modelCatalogHash,
   modelProbeTimeoutMs,
   parseCodexConfig,
@@ -1349,6 +1352,69 @@ describe("model-catalog — unified four-platform discovery & alias suppression 
         busted.results.claude.models.map((m) => m.model_id),
         ["deepseek-v4.1-flash-1017"],
       );
+    } finally {
+      rmSyncSafe(dir);
+    }
+  });
+
+  it("groups config paths by actor_kind and merges concurrent single-kind syncModelCatalog cache writes without clobbering (TP-0837)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-model-catalog-per-kind-"));
+    try {
+      const byKind = modelCatalogConfigPathsByKind(dir);
+      assert.ok(byKind.claude.some((p) => p.endsWith(join(".claude", "settings.json"))));
+      assert.ok(byKind.claude.some((p) => p.endsWith(join(".claude", "settings.local.json"))));
+      assert.deepEqual(byKind.codex, [join(dir, ".codex", "config.toml")]);
+      assert.ok(byKind.pi.some((p) => p.endsWith(join(".pi", "agent", "settings.json"))));
+      assert.deepEqual(byKind.antigravity, []);
+      assert.deepEqual(modelCatalogConfigPathsForKind(dir, "codex"), [join(dir, ".codex", "config.toml")]);
+      assert.deepEqual(modelCatalogConfigPaths(dir), Object.values(byKind).flat());
+
+      const stateDir = join(dir, "state");
+      mkdirSync(stateDir, { recursive: true });
+      mkdirSync(join(dir, ".claude"), { recursive: true });
+      mkdirSync(join(dir, ".codex"), { recursive: true });
+      writeFileSync(
+        join(dir, ".claude", "settings.json"),
+        JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://gw.example.com/v1", ANTHROPIC_MODEL: "claude-gw-1" } }),
+      );
+      writeFileSync(join(dir, ".codex", "config.toml"), 'model = "gpt-5.3-codex"\n');
+
+      const syncCalls = [];
+      const runAsync = async (_opts, _agent, args) => {
+        syncCalls.push(args);
+        await new Promise((r) => setTimeout(r, 15));
+        return { ok: true, data: { changed: true } };
+      };
+
+      const [claudeRes, codexRes] = await Promise.all([
+        syncModelCatalog({
+          stateDir,
+          home: dir,
+          env: {},
+          kinds: ["claude"],
+          installed: { claude: true },
+          observedModelsByKind: { claude: [] },
+          runAsync,
+        }),
+        syncModelCatalog({
+          stateDir,
+          home: dir,
+          env: {},
+          kinds: ["codex"],
+          installed: { codex: false },
+          observedModelsByKind: { codex: [] },
+          runAsync,
+        }),
+      ]);
+
+      assert.equal(claudeRes.synced, 1);
+      assert.deepEqual(claudeRes.changedKinds, ["claude"]);
+      assert.equal(codexRes.synced, 1);
+      assert.deepEqual(codexRes.changedKinds, ["codex"]);
+
+      const cache = JSON.parse(await import("node:fs").then((m) => m.readFileSync(modelCatalogCacheFile(stateDir), "utf8")));
+      assert.ok(cache.kinds.claude?.hash, "claude cache entry preserved after concurrent codex sync");
+      assert.ok(cache.kinds.codex?.hash, "codex cache entry preserved after concurrent claude sync");
     } finally {
       rmSyncSafe(dir);
     }

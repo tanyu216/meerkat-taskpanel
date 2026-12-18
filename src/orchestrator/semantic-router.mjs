@@ -40,6 +40,8 @@ import {
   LLM_ROUTING_MAX_REASON_CHARS,
   ROUTE_CACHE_MAX_ENTRIES,
   SEMANTIC_ROUTER_TIMEOUT_MS,
+  catalogAvailabilitySignature,
+  findUnavailableRoutingRules,
   isValidModelId,
   prefilterRoutingRules,
   resolveRuleTargetKind,
@@ -174,6 +176,7 @@ export function routeCacheKey({
   carriers = [],
   candidates = [],
   fallbackRule = null,
+  modelsByKind = null,
 }) {
   const cardId = String(card?.id ?? card?.identifier ?? "");
   const cardVersion =
@@ -191,6 +194,7 @@ export function routeCacheKey({
       ].sort()
     : [];
   const rulesDigest = computeRulesDigest(candidates, fallbackRule);
+  const catalogSignature = catalogAvailabilitySignature(modelsByKind, carriers);
   return createHash("sha256")
     .update(
       JSON.stringify({
@@ -202,6 +206,7 @@ export function routeCacheKey({
         assignee_kind: String(card?.assignee_kind ?? card?.assigneeKind ?? "").trim(),
         carriers: [...carriers],
         rules_digest: rulesDigest,
+        ...(catalogSignature === null ? {} : { catalog_signature: catalogSignature }),
       }),
     )
     .digest("hex");
@@ -987,6 +992,37 @@ export async function routeCardsBatch(input = {}) {
   if (items.length === 0) return results;
 
   const enabledRules = rules.filter((r) => r !== null && typeof r === "object" && r.enabled !== false && r.enabled !== 0);
+  // TP-0837 — emit explicit warn logs when any enabled routing rule points to an
+  // offline platform or unavailable model (never deleting or mutating user rules).
+  if (enabledRules.length > 0) {
+    let batchAvailable = null;
+    for (const entry of items) {
+      if (Array.isArray(entry?.availableKinds)) {
+        if (batchAvailable === null) batchAvailable = new Set();
+        for (const kind of entry.availableKinds) batchAvailable.add(kind);
+      }
+    }
+    const unavailable = findUnavailableRoutingRules({
+      rules: enabledRules,
+      modelsByKind,
+      availableKinds: batchAvailable,
+    });
+    for (const bad of unavailable) {
+      const label = bad.ruleName !== "" ? `${bad.ruleName} (${bad.ruleId})` : bad.ruleId;
+      log(
+        `llm routing: enabled rule ${label} targets unavailable model ${bad.targetActorKind}:${bad.targetModel} (${bad.reason}) — rule preserved, degrading fail-soft`,
+        {
+          level: "warn",
+          event: "routing_rule_model_unavailable",
+          ruleId: bad.ruleId,
+          ruleName: bad.ruleName,
+          targetActorKind: bad.targetActorKind,
+          targetModel: bad.targetModel,
+          reason: bad.reason,
+        },
+      );
+    }
+  }
   const cache = useCache && stateDir !== null ? readRouteCache(stateDir) : { version: 1, entries: [] };
   let cacheDirty = false;
   const pendingSemantic = [];
@@ -1053,6 +1089,7 @@ export async function routeCardsBatch(input = {}) {
       carriers: prefilter.carriers,
       candidates: prefilter.candidates,
       fallbackRule: prefilter.fallbackRule,
+      modelsByKind,
     });
     const preparedItem = {
       identifier,
@@ -1075,10 +1112,24 @@ export async function routeCardsBatch(input = {}) {
           cacheHit: true,
           modelsByKind,
         });
-        if (decision.ok) {
+        const cachedActorMatches =
+          cached.actor_kind === undefined ||
+          cached.actor_kind === null ||
+          (prefilter.carriers.includes(cached.actor_kind) && decision.actorKind === cached.actor_kind);
+        const cachedModelMatches =
+          cached.target_model === undefined ||
+          cached.target_model === null ||
+          decision.requestedModel === cached.target_model;
+        if (decision.ok && cachedActorMatches && cachedModelMatches) {
           cacheDirty = true;
           results.set(identifier, decision);
           continue;
+        }
+        // Evict stale cache entry whose target platform/model is no longer valid.
+        const staleIdx = cache.entries.findIndex((item) => item.key === cacheKey);
+        if (staleIdx !== -1) {
+          cache.entries.splice(staleIdx, 1);
+          cacheDirty = true;
         }
       }
     }
@@ -1202,6 +1253,8 @@ export async function routeCardsBatch(input = {}) {
               {
                 key: item.cacheKey,
                 rule_id: dec.rule_id === undefined ? null : dec.rule_id,
+                actor_kind: decision.actorKind ?? null,
+                target_model: decision.requestedModel ?? null,
                 reason: clipText(dec.reason ?? "", LLM_ROUTING_MAX_REASON_CHARS),
                 updated_at: now(),
               },

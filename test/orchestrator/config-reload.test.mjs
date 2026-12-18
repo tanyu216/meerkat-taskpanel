@@ -947,4 +947,125 @@ describe("orchestrator/config-reload — pool, question-lane, subscribe, daemon,
     assert.equal(opts.orphanIdleReapMs, 0);
     assert.equal(opts.maxOrphanRecoveries, 0);
   });
+
+  it("hot-reloads MEERKAT_TASKPANEL_MODEL_SYNC_MS and refreshes roles on AGENT_KIND_ORDER/ROLES_DIR reload (TP-0837)", async () => {
+    const dir = tempDir();
+    const cfg = join(dir, ".env.claude");
+    const rolesDirA = join(dir, "roles-a");
+    const rolesDirB = join(dir, "roles-b");
+    mkdirSync(join(rolesDirA, "dev"), { recursive: true });
+    writeFileSync(
+      join(rolesDirA, "dev", "role.json"),
+      JSON.stringify({ schema: "meerkat-role", id: "developer", agent: "Developer", lanes: ["worker"] }),
+    );
+    writeFileSync(join(rolesDirA, "dev", "SKILL.md"), "# Dev\n");
+    mkdirSync(join(rolesDirB, "ops"), { recursive: true });
+    writeFileSync(
+      join(rolesDirB, "ops", "role.json"),
+      JSON.stringify({ schema: "meerkat-role", id: "ops", agent: "Ops", lanes: ["worker"] }),
+    );
+    writeFileSync(join(rolesDirB, "ops", "SKILL.md"), "# Ops\n");
+
+    writeFileSync(
+      cfg,
+      [
+        "MEERKAT_TASKPANEL_MODEL_SYNC_MS=120000",
+        "MEERKAT_TASKPANEL_AGENT_KIND_ORDER=claude,codex,pi,antigravity",
+        `MEERKAT_TASKPANEL_ROLES_DIR=${rolesDirA}`,
+      ].join("\n") + "\n",
+    );
+
+    const baseEnv = { HOME: dir };
+    const opts = parseArgs(["--actor-kind", "claude", "--config", cfg], baseEnv);
+    assert.equal(opts.modelSyncMs, 120_000);
+    assert.equal(opts.kindOrder, "claude,codex,pi,antigravity");
+    assert.equal(opts.rolesDir, rolesDirA);
+
+    const events = [];
+    const reloadedBatches = [];
+    const manager = createSupervisorConfigManager({
+      opts,
+      env: baseEnv,
+      log: (_line, meta) => events.push(meta?.event ?? null),
+      intervalMs: 15,
+      onKindReload: ({ changed }) => reloadedBatches.push(changed),
+    });
+    track(() => manager.stop());
+
+    // Valid hot reload updates modelSyncMs, kindOrder, and rolesDir atomically
+    writeAndBump(
+      cfg,
+      [
+        "MEERKAT_TASKPANEL_MODEL_SYNC_MS=45000",
+        "MEERKAT_TASKPANEL_AGENT_KIND_ORDER=codex,claude,pi,antigravity",
+        `MEERKAT_TASKPANEL_ROLES_DIR=${rolesDirB}`,
+      ].join("\n") + "\n",
+    );
+    await waitFor(
+      () =>
+        opts.modelSyncMs === 45_000 &&
+        opts.kindOrder === "codex,claude,pi,antigravity" &&
+        opts.rolesDir === rolesDirB,
+    );
+    assert.ok(reloadedBatches.some((c) => c.includes("MEERKAT_TASKPANEL_MODEL_SYNC_MS")));
+    assert.ok(reloadedBatches.some((c) => c.includes("MEERKAT_TASKPANEL_AGENT_KIND_ORDER")));
+    assert.ok(reloadedBatches.some((c) => c.includes("MEERKAT_TASKPANEL_ROLES_DIR")));
+
+    // Invalid negative MEERKAT_TASKPANEL_MODEL_SYNC_MS is rejected atomically
+    writeAndBump(cfg, "MEERKAT_TASKPANEL_MODEL_SYNC_MS=-100\n");
+    await waitFor(() => events.includes("config_reload_failed"));
+    assert.equal(opts.modelSyncMs, 45_000, "invalid modelSyncMs preserves last valid value");
+
+    // Verify runDaemon also emits role_catalog_changed and triggers syncRoleCatalog on AGENT_KIND_ORDER reload
+    const daemonDir = tempDir();
+    const daemonCfg = join(daemonDir, ".env.claude");
+    writeFileSync(
+      daemonCfg,
+      [
+        "MEERKAT_TASKPANEL_CONTINUE=no",
+        "MEERKAT_TASKPANEL_AGENT_KIND_ORDER=claude,codex",
+        `MEERKAT_TASKPANEL_ROLES_DIR=${rolesDirA}`,
+      ].join("\n") + "\n",
+    );
+    const daemonOpts = parseArgs(
+      ["--actor-kind", "claude", "--config", daemonCfg, "--state", join(daemonDir, "supervisor.state.json")],
+      { HOME: daemonDir },
+    );
+    const daemonLogs = [];
+    const roleSyncCalls = [];
+    const controller = new AbortController();
+    const daemonPromise = runDaemon(
+      daemonOpts,
+      { HOME: daemonDir },
+      (line, meta) => daemonLogs.push({ line, meta }),
+      {
+        signal: controller.signal,
+        exit: () => {},
+        runPing: async () => 0,
+        configWatchIntervalMs: 15,
+        syncRoleCatalog: async ({ roleSet }) => {
+          roleSyncCalls.push(roleSet.roles.map((r) => r.agent));
+          return { ok: true };
+        },
+      },
+    );
+    track(() => controller.abort());
+
+    writeAndBump(
+      daemonCfg,
+      [
+        "MEERKAT_TASKPANEL_CONTINUE=no",
+        "MEERKAT_TASKPANEL_AGENT_KIND_ORDER=codex,claude",
+        `MEERKAT_TASKPANEL_ROLES_DIR=${rolesDirB}`,
+      ].join("\n") + "\n",
+    );
+    await waitFor(() => roleSyncCalls.length >= 1);
+    assert.deepEqual(roleSyncCalls[0], ["Ops"]);
+    assert.ok(
+      daemonLogs.some((e) => e.meta?.event === "role_catalog_changed" && e.meta?.reason === "config_reloaded"),
+      "runDaemon logs structured role_catalog_changed on config reload",
+    );
+    controller.abort();
+    await daemonPromise;
+  });
 });

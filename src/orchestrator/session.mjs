@@ -75,7 +75,7 @@ import {
   removeInterruptRequest,
 } from "./interrupts.mjs";
 import { createKindPool, invokeResumeRejected } from "./kind-session.mjs";
-import { syncModelCatalog } from "./model-catalog.mjs";
+import { createRuntimeWatcher } from "./runtime-watch.mjs";
 import { agentPaths } from "./options.mjs";
 import {
   ORPHAN_RECOVERY_ACTION,
@@ -245,6 +245,7 @@ import {
   DEFAULT_CPU_PAUSE_PCT,
   DEFAULT_DISK_PAUSE_FREE_GB,
   DEFAULT_DISK_RESUME_FREE_GB,
+  DEFAULT_MODEL_SYNC_MS,
   DELIVERY_OUTCOME,
   DISPATCH_REJECT_REASON,
   ENOSPC_PROBE_BACKOFF_MS,
@@ -483,6 +484,9 @@ export function poolStatus(input = {}) {
     ...(Number.isInteger(value.pendingSettlements)
       ? { pendingSettlements: value.pendingSettlements }
       : {}),
+    ...(value.runtimeWatch && typeof value.runtimeWatch === "object"
+      ? { runtimeWatch: value.runtimeWatch }
+      : {}),
   };
 }
 
@@ -693,6 +697,9 @@ export function createSessionPool(input = {}) {
   if (stateRead.error !== null) log(`session: ${stateRead.error} — starting from empty state`);
   let ledger = readLedger(stateDir).value;
   const kindPools = new Map();
+  const kindGenerations = new Map();
+  let runtimeWatchSnapshot = null;
+  let lastRecycle = null;
   const injectedKindPool = input.kindPool ?? null;
   const injectedKindPools = input.kindPools instanceof Map ? input.kindPools : new Map();
   const kindPoolFactory =
@@ -2443,6 +2450,15 @@ export function createSessionPool(input = {}) {
         lastCode: enospcCircuit.lastCode,
       },
       pendingSettlements: pendingSettlements.size,
+      ...(runtimeWatchSnapshot !== null || kindGenerations.size > 0 || lastRecycle !== null
+        ? {
+            runtimeWatch: {
+              ...(runtimeWatchSnapshot ?? {}),
+              kindGenerations: Object.fromEntries(kindGenerations),
+              ...(lastRecycle !== null ? { lastRecycle } : {}),
+            },
+          }
+        : {}),
       projects,
     };
     const written = writeJsonFile(sessionsFile(stateDir), next, storeFs);
@@ -2997,6 +3013,23 @@ export function createSessionPool(input = {}) {
     if (entry !== null && requested !== null && entry.actorKind !== undefined && entry.actorKind !== requested) {
       log(`session: ${key} moved from ${entry.actorKind} to ${requested} — starting a fresh conversation`);
       await closeEntry(entry, { dropSession: true });
+      entry = null;
+    }
+    // TP-0837 — if a config change marked this session for recycle and it is now
+    // idle, close it gracefully (keeping resume id for ADR 0055 same-round resume)
+    // so the next turn starts on a fresh process/server carrying the new config.
+    if (entry !== null && entry.recycleAfterTurn !== null && entry.recycleAfterTurn !== undefined && entry.busy !== true) {
+      const pending = entry.recycleAfterTurn;
+      entry.recycleAfterTurn = null;
+      await closeEntry(entry, { dropSession: false });
+      log(`session: recycled ${key} before dispatch (${pending.reason})`, {
+        level: "info",
+        event: "session_recycled_after_turn",
+        actorKind: entry.actorKind ?? opts.actorKind ?? "claude",
+        key,
+        reason: pending.reason,
+        generation: pending.generation,
+      });
       entry = null;
     }
     if (entry !== null && isWorkerKey(key) && entry.worker !== undefined) {
@@ -3659,6 +3692,7 @@ export function createSessionPool(input = {}) {
     ensureSession,
     closeEntry,
     ensureOpener,
+    onEntryIdle: (entry) => maybeRecycleEntry(entry),
     questionOutcome,
     routeOutcome,
     triageOutcome,
@@ -5447,6 +5481,7 @@ export function createSessionPool(input = {}) {
       } finally {
         releaseDispatch(jobs[index]);
       }
+      await maybeRecycleEntry(jobs[index].entry);
     }
     ledger = prune(ledger, { now: now() });
     writeLedgerState();
@@ -5470,6 +5505,9 @@ export function createSessionPool(input = {}) {
             } finally {
               releaseDispatch(job);
             }
+          })
+          .then(async () => {
+            await maybeRecycleEntry(job.entry);
           })
           .catch((err) => {
             log(
@@ -5501,6 +5539,165 @@ export function createSessionPool(input = {}) {
   }
 
   const evictSkipReasons = new Map();
+
+  /**
+   * Close a session that was marked `recycleAfterTurn` once its turn finishes
+   * and no settlement is pending, keeping `sessionId` (`dropSession: false`) so
+   * ADR 0055 same-round resume semantics stay intact on the fresh process.
+   */
+  async function maybeRecycleEntry(entry) {
+    if (!entry || entry.recycleAfterTurn === null || entry.recycleAfterTurn === undefined) {
+      return false;
+    }
+    if (sessions.get(entry.key) !== entry) {
+      entry.recycleAfterTurn = null;
+      return false;
+    }
+    if (entry.busy === true || inFlightKeys.has(entry.key)) return false;
+    if (pendingSettlementKeys().includes(entry.key)) return false;
+    if (isWorkerKey(entry.key) && entry.worker?.status === SESSION_STATUS.RUNNING) return false;
+
+    const pending = entry.recycleAfterTurn;
+    entry.recycleAfterTurn = null;
+    await closeEntry(entry, { dropSession: false });
+    log(`session: recycled ${entry.key} after turn completed (${pending.reason})`, {
+      level: "info",
+      event: "session_recycled_after_turn",
+      actorKind: entry.actorKind ?? opts.actorKind ?? "claude",
+      key: entry.key,
+      reason: pending.reason,
+      generation: pending.generation,
+    });
+    return true;
+  }
+
+  /**
+   * Drain-on-config-change for one platform (`actorKind`):
+   *   1. Bump the platform's config generation and detach/evict idle JSON-RPC
+   *      servers in its `KindPool` so new turns spawn fresh processes.
+   *   2. Immediately and gracefully close idle worker/director sessions for
+   *      that `actorKind` (`dropSession: false`, preserving same-round resume).
+   *   3. Never interrupt or kill in-flight turns; mark busy entries with
+   *      `recycleAfterTurn` so they close cleanly as soon as the turn settles.
+   *
+   * @param {string} actorKind
+   * @param {{reason?: string}} [options]
+   */
+  async function invalidateKind(actorKind, options = {}) {
+    const targetKind = typeof actorKind === "string" ? actorKind.trim() : "";
+    if (targetKind === "") {
+      return {
+        ok: false,
+        actorKind: targetKind,
+        generation: 0,
+        closedSessions: 0,
+        drainingSessions: 0,
+        serversClosed: 0,
+        serversDraining: 0,
+      };
+    }
+    const reason = typeof options.reason === "string" && options.reason !== "" ? options.reason : "config_changed";
+    const generation = (kindGenerations.get(targetKind) ?? 0) + 1;
+    kindGenerations.set(targetKind, generation);
+
+    let serversClosed = 0;
+    let serversDraining = 0;
+    const targetPools = new Set();
+    if (kindPools.has(targetKind)) targetPools.add(kindPools.get(targetKind));
+    if (injectedKindPools.has(targetKind)) targetPools.add(injectedKindPools.get(targetKind));
+    if (
+      injectedKindPool !== null &&
+      (injectedKindPool.actorKind === undefined || injectedKindPool.actorKind === targetKind)
+    ) {
+      targetPools.add(injectedKindPool);
+    }
+
+    for (const targetPool of targetPools) {
+      if (typeof targetPool?.invalidate !== "function") continue;
+      try {
+        const res = await targetPool.invalidate({
+          reason,
+          closeIdleSessions: false,
+          autoCloseDraining: false,
+        });
+        serversClosed += Number(res?.serversClosed ?? 0);
+        serversDraining += Number(res?.serversDraining ?? 0);
+      } catch (err) {
+        log(`session: kind pool invalidate failed for ${targetKind}: ${err?.message ?? String(err)}`, {
+          level: "warn",
+          event: "pool_invalidate_failed",
+          actorKind: targetKind,
+          reason,
+        });
+      }
+    }
+
+    const deferredKeys = new Set(pendingSettlementKeys());
+    let closedSessions = 0;
+    let drainingSessions = 0;
+    for (const entry of [...sessions.values()]) {
+      const entryKind = entry.actorKind ?? opts.actorKind ?? "claude";
+      if (entryKind !== targetKind) continue;
+      const isBusy =
+        entry.busy === true ||
+        inFlightKeys.has(entry.key) ||
+        deferredKeys.has(entry.key) ||
+        (isWorkerKey(entry.key) && entry.worker?.status === SESSION_STATUS.RUNNING);
+      if (isBusy) {
+        entry.recycleAfterTurn = { reason, generation, markedAt: nowIso(now) };
+        drainingSessions += 1;
+        continue;
+      }
+      entry.recycleAfterTurn = null;
+      await closeEntry(entry, { dropSession: false });
+      closedSessions += 1;
+    }
+
+    // Closing idle sessions on a draining JSON-RPC server may have evicted it already.
+    if (serversDraining > 0 && drainingSessions === 0) {
+      serversClosed += serversDraining;
+      serversDraining = 0;
+    }
+
+    lastRecycle = {
+      actorKind: targetKind,
+      reason,
+      generation,
+      at: nowIso(now),
+      closedSessions,
+      drainingSessions,
+      serversClosed,
+      serversDraining,
+    };
+
+    const touched = closedSessions + drainingSessions + serversClosed + serversDraining;
+    log(
+      `session: invalidated ${targetKind} (reason=${reason}, gen=${generation}) — ` +
+        `closed=${closedSessions}, draining=${drainingSessions}, ` +
+        `serversClosed=${serversClosed}, serversDraining=${serversDraining}`,
+      {
+        level: touched > 0 ? "info" : "debug",
+        event: "pool_kind_invalidated",
+        actorKind: targetKind,
+        reason,
+        generation,
+        closedSessions,
+        drainingSessions,
+        serversClosed,
+        serversDraining,
+      },
+    );
+    persistState();
+    return {
+      ok: true,
+      actorKind: targetKind,
+      generation,
+      closedSessions,
+      drainingSessions,
+      serversClosed,
+      serversDraining,
+    };
+  }
 
   async function evictIdle() {
     const deferredKeys = new Set(pendingSettlementKeys());
@@ -5539,6 +5736,10 @@ export function createSessionPool(input = {}) {
           continue;
         }
         evictSkipReasons.delete(entry.key);
+        if (entry.recycleAfterTurn !== null && entry.recycleAfterTurn !== undefined) {
+          await maybeRecycleEntry(entry);
+          continue;
+        }
         const dir = entry.worker?.worktree ?? entry.cwd;
         const age = now() - Date.parse(String(entry.startedAt));
         const idle = now() - Date.parse(String(entry.lastUsedAt));
@@ -5578,6 +5779,10 @@ export function createSessionPool(input = {}) {
         continue;
       }
       // A non-card key is a director lane: the key is its directory.
+      if (entry.recycleAfterTurn !== null && entry.recycleAfterTurn !== undefined) {
+        await maybeRecycleEntry(entry);
+        continue;
+      }
       const dir = entry.key;
       const age = now() - Date.parse(String(entry.startedAt));
       const idle = now() - Date.parse(String(entry.lastUsedAt));
@@ -6551,6 +6756,20 @@ export function createSessionPool(input = {}) {
     async evictIdle() {
       return evictIdle();
     },
+    /** TP-0837 — drain-on-config-change recycling for one actor kind. */
+    async invalidateKind(actorKind, options = {}) {
+      return invalidateKind(actorKind, options);
+    },
+    /** TP-0837 — update the persisted runtime-watch observability snapshot. */
+    setRuntimeWatchSnapshot(snapshot) {
+      runtimeWatchSnapshot =
+        snapshot && typeof snapshot === "object" ? { ...snapshot } : null;
+      persistState();
+    },
+    /** TP-0837 — current per-kind config generations. */
+    kindGenerations() {
+      return Object.fromEntries(kindGenerations);
+    },
     /** TP-0799 — scan for and reap leaked or untracked orphaned agent child processes. */
     async scanOrphans() {
       return scanOrphans();
@@ -6605,6 +6824,11 @@ export function createSessionPool(input = {}) {
           lastCode: enospcCircuit.lastCode,
         },
         diskGate: { ...lastDiskGate },
+        runtimeWatch: {
+          ...(runtimeWatchSnapshot ?? {}),
+          kindGenerations: Object.fromEntries(kindGenerations),
+          lastRecycle,
+        },
       };
     },
   };
@@ -6830,13 +7054,49 @@ export async function runSession(opts, deps = {}) {
   };
   armPollTimers(currentPollMs);
 
+  // TP-0837 / ADR 0055 — real-time watcher for per-kind local LLM config files,
+  // Agent CLI availability, Role Skills changes, and configurable slow-path
+  // model catalog fallback (e.g. antigravity), wired to pool drain-on-config-change.
+  let runtimeWatch = null;
+  const shouldWatchRuntime =
+    deps.watchRuntime !== false && (deps.syncModels === true || deps.watchRuntime === true);
+  if (shouldWatchRuntime) {
+    const stateDir = dirname(String(opts.state));
+    const configuredModelSyncMs =
+      deps.modelCatalogSyncMs !== undefined && deps.modelCatalogSyncMs !== null
+        ? Number(deps.modelCatalogSyncMs)
+        : Number(opts.modelSyncMs ?? DEFAULT_MODEL_SYNC_MS);
+    runtimeWatch = createRuntimeWatcher({
+      opts,
+      stateDir,
+      home,
+      env: deps.env ?? opts?.rawEnv ?? process.env,
+      bins: deps.bins,
+      log,
+      now: deps.now,
+      watchIntervalMs: deps.runtimeWatchIntervalMs ?? opts?.runtimeWatchIntervalMs,
+      debounceMs: deps.runtimeWatchDebounceMs ?? opts?.runtimeWatchDebounceMs,
+      modelSyncMs: configuredModelSyncMs,
+      syncModels: deps.syncModels === true,
+      syncRoles: deps.syncRoles !== false,
+      initialSync: deps.initialModelSync !== false,
+      slowPathKinds: deps.slowPathKinds,
+      probeAvailableKinds: deps.probeAvailableKinds,
+      syncModelCatalogFn: deps.syncModelCatalog,
+      syncRoleCatalogFn: deps.syncRoleCatalog,
+      readRoutingRulesFn: deps.readRoutingRules,
+      onInvalidateKind: (kind, info) => pool.invalidateKind(kind, info),
+      onSnapshot: (snapshot) => pool.setRuntimeWatchSnapshot(snapshot),
+    });
+  }
+
   const configWatch = createSupervisorConfigManager({
     opts,
     env: deps.env ?? opts?.rawEnv ?? process.env,
     processEnv: deps.processEnv,
     log,
     intervalMs: deps.configWatchIntervalMs ?? opts?.configWatchIntervalMs,
-    onKindReload: ({ opts: updated }) => {
+    onKindReload: ({ opts: updated, changed }) => {
       if (stopping) return;
       const nextPollMs = Math.max(50, Number(updated.sessionPollMs ?? SESSION_DEFAULTS.pollMs));
       if (nextPollMs !== currentPollMs) {
@@ -6844,6 +7104,7 @@ export async function runSession(opts, deps = {}) {
         armPollTimers(currentPollMs);
         log(`session: rescheduled poll clocks to ${currentPollMs}ms`);
       }
+      runtimeWatch?.onConfigReload({ changed });
     },
   });
   // TP-0799 — periodic runtime orphan-child scan clock.
@@ -6862,22 +7123,7 @@ export async function runSession(opts, deps = {}) {
       });
   }, orphanScanCadenceMs);
   orphanScanInterval.unref?.();
-  // ADR 0055 §4.1 — low-frequency background CLI model catalog probe & sync.
-  // Never blocks poll or turns; enabled by supervisor entry (`deps.syncModels === true`).
-  let modelCatalogInterval = null;
-  if (deps.syncModels === true && opts.dryRun !== true) {
-    const modelSyncMs = Math.max(60_000, Number(deps.modelCatalogSyncMs ?? 10 * 60_000));
-    const stateDir = dirname(String(opts.state));
-    const runModelSync = () => {
-      if (stopping) return;
-      void syncModelCatalog({ opts, stateDir, home, minIntervalMs: modelSyncMs, log }).catch((err) =>
-        log(`model catalog: background sync failed: ${err?.message ?? String(err)}`, { level: "warn" }),
-      );
-    };
-    runModelSync();
-    modelCatalogInterval = setInterval(runModelSync, modelSyncMs);
-    modelCatalogInterval.unref?.();
-  }
+  runtimeWatch?.start();
   // TP-0277 — the dead-row clock. It is armed only after the startup reattach
   // and post-drain pass have finished (inside the startup IIFE below), so it
   // never races the pass that owns the same rows. The pass is synchronous and
@@ -6949,13 +7195,13 @@ export async function runSession(opts, deps = {}) {
       // bound is abandoned: a restart must not wait out a 30-minute turn.
       stopping = true;
       configWatch.stop();
+      runtimeWatch?.stop();
       if (interval !== null) clearInterval(interval);
       if (questionInterval !== null) clearInterval(questionInterval);
       if (interruptInterval !== null) clearInterval(interruptInterval);
       if (deliveryInterval !== null) clearInterval(deliveryInterval);
       clearInterval(orphanScanInterval);
       clearInterval(heartbeat);
-      if (modelCatalogInterval !== null) clearInterval(modelCatalogInterval);
       // The dead-row clock is armed asynchronously after reattach; it may still
       // be null here, and `stopping` keeps the startup IIFE from arming it late.
       clearInterval(deadRowInterval);
@@ -6969,6 +7215,7 @@ export async function runSession(opts, deps = {}) {
         drainInFlight(inFlightDrain, drainMs),
         drainInFlight(inFlightDeliveries, drainMs),
         drainInFlight(inFlightOrphanScan, drainMs),
+        ...(runtimeWatch !== null ? [runtimeWatch.drain(drainMs)] : []),
       ]);
       if (drained.includes(false)) {
         log(`session: an in-flight pass outlived ${drainMs}ms — stopping anyway`, {
