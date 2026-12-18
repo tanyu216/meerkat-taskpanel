@@ -2063,7 +2063,7 @@ export function holdTask(ctx, input) {
   return transaction(
     ctx.db,
     () => {
-      moveStatus(ctx, {
+      const moved = moveStatus(ctx, {
         id: input.id,
         to: STATUS.BLOCKED,
         blockedReason,
@@ -2079,10 +2079,15 @@ export function holdTask(ctx, input) {
           actor: input.actor,
         });
       }
+      // `updateTask` replaces `meta` wholesale; read the post-move row inside
+      // this transaction and merge so existing keys (`review_scope`,
+      // `landing_resolution_ref`, `target`, `acceptance`, …) are preserved.
+      const current = ctx.repos.tasks.get(input.id) ?? moved;
       return updateTask(ctx, {
         id: input.id,
         patch: {
           meta: {
+            ...(current.meta ?? {}),
             loop_hold_code: code,
             loop_hold_at: holdAt,
           },
@@ -2225,9 +2230,12 @@ export function settleReview(ctx, input) {
       }
 
       if (hasMeta) {
+        // `updateTask` replaces `meta` wholesale; merge the settlement keys
+        // over `current.meta` so existing metadata (`acceptance`, `target`,
+        // `flow`, `stage_handoff`, …) survives settlement intact.
         updateTask(ctx, {
           id: input.id,
-          patch: { meta },
+          patch: { meta: { ...(current.meta ?? {}), ...meta } },
           actor: input.actor,
         });
       }
