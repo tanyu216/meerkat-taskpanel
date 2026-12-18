@@ -866,6 +866,7 @@ loop finally parks takes the code onto `meta.loop_hold_code`, which `taskctl doc
 | `WORKER_SESSION_UNRESTORABLE` | the card's worker session could not be restored; the recovery bound parked it |
 | `REVIEW_SESSION_UNRESTORABLE` | the card's reviewer session could not be restored |
 | `STALE_CLAIM_EXHAUSTED` | a dead row whose attempt bound ran out before a live owner appeared |
+| `ORPHAN_RECOVERY_EXHAUSTED` | an orphaned zombie session exceeded its per-card automatic recovery cap and escalated to `blocked` (`decision`) |
 | `CLAIM_IDENTITY_MISSING` | nobody can claim it: no scan/default identity, or an unreadable patrol age |
 | `REVIEW_UNASSIGNED` | an unassigned review card has no reviewer to run it |
 | `ASSIGNEE_HUMAN` | a person owns the card; the loop never claims or re-routes it |
