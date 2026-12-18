@@ -477,6 +477,8 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     questions,
     pending_acceptance: pendingAcceptance,
     pending_intake: pendingIntake,
+    orphaned_children: supervisor.orphaned_children ?? null,
+    leaked_processes: Number(supervisor.orphaned_children?.leaked_processes ?? 0),
     orphan_recovery: orphanRecovery,
     dispatch,
     errors,
@@ -565,6 +567,24 @@ function humanReport(result) {
   lines.push(`pending intake: ${result.pending_intake.length}`);
   for (const request of result.pending_intake) {
     lines.push(`  ${request.id} [${request.project}] ${request.text}`);
+  }
+  const leakedProcesses = Number(
+    result.leaked_processes ?? result.orphaned_children?.leaked_processes ?? 0,
+  );
+  if (
+    result.supervisor?.pool?.live === true ||
+    leakedProcesses > 0 ||
+    (result.orphaned_children?.total ?? 0) > 0
+  ) {
+    lines.push(
+      `leaked processes: ${leakedProcesses} ` +
+        `(live children ${result.orphaned_children?.live_children ?? 0}, ` +
+        `running sessions ${result.orphaned_children?.running_sessions ?? 0}` +
+        ((result.orphaned_children?.total ?? 0) > 0
+          ? `, orphaned ${result.orphaned_children.total}`
+          : "") +
+        ")",
+    );
   }
   if ((result.orphan_recovery?.total_events ?? 0) > 0) {
     const rec = result.orphan_recovery;
