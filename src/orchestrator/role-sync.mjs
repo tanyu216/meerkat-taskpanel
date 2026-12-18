@@ -23,7 +23,7 @@
 import { BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { buildRoleCatalog } from "../foundation/role-catalog.mjs";
 
-import { runCli } from "./runtime.mjs";
+import { runCli, runCliAsync } from "./runtime.mjs";
 
 /**
  * The document a sync publishes. Pure, so the shape can be asserted without a
@@ -62,6 +62,44 @@ export function syncRoleCatalog({ opts, roleSet, log = () => {}, run = runCli, n
   if (!result.ok) {
     log(`role catalog: sync failed (${result.error ?? UNKNOWN_VALUE})`);
     return { ok: false, error: result.error ?? UNKNOWN_VALUE };
+  }
+  return { ok: true, data: result.data };
+}
+
+/**
+ * Non-blocking variant of `syncRoleCatalog` for background supervisor watchers
+ * so role catalog updates never stall the event loop or active turns.
+ *
+ * @param {{
+ *   opts: object,
+ *   roleSet: object,
+ *   log?: (line: string, meta?: object) => void,
+ *   runAsync?: typeof runCliAsync,
+ *   timeoutMs?: number,
+ *   now?: Date,
+ * }} input
+ * @returns {Promise<{ok: boolean, skipped?: string, data?: object, error?: string}>}
+ */
+export async function syncRoleCatalogAsync({
+  opts,
+  roleSet,
+  log = () => {},
+  runAsync = runCliAsync,
+  timeoutMs = 10_000,
+  now = new Date(),
+}) {
+  if (opts?.dryRun === true) return { ok: true, skipped: "dry-run" };
+
+  const payload = roleCatalogPayload(roleSet, now);
+  const result = await runAsync(
+    opts,
+    BOARD_ACTOR_ID,
+    ["role", "sync", "--file", "-"],
+    { input: JSON.stringify(payload), actorKind: SYSTEM_KIND, timeoutMs },
+  );
+  if (!result?.ok) {
+    log(`role catalog: sync failed (${result?.error ?? UNKNOWN_VALUE})`, { level: "warn" });
+    return { ok: false, error: result?.error ?? UNKNOWN_VALUE };
   }
   return { ok: true, data: result.data };
 }

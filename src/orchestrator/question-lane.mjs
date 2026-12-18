@@ -92,6 +92,7 @@ export function createQuestionLane(deps) {
     noteTriageFailed,
     holdEvolutionNoPlan,
     parkCard,
+    onEntryIdle = null,
   } = deps;
 
   const readProjectConcurrency =
@@ -359,6 +360,7 @@ export function createQuestionLane(deps) {
           );
         }
         answered += completedSettled;
+        if (typeof onEntryIdle === "function") await onEntryIdle(entry);
         continue;
       }
       const failedIds = [];
@@ -400,6 +402,8 @@ export function createQuestionLane(deps) {
       );
       if (/closed|exited|spawn error|timed out/.test(String(outcome?.error ?? "")) || outcome?.timedOut === true) {
         await closeEntry(entry, { dropSession: false });
+      } else if (typeof onEntryIdle === "function") {
+        await onEntryIdle(entry);
       }
     }
     return answered;

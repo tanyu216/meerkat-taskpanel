@@ -10,9 +10,11 @@
  */
 
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
 
-import { cleanupTempDirs, closedPortUrl, dataOf, runCli, withCli } from "./helpers/cli-harness.mjs";
+import { cleanupTempDirs, closedPortUrl, dataOf, makeTempDir, runCli, withCli } from "./helpers/cli-harness.mjs";
 
 after(cleanupTempDirs);
 
@@ -75,5 +77,29 @@ describe("cli/board — a live board", () => {
     assert.equal(runtime.url, dead);
     assert.equal(runtime.running, false);
     assert.equal(runtime.pointer, null);
+  });
+
+  it("prints human output for a live board and notes a stale pointer with no URL", async () => {
+    await withCli(async ({ runNoUrl }) => {
+      const human = runNoUrl(["board"]);
+      assert.equal(human.status, 0, human.stderr);
+      assert.match(human.stdout, /^board: running$/m);
+      assert.match(human.stdout, /url:/);
+      assert.match(human.stdout, /pid:/);
+      assert.match(human.stdout, /pointer:/);
+    });
+
+    const dir = makeTempDir("meerkat-board-stale-");
+    const pointerPath = join(dir, "runtime.json");
+    writeFileSync(pointerPath, JSON.stringify({ pid: 99999999, dataDir: dir }));
+    const stale = runCli(["board", "--json"], {
+      noIdentity: true,
+      env: { TASKD_RUNTIME_POINTER: pointerPath, TASKD_DATA_DIR: dir, TASKD_NO_AUTOSTART: "1" },
+    });
+    assert.equal(stale.status, 0, stale.stderr);
+    const runtime = dataOf(stale).runtime;
+    assert.equal(runtime.running, false);
+    assert.match(runtime.note, /names no board URL/);
+    assert.match(runtime.note, /stale pointer/);
   });
 });

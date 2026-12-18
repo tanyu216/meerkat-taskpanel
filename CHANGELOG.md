@@ -7,6 +7,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-18
+
+### Added
+
+- **orchestrator:** real-time agent/model monitoring and drain-on-config-change recycling (TP-0837)
+
+### Fixed
+
+- **orchestrator:** use SUPERVISOR_VERDICT.ABSENT in runtime-watch statSignature
+- **orchestrator:** update loop-state tests, llm-routing auto coverage, and mixed-server draining counts (TP-0837)
+- **core:** merge existing task meta in holdTask and settleReview (TP-0839)
+
 ## [0.5.3] - 2026-12-18
 
 ### Fixed
@@ -813,5 +825,6 @@ First public release.
 [0.5.1]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.1
 [0.5.2]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.2
 [0.5.3]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.3
-[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.5.3...HEAD
+[0.5.4]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.4
+[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.5.4...HEAD
 [0.1.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.1.0

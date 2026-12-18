@@ -5285,6 +5285,117 @@ describe("commands/tasks — atomic holdTask and releaseTask (Phase 6A)", () => 
     });
   });
 
+  it("holdTask preserves existing Delta review meta and acceptance without overwriting (TP-0839)", async () => {
+    await board(async ({ commands }) => {
+      const original = commands.createTask({
+        projectId: "proj",
+        title: "Original work card",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        acceptanceMode: "auto",
+        meta: {
+          acceptance: ["keeps original acceptance"],
+          target: "src/module",
+          flow: "B",
+        },
+        actor: AGENT,
+      });
+      commands.claim({ id: original.id, actor: AGENT });
+      commands.deliver({
+        taskId: original.id,
+        report: report({
+          acceptance: [{ text: "keeps original acceptance", status: "met", note: "verified (evidence[1])" }],
+        }),
+        actor: AGENT,
+      });
+
+      const deltaMeta = {
+        review_scope: "merge_resolution",
+        landing_resolution_ref: "PROJ-0099",
+        landing_resolution_round: "1",
+        review_lane: "lane/PROJ-0099",
+        review_base_sha: "1111111",
+        review_target_sha: "2222222",
+        flow: "B",
+        target: "src/module",
+      };
+      const review = commands.createTask({
+        projectId: "proj",
+        title: "Delta review card",
+        reviewOf: original.identifier,
+        reviewRound: 1,
+        assignee: "reviewer",
+        assigneeKind: "agent",
+        meta: deltaMeta,
+        actor: { kind: "system", id: "Board" },
+      });
+      commands.claim({ id: review.id, actor: { kind: "agent", id: "reviewer" } });
+
+      const held = commands.holdTask({
+        id: review.id,
+        code: "agent_no_delivery",
+        blockedReason: "resource",
+        body: "Reviewer exited without delivering.",
+        holdAt: "2026-12-18T10:00:00.000Z",
+        actor: { kind: "system", id: "Board" },
+      });
+
+      assert.equal(held.status, "blocked");
+      assert.equal(held.meta.loop_hold_code, "agent_no_delivery");
+      assert.equal(held.meta.loop_hold_at, "2026-12-18T10:00:00.000Z");
+      assert.equal(held.meta.review_of, original.identifier);
+      assert.equal(held.meta.review_round, 1);
+      for (const [k, v] of Object.entries(deltaMeta)) {
+        assert.equal(held.meta[k], v, `delta review meta.${k} must survive holdTask`);
+      }
+
+      // Release and hold a second time: loop_hold_* updates while delta meta stays intact.
+      commands.moveStatus({ id: review.id, to: "todo", actor: HUMAN });
+      commands.claim({ id: review.id, actor: { kind: "agent", id: "reviewer" } });
+      const heldAgain = commands.holdTask({
+        id: review.id,
+        code: "retry_exhausted",
+        blockedReason: "resource",
+        holdAt: "2026-12-18T10:30:00.000Z",
+        actor: { kind: "system", id: "Board" },
+      });
+      assert.equal(heldAgain.meta.loop_hold_code, "retry_exhausted");
+      assert.equal(heldAgain.meta.loop_hold_at, "2026-12-18T10:30:00.000Z");
+      for (const [k, v] of Object.entries(deltaMeta)) {
+        assert.equal(heldAgain.meta[k], v, `delta review meta.${k} must survive a second holdTask`);
+      }
+
+      // Regular task carrying frozen meta.acceptance + custom meta keys survives holdTask cleanly.
+      const regular = commands.createTask({
+        projectId: "proj",
+        title: "Card with acceptance and custom meta",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        meta: {
+          acceptance: ["first criterion", "second criterion"],
+          target: "src/core",
+          stage_handoff: "required",
+          custom_flag: "keep",
+        },
+        actor: AGENT,
+      });
+      commands.claim({ id: regular.id, actor: AGENT });
+      const heldRegular = commands.holdTask({
+        id: regular.id,
+        code: "HANDOFF_FAILED",
+        blockedReason: "resource",
+        holdAt: "2026-12-18T11:00:00.000Z",
+        actor: { kind: "system", id: "Board" },
+      });
+      assert.deepEqual(heldRegular.meta.acceptance, ["first criterion", "second criterion"]);
+      assert.equal(heldRegular.meta.target, "src/core");
+      assert.equal(heldRegular.meta.stage_handoff, "required");
+      assert.equal(heldRegular.meta.custom_flag, "keep");
+      assert.equal(heldRegular.meta.loop_hold_code, "HANDOFF_FAILED");
+      assert.equal(heldRegular.meta.loop_hold_at, "2026-12-18T11:00:00.000Z");
+    });
+  });
+
   it("holdTask rolls back the comment and meta when the transition is refused", async () => {
     await board(async ({ commands }) => {
       const task = commands.createTask({
@@ -5695,6 +5806,147 @@ describe("commands/tasks — atomic settleReview (Phase 6B)", () => {
       );
       assert.equal(commands.getTask({ id: task.id }).status, "awaiting");
       assert.equal(commands.listComments({ taskId: task.id }).length, beforeComments);
+    });
+  });
+
+  it("settleReview preserves existing task meta across approve, auto_accept, record_verdict, and reject_task (TP-0839)", async () => {
+    await board(async ({ commands }) => {
+      const seedMeta = {
+        acceptance: ["existing acceptance"],
+        target: "src/core/tasks",
+        flow: "B",
+        stage_handoff: "required",
+        review_gate: "node --test",
+        custom_note: "keep-me",
+      };
+      const makeDelivered = (title, acceptanceMode) => {
+        const card = commands.createTask({
+          projectId: "proj",
+          title,
+          assignee: AGENT.id,
+          assigneeKind: "agent",
+          acceptanceMode,
+          allowDup: true,
+          meta: seedMeta,
+          actor: acceptanceMode === "human" ? HUMAN : AGENT,
+        });
+        commands.claim({ id: card.id, actor: AGENT });
+        commands.deliver({
+          taskId: card.id,
+          report: report({
+            acceptance: [{ text: "existing acceptance", status: "met", note: "checked (evidence[1])" }],
+          }),
+          actor: AGENT,
+        });
+        return card;
+      };
+      const makeReview = (original, verdict) => {
+        const review = commands.createTask({
+          projectId: "proj",
+          title: `Review ${original.identifier}`,
+          reviewOf: original.identifier,
+          reviewRound: 1,
+          assignee: "reviewer",
+          assigneeKind: "agent",
+          actor: { kind: "system", id: "Board" },
+        });
+        commands.claim({ id: review.id, actor: { kind: "agent", id: "reviewer" } });
+        commands.deliver({
+          taskId: review.id,
+          report: report({
+            conclusion: `VERDICT: ${verdict}`,
+            acceptance: [{ text: "existing acceptance", status: "met", note: "reviewed (evidence[1])" }],
+            evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+            author: { kind: "agent", id: "reviewer" },
+          }),
+          actor: { kind: "agent", id: "reviewer" },
+        });
+        return review;
+      };
+      const assertSeedPreserved = (task, label) => {
+        assert.deepEqual(task.meta.acceptance, seedMeta.acceptance, `${label}: acceptance preserved`);
+        assert.equal(task.meta.target, seedMeta.target, `${label}: target preserved`);
+        assert.equal(task.meta.flow, seedMeta.flow, `${label}: flow preserved`);
+        assert.equal(task.meta.stage_handoff, seedMeta.stage_handoff, `${label}: stage_handoff preserved`);
+        assert.equal(task.meta.review_gate, seedMeta.review_gate, `${label}: review_gate preserved`);
+        assert.equal(task.meta.custom_note, seedMeta.custom_note, `${label}: custom_note preserved`);
+      };
+
+      // 1) auto_accept
+      const autoCard = makeDelivered("Auto accept card", "off");
+      const autoSettled = commands.settleReview({
+        id: autoCard.id,
+        outcome: "auto_accept",
+        meta: { accepted_by: "loop", accepted_round: "1", auto_accepted: "1" },
+        body: "Auto-accepted.",
+        actor: { kind: "system", id: "Board" },
+      });
+      assert.equal(autoSettled.status, "done");
+      assertSeedPreserved(autoSettled, "auto_accept");
+      assert.equal(autoSettled.meta.auto_accepted, "1");
+
+      // 2) approve
+      const approveCard = makeDelivered("Approve card", "auto");
+      const approveReview = makeReview(approveCard, "APPROVE");
+      const approveSettled = commands.settleReview({
+        id: approveCard.id,
+        outcome: "approve",
+        reviewId: approveReview.id,
+        meta: { accepted_by: "reviewer", accepted_round: "1" },
+        body: "Approved.",
+        actor: { kind: "system", id: "Board" },
+      });
+      assert.equal(approveSettled.status, "done");
+      assertSeedPreserved(approveSettled, "approve");
+      assert.equal(approveSettled.meta.accepted_by, "reviewer");
+
+      // 3) record_verdict
+      const verdictCard = makeDelivered("Human verdict card", "human");
+      const verdictReview = makeReview(verdictCard, "APPROVE");
+      const verdictSettled = commands.settleReview({
+        id: verdictCard.id,
+        outcome: "record_verdict",
+        reviewId: verdictReview.id,
+        meta: { review_verdict: "approve", review_verdict_round: "1" },
+        body: "Verdict recorded.",
+        actor: { kind: "system", id: "Board" },
+      });
+      assert.equal(verdictSettled.status, "in_review");
+      assertSeedPreserved(verdictSettled, "record_verdict");
+      assert.equal(verdictSettled.meta.review_verdict, "approve");
+
+      // 4) reject_task
+      const rejectCard = makeDelivered("Reject card", "auto");
+      const rejectReview = makeReview(rejectCard, "REJECT");
+      const rejectSettled = commands.settleReview({
+        id: rejectCard.id,
+        outcome: "reject_task",
+        reviewId: rejectReview.id,
+        meta: { rework_round: "2", review_rejects: "1" },
+        body: "Rejected.",
+        mustFix: ["Add regression test"],
+        actor: { kind: "system", id: "Board" },
+      });
+      assert.equal(rejectSettled.status, "todo");
+      assertSeedPreserved(rejectSettled, "reject_task");
+      assert.equal(rejectSettled.meta.rework_round, "2");
+      assert.equal(rejectSettled.meta.review_rejects, "1");
+
+      // 5) Trying to overwrite frozen meta.acceptance via settleReview is still refused and rolled back.
+      assert.throws(
+        () =>
+          commands.settleReview({
+            id: verdictCard.id,
+            outcome: "record_verdict",
+            meta: { acceptance: ["tampered"] },
+            body: "Should roll back.",
+            actor: { kind: "system", id: "Board" },
+          }),
+        (err) => err?.code === "VALIDATION_FAILED" && err?.details?.field === "meta.acceptance",
+      );
+      const afterRefusal = commands.getTask({ id: verdictCard.id });
+      assertSeedPreserved(afterRefusal, "after tampered acceptance refusal");
+      assert.equal(commands.listComments({ taskId: verdictCard.id }).length, 1);
     });
   });
 });

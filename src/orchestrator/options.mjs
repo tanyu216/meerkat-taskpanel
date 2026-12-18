@@ -18,6 +18,7 @@ import {
   EVENT_DEBOUNCE_MS,
   LOOP_ENV,
   MAX_ORPHAN_RECOVERIES_ENV,
+  MODEL_SYNC_MS_ENV,
   ORPHAN_IDLE_REAP_MS_ENV,
   RUNTIME_GC_ENV,
   SSE_SUBSCRIBE_IDLE_MS,
@@ -70,6 +71,7 @@ import {
   DEFAULT_DISK_RESUME_FREE_GB,
   DEFAULT_DISK_WARN_FREE_GB,
   DEFAULT_MAX_ORPHAN_RECOVERIES,
+  DEFAULT_MODEL_SYNC_MS,
   DEFAULT_ORPHAN_IDLE_REAP_MS,
   DEFAULT_TURN_IDLE_MS,
   DEFAULT_TURN_TOOL_MS,
@@ -375,6 +377,7 @@ function defaultOptions(env) {
     // and per-card automatic recovery cap (0..10, default 2).
     orphanIdleReapMs: undefined,
     maxOrphanRecoveries: undefined,
+    modelSyncMs: undefined,
     claimUnassigned: undefined,
     recoverStale: undefined,
     recoverWedged: undefined,
@@ -623,6 +626,15 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     parsedOrphanRecoveries <= MAX_ORPHAN_RECOVERIES_CAP
       ? parsedOrphanRecoveries
       : DEFAULT_MAX_ORPHAN_RECOVERIES;
+  // TP-0837 — slow-path periodic fallback interval for model catalog probing (ms; 0 disables).
+  const modelSyncMs = resolveStrictNonNegative(
+    {
+      flag: rawFlags.modelSyncMs,
+      env: env[MODEL_SYNC_MS_ENV],
+      file: file[MODEL_SYNC_MS_ENV],
+    },
+    DEFAULT_MODEL_SYNC_MS,
+  );
   // BM-12 run steering retry cap before `retryable` escalates to `failed`.
   const rawMaxAttempts =
     rawFlags.supplementMaxAttempts ??
@@ -705,6 +717,7 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     turnToolMs,
     orphanIdleReapMs,
     maxOrphanRecoveries,
+    modelSyncMs,
     supplementMaxAttempts,
     workspace: workspaceMode,
     landing,

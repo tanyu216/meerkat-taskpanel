@@ -18,7 +18,7 @@ import { ACTIVITY_EVENT } from "./board-vocabulary.mjs";
 
 export const CLI_NAME = "taskctl";
 export const SKILL_NAME = "meerkat-cli";
-export const VERSION = "0.5.3";
+export const VERSION = "0.5.4";
 
 /**
  * The board's **contract schema generation** — which generation of the API/wire
@@ -269,6 +269,12 @@ export const ORPHAN_IDLE_REAP_MS_ENV = "MEERKAT_TASKPANEL_ORPHAN_IDLE_REAP_MS";
  */
 export const MAX_ORPHAN_RECOVERIES_ENV = "MEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES";
 /**
+ * Low-frequency periodic fallback interval for background CLI model catalog
+ * probing (ms; 0 disables periodic fallback while fast-path local config
+ * watching stays active). Default: 120000 (2 min).
+ */
+export const MODEL_SYNC_MS_ENV = "MEERKAT_TASKPANEL_MODEL_SYNC_MS";
+/**
  * Maximum effective mid-run supplements per run `(session_id, dispatch_gen)` (BM-12 / ADR 0056).
  * Effective count excludes terminal `failed` rows; range 1..10, default 3.
  */
@@ -356,6 +362,7 @@ export const LOOP_ENV = Object.freeze({
   LANDING: "MEERKAT_TASKPANEL_LANDING",
   MAX_CONCURRENCY: "MEERKAT_TASKPANEL_MAX_CONCURRENCY",
   MAX_ORPHAN_RECOVERIES: MAX_ORPHAN_RECOVERIES_ENV,
+  MODEL_SYNC_MS: MODEL_SYNC_MS_ENV,
   ORPHAN_IDLE_REAP_MS: ORPHAN_IDLE_REAP_MS_ENV,
   PING_INTERVAL: "MEERKAT_TASKPANEL_PING_INTERVAL",
   PROJECT_CONCURRENCY: "MEERKAT_TASKPANEL_PROJECT_CONCURRENCY",

@@ -17,6 +17,7 @@ import {
   DEFAULT_DISK_PAUSE_FREE_GB,
   DEFAULT_DISK_RESUME_FREE_GB,
   DEFAULT_DISK_WARN_FREE_GB,
+  DEFAULT_MODEL_SYNC_MS,
   DEFAULT_TURN_IDLE_MS,
   DEFAULT_TURN_TOOL_MS,
   DISPATCH_REJECT_REASON,
@@ -24,6 +25,8 @@ import {
   LIVE_STATUSES,
   LONG_TURN_VISIBLE_MS,
   OPENER_TIMEOUT_MS,
+  PLATFORM_WATCH_DEBOUNCE_MS,
+  PLATFORM_WATCH_INTERVAL_MS,
   POOL_HEARTBEAT_MS,
   POOL_KILL_GRACE_MS,
   POOL_STALE_MS,
@@ -123,6 +126,10 @@ describe("loop-state — the loop's state vocabulary", () => {
     assert.equal(DEFAULT_TURN_TOOL_MS, 4 * 60 * 60 * 1000);
     assert.equal(WATCHDOG_TICK_MS, 5_000);
     assert.equal(WATCHDOG_SUSPEND_THRESHOLD_MS, 30_000);
+    // TP-0837 real-time platform/config watch and slow-path model sync defaults.
+    assert.equal(DEFAULT_MODEL_SYNC_MS, 120_000);
+    assert.equal(PLATFORM_WATCH_INTERVAL_MS, 1_500);
+    assert.equal(PLATFORM_WATCH_DEBOUNCE_MS, 400);
     assert.deepEqual(SESSION_DEFAULTS, {
       maxConcurrency: 8,
       projectConcurrency: 8,
@@ -137,6 +144,7 @@ describe("loop-state — the loop's state vocabulary", () => {
       turnToolMs: DEFAULT_TURN_TOOL_MS,
       orphanIdleReapMs: 30 * 60 * 1000,
       maxOrphanRecoveries: 2,
+      modelSyncMs: DEFAULT_MODEL_SYNC_MS,
     });
   });
 });

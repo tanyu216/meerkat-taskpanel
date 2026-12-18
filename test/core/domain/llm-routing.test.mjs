@@ -19,7 +19,9 @@ import {
   LLM_ROUTING_TARGET_KINDS,
   assertValidModelActorKind,
   assertValidModelId,
+  catalogAvailabilitySignature,
   computeFeasibleCarriers,
+  findUnavailableRoutingRules,
   groupModelsByKind,
   isValidModelId,
   normalizeBootstrapFailureReason,
@@ -544,6 +546,132 @@ describe("domain/llm-routing — Gate 1 & Gate 3 pure 0 ms pre-filter", () => {
       resolveRuleTargetKind({ targetActorKind: "auto", targetModel: "gpt-5.3-codex" }, ["claude", "codex"], null),
       "claude",
     );
+  });
+
+  it("rejects explicitly unavailable models, all-offline catalogs, and models missing from authoritative cli_probe catalogs (TP-0837)", () => {
+    const offlineCatalog = {
+      claude: [{ modelId: "claude-sonnet-4-6", available: true, source: "config" }],
+      codex: [
+        { modelId: "o3", available: false, source: "cli_probe" },
+        { modelId: "gpt-5.3-codex", available: true, source: "cli_probe" },
+      ],
+      antigravity: [{ modelId: "gemini-3-pro", available: false, source: "cli_probe" }],
+    };
+
+    assert.equal(
+      resolveRuleTargetKind({ targetActorKind: "codex", targetModel: "o3" }, ["claude", "codex"], offlineCatalog),
+      null,
+    );
+    assert.equal(
+      resolveRuleTargetKind({ targetActorKind: "codex", targetModel: "removed-model" }, ["claude", "codex"], offlineCatalog),
+      null,
+    );
+    assert.equal(
+      resolveRuleTargetKind({ targetActorKind: "antigravity", targetModel: "gemini-3-pro" }, ["antigravity"], offlineCatalog),
+      null,
+    );
+    assert.equal(
+      resolveRuleTargetKind({ targetActorKind: "auto", targetModel: "o3" }, ["claude", "codex"], offlineCatalog),
+      null,
+    );
+    assert.equal(
+      resolveRuleTargetKind({ targetActorKind: "auto", targetModel: "custom/gw-v1" }, ["claude", "codex"], offlineCatalog),
+      "claude",
+    );
+    assert.equal(
+      resolveRuleTargetKind({ targetActorKind: "codex", targetModel: "gpt-5.3-codex" }, ["claude", "codex"], offlineCatalog),
+      "codex",
+    );
+
+    const warnings = findUnavailableRoutingRules({
+      rules: [
+        { id: "r-disabled", enabled: false, target_actor_kind: "pi", target_model: "gone" },
+        { id: "r-ok", enabled: true, target_actor_kind: "codex", target_model: "gpt-5.3-codex" },
+        { id: "r-offline-plat", enabled: true, name: "Pi fast", target_actor_kind: "pi", target_model: "pi-fast" },
+        { id: "r-unavail", enabled: true, name: "Codex o3", target_actor_kind: "codex", target_model: "o3" },
+        { id: "r-missing", enabled: true, name: "Removed", target_actor_kind: "claude", target_model: "old-claude" },
+      ],
+      modelsByKind: offlineCatalog,
+      availableKinds: ["claude", "codex"],
+    });
+    assert.deepEqual(
+      warnings.map((w) => [w.ruleId, w.reason]),
+      [
+        ["r-offline-plat", "platform_unavailable"],
+        ["r-unavail", "model_unavailable"],
+        ["r-missing", "model_not_in_catalog"],
+      ],
+    );
+
+    const sigBefore = catalogAvailabilitySignature(
+      { codex: [{ model_id: "o3", available: true, source: "cli_probe" }] },
+      ["codex"],
+    );
+    const sigAfter = catalogAvailabilitySignature(
+      { codex: [{ model_id: "o3", available: false, source: "cli_probe" }] },
+      ["codex"],
+    );
+    assert.notDeepEqual(sigBefore, sigAfter);
+  });
+
+  it("detects unavailable target_actor_kind=auto rules across offline, marked-unavailable, and missing catalog states (TP-0837)", () => {
+    // 1. No online platforms -> platform_unavailable
+    const noOnline = findUnavailableRoutingRules({
+      rules: [{ id: "auto-no-online", enabled: true, name: "Any", target_actor_kind: "auto", target_model: "claude-sonnet-4-6" }],
+      modelsByKind: { claude: [{ modelId: "claude-sonnet-4-6", available: true }] },
+      availableKinds: [],
+    });
+    assert.deepEqual(noOnline.map((w) => [w.ruleId, w.reason]), [["auto-no-online", "platform_unavailable"]]);
+
+    // 2. Mixed online/offline catalog covering: available on online, marked unavailable,
+    //    only on offline platform, and absent from all populated online catalogs.
+    const mixedCatalog = {
+      claude: [{ modelId: "claude-sonnet-4-6", available: true, source: "config" }],
+      codex: [
+        { modelId: "o3", available: false, source: "cli_probe" },
+        { modelId: "gpt-5.3-codex", available: true, source: "cli_probe" },
+      ],
+      pi: [{ modelId: "pi-exclusive", available: true, source: "config" }],
+    };
+    const mixedWarnings = findUnavailableRoutingRules({
+      rules: [
+        { id: "auto-ok", enabled: true, target_actor_kind: "auto", target_model: "gpt-5.3-codex" },
+        { id: "auto-unavail", enabled: true, target_actor_kind: "auto", target_model: "o3" },
+        { id: "auto-offline-only", enabled: true, target_actor_kind: "auto", target_model: "pi-exclusive" },
+        { id: "auto-missing", enabled: true, target_actor_kind: "auto", target_model: "unknown-model" },
+      ],
+      modelsByKind: mixedCatalog,
+      availableKinds: ["claude", "codex"],
+    });
+    assert.deepEqual(
+      mixedWarnings.map((w) => [w.ruleId, w.reason]),
+      [
+        ["auto-unavail", "model_unavailable"],
+        ["auto-offline-only", "model_unavailable"],
+        ["auto-missing", "model_not_in_catalog"],
+      ],
+    );
+
+    // 3. All online platforms report every model unavailable -> model_unavailable
+    const allDownWarnings = findUnavailableRoutingRules({
+      rules: [{ id: "auto-all-down", enabled: true, target_actor_kind: "auto", target_model: "custom-model" }],
+      modelsByKind: {
+        codex: [{ modelId: "o3", available: false }],
+      },
+      availableKinds: ["codex"],
+    });
+    assert.deepEqual(allDownWarnings.map((w) => [w.ruleId, w.reason]), [["auto-all-down", "model_unavailable"]]);
+
+    // 4. At least one online platform has an empty/unpopulated catalog -> do not false-positive missing
+    const partialCatalogWarnings = findUnavailableRoutingRules({
+      rules: [{ id: "auto-unpopulated", enabled: true, target_actor_kind: "auto", target_model: "gateway-custom" }],
+      modelsByKind: {
+        claude: [{ modelId: "claude-sonnet-4-6", available: true }],
+        codex: [],
+      },
+      availableKinds: ["claude", "codex"],
+    });
+    assert.deepEqual(partialCatalogWarnings, []);
   });
 });
 

@@ -10429,4 +10429,126 @@ describe("orphan process leak prevention — terminal park, fresh re-dispatch, a
     const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
     assert.ok(!(state.managedPids ?? []).includes(first.pid), "old pid removed from managedPids");
   });
+
+  it("invalidateKind closes idle sessions of that kind immediately (keeping ADR 0055 resume id), drains busy turns after completion, and publishes runtimeWatch snapshot (TP-0837)", async (t) => {
+    const f = fixture(t);
+    let releaseBusyTurn = null;
+    let busyCount = 0;
+    const claudePool = fakePool({
+      behavior: async ({ prompt }) => {
+        if (String(prompt).includes("T-BUSY-1") && busyCount === 0) {
+          busyCount += 1;
+          await new Promise((resolve) => {
+            releaseBusyTurn = resolve;
+          });
+        }
+        return { ok: true, result: "ok" };
+      },
+    });
+    claudePool.actorKind = "claude";
+    let claudeInvalidates = 0;
+    Object.defineProperty(claudePool, "drainingServerCount", {
+      get() {
+        return claudePool.opened.filter((h) => h.role === "worker" && !h.closed).length;
+      },
+    });
+    claudePool.invalidate = async () => {
+      claudeInvalidates += 1;
+      return { ok: true, actorKind: "claude", closed: 0, draining: 1, serversClosed: 0, serversDraining: 2 };
+    };
+
+    const codexPool = fakePool();
+    codexPool.actorKind = "codex";
+
+    const logs = [];
+    const pool = createSessionPool({
+      opts: optsFor(f, { maxConcurrency: 4, projectConcurrency: 4 }),
+      kindPools: new Map([
+        ["claude", claudePool],
+        ["codex", codexPool],
+      ]),
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    // 1. Open one idle claude worker and one idle codex worker.
+    enqueueCard(join(f.dir), { ...card(f, "T-IDLE-CLAUDE", f.app), id: "r-idle-c", actor_kind: "claude" });
+    enqueueCard(join(f.dir), { ...card(f, "T-IDLE-CODEX", f.app), id: "r-idle-x", actor_kind: "codex" });
+    await pool.tick();
+    const idleClaude = claudePool.opened.find((h) => h.role === "worker");
+    const idleCodex = codexPool.opened.find((h) => h.role === "worker");
+    assert.ok(idleClaude && idleCodex);
+    assert.equal(idleClaude.closed, false);
+    assert.equal(idleCodex.closed, false);
+
+    // 2. Start one busy claude worker turn (non-blocking tick via dispatchOnly=true).
+    enqueueCard(join(f.dir), { ...card(f, "T-BUSY-1", f.app), id: "r-busy-c", actor_kind: "claude" });
+    await pool.tick({ dispatchOnly: true });
+    // Wait until the busy turn enters send().
+    const deadline = Date.now() + 2000;
+    while (releaseBusyTurn === null && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(releaseBusyTurn !== null, "busy turn started");
+    const busyClaude = claudePool.opened.filter((h) => h.role === "worker")[1];
+    assert.equal(busyClaude.closed, false);
+
+    // 3. Invalidate ONLY claude: idleClaude closes immediately, idleCodex stays open, busyClaude is NOT killed!
+    const inv = await pool.invalidateKind("claude", { reason: "llm_config_changed" });
+    assert.equal(inv.ok, true);
+    assert.equal(inv.generation, 1);
+    assert.equal(inv.closedSessions, 1);
+    assert.equal(inv.drainingSessions, 1);
+    assert.equal(inv.serversClosed, 1, "idle draining server evicted during closeEntry counted as closed");
+    assert.equal(inv.serversDraining, 1, "busy draining server remains counted as draining");
+    assert.equal(claudeInvalidates, 1);
+    assert.equal(idleClaude.closed, true, "idle claude worker closed immediately");
+    assert.equal(idleCodex.closed, false, "untouched codex worker stays open");
+    assert.equal(busyClaude.closed, false, "in-flight claude worker is NOT killed");
+    assert.equal(busyClaude.interruptCalls, 0, "in-flight claude worker is NOT interrupted");
+
+    // ADR 0055 same-round resume id is preserved on the closed idle worker record!
+    const stateMid = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.ok(
+      stateMid.projects[workerKey("T-IDLE-CLAUDE", 1)]?.sessionId,
+      "closed idle worker preserves sessionId for ADR 0055 same-round resume",
+    );
+    assert.equal(stateMid.runtimeWatch?.kindGenerations?.claude, 1);
+    assert.equal(stateMid.runtimeWatch?.lastRecycle?.actorKind, "claude");
+    assert.equal(stateMid.runtimeWatch?.lastRecycle?.reason, "llm_config_changed");
+
+    // 4. Release the busy turn -> settlement completes and auto-recycles busyClaude!
+    releaseBusyTurn();
+    const waitClose = Date.now() + 2000;
+    while (!busyClaude.closed && Date.now() < waitClose) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(busyClaude.closed, true, "busy claude worker automatically closed after turn settled");
+    assert.ok(
+      logs.some((e) => e.meta?.event === "pool_kind_invalidated" && e.meta?.actorKind === "claude"),
+      "emitted pool_kind_invalidated structured log",
+    );
+    assert.ok(
+      logs.some((e) => e.meta?.event === "session_recycled_after_turn" && e.meta?.actorKind === "claude"),
+      "emitted session_recycled_after_turn structured log",
+    );
+
+    // 5. Next dispatch for T-BUSY-1 spawns a fresh handle (rebuilt with new config) while keeping same-round resume id!
+    enqueueCard(join(f.dir), { ...card(f, "T-BUSY-1", f.app), id: "r-busy-c-2", actor_kind: "claude" });
+    await pool.tick();
+    const claudeWorkers = claudePool.opened.filter((h) => h.role === "worker");
+    assert.equal(claudeWorkers.length, 3, "new claude worker spawned after recycle");
+    assert.equal(
+      claudeWorkers[2].sessionId,
+      busyClaude.sessionId,
+      "rebuilt worker kept same-round resume session id",
+    );
+
+    // 6. Status snapshot reflects runtimeWatch updates.
+    pool.setRuntimeWatchSnapshot({ availableKinds: ["claude", "codex"], roleCount: 2, roles: ["Developer", "Reviewer"] });
+    const st = pool.status();
+    assert.deepEqual(st.runtimeWatch.availableKinds, ["claude", "codex"]);
+    assert.equal(st.runtimeWatch.kindGenerations.claude, 1);
+  });
 });
