@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
 
+import { sizeLabel } from "../../src/cli/commands/attachment.mjs";
 import { ATTACHMENT_MAX_BYTES } from "../../src/foundation/constants.mjs";
 import { cleanupTempDirs, dataOf, errorOf, makeTempDir, withCli } from "./helpers/cli-harness.mjs";
 
@@ -190,6 +191,41 @@ describe("cli/attachment", () => {
       const failed = run(["attachment", "add", "DEMO-0001", "--file", join(makeTempDir(), "missing.txt"), "--json"]);
       assert.notEqual(failed.status, 0);
       assert.equal(errorOf(failed).code, "CLI_IO");
+    });
+  });
+
+  it("formats sizeLabel across invalid, byte, kilobyte and megabyte ranges", () => {
+    assert.equal(sizeLabel(-1), "");
+    assert.equal(sizeLabel(Number.NaN), "");
+    assert.equal(sizeLabel(0), "0 B");
+    assert.equal(sizeLabel(512), "512 B");
+    assert.equal(sizeLabel(1024), "1 KB");
+    assert.equal(sizeLabel(2048), "2 KB");
+    assert.equal(sizeLabel(1024 * 1024), "1.0 MB");
+    assert.equal(sizeLabel(2.5 * 1024 * 1024), "2.5 MB");
+  });
+
+  it("prints human output for empty/populated lists and fails with CLI_IO when --out is a directory", async () => {
+    await board(async ({ run }) => {
+      const empty = run(["attachment", "list", "DEMO-0001"]);
+      assert.equal(empty.status, 0, empty.stderr);
+      assert.match(empty.stdout, /no attachments/);
+
+      const dir = scratch();
+      const file = join(dir, "sample.txt");
+      writeFileSync(file, "hello world\n");
+      const added = dataOf(run(["attachment", "add", "DEMO-0001", "--file", file, "--json"]));
+
+      const listed = run(["attachment", "list", "DEMO-0001"]);
+      assert.equal(listed.status, 0, listed.stderr);
+      assert.match(listed.stdout, /sample\.txt/);
+
+      // Writing bytes to an existing directory path triggers EISDIR -> CLI_IO.
+      const outDir = join(dir, "existing-dir");
+      mkdirSync(outDir);
+      const badOut = run(["attachment", "download", added.attachment.id, "--out", outDir, "--json"]);
+      assert.notEqual(badOut.status, 0);
+      assert.equal(errorOf(badOut).code, "CLI_IO");
     });
   });
 });
