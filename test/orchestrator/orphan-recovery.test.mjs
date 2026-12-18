@@ -686,6 +686,7 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
       kindPool: fakeKindPool,
       log: (line, meta) => logs.push({ line, meta }),
       now: () => currentNow,
+      statMtimeMs: () => null,
       readCardLiveness: async () => ({
         ok: true,
         status: "in_progress",
@@ -801,9 +802,13 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
         ORPHAN_RECOVERY_EVENT.ESCALATED,
       ],
     );
-    assert.equal(ledger.events[0].signal_path, "sigkill");
+    // Windows has no cooperative SIGTERM trapping (`process.kill(pid, "SIGTERM")`
+    // terminates immediately via TerminateProcess), so SIGTERM->SIGKILL escalation
+    // only triggers on POSIX.
+    const expectedHardKillPath = process.platform === "win32" ? "sigterm" : "sigkill";
+    assert.equal(ledger.events[0].signal_path, expectedHardKillPath);
     assert.equal(ledger.events[1].signal_path, "sigterm");
-    assert.equal(ledger.events[2].signal_path, "sigkill");
+    assert.equal(ledger.events[2].signal_path, expectedHardKillPath);
     assert.ok(logs.some((entry) => entry.meta?.event === "orphan_session_recovered"));
     assert.ok(logs.some((entry) => entry.meta?.event === "orphan_session_escalated"));
   });
@@ -905,6 +910,7 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
       kindPool: sharedKindPool,
       log: (line, meta) => logs.push({ line, meta }),
       now: () => currentNow,
+      statMtimeMs: () => null,
       isAlive: (pid) => alivePids.has(pid),
       readCardLiveness: async ({ card }) => {
         if (card === "T-SHARED-A") {
@@ -1294,6 +1300,7 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
       kindPool: fakeKindPool,
       log: (line, meta) => logs.push({ line, meta }),
       now: () => currentNow,
+      statMtimeMs: () => null,
       isAlive: (pid) => alivePids.has(pid),
       readCardLiveness: async () => ({
         ok: true,
@@ -1415,6 +1422,7 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
         },
         kindPool: fakeKindPool,
         now: () => currentNow,
+        statMtimeMs: () => null,
         // Unkillable survivor: isAlive stays true even after SIGKILL.
         isAlive: (pid) => pid === 6601,
         readCardLiveness: async () => ({
