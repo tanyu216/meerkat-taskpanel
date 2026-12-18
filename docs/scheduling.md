@@ -165,6 +165,7 @@ process-level or semantic-liveness fact.
 | `HEARTBEAT_FRESH_MS` / `CLAIM_STALE_SAME_MS` / `CLAIM_STALE_ANY_MS` | 10 min / 30 min / 6 h | `foundation/constants.mjs` |
 | continue (tick) cadence | 10 min | `options.mjs` |
 | queue `recoverStaleCards` fallback | 2 h (`STALE_CLAIM_FALLBACK_MS`) | `loop-state.mjs`, `queue.mjs` |
+| orphan-session idle reap threshold | 30 min (`DEFAULT_ORPHAN_IDLE_REAP_MS`, `MEERKAT_TASKPANEL_ORPHAN_IDLE_REAP_MS`; `0` = off) | `loop-state.mjs`, `orphan-recovery.mjs`, `session.mjs` |
 | dead-row scan (`DEAD_ROW_SCAN_MS`) | 1 s | `loop-state.mjs`, `session.mjs` |
 | pool `wedged` verdict (starting phase) | 5 min (`POOL_START_BUDGET_MS`) | `loop-state.mjs` |
 | pool stale heartbeat → `unresponsive` | 90 s (`POOL_STALE_MS`) | `loop-state.mjs` |
@@ -313,6 +314,7 @@ workflow suites; this table records the classification and its reason.
 | evolution default cap | `EVOLUTION_MAX_ROUNDS_DEFAULT` = 12 (hard cap 64 needs an ADR) | constitution (tighten-only default fill) | the environment must not mint what only a person may freeze: 13..64 stays reachable only through a card's own `max_rounds`, which always wins |
 | verdict re-dispatch retries | `DEFAULT_REVIEW_REOPEN_MAX` = 2 | constitution | no transport plumbs an override; the planner-internal `config.reviewReopenMax` clamps the same way |
 | queue dispatch attempts / crash recoveries | `DEFAULT_CARD_MAX_ATTEMPTS` / `DEFAULT_RECOVERY_MAX` = 3 / 3 | constitution | `orchestrator/queue.mjs` constants; never configurable |
+| orphan-session auto-recoveries per card | `DEFAULT_MAX_ORPHAN_RECOVERIES` = 2 (`MAX_ORPHAN_RECOVERIES_CAP` = 10, `MEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES`) | bounded knob (0..10) | `foundation/loop-state.mjs`, `orchestrator/orphan-recovery.mjs`; exceeding the cap escalates to `blocked(decision)` (`ORPHAN_RECOVERY_EXHAUSTED`) |
 | director-lane attempts | `DIRECTOR_MAX_ATTEMPTS` = 2 | constitution | `orchestrator/session.mjs` |
 | deferral ladder | alert 3 / hold 5 / dispatch-hold 3 | constitution | `orchestrator/deferrals.mjs` |
 | boot failures + backoff ladder | 3 then 5s/15s/60s/300s | constitution | `orchestrator/boot-health.mjs` |
@@ -327,6 +329,7 @@ workflow suites; this table records the classification and its reason.
 | evolution checkpoint cadence | `evolutionSliceRounds` 1..12 | knob | a cadence, not a budget (ADR 0027) |
 | lane read caps | `--board-limit` 500, `--trail-limit` | knob | pagination; the workflow and SLA snapshots stay complete by design |
 | host CPU brake | `cpuPausePct` | knob | hardware-dependent; it pauses dispatch, never loops it |
+| host disk low-watermark alert | `diskWarnFreeGb` (default 5 GiB, `0` = off) | knob | alerts only, strictly read-only; never cleans host files or pauses dispatch (TP-0826) |
 | policy switches | `claimUnassigned`, `recoverStale`, `recoverWedged`, `continue`, `eventContinue`, `workflow`, `patrolLlm`, `workspace`, `landing`, … | knob | on/off behaviour, not numeric limits; switching recovery off stalls visibly, never loops |
 
 ## The board's own health
@@ -520,6 +523,23 @@ at 86–89%, which is exactly the "resume below 90" rule inverted (ADR [0034](ad
   (unsampled is `null`) and the human report prints one `host:` line; the transition logs are
   `session: cpu gate paused (usage … >= …%) — no new sessions` and
   `session: cpu gate resumed (usage … < …%) — dispatching again (paused_ms …, N row(s) pending)`.
+
+### Host disk low-watermark monitoring (read-only)
+
+To warn operators before a full volume triggers `ENOSPC`, the loop samples the host data volume
+with `fs.statfsSync` (`foundation/host-disk.mjs`, cross-platform on macOS/Linux/Windows) against
+`MEERKAT_TASKPANEL_DISK_WARN_FREE_GB` (default **5** GiB; `0` disables). It is **strictly
+read-only** — it never deletes caches, temp files, logs, or worktrees, and does not gate
+dispatch.
+
+- **Visibility** — `taskctl loop --json`, `taskctl doctor --json` and `taskctl console --json`
+  expose `host.{disk_path,disk_free_bytes,disk_free_gb,disk_total_bytes,disk_total_gb,disk_warn_free_gb,disk_low,disk_status}`;
+  low disk space raises `attention` in `taskctl doctor`.
+- **Patrol alerting** — `runPatrolOnce` runs the check (`orchestrator/host-disk-patrol.mjs`)
+  before the board read so an `ENOSPC`-impaired board cannot silence it. Entering low space
+  emits one deduplicated alert (`host_disk_low` + optional `--notify`) with read-only inspection
+  directions (temp dirs, system caches, logs, worktrees), suppresses repeats while low via
+  `disk-alert.json`, and logs `host_disk_recovered` and clears the state once space recovers.
 
 ### Per-card workspace isolation
 
@@ -846,6 +866,7 @@ loop finally parks takes the code onto `meta.loop_hold_code`, which `taskctl doc
 | `WORKER_SESSION_UNRESTORABLE` | the card's worker session could not be restored; the recovery bound parked it |
 | `REVIEW_SESSION_UNRESTORABLE` | the card's reviewer session could not be restored |
 | `STALE_CLAIM_EXHAUSTED` | a dead row whose attempt bound ran out before a live owner appeared |
+| `ORPHAN_RECOVERY_EXHAUSTED` | an orphaned zombie session exceeded its per-card automatic recovery cap and escalated to `blocked` (`decision`) |
 | `CLAIM_IDENTITY_MISSING` | nobody can claim it: no scan/default identity, or an unreadable patrol age |
 | `REVIEW_UNASSIGNED` | an unassigned review card has no reviewer to run it |
 | `ASSIGNEE_HUMAN` | a person owns the card; the loop never claims or re-routes it |

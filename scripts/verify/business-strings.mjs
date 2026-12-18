@@ -78,6 +78,7 @@ import * as enums from "../../src/core/domain/enums.mjs";
 import { CARD_ACCEPTANCE_MODES } from "../../src/core/domain/acceptance-mode.mjs";
 import { ERROR_CODES } from "../../src/foundation/errors.mjs";
 import * as boardVocabulary from "../../src/foundation/board-vocabulary.mjs";
+import * as hostDisk from "../../src/foundation/host-disk.mjs";
 import * as loopState from "../../src/foundation/loop-state.mjs";
 import {
   ALL_CONFIG_KEYS,
@@ -242,6 +243,14 @@ const FOUNDATION_VOCABULARIES = Object.freeze([
       loopState.SUPERVISOR_VERDICT,
       loopState.SUPERVISOR_VERDICTS,
     ]),
+  }),
+  Object.freeze({
+    file: "src/foundation/host-disk.mjs",
+    // TP-0826 — host data-volume low-watermark status vocabulary (`ok`/`low`/`unknown`/`disabled`).
+    // `low` shares a spelling with `PRIORITY.LOW` (claimed here so `host-disk.mjs` is the
+    // single owner of its status vocabulary); `ok` and `disabled` stay foundation-only and
+    // outside the business-strings sweep.
+    values: Object.freeze([hostDisk.DISK_STATUS]),
   }),
   Object.freeze({
     file: "src/foundation/constants.mjs",

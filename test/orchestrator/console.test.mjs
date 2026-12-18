@@ -989,4 +989,168 @@ describe("the live-session console — the stall watchdog", () => {
       "no card is listed twice",
     );
   });
+
+  it("surfaces orphan-recovery escalations as blocked-decision questions and prints orphan recovery trail (TP-0829)", async () => {
+    const dir = tempDir();
+    const tasks = {
+      awaiting: [],
+      in_progress: [],
+      blocked: [
+        {
+          identifier: "T-829",
+          title: "Repeatedly orphaned task",
+          status: "blocked",
+          blocked_reason: "decision",
+          meta: { loop_hold_code: "ORPHAN_RECOVERY_EXHAUSTED" },
+        },
+      ],
+      in_review: [],
+      todo: [],
+    };
+    const comments = {
+      "T-829": [
+        {
+          kind: "question",
+          author_kind: "system",
+          body: "The supervisor stopped automatically recovering orphaned zombie sessions for `T-829` (2/2).",
+          created_at: "2025-12-31T23:55:00Z",
+        },
+      ],
+    };
+    writeFileSync(
+      join(dir, "orphan-recoveries.json"),
+      JSON.stringify({
+        version: 1,
+        cards: {
+          "T-829": { card: "T-829", round: 1, count: 2, max_recoveries: 2, escalated: true, last_action: "escalated", last_at: "2025-12-31T23:55:00Z" },
+        },
+        events: [
+          {
+            at: "2025-12-31T23:55:00Z",
+            card: "T-829",
+            round: 1,
+            action: "escalated",
+            pid: 7777,
+            signal_path: "sigkill",
+            recovery_count: 2,
+            max_recoveries: 2,
+            reason: "orphan recovery limit exceeded (2/2)",
+          },
+        ],
+      }),
+    );
+    const { script } = sentinelCli(dir, { tasks, comments });
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+    assert.equal(result.ok, true);
+    const q = result.questions.find((entry) => entry.ref === "T-829");
+    assert.ok(q, "escalated card surfaces in console questions");
+    assert.equal(q.kind, "blocked-decision");
+    assert.equal(q.code, "ORPHAN_RECOVERY_EXHAUSTED");
+    assert.equal(result.orphan_recovery.total_events, 1);
+    assert.equal(result.orphan_recovery.escalated, 1);
+
+    let out = "";
+    const code = await main(
+      [
+        "--state", join(dir, "supervisor.state.json"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      { run: noUnits, isAlive: () => false, now: () => NOW },
+      { out: (chunk) => { out += chunk; }, err: () => {} },
+    );
+    assert.equal(code, 0);
+    assert.match(out, /T-829 \[blocked-decision\]/);
+    assert.match(out, /orphan recovery: 1 event\(s\) \(recovered 0, settled 0, escalated 1\)/);
+  });
+});
+
+describe("the live-session console — TP-0826 host disk monitoring (read-only)", () => {
+  const GIB = 1024 * 1024 * 1024;
+
+  it("exposes host disk free space, threshold, and low-watermark status in console --json and human output without writing", async () => {
+    const dir = tempDir();
+    const sentinelFile = join(dir, "host-cache.bin");
+    writeFileSync(sentinelFile, "keep-untouched", "utf8");
+    const { script, calls } = sentinelCli(dir, {
+      tasks: { awaiting: [], in_progress: [], in_review: [], blocked: [], backlog: [], todo: [] },
+      comments: {},
+    });
+    const lowDisk = { path: dir, free_bytes: 1.5 * GIB, total_bytes: 100 * GIB };
+
+    const jsonOut = [];
+    const code = await main(
+      [
+        "--json",
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+        "--cli", script,
+      ],
+      { HOME: dir, TP_CLI_CALLS: calls, MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "8" },
+      { run: noUnits, isAlive: () => false, now: () => NOW, disk: lowDisk },
+      { out: (text) => jsonOut.push(text), err: () => {} },
+    );
+    assert.equal(code, 0);
+    const parsed = JSON.parse(jsonOut.join(""));
+    assert.equal(parsed.host.disk_path, dir);
+    assert.equal(parsed.host.disk_free_bytes, 1.5 * GIB);
+    assert.equal(parsed.host.disk_free_gb, 1.5);
+    assert.equal(parsed.host.disk_total_gb, 100);
+    assert.equal(parsed.host.disk_warn_free_gb, 8);
+    assert.equal(parsed.host.disk_low, true);
+    assert.equal(parsed.host.disk_status, "low");
+    assert.deepEqual(parsed.supervisor.host, parsed.host);
+
+    const humanOut = [];
+    await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+        "--cli", script,
+      ],
+      { HOME: dir, TP_CLI_CALLS: calls, MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "8" },
+      { run: noUnits, isAlive: () => false, now: () => NOW, disk: lowDisk },
+      { out: (text) => humanOut.push(text), err: () => {} },
+    );
+    const human = humanOut.join("");
+    assert.match(human, /host: disk 1\.5 GB free \(warn < 8 GB\) — LOW/);
+    assert.match(human, /read-only alert \(no automatic host cleanup\)/);
+    assert.equal(readFileSync(sentinelFile, "utf8"), "keep-untouched");
+
+    // Healthy disk & live statfsSync path
+    const okResult = await consoleCycle(
+      optsFor(dir, script),
+      {
+        run: noUnits,
+        isAlive: () => false,
+        now: () => NOW,
+        disk: { path: dir, free_bytes: 25 * GIB, total_bytes: 100 * GIB },
+      },
+      { HOME: dir, MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "8" },
+    );
+    assert.equal(okResult.host.disk_low, false);
+    assert.equal(okResult.host.disk_status, "ok");
+
+    const liveResult = await consoleCycle(
+      optsFor(dir, script),
+      { run: noUnits, isAlive: () => false, now: () => NOW },
+      { HOME: dir },
+    );
+    assert.equal(typeof liveResult.host.disk_free_bytes, "number");
+    assert.equal(typeof liveResult.host.disk_free_gb, "number");
+    assert.equal(typeof liveResult.host.disk_warn_free_gb, "number");
+    assert.equal(typeof liveResult.host.disk_low, "boolean");
+  });
 });

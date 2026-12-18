@@ -276,10 +276,16 @@ describe("orchestrator/config-reload — TS-29 atomic validation & dual-file man
     });
     track(() => manager.stop());
 
-    writeFileSync(cfg, "MEERKAT_TASKPANEL_MAX_CONCURRENCY=3\nMEERKAT_TASKPANEL_CPU_PAUSE_PCT=75\n");
-    await waitFor(() => opts.maxConcurrency === 3 && opts.cpuPausePct === 75);
+    writeFileSync(cfg, "MEERKAT_TASKPANEL_MAX_CONCURRENCY=3\nMEERKAT_TASKPANEL_CPU_PAUSE_PCT=75\nMEERKAT_TASKPANEL_DISK_WARN_FREE_GB=12.5\n");
+    await waitFor(() => opts.maxConcurrency === 3 && opts.cpuPausePct === 75 && opts.diskWarnFreeGb === 12.5);
     assert.equal(opts.projectConcurrency, 3);
     assert.ok(records.some((r) => r.event === "config_reloaded"));
+
+    // Invalid MEERKAT_TASKPANEL_DISK_WARN_FREE_GB is declined atomically.
+    const fails = records.filter((r) => r.event === "config_reload_failed").length;
+    writeAndBump(cfg, "MEERKAT_TASKPANEL_DISK_WARN_FREE_GB=-5\n");
+    await waitFor(() => records.filter((r) => r.event === "config_reload_failed").length > fails);
+    assert.equal(opts.diskWarnFreeGb, 12.5);
   });
 
   it("warns on restart-required STATE_DIR/REPO changes without blocking other keys or mutating process paths", async () => {
@@ -860,5 +866,85 @@ describe("orchestrator/config-reload — pool, question-lane, subscribe, daemon,
       "http://127.0.0.1:8888",
       "process env TASKD_URL still outranks newly created shared .env",
     );
+  });
+
+  it("hot-reloads disk low-water hysteresis thresholds and rejects invalid values atomically (TP-0828)", async () => {
+    const dir = tempDir();
+    const cfg = join(dir, ".env.claude");
+    writeFileSync(
+      cfg,
+      "MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB=2\nMEERKAT_TASKPANEL_DISK_RESUME_FREE_GB=4\n",
+    );
+    const baseEnv = { HOME: dir };
+    const opts = parseArgs(["--actor-kind", "claude", "--config", cfg], baseEnv);
+    assert.equal(opts.diskPauseFreeGb, 2);
+    assert.equal(opts.diskResumeFreeGb, 4);
+
+    const events = [];
+    const manager = createSupervisorConfigManager({
+      opts,
+      env: baseEnv,
+      log: (_line, meta) => events.push(meta?.event ?? null),
+      intervalMs: 15,
+    });
+    track(() => manager.stop());
+
+    writeAndBump(
+      cfg,
+      "MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB=1.5\nMEERKAT_TASKPANEL_DISK_RESUME_FREE_GB=3.5\n",
+    );
+    await waitFor(() => opts.diskPauseFreeGb === 1.5 && opts.diskResumeFreeGb === 3.5);
+
+    writeAndBump(
+      cfg,
+      "MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB=-2\nMEERKAT_TASKPANEL_DISK_RESUME_FREE_GB=5\n",
+    );
+    await waitFor(() => events.includes("config_reload_failed"));
+    assert.equal(opts.diskPauseFreeGb, 1.5, "invalid reload keeps last valid pause threshold");
+    assert.equal(opts.diskResumeFreeGb, 3.5, "invalid reload keeps last valid resume threshold");
+  });
+
+  it("hot-reloads orphan-session recovery thresholds and rejects out-of-range values atomically (TP-0829)", async () => {
+    const dir = tempDir();
+    const cfg = join(dir, ".env.claude");
+    writeFileSync(
+      cfg,
+      "MEERKAT_TASKPANEL_ORPHAN_IDLE_REAP_MS=1800000\nMEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES=2\n",
+    );
+    const baseEnv = { HOME: dir };
+    const opts = parseArgs(["--actor-kind", "claude", "--config", cfg], baseEnv);
+    assert.equal(opts.orphanIdleReapMs, 1_800_000);
+    assert.equal(opts.maxOrphanRecoveries, 2);
+
+    const events = [];
+    const manager = createSupervisorConfigManager({
+      opts,
+      env: baseEnv,
+      log: (_line, meta) => events.push(meta?.event ?? null),
+      intervalMs: 15,
+    });
+    track(() => manager.stop());
+
+    writeAndBump(
+      cfg,
+      "MEERKAT_TASKPANEL_ORPHAN_IDLE_REAP_MS=900000\nMEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES=4\n",
+    );
+    await waitFor(() => opts.orphanIdleReapMs === 900_000 && opts.maxOrphanRecoveries === 4);
+
+    // Zero disables orphan auto-reap cleanly.
+    writeAndBump(
+      cfg,
+      "MEERKAT_TASKPANEL_ORPHAN_IDLE_REAP_MS=0\nMEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES=0\n",
+    );
+    await waitFor(() => opts.orphanIdleReapMs === 0 && opts.maxOrphanRecoveries === 0);
+
+    // Invalid reload (exceeding cap 10 or negative ms) fails atomically and preserves last valid values.
+    writeAndBump(
+      cfg,
+      "MEERKAT_TASKPANEL_ORPHAN_IDLE_REAP_MS=-500\nMEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES=99\n",
+    );
+    await waitFor(() => events.includes("config_reload_failed"));
+    assert.equal(opts.orphanIdleReapMs, 0);
+    assert.equal(opts.maxOrphanRecoveries, 0);
   });
 });

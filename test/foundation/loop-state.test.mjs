@@ -14,6 +14,9 @@ import {
 import {
   CPU_SAMPLE_WINDOW_MS,
   DEFAULT_CPU_PAUSE_PCT,
+  DEFAULT_DISK_PAUSE_FREE_GB,
+  DEFAULT_DISK_RESUME_FREE_GB,
+  DEFAULT_DISK_WARN_FREE_GB,
   DEFAULT_TURN_IDLE_MS,
   DEFAULT_TURN_TOOL_MS,
   DISPATCH_REJECT_REASON,
@@ -55,12 +58,18 @@ describe("loop-state — the loop's state vocabulary", () => {
       poolWedge: join("/state", "pool-wedge.json"),
       health: join("/state", "supervisor.health.json"),
       boardHealth: join("/state", "board-health.json"),
+      // TP-0826 — host-disk low-watermark alert dedup/recovery state.
+      diskAlert: join("/state", "disk-alert.json"),
+      // TP-0828 — cross-process disk low-water hysteresis gate marker.
+      diskGate: join("/state", "disk-gate.json"),
       // TP-0125 — the cross-process interrupt channel is a directory.
       interrupts: join("/state", "interrupts"),
       // TP-0175 — a landing blocked on a dirty project checkout.
       landingHolds: join("/state", "landing-holds.json"),
       // TP-0392 — the stall watchdog's notification ledger.
       stallNotified: join("/state", "stall-notified.json"),
+      // TP-0829 — per-card orphan-session recovery counters and trail.
+      orphanRecoveries: join("/state", "orphan-recoveries.json"),
     });
     assert.equal(STATE_FILES.deferrals, "deferrals.json");
     assert.equal(STATE_FILES.landingHolds, "landing-holds.json");
@@ -68,6 +77,8 @@ describe("loop-state — the loop's state vocabulary", () => {
     assert.equal(STATE_FILES.poolWedge, "pool-wedge.json");
     assert.equal(STATE_FILES.health, "supervisor.health.json");
     assert.equal(STATE_FILES.boardHealth, "board-health.json");
+    assert.equal(STATE_FILES.diskAlert, "disk-alert.json");
+    assert.equal(STATE_FILES.diskGate, "disk-gate.json");
     assert.equal(STATE_FILES.interrupts, "interrupts");
   });
 
@@ -103,6 +114,10 @@ describe("loop-state — the loop's state vocabulary", () => {
     // there is deliberately no hysteresis band.
     assert.equal(CPU_SAMPLE_WINDOW_MS, 5_000);
     assert.equal(DEFAULT_CPU_PAUSE_PCT, 90);
+    assert.equal(DEFAULT_DISK_WARN_FREE_GB, 5);
+    // The host disk low-water hysteresis gate: pause < 2 GB, resume >= 4 GB.
+    assert.equal(DEFAULT_DISK_PAUSE_FREE_GB, 2);
+    assert.equal(DEFAULT_DISK_RESUME_FREE_GB, 4);
     // BM-10 semantic turn watchdog: default no wall clock; 2 h idle, 4 h tool-in-flight.
     assert.equal(DEFAULT_TURN_IDLE_MS, 2 * 60 * 60 * 1000);
     assert.equal(DEFAULT_TURN_TOOL_MS, 4 * 60 * 60 * 1000);
@@ -116,8 +131,12 @@ describe("loop-state — the loop's state vocabulary", () => {
       sessionMaxAgeMs: 24 * 60 * 60 * 1000,
       pollMs: 1000,
       cpuPausePct: 90,
+      diskPauseFreeGb: 2,
+      diskResumeFreeGb: 4,
       turnIdleMs: DEFAULT_TURN_IDLE_MS,
       turnToolMs: DEFAULT_TURN_TOOL_MS,
+      orphanIdleReapMs: 30 * 60 * 1000,
+      maxOrphanRecoveries: 2,
     });
   });
 });
@@ -356,7 +375,7 @@ describe("loop-state — dispatch reject reasons (TP-0601)", () => {
   it("is a frozen vocabulary whose values are unique SCREAMING_SNAKE words", () => {
     assert.equal(Object.isFrozen(DISPATCH_REJECT_REASON), true);
     const values = Object.values(DISPATCH_REJECT_REASON);
-    assert.equal(values.length, 22, "admission, dispatch, session recovery and gating, one face");
+    assert.equal(values.length, 23, "admission, dispatch, session recovery and gating, one face");
     assert.equal(new Set(values).size, values.length, "one spelling per reason");
     for (const value of values) {
       assert.match(value, /^[A-Z][A-Z0-9_]*$/, `${value} is a SCREAMING_SNAKE word`);
@@ -380,6 +399,7 @@ describe("loop-state — dispatch reject reasons (TP-0601)", () => {
       "WORKER_SESSION_UNRESTORABLE",
       "REVIEW_SESSION_UNRESTORABLE",
       "STALE_CLAIM_EXHAUSTED",
+      "ORPHAN_RECOVERY_EXHAUSTED",
     ]) {
       assert.ok(
         Object.values(DISPATCH_REJECT_REASON).includes(member),

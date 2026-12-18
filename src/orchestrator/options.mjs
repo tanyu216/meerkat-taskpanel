@@ -17,6 +17,8 @@ import {
   EVENT_DEBOUNCE_MAX_MS,
   EVENT_DEBOUNCE_MS,
   LOOP_ENV,
+  MAX_ORPHAN_RECOVERIES_ENV,
+  ORPHAN_IDLE_REAP_MS_ENV,
   RUNTIME_GC_ENV,
   SSE_SUBSCRIBE_IDLE_MS,
   SUPPLEMENT_MAX_ATTEMPTS_DEFAULT,
@@ -64,8 +66,14 @@ import {
 import {
   CONTROL_MODE,
   DEFAULT_CPU_PAUSE_PCT,
+  DEFAULT_DISK_PAUSE_FREE_GB,
+  DEFAULT_DISK_RESUME_FREE_GB,
+  DEFAULT_DISK_WARN_FREE_GB,
+  DEFAULT_MAX_ORPHAN_RECOVERIES,
+  DEFAULT_ORPHAN_IDLE_REAP_MS,
   DEFAULT_TURN_IDLE_MS,
   DEFAULT_TURN_TOOL_MS,
+  MAX_ORPHAN_RECOVERIES_CAP,
   STATE_FILES,
   statePathsForDir,
 } from "../foundation/loop-state.mjs";
@@ -189,6 +197,26 @@ function resolvePercent(input, fallback) {
     if (!/^\d+$/.test(text)) continue;
     const parsed = Number(text);
     if (parsed >= 1 && parsed <= 100) return parsed;
+  }
+  return fallback;
+}
+
+/**
+ * First finite non-negative number (integer or decimal, e.g. `5`, `1.5`, `0`)
+ * among flag > env > config, else fallback. Rejects negatives, scientific
+ * notation, and unit suffixes like `5gb` so a typo falls back safely.
+ */
+function resolveNonNegativeFloat(input, fallback) {
+  for (const value of [input.flag, input.env, input.file]) {
+    if (value === undefined || value === null || value === "") continue;
+    if (typeof value === "number") {
+      if (Number.isFinite(value) && value >= 0) return value;
+      continue;
+    }
+    const text = String(value).trim();
+    if (!/^\d+(?:\.\d+)?$/.test(text)) continue;
+    const parsed = Number(text);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
   }
   return fallback;
 }
@@ -334,9 +362,19 @@ function defaultOptions(env) {
     // The host CPU gate's threshold. No flag: install/environment policy, like
     // the kind order — a per-invocation value would make a pause unreproducible.
     cpuPausePct: undefined,
+    // Host data-volume free-space low-watermark alert threshold in GiB (TP-0826).
+    // Install/env policy (`MEERKAT_TASKPANEL_DISK_WARN_FREE_GB`); 0 disables.
+    diskWarnFreeGb: undefined,
+    // The host disk low-water hysteresis thresholds (GiB; 0 disables, TP-0828). Install/env policy.
+    diskPauseFreeGb: undefined,
+    diskResumeFreeGb: undefined,
     // BM-10 semantic turn watchdog budgets (ms; 0 disables). Install/env policy.
     turnIdleMs: undefined,
     turnToolMs: undefined,
+    // TP-0829 orphan-session controlled auto-reap idle threshold (ms; 0 disables)
+    // and per-card automatic recovery cap (0..10, default 2).
+    orphanIdleReapMs: undefined,
+    maxOrphanRecoveries: undefined,
     claimUnassigned: undefined,
     recoverStale: undefined,
     recoverWedged: undefined,
@@ -514,6 +552,37 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     },
     DEFAULT_CPU_PAUSE_PCT,
   );
+  // Host data-volume low-watermark read-only alert threshold in GiB (TP-0826).
+  // 0 disables alerting; an invalid value falls back to DEFAULT_DISK_WARN_FREE_GB.
+  const diskWarnFreeGb = resolveNonNegativeFloat(
+    {
+      flag: rawFlags.diskWarnFreeGb,
+      env: env[LOOP_ENV.DISK_WARN_FREE_GB],
+      file: file[LOOP_ENV.DISK_WARN_FREE_GB],
+    },
+    DEFAULT_DISK_WARN_FREE_GB,
+  );
+  // The host disk low-water hysteresis thresholds (GiB; 0 disables pause gate, TP-0828).
+  // Clamp resume >= pause so an operator raising the pause mark never inverts
+  // the hysteresis band.
+  const diskPauseFreeGb = resolveNonNegativeFloat(
+    {
+      flag: rawFlags.diskPauseFreeGb,
+      env: env[LOOP_ENV.DISK_PAUSE_FREE_GB],
+      file: file[LOOP_ENV.DISK_PAUSE_FREE_GB],
+    },
+    DEFAULT_DISK_PAUSE_FREE_GB,
+  );
+  const rawDiskResumeFreeGb = resolveNonNegativeFloat(
+    {
+      flag: rawFlags.diskResumeFreeGb,
+      env: env[LOOP_ENV.DISK_RESUME_FREE_GB],
+      file: file[LOOP_ENV.DISK_RESUME_FREE_GB],
+    },
+    DEFAULT_DISK_RESUME_FREE_GB,
+  );
+  const diskResumeFreeGb =
+    diskPauseFreeGb > 0 ? Math.max(diskPauseFreeGb, rawDiskResumeFreeGb) : rawDiskResumeFreeGb;
   // BM-10 semantic turn watchdog budgets: idle silence vs tool-in-flight (ms;
   // 0 disables that leg). Invalid values fall back to the recorded defaults.
   const turnIdleMs = resolveStrictNonNegative(
@@ -532,6 +601,28 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     },
     DEFAULT_TURN_TOOL_MS,
   );
+  // TP-0829 orphan-session controlled auto-reap threshold (ms; 0 disables)
+  // and per-card automatic recovery cap (0..10, default 2).
+  const orphanIdleReapMs = resolveStrictNonNegative(
+    {
+      flag: rawFlags.orphanIdleReapMs,
+      env: env[ORPHAN_IDLE_REAP_MS_ENV],
+      file: file[ORPHAN_IDLE_REAP_MS_ENV],
+    },
+    DEFAULT_ORPHAN_IDLE_REAP_MS,
+  );
+  const rawMaxOrphanRecoveries =
+    rawFlags.maxOrphanRecoveries ??
+    nonEmptyString(env[MAX_ORPHAN_RECOVERIES_ENV]) ??
+    nonEmptyString(file[MAX_ORPHAN_RECOVERIES_ENV]);
+  const rawOrphanText = String(rawMaxOrphanRecoveries ?? "").trim();
+  const parsedOrphanRecoveries = /^\d+$/.test(rawOrphanText) ? Number.parseInt(rawOrphanText, 10) : Number.NaN;
+  const maxOrphanRecoveries =
+    Number.isInteger(parsedOrphanRecoveries) &&
+    parsedOrphanRecoveries >= 0 &&
+    parsedOrphanRecoveries <= MAX_ORPHAN_RECOVERIES_CAP
+      ? parsedOrphanRecoveries
+      : DEFAULT_MAX_ORPHAN_RECOVERIES;
   // BM-12 run steering retry cap before `retryable` escalates to `failed`.
   const rawMaxAttempts =
     rawFlags.supplementMaxAttempts ??
@@ -607,8 +698,13 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     projectConcurrency,
     projectIdleMs,
     cpuPausePct,
+    diskWarnFreeGb,
+    diskPauseFreeGb,
+    diskResumeFreeGb,
     turnIdleMs,
     turnToolMs,
+    orphanIdleReapMs,
+    maxOrphanRecoveries,
     supplementMaxAttempts,
     workspace: workspaceMode,
     landing,
@@ -668,8 +764,13 @@ export function parseArgs(argv, env = process.env) {
     projectIdleMs: opts.projectIdleMs,
     maxConcurrency: opts.maxConcurrency,
     cpuPausePct: opts.cpuPausePct,
+    diskWarnFreeGb: opts.diskWarnFreeGb,
+    diskPauseFreeGb: opts.diskPauseFreeGb,
+    diskResumeFreeGb: opts.diskResumeFreeGb,
     turnIdleMs: opts.turnIdleMs,
     turnToolMs: opts.turnToolMs,
+    orphanIdleReapMs: opts.orphanIdleReapMs,
+    maxOrphanRecoveries: opts.maxOrphanRecoveries,
     supplementMaxAttempts: opts.supplementMaxAttempts,
     claimUnassigned: opts.claimUnassigned,
     recoverStale: opts.recoverStale,

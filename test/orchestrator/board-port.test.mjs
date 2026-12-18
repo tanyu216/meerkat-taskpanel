@@ -104,4 +104,45 @@ describe("orchestrator/board-port — leaf Board settlement seam", () => {
     assert.equal(calls[1].agent, "Board");
     assert.equal(calls[1].extra?.actorKind, "system");
   });
+
+  it("reads card liveness (status, heartbeat_at, claimed_at, status_changed_at, delivery_round) and fails closed on error", () => {
+    const okPort = createBoardPort({
+      opts: OPTS,
+      run: () => ({
+        ok: true,
+        data: {
+          task: {
+            status: "in_progress",
+            heartbeat_at: "2026-12-17T03:00:00.000Z",
+            claimed_at: "2026-12-17T02:50:00.000Z",
+            status_changed_at: "2026-12-17T02:50:00.000Z",
+            delivery_round: 2,
+            blocked_reason: null,
+            title: "Orphan check card",
+          },
+        },
+      }),
+    });
+    assert.deepEqual(okPort.readCardLiveness("TP-829"), {
+      ok: true,
+      status: "in_progress",
+      heartbeat_at: "2026-12-17T03:00:00.000Z",
+      claimed_at: "2026-12-17T02:50:00.000Z",
+      status_changed_at: "2026-12-17T02:50:00.000Z",
+      delivery_round: 2,
+      blocked_reason: null,
+      title: "Orphan check card",
+      error: null,
+    });
+
+    const failPort = createBoardPort({
+      opts: OPTS,
+      run: () => ({ ok: false, error: "board unreachable" }),
+    });
+    const failed = failPort.readCardLiveness("TP-829");
+    assert.equal(failed.ok, false);
+    assert.equal(failed.status, null);
+    assert.equal(failed.heartbeat_at, null);
+    assert.equal(failed.error, "board unreachable");
+  });
 });

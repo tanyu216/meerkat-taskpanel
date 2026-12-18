@@ -611,8 +611,14 @@ function createSessionHarness({
   let awaitingReady = false;
   let toolsObservedInTurn = 0;
   const seenToolIdsInTurn = new Set();
+  let lastActivityAt = new Date().toISOString();
+
+  const touchActivity = () => {
+    lastActivityAt = new Date().toISOString();
+  };
 
   const recordToolCall = (id = null) => {
+    touchActivity();
     if (typeof id === "string" && id !== "") {
       if (seenToolIdsInTurn.has(id)) return;
       seenToolIdsInTurn.add(id);
@@ -621,18 +627,21 @@ function createSessionHarness({
   };
 
   const activity = (kind) => {
+    touchActivity();
     if (current !== null && current.terminalObserved !== true) {
       current.watchdog?.recordActivity(kind);
     }
   };
 
   const toolStart = (id, name) => {
+    touchActivity();
     if (current !== null && current.terminalObserved !== true) {
       current.watchdog?.toolStart(id, name);
     }
   };
 
   const toolEnd = (id) => {
+    touchActivity();
     if (current !== null && current.terminalObserved !== true) {
       current.watchdog?.toolEnd(id);
     }
@@ -867,6 +876,9 @@ function createSessionHarness({
     get ready() {
       return ready;
     },
+    get lastActivityAt() {
+      return lastActivityAt;
+    },
     async send(prompt, options = {}) {
       if (isClosed) {
         const capResume = invokeResumeRejected(handle);
@@ -1021,6 +1033,7 @@ function createSessionHarness({
           },
         };
         current = active;
+        touchActivity();
         active.watchdog.start();
         try {
           const maybePromise = dispatchTurn(prompt, turn);

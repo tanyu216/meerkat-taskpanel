@@ -36,7 +36,10 @@ import {
   COMMENT_KIND,
   LLM_MODEL_ACTOR_KINDS,
 } from "../foundation/board-vocabulary.mjs";
+import { checkDiskGate } from "../foundation/host-disk.mjs";
 import {
+  DEFAULT_DISK_PAUSE_FREE_GB,
+  DEFAULT_DISK_RESUME_FREE_GB,
   DISPATCH_REJECT_REASON,
   QUESTION_LANE_ROLE,
   QUEUE_KIND,
@@ -68,6 +71,7 @@ import {
 import { briefCards, openCardWatch, registerCardWatch, stopCardWatch } from "./card-watch.mjs";
 import { refreshOptsSnapshot } from "./config-reload.mjs";
 import { holdCard as holdOnBoard, releaseCard as releaseOnBoard } from "./holds.mjs";
+import { runHostDiskPatrol } from "./host-disk-patrol.mjs";
 import { sweepRuntimeDirs } from "./runtime-gc.mjs";
 import {
   createDeferralRecorder,
@@ -1072,6 +1076,63 @@ export async function runPollOnce(rawOpts, env = process.env) {
     return 0;
   }
 
+  // TP-0828 — host disk low-water hysteresis backpressure: pause claiming and
+  // dispatching new cards below `diskPauseFreeGb`, stay paused through
+  // `[diskPauseFreeGb, diskResumeFreeGb)`, and resume automatically once free
+  // space reaches `diskResumeFreeGb`.
+  const diskPauseFreeGb = Number(opts.diskPauseFreeGb ?? DEFAULT_DISK_PAUSE_FREE_GB);
+  const rawDiskResumeFreeGb = Number(opts.diskResumeFreeGb ?? DEFAULT_DISK_RESUME_FREE_GB);
+  const diskResumeFreeGb =
+    diskPauseFreeGb > 0 ? Math.max(diskPauseFreeGb, rawDiskResumeFreeGb) : rawDiskResumeFreeGb;
+  const diskGate = checkDiskGate({
+    stateDir,
+    pauseFreeGb: diskPauseFreeGb,
+    resumeFreeGb: diskResumeFreeGb,
+    freeGb: opts.diskFreeGb,
+    readFreeGb: opts.readDiskFreeGb,
+    enospcOpen: pool.enospcCircuit?.open === true,
+    persist: !opts.dryRun,
+  });
+  const freeGbText = diskGate.freeGb === null ? UNKNOWN_VALUE : `${diskGate.freeGb}GB`;
+  if (diskGate.transition === "resumed") {
+    log(
+      `poll: disk gate resumed (free ${freeGbText} >= ${diskGate.resumeFreeGb}GB) — dispatching again`,
+      {
+        level: "info",
+        event: "disk_gate_resumed",
+        freeGb: diskGate.freeGb,
+        pauseFreeGb: diskGate.pauseFreeGb,
+        resumeFreeGb: diskGate.resumeFreeGb,
+      },
+    );
+  }
+  if (diskGate.paused) {
+    if (diskGate.transition === "paused") {
+      log(
+        `poll: disk gate paused (free ${freeGbText} < ${diskGate.pauseFreeGb}GB, resume >= ${diskGate.resumeFreeGb}GB) — skipping new card dispatch`,
+        {
+          level: "warn",
+          event: "disk_gate_paused",
+          freeGb: diskGate.freeGb,
+          pauseFreeGb: diskGate.pauseFreeGb,
+          resumeFreeGb: diskGate.resumeFreeGb,
+        },
+      );
+    } else {
+      log(
+        `poll: disk gate held (free ${freeGbText}, resume >= ${diskGate.resumeFreeGb}GB) — skipping new card dispatch`,
+        {
+          level: "debug",
+          event: "disk_gate_held",
+          freeGb: diskGate.freeGb,
+          pauseFreeGb: diskGate.pauseFreeGb,
+          resumeFreeGb: diskGate.resumeFreeGb,
+        },
+      );
+    }
+    return 0;
+  }
+
   // A card parked on an unanswered question is a **dormant claim**, like
   // `awaiting`: no stale re-claim may put a second worker on it before the
   // director answers. The refs are read regardless of whether this pool can
@@ -1636,10 +1697,28 @@ function laneSweepProjects(opts, stateDir, entryFor) {
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {Promise<number>} exit code
  */
-export async function runPatrolOnce(rawOpts, env = process.env) {
+export async function runPatrolOnce(rawOpts, env = process.env, deps = {}) {
   const opts = refreshOptsSnapshot(rawOpts, env);
   const log = createLogger(opts, env);
   const { config } = resolveLoopConfig(opts, env);
+  const stateDir = dirname(String(opts.state));
+
+  // TP-0826 — strictly read-only host data-volume low-watermark check. Runs
+  // before the board read so a full disk (`ENOSPC`) that impairs the board
+  // still emits a deduplicated operator alert with read-only inspection hints.
+  runHostDiskPatrol({
+    opts,
+    stateDir,
+    env,
+    log,
+    notify: deps.notify ?? null,
+    disk: deps.disk,
+    statfs: deps.statfs,
+    exists: deps.exists,
+    now: deps.now,
+    platform: deps.platform,
+    dryRun: opts.dryRun === true,
+  });
 
   // The two SLA settings a deployment has to get right are stated up front: a
   // mis-set leader identity silently changes which events count as "the leader
@@ -1652,7 +1731,6 @@ export async function runPatrolOnce(rawOpts, env = process.env) {
   const read = readBoard(opts, log);
   if (!read.ok) return 1;
   const tasks = read.data.tasks ?? [];
-  const stateDir = dirname(String(opts.state));
 
   // The judgements below this line are about live cards only — the read above
   // is the active scope. Cleanup is the one exception: a workspace record, a

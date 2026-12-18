@@ -3565,4 +3565,370 @@ describe("taskctl doctor — TP-0799 orphaned and leaked child processes", () =>
     assert.equal(sup.orphaned_children.total, 1);
     assert.equal(sup.orphaned_children.leaked[0].key, "leaked:server:codex:5555");
   });
+
+  it("surfaces orphan-session recovery/escalation trail and dual-condition orphaned rows in doctor JSON and human output (TP-0829)", async () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, {
+      tasks: [
+        {
+          id: "t-829-1",
+          identifier: "T-829-1",
+          title: "Stalled worker past 30m idle + stale heartbeat",
+          status: "in_progress",
+          heartbeat_at: at(25 * MIN),
+          claimed_at: at(50 * MIN),
+          delivery_round: 1,
+        },
+        {
+          id: "t-829-2",
+          identifier: "T-829-2",
+          title: "Escalated after 2 orphan recoveries",
+          status: "blocked",
+          blocked_reason: "decision",
+          delivery_round: 1,
+          status_changed_at: at(5 * MIN),
+          meta: { loop_hold_code: "ORPHAN_RECOVERY_EXHAUSTED" },
+        },
+      ],
+    });
+    seedState(dir, {
+      cards: [
+        {
+          id: "T-829-1-worker",
+          card: "T-829-1",
+          role: "worker",
+          worker_key: "worker:T-829-1:r1",
+          target_dir: "/tmp/wt-829-1",
+          status: "processing",
+          claimedAt: at(50 * MIN),
+        },
+      ],
+    });
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: process.pid,
+      phase: "running",
+      heartbeatAt: new Date(NOW).toISOString(),
+      projects: {
+        "worker:T-829-1:r1": {
+          kind: "worker-session",
+          card: "T-829-1",
+          cwd: "/tmp/wt-829-1",
+          pid: 9876,
+          pidStart: "tok-9876",
+          startedAt: at(50 * MIN),
+          lastActivityAt: at(40 * MIN),
+          lastUsedAt: at(40 * MIN),
+          lastHeartbeatAt: at(5_000),
+          status: "running",
+        },
+      },
+    });
+    writeJson(join(dir, "orphan-recoveries.json"), {
+      version: 1,
+      cards: {
+        "T-829-1": { card: "T-829-1", round: 1, count: 1, max_recoveries: 2, escalated: false, last_action: "reaped_resumed", last_at: at(55 * MIN) },
+        "T-829-2": { card: "T-829-2", round: 1, count: 2, max_recoveries: 2, escalated: true, escalated_at: at(5 * MIN), last_action: "escalated", last_at: at(5 * MIN) },
+      },
+      events: [
+        {
+          at: at(55 * MIN),
+          card: "T-829-1",
+          round: 1,
+          action: "reaped_resumed",
+          pid: 9870,
+          signal_path: "sigterm",
+          board_status: "in_progress",
+          heartbeat_age_ms: 20 * MIN,
+          idle_ms: 35 * MIN,
+          recovery_count: 1,
+          max_recoveries: 2,
+          reason: "stalled #1",
+        },
+        {
+          at: at(5 * MIN),
+          card: "T-829-2",
+          round: 1,
+          action: "escalated",
+          pid: 9871,
+          signal_path: "sigkill",
+          board_status: "in_progress",
+          heartbeat_age_ms: 25 * MIN,
+          idle_ms: 40 * MIN,
+          recovery_count: 2,
+          max_recoveries: 2,
+          reason: "orphan recovery limit exceeded (2/2)",
+        },
+      ],
+    });
+
+    const customDeps = deps({ isAlive: (pid) => pid === process.pid || pid === 9876 });
+    const opts = optsFor(dir, script);
+    const report = doctorReport(opts, { HOME: dir }, customDeps);
+
+    assert.equal(report.orphan_recovery.total_events, 2);
+    assert.equal(report.orphan_recovery.recovered, 1);
+    assert.equal(report.orphan_recovery.escalated, 1);
+    assert.equal(report.orphan_recovery.recent[0].card, "T-829-2");
+    assert.equal(report.orphan_recovery.recent[0].action, "escalated");
+
+    const orphaned = report.looping.orphaned.find((r) => r.ref === "T-829-1");
+    assert.ok(orphaned, "dual-condition stalled session appears under looping.orphaned before 2h");
+    assert.equal(orphaned.orphan_recoveries, 1);
+    assert.equal(orphaned.max_orphan_recoveries, 2);
+    assert.ok(orphaned.idle_ms >= 30 * MIN);
+    assert.ok(orphaned.heartbeat_age_ms >= 20 * MIN);
+
+    const held = report.looping.held.find((r) => r.ref === "T-829-2");
+    assert.ok(held, "escalated card appears under looping.held");
+    assert.equal(held.code, "ORPHAN_RECOVERY_EXHAUSTED");
+
+    let text = "";
+    const code = await main(
+      ["--state", opts.state, "--log", opts.log, "--cli", opts.cli, "--agent", "alice"],
+      { HOME: dir },
+      customDeps,
+      { out: (chunk) => { text += chunk; }, err: () => {} },
+    );
+    assert.equal(code, 0);
+    assert.match(text, /orphan-rec\s+2 event\(s\)/);
+    assert.match(text, /T-829-2\s+escalated/);
+    assert.match(text, /recoveries 1\/2/);
+  });
+
+  it("exposes host.disk_paused and disk watermarks on supervisor.host (TP-0828)", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    const opts = { ...optsFor(dir, script), diskPauseFreeGb: 2, diskResumeFreeGb: 4 };
+    const report = doctorReport(opts, { HOME: dir }, deps({ diskFreeGb: 1.1 }));
+    assert.equal(report.supervisor.host.disk_free_gb, 1.1);
+    assert.equal(report.supervisor.host.disk_pause_free_gb, 2);
+    assert.equal(report.supervisor.host.disk_resume_free_gb, 4);
+    assert.equal(report.supervisor.host.disk_paused, true);
+  });
+
+  it("guards shared target_dir lookups in looping.orphaned by card and role ownership (TP-0829)", () => {
+    const dir = tempDir();
+    const sharedDir = join(dir, "shared-repo");
+    mkdirSync(sharedDir, { recursive: true });
+    const { script } = sentinel(dir, {
+      tasks: [
+        {
+          id: "t-shared-stalled",
+          identifier: "T-SHARED-STALLED",
+          title: "Stalled row without worker_key in shared workspace",
+          status: "in_progress",
+          heartbeat_at: at(45 * MIN),
+          claimed_at: at(60 * MIN),
+          delivery_round: 1,
+        },
+        {
+          id: "t-shared-active",
+          identifier: "T-SHARED-ACTIVE",
+          title: "Active card sharing the same cwd",
+          status: "in_progress",
+          heartbeat_at: at(1 * MIN),
+          claimed_at: at(180 * MIN),
+          delivery_round: 1,
+        },
+        {
+          id: "t-shared-review",
+          identifier: "T-SHARED-REVIEW",
+          title: "Stalled review sharing the same worktree",
+          status: "in_progress",
+          heartbeat_at: at(45 * MIN),
+          claimed_at: at(60 * MIN),
+          delivery_round: 1,
+        },
+      ],
+    });
+    seedState(dir, {
+      cards: [
+        {
+          id: "T-SHARED-STALLED-worker",
+          card: "T-SHARED-STALLED",
+          role: "worker",
+          target_dir: sharedDir,
+          status: "processing",
+          claimedAt: at(60 * MIN),
+        },
+        {
+          id: "T-SHARED-ACTIVE-worker",
+          card: "T-SHARED-ACTIVE",
+          role: "worker",
+          target_dir: sharedDir,
+          status: "processing",
+          claimedAt: at(180 * MIN),
+        },
+        {
+          id: "T-SHARED-REVIEW-reviewer",
+          card: "T-SHARED-REVIEW",
+          role: "reviewer",
+          target_dir: sharedDir,
+          status: "processing",
+          claimedAt: at(60 * MIN),
+        },
+      ],
+    });
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: process.pid,
+      phase: "running",
+      heartbeatAt: new Date(NOW).toISOString(),
+      projects: {
+        // Active card's session record is >2h old (past STALE_CLAIM_FALLBACK_MS),
+        // but belongs ONLY to T-SHARED-ACTIVE, never T-SHARED-STALLED.
+        "worker:T-SHARED-ACTIVE:r1": {
+          kind: "worker-session",
+          role: "worker",
+          card: "T-SHARED-ACTIVE",
+          cwd: sharedDir,
+          pid: 7101,
+          startedAt: at(180 * MIN),
+          lastActivityAt: at(1 * MIN),
+          status: "running",
+        },
+        "worker:T-SHARED-REVIEW:r1": {
+          kind: "worker-session",
+          role: "reviewer",
+          card: "T-SHARED-REVIEW",
+          cwd: sharedDir,
+          pid: 7102,
+          startedAt: at(60 * MIN),
+          lastActivityAt: at(45 * MIN),
+          status: "running",
+        },
+      },
+    });
+    const customDeps = deps({ isAlive: (pid) => pid === process.pid || pid === 7101 || pid === 7102 });
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, customDeps);
+
+    assert.equal(
+      report.looping.orphaned.some((r) => r.ref === "T-SHARED-STALLED"),
+      false,
+      "stalled row without its own record must never borrow another card's session via shared target_dir",
+    );
+    const activeEntry = report.looping.orphaned.find((r) => r.ref === "T-SHARED-ACTIVE");
+    assert.ok(activeEntry, "T-SHARED-ACTIVE resolves to its own worker record");
+    assert.equal(activeEntry.owner, "worker:T-SHARED-ACTIVE:r1");
+    assert.equal(activeEntry.pid, 7101);
+    const reviewEntry = report.looping.orphaned.find((r) => r.ref === "T-SHARED-REVIEW");
+    assert.ok(reviewEntry, "T-SHARED-REVIEW resolves to its own reviewer record in the shared worktree");
+    assert.equal(reviewEntry.owner, "worker:T-SHARED-REVIEW:r1");
+    assert.equal(reviewEntry.pid, 7102);
+  });
+});
+
+describe("taskctl doctor — TP-0826 host disk monitoring (read-only)", () => {
+  const GIB = 1024 * 1024 * 1024;
+
+  it("exposes host disk free space, threshold, and low-watermark status in doctor --json and raises attention when low", async () => {
+    const dir = tempDir();
+    const { script, record } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    const sentinelFile = join(dir, "keep-me.tmp");
+    writeFileSync(sentinelFile, "host-file-untouched", "utf8");
+
+    const lowDisk = { path: dir, free_bytes: 2 * GIB, total_bytes: 100 * GIB };
+    const out = [];
+    const code = await main(
+      [
+        "--json",
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+        "--cli", script,
+      ],
+      { HOME: dir, TP_CALLS: record, MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "10" },
+      deps({ disk: lowDisk }),
+      { out: (text) => out.push(text), err: () => {} },
+    );
+    assert.equal(code, 0);
+    const report = JSON.parse(out.join(""));
+    assert.equal(report.read_only, true);
+    assert.equal(report.host.disk_path, dir);
+    assert.equal(report.host.disk_free_bytes, 2 * GIB);
+    assert.equal(report.host.disk_free_gb, 2);
+    assert.equal(report.host.disk_total_gb, 100);
+    assert.equal(report.host.disk_warn_free_gb, 10);
+    assert.equal(report.host.disk_low, true);
+    assert.equal(report.host.disk_status, "low");
+    assert.deepEqual(report.supervisor.host, report.host);
+    assert.equal(report.attention, true);
+    assert.ok(
+      report.attention_reasons.some((reason) => reason.startsWith("host_disk:")),
+      `expected host_disk attention reason in ${JSON.stringify(report.attention_reasons)}`,
+    );
+
+    // Human report includes disk warning and strictly read-only inspection directions.
+    const humanOut = [];
+    await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+        "--cli", script,
+      ],
+      { HOME: dir, TP_CALLS: record, MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "10" },
+      deps({ disk: lowDisk }),
+      { out: (text) => humanOut.push(text), err: () => {} },
+    );
+    const human = humanOut.join("");
+    assert.match(human, /host\s+disk 2 GB free \(warn < 10 GB\) — LOW/);
+    assert.match(human, /read-only alert \(no automatic host cleanup\)/);
+    assert.match(human, /worktree/i);
+
+    // Strictly read-only: host sentinel file untouched and no board writes.
+    assert.equal(readFileSync(sentinelFile, "utf8"), "host-file-untouched");
+  });
+
+  it("reports ok when free space meets threshold, unknown when unreadable, disabled at 0, and reads real host volume by default", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    const opts = optsFor(dir, script);
+
+    const healthy = doctorReport(opts, { HOME: dir }, deps({
+      disk: { path: dir, free_bytes: 20 * GIB, total_bytes: 100 * GIB },
+    }));
+    assert.equal(healthy.host.disk_low, false);
+    assert.equal(healthy.host.disk_status, "ok");
+    assert.equal(healthy.attention_reasons.some((r) => r.startsWith("host_disk:")), false);
+
+    const unknown = doctorReport(opts, { HOME: dir }, deps({ disk: null }));
+    assert.equal(unknown.host.disk_low, false);
+    assert.equal(unknown.host.disk_status, "unknown");
+    assert.equal(unknown.host.disk_free_bytes, null);
+    assert.equal(unknown.attention_reasons.some((r) => r.startsWith("host_disk:")), false);
+
+    const disabledOpts = parseArgs(
+      [
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+        "--cli", script,
+      ],
+      { HOME: dir, MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "0" },
+    );
+    const disabled = doctorReport(disabledOpts, { HOME: dir }, deps({
+      disk: { path: dir, free_bytes: 1024, total_bytes: 100 * GIB },
+    }));
+    assert.equal(disabled.host.disk_warn_free_gb, 0);
+    assert.equal(disabled.host.disk_low, false);
+    assert.equal(disabled.host.disk_status, "disabled");
+
+    // Live statfsSync path (no disk injection): real host bytes reported.
+    const live = doctorReport(opts, { HOME: dir }, deps());
+    assert.equal(typeof live.host.disk_free_bytes, "number");
+    assert.equal(typeof live.host.disk_free_gb, "number");
+    assert.equal(typeof live.host.disk_warn_free_gb, "number");
+    assert.equal(typeof live.host.disk_low, "boolean");
+  });
 });

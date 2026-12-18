@@ -34,6 +34,8 @@ import {
   LOG_MAX_BYTES_ENV,
   LOOP_CONFIG_KEYS,
   LOOP_ENV,
+  MAX_ORPHAN_RECOVERIES_ENV,
+  ORPHAN_IDLE_REAP_MS_ENV,
   PER_KIND_CONFIG_KEYS,
   REPO_ENV,
   RUNTIME_GC_ENV,
@@ -45,6 +47,7 @@ import {
 import { loadEnvFile, parseEnvConfig } from "../foundation/env-config.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { envPositiveInt, levelFromEnv } from "../foundation/log.mjs";
+import { MAX_ORPHAN_RECOVERIES_CAP } from "../foundation/loop-state.mjs";
 import { parseYesNo } from "../foundation/scheduling.mjs";
 
 import { BACKGROUND_RETIRED, resolveLoopConfig, resolveRuntimeConfig } from "./options.mjs";
@@ -72,6 +75,7 @@ const NON_NEGATIVE_INT_KEYS = new Set([
   LOOP_ENV.PROJECT_IDLE_MS,
   TURN_IDLE_MS_ENV,
   TURN_TOOL_MS_ENV,
+  ORPHAN_IDLE_REAP_MS_ENV,
 ]);
 
 const POSITIVE_INT_KEYS = new Set([
@@ -84,8 +88,15 @@ const POSITIVE_INT_KEYS = new Set([
   LOOP_ENV.REWORK_MAX_ROUNDS,
 ]);
 
+const NON_NEGATIVE_FLOAT_KEYS = new Set([
+  LOOP_ENV.DISK_PAUSE_FREE_GB,
+  LOOP_ENV.DISK_RESUME_FREE_GB,
+  LOOP_ENV.DISK_WARN_FREE_GB,
+]);
+
 const BOUNDED_INT_KEYS = Object.freeze({
   [LOOP_ENV.CPU_PAUSE_PCT]: [1, 100],
+  [MAX_ORPHAN_RECOVERIES_ENV]: [0, MAX_ORPHAN_RECOVERIES_CAP],
   [SUPPLEMENT_MAX_ATTEMPTS_ENV]: [1, 10],
   [LOOP_ENV.EVOLUTION_SLICE_ROUNDS]: [1, 12],
   [LOOP_ENV.EVOLUTION_MAX_ROUNDS]: [1, 64],
@@ -165,6 +176,14 @@ function validateKindValue(key, value) {
     const parsed = Number(text);
     if (!/^\d+$/.test(text) || !Number.isSafeInteger(parsed) || parsed <= 0) {
       throw configError(`${key} must be a positive integer`, { key });
+    }
+    return text;
+  }
+
+  if (NON_NEGATIVE_FLOAT_KEYS.has(key)) {
+    const parsed = Number(text);
+    if (!/^\d+(?:\.\d+)?$/.test(text) || !Number.isFinite(parsed) || parsed < 0) {
+      throw configError(`${key} must be a non-negative number`, { key });
     }
     return text;
   }

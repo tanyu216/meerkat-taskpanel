@@ -149,17 +149,21 @@ function checkQueueCas(entry, targetStatus, guard = {}) {
  *   the count the hold body will, post-increment for the attempt-cap arm)
  * @returns {{ok: boolean, error: string|null}}
  */
-function writeRowDeliveryRecord(stateDir, entry, delivery, at, attempts) {
-  if (delivery === null || delivery === undefined) return { ok: true, error: null };
-  return writeDeliveryRecord(stateDir, {
-    ...delivery,
-    id: entry.id,
-    card: entry.card,
-    role: entry.role,
-    round: rowRound(entry),
-    attempts,
-    at,
-  });
+function writeRowDeliveryRecord(stateDir, entry, delivery, at, attempts, options = {}) {
+  if (delivery === null || delivery === undefined) return { ok: true, error: null, code: null };
+  return writeDeliveryRecord(
+    stateDir,
+    {
+      ...delivery,
+      id: entry.id,
+      card: entry.card,
+      role: entry.role,
+      round: rowRound(entry),
+      attempts,
+      at,
+    },
+    options,
+  );
 }
 
 /**
@@ -210,9 +214,9 @@ export function readCards(stateDir) {
   return { value, error: null };
 }
 
-/** @param {string} stateDir @param {{version: number, cards: object[]}} value */
-function writeCards(stateDir, value) {
-  return writeJsonFile(queuePaths(stateDir).cards, value);
+/** @param {string} stateDir @param {{version: number, cards: object[]}} value @param {{fs?: object}} [options] */
+function writeCards(stateDir, value, options = {}) {
+  return writeJsonFile(queuePaths(stateDir).cards, value, options.fs);
 }
 
 /** The interprocess lock beside the cards queue. */
@@ -237,9 +241,22 @@ function cardsLockPath(stateDir) {
  */
 function locked(stateDir, busy, fn) {
   const path = cardsLockPath(stateDir);
-  const lock = acquireFileLock(path);
+  let lock;
+  try {
+    lock = acquireFileLock(path);
+  } catch (err) {
+    return {
+      ...busy,
+      error: `cards.queue lock failed: ${err?.message ?? String(err)}`,
+      code: err?.code ?? null,
+    };
+  }
   if (!lock.acquired) {
-    return { ...busy, error: `cards.queue is locked by another loop process (${lock.reason ?? "busy"})` };
+    return {
+      ...busy,
+      error: `cards.queue is locked by another loop process (${lock.reason ?? "busy"})`,
+      code: null,
+    };
   }
   try {
     return fn();
@@ -541,9 +558,9 @@ function reownCardsUnlocked(stateDir, ids, options = {}) {
     entry.claimedAt = now;
     owned.push(entry);
   }
-  if (owned.length === 0) return { ok: true, cards: [], error: null };
-  const written = writeCards(stateDir, value);
-  return { ok: written.ok, cards: written.ok ? owned : [], error: written.error };
+  if (owned.length === 0) return { ok: true, cards: [], error: null, code: null };
+  const written = writeCards(stateDir, value, options);
+  return { ok: written.ok, cards: written.ok ? owned : [], error: written.error, code: written.code ?? null };
 }
 
 /**
@@ -968,7 +985,7 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
   if (resumed === 0 && failed === 0) {
     return { ok: true, resumed: 0, failed: 0, failedIds: [], staleIds, error: null };
   }
-  const written = writeCards(stateDir, value);
+  const written = writeCards(stateDir, value, options);
   return {
     ok: written.ok,
     resumed: written.ok ? resumed : 0,
@@ -976,6 +993,7 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
     failedIds: written.ok ? failedIds : [],
     staleIds,
     error: written.error,
+    code: written.code ?? null,
   };
 }
 
@@ -1024,9 +1042,9 @@ function claimCardsUnlocked(stateDir, options = {}) {
     entry.claimedAt = now;
     claimed.push(entry);
   }
-  if (claimed.length === 0) return { ok: true, cards: [], error: null };
-  const written = writeCards(stateDir, value);
-  return { ok: written.ok, cards: written.ok ? claimed : [], error: written.error };
+  if (claimed.length === 0) return { ok: true, cards: [], error: null, code: null };
+  const written = writeCards(stateDir, value, options);
+  return { ok: written.ok, cards: written.ok ? claimed : [], error: written.error, code: written.code ?? null };
 }
 
 /**
@@ -1133,6 +1151,7 @@ function completeCardsUnlocked(stateDir, ids, options = {}) {
   const now = options.now ?? new Date().toISOString();
   const targetStatus = options.status ?? QUEUE_STATUS.DONE;
   let deliveryError = null;
+  let deliveryCode = null;
   let updated = 0;
   const updatedIds = [];
   const updatedSet = new Set();
@@ -1148,11 +1167,12 @@ function completeCardsUnlocked(stateDir, ids, options = {}) {
       if (guard.reason === "stale_dispatch") rawStaleIds.push(String(entry.id));
       continue;
     }
-    const witness = writeRowDeliveryRecord(stateDir, entry, options.delivery, now, Number(entry.attempts ?? 0));
+    const witness = writeRowDeliveryRecord(stateDir, entry, options.delivery, now, Number(entry.attempts ?? 0), options);
     if (witness.ok !== true) {
       // No walk without a witness: the row stays live and the caller retries
       // the same terminal write on its next pass.
       deliveryError ??= witness.error;
+      deliveryCode ??= witness.code ?? null;
       continue;
     }
     entry.status = targetStatus;
@@ -1170,11 +1190,34 @@ function completeCardsUnlocked(stateDir, ids, options = {}) {
   // stale, even if a legacy duplicate terminal row with the same id failed CAS.
   const staleIds = [...new Set(rawStaleIds)].filter((id) => !updatedSet.has(id));
   if (updated === 0) {
-    return { ok: deliveryError === null, updated: 0, updatedIds: [], staleIds, error: deliveryError };
+    return {
+      ok: deliveryError === null,
+      updated: 0,
+      updatedIds: [],
+      staleIds,
+      error: deliveryError,
+      code: deliveryCode,
+    };
   }
-  const written = writeCards(stateDir, value);
-  if (written.ok !== true) return { ok: false, updated: 0, updatedIds: [], staleIds, error: written.error };
-  return { ok: deliveryError === null, updated, updatedIds, staleIds, error: deliveryError };
+  const written = writeCards(stateDir, value, options);
+  if (written.ok !== true) {
+    return {
+      ok: false,
+      updated: 0,
+      updatedIds: [],
+      staleIds,
+      error: written.error,
+      code: written.code ?? null,
+    };
+  }
+  return {
+    ok: deliveryError === null,
+    updated,
+    updatedIds,
+    staleIds,
+    error: deliveryError,
+    code: deliveryCode,
+  };
 }
 
 /** Terminal rows older than this are dropped; history lives on the board. */
@@ -1216,8 +1259,8 @@ function pruneCardsUnlocked(stateDir, options = {}) {
     kept.push(entry);
   }
   if (dropped === 0) return { ok: true, dropped: 0, error: null };
-  const written = writeCards(stateDir, { ...value, cards: kept });
-  return { ok: written.ok, dropped, error: written.error };
+  const written = writeCards(stateDir, { ...value, cards: kept }, options);
+  return { ok: written.ok, dropped: written.ok ? dropped : 0, error: written.error, code: written.code ?? null };
 }
 
 /**
@@ -1270,6 +1313,7 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
   const rawStaleIds = [];
   const attemptsById = {};
   let deliveryError = null;
+  let deliveryCode = null;
   for (const entry of value.cards) {
     if (!wanted.has(String(entry.id))) continue;
     const attempts = Number(entry.attempts ?? 0) + 1;
@@ -1286,12 +1330,13 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
     }
     if (walksTerminal && delivery !== null) {
       // The witness quotes the post-increment count the hold body will.
-      const witness = writeRowDeliveryRecord(stateDir, entry, delivery, now, attempts);
+      const witness = writeRowDeliveryRecord(stateDir, entry, delivery, now, attempts, options);
       if (witness.ok !== true) {
         // The attempt is not spent: the row stays `processing` (its in-memory
         // counter below never moves) and the caller retries the settle, record
         // first, exactly as before.
         deliveryError ??= witness.error;
+        deliveryCode ??= witness.code ?? null;
         continue;
       }
     }
@@ -1342,18 +1387,21 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
       staleIds,
       attempts: {},
       error: deliveryError,
+      code: deliveryCode,
     };
   }
-  const written = writeCards(stateDir, value);
+  const written = writeCards(stateDir, value, options);
   const error = written.error ?? deliveryError;
+  const code = written.code ?? deliveryCode ?? null;
   return {
     ok: written.ok && deliveryError === null,
-    requeued,
-    failed,
+    requeued: written.ok ? requeued : 0,
+    failed: written.ok ? failed : 0,
     failedIds: written.ok ? failedIds : [],
     staleIds,
     attempts: written.ok ? attemptsById : {},
     error,
+    code,
   };
 }
 
@@ -1480,8 +1528,8 @@ function recoverStaleCardsUnlocked(stateDir, options = {}) {
     if (dead || old) stale.push(String(entry.id));
   }
   const reowned = orphaned.length > 0
-    ? reownCards(stateDir, orphaned, { claimedByPid: poolPid, now: new Date(now).toISOString() })
-    : { ok: true, cards: [], error: null };
+    ? reownCards(stateDir, orphaned, { claimedByPid: poolPid, now: new Date(now).toISOString(), fs: options.fs })
+    : { ok: true, cards: [], error: null, code: null };
   if (stale.length === 0) {
     return {
       ok: reowned.ok,
@@ -1490,9 +1538,10 @@ function recoverStaleCardsUnlocked(stateDir, options = {}) {
       failedRows: [],
       reowned: reowned.cards.length,
       error: reowned.error,
+      code: reowned.code ?? null,
     };
   }
-  const result = requeueCards(stateDir, stale, { maxAttempts, error: "stale claim recovered" });
+  const result = requeueCards(stateDir, stale, { maxAttempts, error: "stale claim recovered", fs: options.fs });
   const failedIds = new Set(result.failedIds.map(String));
   return {
     ok: result.ok && reowned.ok,
@@ -1503,6 +1552,7 @@ function recoverStaleCardsUnlocked(stateDir, options = {}) {
       .map((entry) => ({ id: String(entry.id), card: String(entry.card ?? "") })),
     reowned: reowned.cards.length,
     error: result.error ?? reowned.error,
+    code: result.code ?? reowned.code ?? null,
   };
 }
 
@@ -1736,22 +1786,24 @@ function recoverDeadRowsUnlocked(stateDir, options = {}) {
   const now = options.now ?? new Date().toISOString();
   const reowned =
     reownIds.length > 0
-      ? reownCards(stateDir, reownIds, { claimedByPid: poolPid, now })
-      : { ok: true, cards: [], error: null };
+      ? reownCards(stateDir, reownIds, { claimedByPid: poolPid, now, fs: options.fs })
+      : { ok: true, cards: [], error: null, code: null };
   const resumed =
     resumeIds.length > 0
       ? resumeCards(stateDir, resumeIds, {
           maxRecoveries,
           error: "dead row recovered: the worker process is gone",
+          fs: options.fs,
         })
-      : { ok: true, resumed: 0, failed: 0, failedIds: [], error: null };
+      : { ok: true, resumed: 0, failed: 0, failedIds: [], error: null, code: null };
   const requeued =
     requeueIds.length > 0
       ? requeueCards(stateDir, requeueIds, {
           maxAttempts,
           error: "dead row recovered: no live owner",
+          fs: options.fs,
         })
-      : { ok: true, requeued: 0, failed: 0, failedIds: [], attempts: {}, error: null };
+      : { ok: true, requeued: 0, failed: 0, failedIds: [], attempts: {}, error: null, code: null };
 
   const failedIds = new Set([...(resumed.failedIds ?? []), ...(requeued.failedIds ?? [])].map(String));
   const failed = read.value.cards
@@ -1775,5 +1827,6 @@ function recoverDeadRowsUnlocked(stateDir, options = {}) {
     parked: failed.length,
     failed,
     error: reowned.error ?? resumed.error ?? requeued.error,
+    code: reowned.code ?? resumed.code ?? requeued.code ?? null,
   };
 }

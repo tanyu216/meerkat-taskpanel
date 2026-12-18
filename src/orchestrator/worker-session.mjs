@@ -403,42 +403,52 @@ export function readWorkerTranscript(stateDir, key) {
  * write (`busy`) rather than racing a lost update, the failure shape the
  * best-effort callers already tolerate.
  */
-export function appendWorkerTurn(stateDir, key, turn = {}) {
+export function appendWorkerTurn(stateDir, key, turn = {}, options = {}) {
   const lockPath = transcriptLockFile(stateDir, key);
-  return withFileLock(
-    lockPath,
-    () => {
-      const read = readWorkerTranscript(stateDir, key);
-      const seq =
-        read.turns.reduce((high, entry) => Math.max(high, Number(entry?.seq ?? 0)), 0) + 1;
-      const turns = [
-        ...read.turns,
-        {
-          at: String(turn.at ?? new Date().toISOString()),
-          kind: String(turn.kind ?? "note"),
-          text: clip(turn.text, WORKER_TRANSCRIPT_TURN_CHARS),
-          seq,
-        },
-      ];
-      while (turns.length > WORKER_TRANSCRIPT_MAX_TURNS) turns.shift();
-      while (
-        turns.reduce((sum, entry) => sum + String(entry.text ?? "").length, 0) >
-        WORKER_TRANSCRIPT_MAX_CHARS
-      ) {
-        turns.shift();
-      }
-      const written = writeJsonFile(transcriptFile(stateDir, key), { version: 1, turns });
-      return { ok: written.ok, turns, error: written.error };
-    },
-    {
-      busy: () => ({
-        ok: false,
-        busy: true,
-        turns: [],
-        error: "worker transcript is locked by another loop process",
-      }),
-    },
-  );
+  try {
+    return withFileLock(
+      lockPath,
+      () => {
+        const read = readWorkerTranscript(stateDir, key);
+        const seq =
+          read.turns.reduce((high, entry) => Math.max(high, Number(entry?.seq ?? 0)), 0) + 1;
+        const turns = [
+          ...read.turns,
+          {
+            at: String(turn.at ?? new Date().toISOString()),
+            kind: String(turn.kind ?? "note"),
+            text: clip(turn.text, WORKER_TRANSCRIPT_TURN_CHARS),
+            seq,
+          },
+        ];
+        while (turns.length > WORKER_TRANSCRIPT_MAX_TURNS) turns.shift();
+        while (
+          turns.reduce((sum, entry) => sum + String(entry.text ?? "").length, 0) >
+          WORKER_TRANSCRIPT_MAX_CHARS
+        ) {
+          turns.shift();
+        }
+        const written = writeJsonFile(transcriptFile(stateDir, key), { version: 1, turns }, options.fs);
+        return { ok: written.ok, turns, error: written.error, code: written.code ?? null };
+      },
+      {
+        busy: () => ({
+          ok: false,
+          busy: true,
+          turns: [],
+          error: "worker transcript is locked by another loop process",
+          code: null,
+        }),
+      },
+    );
+  } catch (err) {
+    return {
+      ok: false,
+      turns: [],
+      error: `worker transcript write failed: ${err?.message ?? String(err)}`,
+      code: err?.code ?? null,
+    };
+  }
 }
 
 /**

@@ -92,10 +92,11 @@ function optsFor(f, overrides = {}) {
     glue: join(f.dir, "glue.sh"),
     projectsJson: join(f.dir, "projects.json"),
     config: join(f.dir, "config.env"),
-    // TP-0278 — every pool test runs on a cool machine: the container's own
-    // load must never close the CPU gate under a test. The gate has its own
-    // cases below; they override this reading.
+    // TP-0278 / TP-0828 — every pool test runs on a cool machine with healthy
+    // free disk: host load or disk usage must never trip a gate under unrelated
+    // tests. The gate tests override these seams explicitly.
     cpuSampler: { sample: () => 10 },
+    readDiskFreeGb: () => 50,
     ...overrides,
   };
 }
@@ -9864,5 +9865,452 @@ describe("TP-0799 — closeEntry ledger fidelity, runtime orphan scan, and harde
     assert.equal(serverChild.signalCode, "SIGKILL");
     const afterRestart = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
     assert.equal(afterRestart.projects[leakKey], undefined, "reaped leaked:server tombstone must be deleted");
+  });
+});
+
+describe("TP-0828 — disk low-water backpressure, ENOSPC circuit breaker and pendingSettlements auto-recovery", () => {
+  it("pauses starting new sessions below diskPauseFreeGb, holds through hysteresis band, and resumes at >= diskResumeFreeGb", async (t) => {
+    const f = fixture(t);
+    let clock = Date.parse("2026-12-17T00:00:00.000Z");
+    let freeGb = 1.4;
+    const logs = [];
+    const kind = fakePool();
+    const pool = createSessionPool({
+      opts: optsFor(f, { diskPauseFreeGb: 2, diskResumeFreeGb: 4 }),
+      kindPool: kind,
+      now: () => clock,
+      readDiskFreeGb: () => freeGb,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    enqueueCard(f.dir, card(f, "TP-DISK-POOL-1", f.app));
+    await pool.tick();
+    assert.equal(kind.opened.length, 0, "no turn starts below diskPauseFreeGb");
+    const rowPaused = readCards(f.dir).value.cards.find((r) => r.card === "TP-DISK-POOL-1");
+    assert.equal(rowPaused.status, "pending");
+    assert.equal(rowPaused.attempts, 0, "disk pause must not spend an attempt");
+    assert.equal(rowPaused.recoveries, 0, "disk pause must not spend a recovery");
+    assert.equal(pool.diskGateStatus().paused, true);
+    assert.ok(logs.some((e) => e.meta?.event === "disk_gate_paused"));
+
+    // Inside hysteresis band [2, 4): still paused.
+    clock += 1_000;
+    freeGb = 3.2;
+    await pool.tick();
+    assert.equal(kind.opened.length, 0, "remains paused inside hysteresis band [2, 4)");
+    assert.equal(pool.diskGateStatus().paused, true);
+
+    // Recovered to >= 4 GB: automatically resumes and completes the pending row.
+    clock += 1_000;
+    freeGb = 4.5;
+    await pool.tick();
+    assert.equal(kind.opened.length, 1, "resumes automatically once freeGb >= diskResumeFreeGb");
+    const rowDone = readCards(f.dir).value.cards.find((r) => r.card === "TP-DISK-POOL-1");
+    assert.equal(rowDone.status, "done");
+    assert.equal(pool.diskGateStatus().paused, false);
+    assert.ok(logs.some((e) => e.meta?.event === "disk_gate_resumed"));
+  });
+
+  it("retains card_turn settlement in pendingSettlements on ENOSPC, throttles writes/logs via circuit breaker, and auto-replays on recovery without pool restart", async (t) => {
+    const f = fixture(t);
+    let clock = Date.parse("2026-12-17T01:00:00.000Z");
+    let freeGb = 10;
+    let diskFull = false;
+    let failedWriteAttempts = 0;
+    const logs = [];
+    const gates = [];
+
+    const fsSeam = {
+      writeFileSync(path, data, options) {
+        if (diskFull) {
+          failedWriteAttempts += 1;
+          throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+        }
+        return writeFileSync(path, data, options);
+      },
+    };
+
+    const kind = fakePool({
+      behavior() {
+        return new Promise((resolve) => {
+          gates.push(() => resolve({ ok: true, result: "delivered cleanly" }));
+        });
+      },
+    });
+
+    const pool = createSessionPool({
+      opts: optsFor(f, { diskPauseFreeGb: 2, diskResumeFreeGb: 4 }),
+      kindPool: kind,
+      now: () => clock,
+      readDiskFreeGb: () => freeGb,
+      fs: fsSeam,
+      enospcProbeBackoffMs: [15_000, 30_000, 60_000],
+      settlementRetryBackoffMs: [1_000, 2_000],
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool.stop({ drainMs: 200 }));
+    assert.equal((await pool.start()).ok, true);
+
+    // Dispatch card 1 while disk is healthy.
+    enqueueCard(f.dir, card(f, "TP-ENOSPC-1", f.app));
+    const planned = await pool.tick({ dispatchOnly: true });
+    assert.equal(planned.cards.scheduled, 1);
+    assert.equal(gates.length, 1);
+    assert.equal(readCards(f.dir).value.cards.find((r) => r.card === "TP-ENOSPC-1").status, "processing");
+
+    // Disk fills completely right before card_turn finishes.
+    diskFull = true;
+    freeGb = 0.2;
+    gates[0]();
+    assert.equal(
+      await waitFor(() => pool.isEnospcOpen() && pool.status().pendingSettlements === 1),
+      true,
+      `expected ENOSPC breaker open and 1 pending settlement; logs=${JSON.stringify(logs)}`,
+    );
+
+    // Row stays processing (not dropped) and breaker logged ONCE.
+    assert.equal(readCards(f.dir).value.cards.find((r) => r.card === "TP-ENOSPC-1").status, "processing");
+    assert.equal(logs.filter((e) => e.meta?.event === "enospc_circuit_opened").length, 1);
+    assert.equal(logs.filter((e) => e.meta?.event === "settlement_deferred").length, 1);
+
+    // High-frequency 1 s ticks/scans/heartbeats before nextProbeAt perform ZERO writes and ZERO error logs.
+    const writesAfterOpen = failedWriteAttempts;
+    const errorsAfterOpen = logs.filter((e) => e.meta?.level === "error").length;
+    for (let i = 0; i < 10; i += 1) {
+      clock += 1_000; // +10s total (< 15s probe interval)
+      const res = await pool.tick({ dispatchOnly: true });
+      assert.equal(res.cards.enospcPaused, true);
+      pool.recoverDeadRowsNow();
+      await pool.routeQuestionsNow();
+      await pool.drainInterrupts();
+      await pool.drainDeliveries();
+      pool.persistState();
+    }
+    assert.equal(failedWriteAttempts, writesAfterOpen, "no disk writes while circuit is throttled");
+    assert.equal(
+      logs.filter((e) => e.meta?.level === "error").length,
+      errorsAfterOpen,
+      "no error log storm while ENOSPC circuit is open",
+    );
+
+    // At 15s probe window, disk is still below resume watermark (1.5 < 4): probe stays open with zero writes.
+    clock += 5_000;
+    freeGb = 1.5;
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(pool.isEnospcOpen(), true);
+    assert.equal(failedWriteAttempts, writesAfterOpen, "low-disk probe does not attempt doomed writes");
+    assert.equal(pool.status().pendingSettlements, 1);
+
+    // Enqueue a second card (simulating a queued card waiting for recovery) and recover disk space!
+    diskFull = false;
+    enqueueCard(f.dir, card(f, "TP-ENOSPC-2", f.app));
+    freeGb = 10;
+    // Advance past second probe backoff (30s) -> probe runs, prioritizes pendingSettlements replay, closes circuit, and dispatches card 2!
+    clock += 30_000;
+    const recoveredTick = await pool.tick({ dispatchOnly: true });
+    assert.equal(pool.isEnospcOpen(), false, "ENOSPC circuit breaker closes automatically on recovery");
+    assert.equal(pool.status().pendingSettlements, 0, "pendingSettlements drained cleanly");
+    assert.equal(
+      readCards(f.dir).value.cards.find((r) => r.card === "TP-ENOSPC-1").status,
+      "done",
+      "TP-ENOSPC-1 walked processing -> done via pendingSettlements replay",
+    );
+    assert.equal(logs.filter((e) => e.meta?.event === "settlement_replayed").length, 1);
+    assert.equal(logs.filter((e) => e.meta?.event === "enospc_circuit_closed").length, 1);
+
+    // Durable state & ledger flushed cleanly.
+    const persisted = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(persisted.enospcCircuit.open, false);
+    assert.equal(persisted.pendingSettlements, 0);
+    const ledgerRow = readLedger(f.dir).value.subagents.find((s) => s.card === "TP-ENOSPC-1");
+    assert.equal(ledgerRow?.status, "completed");
+
+    // Card 2 was dispatched on the same pool without restart and settles normally!
+    assert.equal(recoveredTick.cards.scheduled, 1);
+    assert.equal(gates.length, 2);
+    gates[1]();
+    assert.equal(
+      await waitFor(() => readCards(f.dir).value.cards.find((r) => r.card === "TP-ENOSPC-2")?.status === "done"),
+      true,
+    );
+
+    // Replaying again is an idempotent no-op.
+    const noop = await pool.drainPendingSettlements({ force: true });
+    assert.deepEqual(noop, { ok: true, replayed: 0, remaining: 0, enospc: false });
+  });
+
+  it("retries non-ENOSPC transient I/O settlement failure with backoff without opening ENOSPC circuit", async (t) => {
+    const f = fixture(t);
+    let clock = Date.parse("2026-12-17T02:00:00.000Z");
+    let failQueueWrite = true;
+    const logs = [];
+    const fsSeam = {
+      writeFileSync(path, data, options) {
+        if (failQueueWrite && (String(path).includes("cards.queue.json") || String(path).includes("deliveries"))) {
+          throw Object.assign(new Error("EIO: transient i/o error"), { code: "EIO" });
+        }
+        return writeFileSync(path, data, options);
+      },
+    };
+    const pool = createSessionPool({
+      opts: optsFor(f, { diskPauseFreeGb: 0 }),
+      kindPool: fakePool(),
+      now: () => clock,
+      fs: fsSeam,
+      settlementRetryBackoffMs: [1_000, 2_000],
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    enqueueCard(f.dir, card(f, "TP-EIO-1", f.app));
+    await pool.tick();
+    assert.equal(pool.isEnospcOpen(), false, "non-ENOSPC EIO must not open ENOSPC circuit breaker");
+    assert.equal(pool.status().pendingSettlements, 1);
+    assert.equal(readCards(f.dir).value.cards.find((r) => r.card === "TP-EIO-1").status, "processing");
+
+    // Before backoff expires (500ms < 1000ms): not retried yet.
+    failQueueWrite = false;
+    clock += 500;
+    await pool.tick();
+    assert.equal(pool.status().pendingSettlements, 1, "waits for backoff window");
+
+    // After backoff expires (1000ms): replays idempotently and walks row to done.
+    clock += 600;
+    await pool.tick();
+    assert.equal(pool.status().pendingSettlements, 0);
+    assert.equal(readCards(f.dir).value.cards.find((r) => r.card === "TP-EIO-1").status, "done");
+    assert.equal(logs.filter((e) => e.meta?.event === "settlement_replayed").length, 1);
+  });
+
+  it("recovers automatically inside runSession loop timers after ENOSPC clears without restarting the pool", async (t) => {
+    const f = fixture(t);
+    const home = join(f.dir, "home");
+    recordCli(f);
+    for (const name of ["meerkat-cli", "director"]) {
+      const dir = join(home, ".claude", "skills", name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+    }
+    let freeGb = 10;
+    let diskFull = false;
+    const logs = [];
+    const gates = [];
+    const fsSeam = {
+      writeFileSync(path, data, options) {
+        if (diskFull) {
+          throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+        }
+        return writeFileSync(path, data, options);
+      },
+    };
+    const kind = fakePool({
+      behavior() {
+        return new Promise((resolve) => {
+          gates.push(() => resolve({ ok: true, result: "done via runSession" }));
+        });
+      },
+    });
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+
+    enqueueCard(f.dir, card(f, "TP-RUN-ENOSPC", f.app));
+    const running = runSession(
+      { ...optsFor(f, { diskPauseFreeGb: 2, diskResumeFreeGb: 4 }), home, actorKind: "claude", sessionPollMs: 50 },
+      {
+        log: (line, meta) => logs.push({ line, meta }),
+        kindPool: kind,
+        signal: controller.signal,
+        poolHeartbeatMs: 50,
+        deadRowScanMs: 50,
+        enospcProbeMs: 120,
+        readDiskFreeGb: () => freeGb,
+        fs: fsSeam,
+      },
+    );
+
+    assert.equal(await waitFor(() => gates.length === 1), true);
+    diskFull = true;
+    freeGb = 0.1;
+    gates[0]();
+
+    assert.equal(
+      await waitFor(() => logs.some((e) => e.meta?.event === "enospc_circuit_opened")),
+      true,
+      `expected enospc_circuit_opened; logs=${JSON.stringify(logs)}`,
+    );
+
+    // Let several 50ms poll/heartbeat/dead-row ticks run while disk is full — must not spam error logs.
+    const errorsAfterOpen = logs.filter((e) => e.meta?.level === "error").length;
+    await waitMs(220);
+    assert.equal(
+      logs.filter((e) => e.meta?.level === "error").length,
+      errorsAfterOpen,
+      "runSession timers must not spam error logs while ENOSPC circuit is open",
+    );
+
+    // Recover disk space — runSession's own tick timer probes, replays pendingSettlements, and closes breaker!
+    diskFull = false;
+    freeGb = 12;
+    assert.equal(
+      await waitFor(
+        () =>
+          logs.some((e) => e.meta?.event === "enospc_circuit_closed") &&
+          readCards(f.dir).value.cards.find((r) => r.card === "TP-RUN-ENOSPC")?.status === "done",
+      ),
+      true,
+      `expected automatic recovery without restart; logs=${JSON.stringify(logs)}`,
+    );
+
+    controller.abort();
+    assert.equal(await running, 0);
+  });
+
+  it("defers a failed card_turn requeue settlement on ENOSPC and replays it to pending once disk recovers", async (t) => {
+    const f = fixture(t);
+    let clock = Date.parse("2026-12-17T03:00:00.000Z");
+    let freeGb = 10;
+    let diskFull = false;
+    const gates = [];
+    const fsSeam = {
+      writeFileSync(path, data, options) {
+        if (diskFull) {
+          throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+        }
+        return writeFileSync(path, data, options);
+      },
+    };
+    const kind = fakePool({
+      behavior() {
+        return new Promise((resolve) => {
+          gates.push(() => resolve({ ok: false, error: "timed out", timedOut: true }));
+        });
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f, { diskPauseFreeGb: 2, diskResumeFreeGb: 4 }),
+      kindPool: kind,
+      now: () => clock,
+      readDiskFreeGb: () => freeGb,
+      fs: fsSeam,
+      enospcProbeMs: 10_000,
+    });
+    t.after(() => pool.stop({ drainMs: 200 }));
+    assert.equal((await pool.start()).ok, true);
+
+    enqueueCard(f.dir, card(f, "TP-ENOSPC-FAIL", f.app));
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(gates.length, 1);
+
+    // Disk fills when failed turn finishes.
+    diskFull = true;
+    freeGb = 0.2;
+    gates[0]();
+    assert.equal(
+      await waitFor(() => pool.isEnospcOpen() && pool.status().pendingSettlements === 1),
+      true,
+    );
+    const stuck = readCards(f.dir).value.cards.find((r) => r.card === "TP-ENOSPC-FAIL");
+    assert.equal(stuck.status, "processing");
+    assert.equal(stuck.attempts, 0, "failed write must not spend attempt prematurely");
+
+    // Disk recovers -> probe replays the failed settlement and requeues row cleanly.
+    diskFull = false;
+    freeGb = 10;
+    clock += 10_000;
+    const probe = await pool.probeEnospcRecovery();
+    assert.equal(probe.open, false);
+    assert.equal(probe.replayed, 1);
+    const requeued = readCards(f.dir).value.cards.find((r) => r.card === "TP-ENOSPC-FAIL");
+    assert.equal(requeued.status, "pending");
+    assert.equal(requeued.attempts, 1);
+    assert.equal(pool.status().pendingSettlements, 0);
+  });
+});
+
+describe("TP-0829 — scanOrphans delegates to reapOrphanedSessions", () => {
+  it("runs reapOrphanedSessions inside periodic scanOrphans() and surfaces session recovery summary", async (t) => {
+    const f = fixture(t);
+
+    const nowMs = Date.parse("2026-12-16T12:00:00.000Z");
+    const ago = (ms) => new Date(nowMs - ms).toISOString();
+    const key = workerKey("TP-SCAN-ORPHAN", 1);
+    const alivePids = new Set([7401]);
+    const signals = [];
+
+    enqueueCard(f.dir, {
+      ...card(f, "TP-SCAN-ORPHAN", f.app),
+      id: "TP-SCAN-ORPHAN-worker",
+      worker_key: key,
+      session_id: "sid-scan-1",
+    });
+    claimCards(f.dir, {
+      claimedBy: key,
+      pid: process.pid,
+      ids: ["TP-SCAN-ORPHAN-worker"],
+      now: ago(60 * 60_000),
+    });
+
+    const pool = createSessionPool({
+      opts: optsFor(f, { orphanIdleReapMs: 30 * 60_000, maxOrphanRecoveries: 2 }),
+      now: () => nowMs,
+      isAlive: (pid) => alivePids.has(pid),
+      readCardLiveness: async () => ({
+        ok: true,
+        status: "in_progress",
+        heartbeat_at: ago(25 * 60_000),
+        claimed_at: ago(60 * 60_000),
+        delivery_round: 1,
+      }),
+      processInspector: {
+        startToken: (pid) => (pid === 7401 ? "tok-7401" : null),
+        kill: (pid, sig) => {
+          signals.push({ pid, sig });
+          alivePids.delete(pid);
+        },
+        listChildProcesses: () => [],
+      },
+      orphanGraceMs: 20,
+      orphanKillGraceMs: 20,
+    });
+    t.after(() => pool.stop({ drainMs: 100 }));
+    assert.equal((await pool.start()).ok, true);
+
+    writeFileSync(
+      join(f.dir, "sessions.state.json"),
+      JSON.stringify({
+        version: 3,
+        poolPid: process.pid,
+        phase: "running",
+        heartbeatAt: ago(60_000),
+        projects: {
+          [key]: {
+            kind: "worker-session",
+            card: "TP-SCAN-ORPHAN",
+            cwd: f.app,
+            sessionId: "sid-scan-1",
+            pid: 7401,
+            pidStart: "tok-7401",
+            startedAt: ago(60 * 60_000),
+            lastActivityAt: ago(45 * 60_000),
+            lastUsedAt: ago(45 * 60_000),
+            status: "running",
+          },
+        },
+      }),
+    );
+
+    const scan = await pool.scanOrphans();
+    assert.equal(scan.scanned, true);
+    assert.equal(scan.sessionsRecovered, 1);
+    assert.equal(scan.sessionsEscalated, 0);
+    assert.deepEqual(signals, [{ pid: 7401, sig: "SIGTERM" }]);
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "pending");
+    assert.equal(row.session_id, "sid-scan-1");
+    assert.equal(row.resumed_from_orphan, true);
   });
 });

@@ -106,6 +106,16 @@ export function deliveryHoldBody(record) {
       "It will not be dispatched again automatically. Fix the cause (the agent CLI, the session, the workspace), then move this card back to `todo` or `in_progress`.",
     ].join("\n");
   }
+  if (record.hold.code === DISPATCH_REJECT_REASON.ORPHAN_RECOVERY_EXHAUSTED) {
+    if (typeof record.report === "string" && record.report.trim() !== "") {
+      return record.report;
+    }
+    return [
+      `The supervisor stopped automatically recovering orphaned zombie sessions for this card (${record.error ?? "orphan recovery limit exceeded"}).`,
+      "",
+      "It will not be retried automatically. Fix the cause, then move this card back to `todo` or `in_progress`.",
+    ].join("\n");
+  }
   return null;
 }
 
@@ -155,6 +165,7 @@ export function createSessionDrains(deps) {
     supplementBackoffMs = SUPPLEMENT_BACKOFF_MS,
     supplementUnmatchedGraceMs = SUPPLEMENT_UNMATCHED_GRACE_MS,
     maxSupplementAttempts = null,
+    fs: storeFs = undefined,
   } = deps;
 
   let drainingInterrupts = false;
@@ -267,6 +278,7 @@ export function createSessionDrains(deps) {
       ...dispatchFenceOf(row),
       status: QUEUE_STATUS.INTERRUPTED,
       error: "card left its claim cycle",
+      ...(storeFs ? { fs: storeFs } : {}),
     });
     const stale = Array.isArray(completed.staleIds) && completed.staleIds.length > 0;
     if (completedOwnRow(completed, row.id)) {
@@ -285,7 +297,7 @@ export function createSessionDrains(deps) {
         entry.worker.status = "idle";
       }
     }
-    if (!stale) persistState();
+    if (completed.ok === true && !stale) persistState();
     return completed;
   }
 

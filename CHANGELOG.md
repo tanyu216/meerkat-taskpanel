@@ -7,6 +7,21 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-18
+
+### Added
+
+- **supervisor:** add disk low-water backpressure, ENOSPC circuit breaker and pendingSettlements auto-retry (TP-0828)
+- **orchestrator:** controlled orphan-session auto-recovery and escalation cap (TP-0829)
+- **supervisor:** add read-only host disk low-watermark monitoring and patrol alerting (TP-0826)
+
+### Fixed
+
+- **orchestrator:** reference QUEUE_STATUS.INTERRUPTED in orphan-recovery event enum
+- **orchestrator:** guard shared servers/PIDs, card ownership, live entry survivor flags, and business-strings (TP-0829 r2)
+- **supervisor:** resolve business-strings gate and unify host-disk threshold/env helpers (TP-0826)
+- **release:** leave bare npm.cmd unquoted in published-smoke on Windows
+
 ## [0.5.1] - 2026-12-16
 
 ### Fixed
@@ -789,5 +804,6 @@ First public release.
 [0.4.2]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.4.2
 [0.5.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.0
 [0.5.1]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.1
-[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.5.1...HEAD
+[0.5.2]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.2
+[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.5.2...HEAD
 [0.1.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.1.0

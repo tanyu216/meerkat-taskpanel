@@ -63,6 +63,10 @@ import {
   EVOLUTION_HISTORY_LIMIT,
   evolutionFactsOf,
 } from "../foundation/evolution-facts.mjs";
+import {
+  diskInspectionHints,
+  formatHostDiskSummary,
+} from "../foundation/host-disk.mjs";
 
 import { explainDispatch } from "./dispatch-explain.mjs";
 import {
@@ -71,6 +75,10 @@ import {
   readLandingHoldLedger,
 } from "./landing-holds.mjs";
 import { parseArgs, resolveLoopConfig } from "./options.mjs";
+import {
+  readOrphanRecoveryLedger,
+  summarizeOrphanRecoveryLedger,
+} from "./orphan-recovery.mjs";
 import { answeredByHuman, newestQuestion, questionOpen } from "./questions.mjs";
 import { runCli } from "./runtime.mjs";
 import { probeSupervisor } from "./status.mjs";
@@ -161,7 +169,8 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
   const agent =
     Array.isArray(opts.agents) && opts.agents.length > 0 ? opts.agents[0] : "agent";
   const now = (deps.now ?? Date.now)();
-  const supervisor = probeSupervisor(opts, deps);
+  const supervisor = probeSupervisor(opts, { ...deps, env: deps.env ?? env });
+  const host = supervisor.host;
   const errors = [];
   const questions = [];
 
@@ -266,11 +275,16 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       task.kind === TASK_KIND.EVOLUTION
         ? await evolutionFactsFor(opts, agent, task, errors)
         : undefined;
+    const holdCode =
+      typeof task.meta?.loop_hold_code === "string" && task.meta.loop_hold_code !== ""
+        ? task.meta.loop_hold_code
+        : null;
     questions.push({
       ref: task.identifier,
       title: task.title ?? null,
       status: STATUS_BLOCKED,
       blocked_reason: BLOCKED_REASON.DECISION,
+      ...(holdCode === null ? {} : { code: holdCode }),
       question: question.body ?? null,
       asked_at: question.created_at ?? null,
       age_ms: ageMs(question.created_at),
@@ -449,12 +463,21 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     }
   }
 
+  let orphanRecovery = summarizeOrphanRecoveryLedger(null);
+  if (typeof opts.state === "string" && opts.state !== "") {
+    const orphanRead = readOrphanRecoveryLedger(dirname(String(opts.state)));
+    if (orphanRead.error !== null) errors.push(`orphan recoveries: ${orphanRead.error}`);
+    orphanRecovery = summarizeOrphanRecoveryLedger(orphanRead.value);
+  }
+
   return {
     ok: errors.length === 0,
     supervisor,
+    host,
     questions,
     pending_acceptance: pendingAcceptance,
     pending_intake: pendingIntake,
+    orphan_recovery: orphanRecovery,
     dispatch,
     errors,
   };
@@ -517,6 +540,17 @@ function humanReport(result) {
       (result.supervisor.pool?.live
         ? ` (pool pid ${result.supervisor.pool.poolPid})`
         : ""),
+    ...(result.host
+      ? [
+          `host: ${formatHostDiskSummary(result.host)}${result.host.disk_path ? ` on ${result.host.disk_path}` : ""}`,
+          ...(result.host.disk_low === true
+            ? [
+                "  read-only alert (no automatic host cleanup) — inspection directions:",
+                ...diskInspectionHints().map((hint) => `    - ${hint}`),
+              ]
+            : []),
+        ]
+      : []),
     dispatchLine(result.dispatch),
     `questions: ${result.questions.length}`,
   ];
@@ -531,6 +565,18 @@ function humanReport(result) {
   lines.push(`pending intake: ${result.pending_intake.length}`);
   for (const request of result.pending_intake) {
     lines.push(`  ${request.id} [${request.project}] ${request.text}`);
+  }
+  if ((result.orphan_recovery?.total_events ?? 0) > 0) {
+    const rec = result.orphan_recovery;
+    lines.push(
+      `orphan recovery: ${rec.total_events} event(s) ` +
+        `(recovered ${rec.recovered}, settled ${rec.settled}, escalated ${rec.escalated})`,
+    );
+    for (const ev of rec.recent.slice(0, 5)) {
+      lines.push(
+        `  ${ev.card ?? "?"} [${ev.action}] pid ${ev.pid ?? "?"} (${ev.recovery_count ?? 0}/${ev.max_recoveries ?? "?"}) ${ev.reason ?? ""}`.trimEnd(),
+      );
+    }
   }
   for (const error of result.errors) lines.push(`error: ${error}`);
   return lines.join("\n");

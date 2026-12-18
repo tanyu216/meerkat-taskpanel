@@ -51,6 +51,7 @@ function nowIso(now) {
  *   now?: () => number,
  *   log?: (line: string, meta?: object) => void,
  *   cpuGatePaused: (pendingRows: number) => boolean,
+ *   diskGatePaused?: (pendingRows: number) => boolean,
  *   ensureSession: (key: string, options: object) => Promise<object>,
  *   closeEntry: (entry: object, options?: object) => Promise<unknown>,
  *   ensureOpener: (entry: object, opener: object|null, fingerprint?: string|null) => Promise<{ok: boolean}>,
@@ -77,6 +78,7 @@ export function createQuestionLane(deps) {
     log = () => {},
     exists = existsSync,
     cpuGatePaused,
+    diskGatePaused = () => false,
     ensureSession,
     closeEntry,
     ensureOpener,
@@ -108,6 +110,7 @@ export function createQuestionLane(deps) {
   /** Answer the question lane: one project-session turn per directory. */
   async function routeQuestions(rows) {
     if (cpuGatePaused(rows.length)) return 0;
+    if (diskGatePaused(rows.length)) return 0;
     const groups = new Map();
     for (const row of rows) {
       const dir = String(row.target_dir ?? "");

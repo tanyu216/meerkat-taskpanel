@@ -3024,6 +3024,123 @@ describe("parseArgs — the host CPU pause threshold", () => {
   });
 });
 
+describe("parseArgs — the host disk low-watermark threshold (TP-0826)", () => {
+  const ENV = { HOME: "/home/alice" };
+
+  it("defaults to 5 GiB and resolves env > per-kind config > default", () => {
+    assert.equal(parseArgs(["--actor-kind", "claude", "--once"], ENV).diskWarnFreeGb, 5);
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "12.5",
+      }).diskWarnFreeGb,
+      12.5,
+    );
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "0",
+      }).diskWarnFreeGb,
+      0,
+      "0 disables low-disk alerting",
+    );
+    const dir = mkdtempSync(join(tmpdir(), "tp-disk-config-"));
+    try {
+      const config = join(dir, "config.env");
+      writeFileSync(config, "MEERKAT_TASKPANEL_DISK_WARN_FREE_GB=10\n");
+      assert.equal(
+        parseArgs(["--actor-kind", "claude", "--once", "--config", config], ENV).diskWarnFreeGb,
+        10,
+      );
+      assert.equal(
+        parseArgs(["--actor-kind", "claude", "--once", "--config", config], {
+          ...ENV,
+          MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: "15",
+        }).diskWarnFreeGb,
+        15,
+        "env outranks per-kind config",
+      );
+    } finally {
+      rmSyncSafe(dir);
+    }
+  });
+
+  it("falls back to 5 GiB on invalid values", () => {
+    for (const value of ["-1", "NaN", "5gb", "abc", ""]) {
+      assert.equal(
+        parseArgs(["--actor-kind", "claude", "--once"], {
+          ...ENV,
+          MEERKAT_TASKPANEL_DISK_WARN_FREE_GB: value,
+        }).diskWarnFreeGb,
+        5,
+        `'${value}' falls back to default`,
+      );
+    }
+  });
+});
+
+describe("parseArgs — host disk low-water hysteresis thresholds (TP-0828)", () => {
+  const ENV = { HOME: "/home/alice" };
+
+  it("defaults to 2 GB pause / 4 GB resume and has no CLI flags", () => {
+    const opts = parseArgs(["--actor-kind", "claude", "--once"], ENV);
+    assert.equal(opts.diskPauseFreeGb, 2);
+    assert.equal(opts.diskResumeFreeGb, 4);
+    assert.throws(
+      () => parseArgs(["--actor-kind", "claude", "--once", "--disk-pause-free-gb", "3"], ENV),
+      /unknown option/,
+    );
+  });
+
+  it("reads env > per-kind config > default, accepts decimals and 0, and clamps resume >= pause", () => {
+    const fromEnv = parseArgs(["--actor-kind", "claude", "--once"], {
+      ...ENV,
+      MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB: "1.5",
+      MEERKAT_TASKPANEL_DISK_RESUME_FREE_GB: "3.5",
+    });
+    assert.equal(fromEnv.diskPauseFreeGb, 1.5);
+    assert.equal(fromEnv.diskResumeFreeGb, 3.5);
+
+    const clamped = parseArgs(["--actor-kind", "claude", "--once"], {
+      ...ENV,
+      MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB: "6",
+      MEERKAT_TASKPANEL_DISK_RESUME_FREE_GB: "3",
+    });
+    assert.equal(clamped.diskPauseFreeGb, 6);
+    assert.equal(clamped.diskResumeFreeGb, 6, "resume is clamped to at least pause");
+
+    const disabled = parseArgs(["--actor-kind", "claude", "--once"], {
+      ...ENV,
+      MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB: "0",
+    });
+    assert.equal(disabled.diskPauseFreeGb, 0);
+
+    const dir = mkdtempSync(join(tmpdir(), "tp-disk-config-"));
+    try {
+      const config = join(dir, "config.env");
+      writeFileSync(
+        config,
+        "MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB=2.5\nMEERKAT_TASKPANEL_DISK_RESUME_FREE_GB=5\n",
+      );
+      const fromFile = parseArgs(["--actor-kind", "claude", "--once", "--config", config], ENV);
+      assert.equal(fromFile.diskPauseFreeGb, 2.5);
+      assert.equal(fromFile.diskResumeFreeGb, 5);
+    } finally {
+      rmSyncSafe(dir);
+    }
+
+    for (const bad of ["-1", "NaN", "2gb", "abc", ""]) {
+      const fallback = parseArgs(["--actor-kind", "claude", "--once"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_DISK_PAUSE_FREE_GB: bad,
+        MEERKAT_TASKPANEL_DISK_RESUME_FREE_GB: bad,
+      });
+      assert.equal(fallback.diskPauseFreeGb, 2);
+      assert.equal(fallback.diskResumeFreeGb, 4);
+    }
+  });
+});
+
 describe("parseArgs — BM-10 semantic turn watchdog budgets", () => {
   const ENV = { HOME: "/home/alice" };
 
@@ -4077,6 +4194,27 @@ describe("daemon shutdown — the in-flight continue is drained, never abandoned
       assert.equal(code, 0);
       assert.equal(exited, 0);
       assert.ok(Date.now() - begin < 1000, "an empty drain does not wait out the bound");
+    } finally {
+      rmSyncSafe(dir);
+    }
+  });
+});
+
+describe("parseArgs — orphan-session recovery bounds (TP-0829)", () => {
+  it("resolves defaults and env overrides for MEERKAT_TASKPANEL_ORPHAN_IDLE_REAP_MS and MEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-sup-orphan-opts-"));
+    try {
+      const defaults = parseArgs(["--actor-kind", "claude"], { HOME: dir });
+      assert.equal(defaults.orphanIdleReapMs, 30 * 60 * 1000);
+      assert.equal(defaults.maxOrphanRecoveries, 2);
+
+      const configured = parseArgs(["--actor-kind", "claude"], {
+        HOME: dir,
+        MEERKAT_TASKPANEL_ORPHAN_IDLE_REAP_MS: "600000",
+        MEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES: "3",
+      });
+      assert.equal(configured.orphanIdleReapMs, 600_000);
+      assert.equal(configured.maxOrphanRecoveries, 3);
     } finally {
       rmSyncSafe(dir);
     }
