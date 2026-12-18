@@ -43,6 +43,7 @@ import { withFileLock } from "../foundation/file-lock.mjs";
 import {
   DEFAULT_MAX_ORPHAN_RECOVERIES,
   DEFAULT_ORPHAN_IDLE_REAP_MS,
+  QUEUE_STATUS,
   statePathsForDir,
 } from "../foundation/loop-state.mjs";
 import { parseHeartbeat } from "../foundation/scheduling.mjs";
@@ -60,7 +61,7 @@ export const ORPHAN_RECOVERY_ACTION = Object.freeze({
 export const ORPHAN_RECOVERY_EVENT = Object.freeze({
   REAPED_RESUMED: "reaped_resumed",
   SETTLED: "settled",
-  INTERRUPTED: "interrupted",
+  INTERRUPTED: QUEUE_STATUS.INTERRUPTED,
   ESCALATED: "escalated",
   SKIPPED_PID_MISMATCH: "skipped_pid_mismatch",
   SKIPPED_SHARED_PID: "skipped_shared_pid",
