@@ -30,10 +30,12 @@ import { dirname, isAbsolute, resolve, win32 } from "node:path";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { UNKNOWN_VALUE } from "../foundation/constants.mjs";
+import { pidAlive, processStartToken } from "../foundation/daemon-state.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { isWindowsBatchCommand, prepareWin32BatchSpawn } from "../foundation/fs-atomic.mjs";
 import { DEFAULT_TURN_IDLE_MS, DEFAULT_TURN_TOOL_MS } from "../foundation/loop-state.mjs";
 import { resolveCommand } from "./platforms.mjs";
+import { listDescendantPids } from "./process-reaper.mjs";
 import { RESUME_REJECTED, isResumeRejectedState } from "./resume-lifecycle.mjs";
 import {
   CAPABILITY_REASON,
@@ -221,7 +223,66 @@ export async function terminateChildProcess(proc, options = {}) {
   const killGraceMs = boundedGrace(options.killGraceMs ?? opts.closeKillGraceMs, CLOSE_KILL_GRACE_MS);
 
   const elapsed = () => Math.max(0, Date.now() - startedAt);
-  const isProcessTreeGone = () => proc.exited === true && proc.groupAlive !== true;
+  // TP-0847: snapshot POSIX descendants that escaped the child's process group
+  // (`setsid` / `detached: true`) BEFORE signaling or closing stdin, so they
+  // cannot escape to PID 1 when the child exits.
+  const detachedDescendants =
+    proc !== null &&
+    proc !== undefined &&
+    process.platform !== "win32" &&
+    proc.detached === true &&
+    isSafeChildPid(proc.pid) &&
+    proc.exited !== true
+      ? listDescendantPids([proc.pid], { captureStartTokens: true })
+          .filter((d) => d.pgid !== proc.pid && isSafeChildPid(d.pid))
+          .map((d) => ({
+            pid: d.pid,
+            pgid: d.pgid,
+            pidStart: d.pidStart,
+            useOwnGroup: Number.isInteger(d.pgid) && d.pgid === d.pid && isSafeChildPid(d.pgid),
+          }))
+      : [];
+
+  const isDescendantOwnedAndAlive = (desc) => {
+    if (!isSafeChildPid(desc.pid)) return false;
+    if (pidAlive(desc.pid)) {
+      if (desc.pidStart !== null) {
+        const liveToken = processStartToken(desc.pid, { noCache: true });
+        if (liveToken === null || String(liveToken) !== String(desc.pidStart)) return false;
+      }
+      return true;
+    }
+    return desc.useOwnGroup && isProcessGroupAlive(desc.pid, { detached: true });
+  };
+
+  const signalDetachedDescendants = (sig) => {
+    for (const desc of detachedDescendants) {
+      if (!isDescendantOwnedAndAlive(desc)) continue;
+      if (desc.useOwnGroup) {
+        try {
+          process.kill(-desc.pid, sig);
+          continue;
+        } catch {
+          // Group gone — fall back to single pid below if still owned.
+        }
+      }
+      if (!pidAlive(desc.pid)) continue;
+      if (desc.pidStart !== null) {
+        const liveToken = processStartToken(desc.pid, { noCache: true });
+        if (liveToken === null || String(liveToken) !== String(desc.pidStart)) continue;
+      }
+      try {
+        process.kill(desc.pid, sig);
+      } catch {
+        // Already exited.
+      }
+    }
+  };
+
+  const isProcessTreeGone = () =>
+    proc.exited === true &&
+    proc.groupAlive !== true &&
+    !detachedDescendants.some(isDescendantOwnedAndAlive);
   if (proc === null || proc === undefined || isProcessTreeGone()) {
     const method =
       proc?.sigkillSent === true ? "sigkill" : proc?.sigtermSent === true ? "sigterm" : "clean";
@@ -242,17 +303,20 @@ export async function terminateChildProcess(proc, options = {}) {
     }
   }
 
-  if (proc.sigtermSent !== true) {
+  if (proc.sigtermSent !== true || detachedDescendants.some(isDescendantOwnedAndAlive)) {
     log(`${label} did not exit after stdin close (${stdinGraceMs}ms), sending SIGTERM`, {
       level: "warn",
       event: "session_close_sigterm",
       pid: proc.pid ?? null,
     });
-    try {
-      proc.kill("SIGTERM");
-    } catch {
-      // Already gone.
+    if (proc.sigtermSent !== true) {
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+        // Already gone.
+      }
     }
+    signalDetachedDescendants("SIGTERM");
   }
 
   const termed = await waitFor(isProcessTreeGone, termGraceMs, pollStepFor(termGraceMs));
@@ -270,6 +334,7 @@ export async function terminateChildProcess(proc, options = {}) {
   } catch {
     // Already gone.
   }
+  signalDetachedDescendants("SIGKILL");
 
   const killed = await waitFor(isProcessTreeGone, killGraceMs, pollStepFor(killGraceMs));
   if (killed || isProcessTreeGone()) {
@@ -2047,10 +2112,17 @@ export function createJsonRpcAdapter(spec) {
           evictingServers.delete(targetServer);
           leakedServers.delete(targetServer);
         },
-        () => {
+        (err) => {
           evictingServers.delete(targetServer);
           if (!targetServer.exited) {
             leakedServers.add(targetServer);
+            if (isSafeChildPid(targetServer.pid)) {
+              poolInput.onServerLeaked?.({
+                actorKind: spec.actorKind,
+                pid: targetServer.pid,
+                error: err?.message ?? String(err),
+              });
+            }
           } else {
             leakedServers.delete(targetServer);
           }
@@ -2167,6 +2239,18 @@ export function createJsonRpcAdapter(spec) {
         let draining = 0;
         let serversClosed = 0;
         let serversDraining = 0;
+        const invalidateLeaked = [];
+        const recordInvalidateLeak = (server, err) => {
+          if (!server.exited && isSafeChildPid(server.pid)) {
+            if (!invalidateLeaked.some((item) => item.pid === server.pid)) {
+              invalidateLeaked.push({
+                actorKind: spec.actorKind,
+                pid: server.pid,
+                error: typeof err === "string" ? err : (err?.message ?? String(err)),
+              });
+            }
+          }
+        };
 
         for (const [key, server] of detached) {
           server.markRetired();
@@ -2176,6 +2260,7 @@ export function createJsonRpcAdapter(spec) {
               await evictServer(key, server);
               serversClosed += 1;
             } catch (err) {
+              recordInvalidateLeak(server, err);
               log(`${spec.actorKind}: invalidate server close failed: ${err?.message ?? String(err)}`, {
                 level: "warn",
                 event: "pool_invalidate_close_failed",
@@ -2216,6 +2301,7 @@ export function createJsonRpcAdapter(spec) {
               await evictServer(key, server);
               serversClosed += 1;
             } catch (err) {
+              recordInvalidateLeak(server, err);
               log(`${spec.actorKind}: invalidate server close failed: ${err?.message ?? String(err)}`, {
                 level: "warn",
                 event: "pool_invalidate_close_failed",
@@ -2223,6 +2309,8 @@ export function createJsonRpcAdapter(spec) {
                 pid: server.pid ?? null,
               });
             }
+          } else if (!server.exited && leakedServers.has(server)) {
+            recordInvalidateLeak(server, "shared server failed to exit during invalidate");
           } else if (server.exited || !drainingServers.has(server)) {
             serversClosed += 1;
           } else {
@@ -2237,8 +2325,8 @@ export function createJsonRpcAdapter(spec) {
             try {
               await evictServer("", server);
               serversClosed += 1;
-            } catch {
-              // Tracked by evictServer / leakedServers.
+            } catch (err) {
+              recordInvalidateLeak(server, err);
             }
           }
         }
@@ -2250,6 +2338,7 @@ export function createJsonRpcAdapter(spec) {
           draining,
           serversClosed,
           serversDraining,
+          leakedServers: invalidateLeaked,
         };
       },
       async close() {

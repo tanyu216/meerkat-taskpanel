@@ -9,7 +9,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -2507,5 +2507,297 @@ rl.on("line", (line) => {
     assert.equal(oldEvicted, true, "old draining JSON-RPC server evicted automatically after last turn finished");
     assert.deepEqual(pool.pids, [freshServerPid], "only the fresh server remains live");
     await pool.close();
+  });
+});
+
+describe("TP-0847 — JSON-RPC invalidate leak reporting & POSIX detached grandchild tree cleanup (Layer 3 & Layer 4)", () => {
+  const isPidAlive = (pid) => {
+    if (!Number.isInteger(pid) || pid <= 1) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return err?.code === "EPERM";
+    }
+  };
+  const waitUntil = async (predicate, timeoutMs = 4_000, stepMs = 25) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return true;
+      await new Promise((done) => setTimeout(done, stepMs));
+    }
+    return predicate();
+  };
+
+  it("JSON-RPC pool.invalidate() invokes onServerLeaked and returns leakedServers when server close fails", async (t) => {
+    if (skipOnWindows(t, "Windows lacks POSIX SIGTERM trapping")) return;
+    const dir = mkdtempSync(join(tmpdir(), "tp-kind-inv-leak-"));
+    t.after(() => rmSyncSafe(dir));
+
+    const bin = writeFakeCli(
+      dir,
+      "fake-rpc-stubborn-inv.mjs",
+      `
+      import readline from "node:readline";
+      process.on("SIGTERM", () => {});
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { ok: true } }));
+        } else if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sid-inv-1" } }));
+        } else if (msg.method === "send") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { ok: true, text: "done" } }));
+        }
+      });
+      setInterval(() => {}, 1000);
+      `,
+    );
+
+    const createTestRpc = createJsonRpcAdapter({
+      actorKind: "codex",
+      defaultBin: "codex",
+      serverArgs: () => [],
+      async handshake({ requestRaw }) {
+        await requestRaw("initialize", {});
+      },
+      open: async (_opts, ctx) => {
+        const res = await ctx.rpc.request("open", {});
+        ctx.learnSessionId(res.sessionId);
+        ctx.setRouteId(res.sessionId);
+        return { ok: true };
+      },
+      send: async (prompt, turn) => {
+        const res = await turn.rpc.request("send", { prompt });
+        turn.finish({ ok: true, terminal: true, result: res.text });
+      },
+    });
+
+    const leakCallbacks = [];
+    const pool = createTestRpc({
+      bin,
+      opts: {
+        serverIdleGraceMs: 60_000,
+        closeStdinGraceMs: 20,
+        closeTermGraceMs: 20,
+        // 0ms kill grace triggers SESSION_CLOSE_FAILED before async kernel reap completes.
+        closeKillGraceMs: 0,
+      },
+      onServerLeaked: (info) => leakCallbacks.push(info),
+    });
+
+    const s1 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "dev" } });
+    assert.equal((await s1.send("hi")).ok, true);
+    const serverPid = s1.pid;
+    assert.ok(Number.isInteger(serverPid) && serverPid > 1);
+    t.after(() => {
+      try {
+        process.kill(-serverPid, "SIGKILL");
+      } catch {
+        // Already exited.
+      }
+      return pool.close().catch(() => {});
+    });
+
+    // Close logical session so server sits idle in idleGraceMs, then invalidate() fails close.
+    await s1.close();
+    const inv = await pool.invalidate({ reason: "llm_config_changed" });
+    assert.equal(inv.ok, true);
+    assert.ok(
+      Array.isArray(inv.leakedServers) && inv.leakedServers.length === 1,
+      `expected invalidate() to report leakedServers, got ${JSON.stringify(inv)}`,
+    );
+    assert.equal(inv.leakedServers[0].actorKind, "codex");
+    assert.equal(inv.leakedServers[0].pid, serverPid);
+    assert.ok(
+      leakCallbacks.some((c) => c.actorKind === "codex" && c.pid === serverPid),
+      "onServerLeaked callback must fire immediately on invalidate close failure",
+    );
+  });
+
+  it("Layer 4 real OS subtree: per-session and JSON-RPC adapters reap both same-group AND detached (setsid) SIGTERM-ignoring grandchildren on close", async (t) => {
+    if (skipOnWindows(t, "Windows lacks POSIX detached process groups")) return;
+    const dir = mkdtempSync(join(tmpdir(), "tp-kind-detached-gc-"));
+    t.after(() => rmSyncSafe(dir));
+
+    const gcScript = join(dir, "stubborn-grandchild.mjs");
+    writeFileSync(
+      gcScript,
+      [
+        'import { writeFileSync } from "node:fs";',
+        'process.on("SIGTERM", () => {});',
+        "writeFileSync(process.argv[2], String(process.pid));",
+        "setInterval(() => {}, 1000);",
+      ].join("\n"),
+    );
+
+    const readPid = (file) => {
+      try {
+        const raw = readFileSync(file, "utf8").trim();
+        return /^\d+$/.test(raw) ? Number(raw) : null;
+      } catch {
+        return null;
+      }
+    };
+
+    // 1. Per-session adapter (`createPerSessionAdapter`): parent exits cleanly on stdin close
+    //    while same-group AND detached grandchildren ignore SIGTERM!
+    const perSameFile = join(dir, "per-same.pid");
+    const perDetachedFile = join(dir, "per-detached.pid");
+    const perBin = writeFakeCli(
+      dir,
+      "fake-per-detached-gc.mjs",
+      `
+      import { spawn } from "node:child_process";
+      import readline from "node:readline";
+      spawn(process.execPath, [${JSON.stringify(gcScript)}, ${JSON.stringify(perSameFile)}], { stdio: "ignore" });
+      const d = spawn(process.execPath, [${JSON.stringify(gcScript)}, ${JSON.stringify(perDetachedFile)}], { detached: true, stdio: "ignore" });
+      d.unref();
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", () => console.log(JSON.stringify({ type: "done" })));
+      rl.on("close", () => process.exit(0));
+      setInterval(() => {}, 1000);
+      `,
+    );
+
+    const createPerTest = createPerSessionAdapter({
+      actorKind: "claude",
+      defaultBin: "claude",
+      args: () => [],
+      send: (_prompt, ctx) => ctx.writeJson({ go: true }),
+      onLine: (_msg, ctx) => ctx.finish({ ok: true, result: "ok" }),
+    });
+    const perPool = createPerTest({
+      bin: perBin,
+      opts: { closeStdinGraceMs: 40, closeTermGraceMs: 80, closeKillGraceMs: 1_500 },
+    });
+
+    const perHandle = perPool.openSession({ cwd: dir, role: "worker" });
+    assert.equal((await perHandle.send("hi")).ok, true);
+    const perParentPid = perHandle.pid;
+    let perSamePid = null;
+    let perDetachedPid = null;
+    t.after(() => {
+      for (const p of [perParentPid, perSamePid, perDetachedPid]) {
+        if (!Number.isInteger(p) || p <= 1) continue;
+        try { process.kill(-p, "SIGKILL"); } catch {}
+        try { process.kill(p, "SIGKILL"); } catch {}
+      }
+    });
+    assert.equal(
+      await waitUntil(() => {
+        perSamePid = readPid(perSameFile);
+        perDetachedPid = readPid(perDetachedFile);
+        return (
+          Number.isInteger(perSamePid) &&
+          isPidAlive(perSamePid) &&
+          Number.isInteger(perDetachedPid) &&
+          isPidAlive(perDetachedPid)
+        );
+      }, 4_000),
+      true,
+      "per-session same-group and detached grandchildren should start",
+    );
+
+    const perClose = await perHandle.close();
+    assert.equal(perClose.ok, true);
+    assert.equal(perClose.method, "sigkill");
+    assert.equal(
+      await waitUntil(
+        () => !isPidAlive(perParentPid) && !isPidAlive(perSamePid) && !isPidAlive(perDetachedPid),
+        2_000,
+      ),
+      true,
+      "per-session close() must terminate parent, same-group grandchild, and detached grandchild (ESRCH)",
+    );
+
+    // 2. Shared JSON-RPC adapter (`createJsonRpcAdapter`): server spawns same-group + detached grandchildren.
+    const rpcSameFile = join(dir, "rpc-same.pid");
+    const rpcDetachedFile = join(dir, "rpc-detached.pid");
+    const rpcBin = writeFakeCli(
+      dir,
+      "fake-rpc-detached-gc.mjs",
+      `
+      import { spawn } from "node:child_process";
+      import readline from "node:readline";
+      spawn(process.execPath, [${JSON.stringify(gcScript)}, ${JSON.stringify(rpcSameFile)}], { stdio: "ignore" });
+      const d = spawn(process.execPath, [${JSON.stringify(gcScript)}, ${JSON.stringify(rpcDetachedFile)}], { detached: true, stdio: "ignore" });
+      d.unref();
+      process.on("SIGTERM", () => process.exit(0));
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { ok: true } }));
+        } else if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sid-rpc-gc" } }));
+        } else if (msg.method === "send") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { ok: true, text: "ok" } }));
+        }
+      });
+      setInterval(() => {}, 1000);
+      `,
+    );
+
+    const createRpcTest = createJsonRpcAdapter({
+      actorKind: "codex",
+      defaultBin: "codex",
+      serverArgs: () => [],
+      async handshake({ requestRaw }) {
+        await requestRaw("initialize", {});
+      },
+      open: async (_opts, ctx) => {
+        const res = await ctx.rpc.request("open", {});
+        ctx.learnSessionId(res.sessionId);
+        ctx.setRouteId(res.sessionId);
+        return { ok: true };
+      },
+      send: async (prompt, turn) => {
+        const res = await turn.rpc.request("send", { prompt });
+        turn.finish({ ok: true, terminal: true, result: res.text });
+      },
+    });
+    const rpcPool = createRpcTest({
+      bin: rpcBin,
+      opts: { serverIdleGraceMs: 60_000, closeStdinGraceMs: 40, closeTermGraceMs: 80, closeKillGraceMs: 1_500 },
+    });
+
+    const rpcHandle = rpcPool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "dev" } });
+    assert.equal((await rpcHandle.send("hi")).ok, true);
+    const rpcParentPid = rpcHandle.pid;
+    let rpcSamePid = null;
+    let rpcDetachedPid = null;
+    t.after(() => {
+      for (const p of [rpcParentPid, rpcSamePid, rpcDetachedPid]) {
+        if (!Number.isInteger(p) || p <= 1) continue;
+        try { process.kill(-p, "SIGKILL"); } catch {}
+        try { process.kill(p, "SIGKILL"); } catch {}
+      }
+    });
+    assert.equal(
+      await waitUntil(() => {
+        rpcSamePid = readPid(rpcSameFile);
+        rpcDetachedPid = readPid(rpcDetachedFile);
+        return (
+          Number.isInteger(rpcSamePid) &&
+          isPidAlive(rpcSamePid) &&
+          Number.isInteger(rpcDetachedPid) &&
+          isPidAlive(rpcDetachedPid)
+        );
+      }, 4_000),
+      true,
+      "JSON-RPC server same-group and detached grandchildren should start",
+    );
+
+    await rpcPool.close();
+    assert.equal(
+      await waitUntil(
+        () => !isPidAlive(rpcParentPid) && !isPidAlive(rpcSamePid) && !isPidAlive(rpcDetachedPid),
+        2_000,
+      ),
+      true,
+      "JSON-RPC pool.close() must terminate server, same-group grandchild, and detached grandchild (ESRCH)",
+    );
   });
 });

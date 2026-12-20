@@ -43,6 +43,7 @@ import { RESUME_REJECTED } from "../../src/orchestrator/resume-lifecycle.mjs";
 import { readLedger, upsertSubagent, writeLedger } from "../../src/orchestrator/ledger.mjs";
 import { readDeliveryRecords, writeDeliveryRecord } from "../../src/orchestrator/deliveries.mjs";
 import { readInterruptRequestIndex, requestInterrupt } from "../../src/orchestrator/interrupts.mjs";
+import { createFakeProcessTable } from "./fake-process-table.mjs";
 import {
   appendWorkerTurn,
   readWorkerSessions,
@@ -10883,5 +10884,490 @@ describe("TP-0843 — idle resident session & MCP subprocess leak fixes", () => 
       danglingAlive = false;
     }
     assert.equal(danglingAlive, false, "dangling child process must be dead after scanOrphans()");
+  });
+});
+
+describe("TP-0847 — remaining leak boundary hardening & Layer 3 zero-leak lifecycle matrix", () => {
+  it("reapPreviousChildren() reaps shared JSON-RPC servers and managedPids after SIGKILL crash while sparing pidStart-mismatched reused PIDs and non-agent legacy PIDs", async (t) => {
+    const f = fixture(t);
+    const table = createFakeProcessTable({ startPid: 61_000 });
+    const deadPoolPid = 60_999;
+
+    // 1. Previous pool ran with an idle shared codex server (persisted in managedPids + managedPidMeta, NO active projects pid).
+    const sharedServer = table.spawnProcess({
+      actorKind: "codex",
+      shared: true,
+      ppid: 1, // reparented to PID 1 after previous pool was SIGKILLed
+      ignoreSigterm: true,
+    });
+    // 2. Previous managedPids-only per-session child with matching pidStart.
+    const managedOnly = table.spawnProcess({
+      actorKind: "claude",
+      shared: false,
+      ppid: 1,
+    });
+    // 3. Reused PID in managedPidMeta whose live pidStart does NOT match (MUST survive!).
+    const reusedSlot = table.spawnProcess({
+      actorKind: "codex",
+      shared: true,
+      ppid: 1,
+    });
+    const oldReusedToken = reusedSlot.pidStart;
+    table.exitProcess(reusedSlot.pid);
+    table.reusePid(reusedSlot.pid, {
+      command: "node innocent-user-server.mjs",
+      trackedByFixture: false,
+    });
+    // 4. Legacy managedPids entry WITHOUT pidStart matching an agent CLI cmdline -> reaped!
+    const legacyAgent = table.spawnProcess({
+      actorKind: "antigravity",
+      shared: true,
+      ppid: 1,
+      command: "agy acp --stdio",
+    });
+    // 5. Legacy managedPids entry WITHOUT pidStart whose cmdline is NOT an agent CLI -> MUST survive!
+    const legacyNonAgent = table.spawnProcess({
+      ppid: 1,
+      command: "python3 unrelated-script.py",
+      trackedByFixture: false,
+    });
+
+    writeFileSync(
+      join(f.dir, "sessions.state.json"),
+      JSON.stringify({
+        version: 3,
+        poolPid: deadPoolPid,
+        poolPidStart: "dead-pool-tok",
+        phase: "running",
+        managedPids: [
+          sharedServer.pid,
+          managedOnly.pid,
+          reusedSlot.pid,
+          legacyAgent.pid,
+          legacyNonAgent.pid,
+        ],
+        managedPidMeta: {
+          [String(sharedServer.pid)]: {
+            pidStart: sharedServer.pidStart,
+            actorKind: "codex",
+            shared: true,
+          },
+          [String(managedOnly.pid)]: {
+            pidStart: managedOnly.pidStart,
+            actorKind: "claude",
+            shared: false,
+          },
+          [String(reusedSlot.pid)]: {
+            pidStart: oldReusedToken,
+            actorKind: "codex",
+            shared: true,
+          },
+        },
+        projects: {
+          // Idle logical session already cleared its pid, leaving sharedServer ONLY in managedPids!
+          "worker:TP-OLD-CODEX:r1": {
+            actorKind: "codex",
+            cwd: f.app,
+            pid: null,
+            pidStart: null,
+            leaked: false,
+            closedAt: "2026-12-20T00:00:00.000Z",
+          },
+        },
+      }),
+    );
+
+    const kindPool = table.createPerSessionKindPool({ actorKind: "claude" });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      isAlive: table.isAlive,
+      processInspector: table.processInspector,
+      reapGraceMs: 20,
+      orphanKillGraceMs: 40,
+      log: () => {},
+    });
+    t.after(async () => {
+      await pool.stop();
+      table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [kindPool], stopped: true });
+    });
+
+    const started = await pool.start();
+    assert.equal(started.ok, true);
+    assert.equal(started.reaped, 3, "must reap shared server, managed-only child, and legacy agent cmdline");
+    assert.equal(table.isAlive(sharedServer.pid), false, "previous shared JSON-RPC server must be reaped");
+    assert.equal(table.isAlive(managedOnly.pid), false, "previous managedPids-only child must be reaped");
+    assert.equal(table.isAlive(legacyAgent.pid), false, "legacy agent CLI in managedPids must be reaped");
+    assert.equal(table.isAlive(reusedSlot.pid), true, "pidStart-mismatched reused PID must NEVER be killed");
+    assert.equal(table.isAlive(legacyNonAgent.pid), true, "non-agent legacy PID must NEVER be killed");
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [kindPool], label: "after crash-restart reap" });
+  });
+
+  it("during enospcCircuit.open, tick() still runs evictIdle() and scanOrphans() without disk write storms and flushes cleanly on recovery", async (t) => {
+    const f = fixture(t);
+    const table = createFakeProcessTable({ startPid: 62_000 });
+    let clock = Date.parse("2026-12-20T01:00:00.000Z");
+    let failWrites = false;
+    let writeAttemptsDuringEnospc = 0;
+    const logs = [];
+
+    const fsShim = {
+      writeFileSync(path, data, enc) {
+        if (failWrites) {
+          writeAttemptsDuringEnospc += 1;
+          throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+        }
+        return writeFileSync(path, data, enc);
+      },
+    };
+
+    const kindPool = table.createPerSessionKindPool({ actorKind: "claude" });
+    const pool = createSessionPool({
+      opts: optsFor(f, { projectIdleMs: 1_000, sessionMaxAgeMs: 600_000 }),
+      kindPool,
+      now: () => clock,
+      isAlive: table.isAlive,
+      processInspector: table.processInspector,
+      orphanScanMs: 1_000,
+      orphanGraceMs: 20,
+      orphanKillGraceMs: 40,
+      enospcProbeBackoffMs: [60_000],
+      fs: fsShim,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(async () => {
+      failWrites = false;
+      await pool.stop();
+      table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [kindPool], stopped: true });
+    });
+    assert.equal((await pool.start()).ok, true);
+
+    // 1. Open and settle TP-IDLE-ENOSPC so it sits idle in pool.sessions.
+    enqueueCard(f.dir, card(f, "TP-IDLE-ENOSPC", f.app));
+    await pool.tick();
+    const idleKey = workerKey("TP-IDLE-ENOSPC", 1);
+    const idlePid = pool.sessions.get(idleKey)?.handle?.pid;
+    assert.ok(Number.isInteger(idlePid) && table.isAlive(idlePid));
+
+    // 2. Enqueue TP-DEFERRED-ENOSPC, dispatch it, and trip ENOSPC during its settlement so it enters pendingSettlements.
+    enqueueCard(f.dir, card(f, "TP-DEFERRED-ENOSPC", f.api));
+    await pool.tick({ dispatchOnly: true });
+    failWrites = true;
+    const deferredKey = workerKey("TP-DEFERRED-ENOSPC", 1);
+    assert.equal(
+      await waitFor(() => pool.isEnospcOpen() && pool.status().pendingSettlements === 1),
+      true,
+      "ENOSPC circuit should open with 1 pending settlement",
+    );
+    const deferredPid = pool.sessions.get(deferredKey)?.handle?.pid;
+    assert.ok(Number.isInteger(deferredPid) && table.isAlive(deferredPid));
+
+    // 3. Also spawn an untracked direct OS agent child under this pool while ENOSPC is open.
+    const orphanChild = table.spawnProcess({
+      actorKind: "claude",
+      ppid: process.pid,
+      cwd: f.app,
+    });
+
+    // Reset write counter and error log baseline, advance clock past idle + orphanScanMs (but < 60s probe backoff).
+    writeAttemptsDuringEnospc = 0;
+    const errorCountBefore = logs.filter((e) => e.meta?.level === "error").length;
+    clock += 5_000;
+    const res = await pool.tick();
+    assert.equal(res.cards.enospcPaused, true);
+
+    // Idle session MUST be evicted, untracked orphan MUST be reaped, deferred-settlement session MUST survive!
+    assert.equal(pool.sessions.has(idleKey), false, "idle session must be evicted during ENOSPC");
+    assert.equal(table.isAlive(idlePid), false, "evicted idle session process must be dead");
+    assert.equal(table.isAlive(orphanChild.pid), false, "untracked orphan child must be reaped during ENOSPC");
+    assert.equal(pool.sessions.has(deferredKey), true, "deferred-settlement session must NOT be evicted");
+    assert.equal(table.isAlive(deferredPid), true);
+    assert.equal(writeAttemptsDuringEnospc, 0, "maintenance during ENOSPC must NOT cause disk write storms");
+    assert.equal(
+      logs.filter((e) => e.meta?.level === "error").length,
+      errorCountBefore,
+      "no error log storm while ENOSPC circuit is open",
+    );
+    table.assertNoProcessLeak(pool, {
+      stateDir: f.dir,
+      kindPools: [kindPool],
+      enospcOpen: true,
+      label: "during ENOSPC open",
+    });
+
+    // 4. Disk recovers -> next probe flushes state and replays pending settlement cleanly.
+    failWrites = false;
+    clock += 65_000;
+    await pool.tick();
+    assert.equal(pool.isEnospcOpen(), false);
+    assert.equal(pool.status().pendingSettlements, 0);
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [kindPool], label: "after ENOSPC recovery" });
+  });
+
+  it("rekeyWorkerEntry() safely closes idle conflicts (preserving leaked tombstones on close failure) and defers busy conflicts", async (t) => {
+    const f = fixture(t);
+    const table = createFakeProcessTable({ startPid: 63_000 });
+    let failClosePid = null;
+    const kindPool = table.createPerSessionKindPool({
+      actorKind: "claude",
+      shouldFailClose: (proc) => proc.pid === failClosePid,
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f, { projectIdleMs: 60_000 }),
+      kindPool,
+      isAlive: table.isAlive,
+      processInspector: table.processInspector,
+      log: () => {},
+    });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    // 1. Idle conflict (clean close): open r1 and an already-existing idle r2, then rework r1 -> r2.
+    enqueueCard(f.dir, { ...card(f, "TP-REKEY-CLEAN", f.app), round: 1, id: "TP-REKEY-CLEAN-r1" });
+    await pool.tick();
+    const k1 = workerKey("TP-REKEY-CLEAN", 1);
+    const k2 = workerKey("TP-REKEY-CLEAN", 2);
+    const r1Pid = pool.sessions.get(k1).handle.pid;
+
+    // Seed a conflicting idle entry at r2.
+    const conflictHandle = kindPool.openSession({ cwd: f.app, role: "worker" });
+    const conflictPid = conflictHandle.pid;
+    pool.sessions.set(k2, {
+      key: k2,
+      cwd: f.app,
+      role: "worker",
+      actorKind: "claude",
+      handle: conflictHandle,
+      sessionId: conflictHandle.sessionId,
+      startedAt: new Date().toISOString(),
+      lastUsedAt: new Date().toISOString(),
+      busy: false,
+      worker: { card: "TP-REKEY-CLEAN", round: 2, status: "idle", worktree: f.app, agent: "Developer" },
+    });
+
+    enqueueCard(f.dir, {
+      ...card(f, "TP-REKEY-CLEAN", f.app),
+      id: "TP-REKEY-CLEAN-r2",
+      round: 2,
+      rework: true,
+      carry_from_round: 1,
+    });
+    await pool.tick();
+    assert.equal(pool.sessions.has(k1), false, "r1 key moved to r2");
+    assert.equal(pool.sessions.get(k2)?.handle?.pid, r1Pid, "rekeyed r1 entry now owns r2");
+    assert.equal(table.isAlive(conflictPid), false, "idle conflict at r2 must be closed, never leaked");
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [kindPool], label: "after clean conflict rekey" });
+
+    // 2. Idle conflict where conflict.close() FAILS -> must preserve leaked tombstone under leaked:...
+    const k3 = workerKey("TP-REKEY-CLEAN", 3);
+    const stubbornHandle = kindPool.openSession({ cwd: f.app, role: "worker" });
+    const stubbornPid = stubbornHandle.pid;
+    failClosePid = stubbornPid;
+    pool.sessions.set(k3, {
+      key: k3,
+      cwd: f.app,
+      role: "worker",
+      actorKind: "claude",
+      handle: stubbornHandle,
+      sessionId: stubbornHandle.sessionId,
+      startedAt: new Date().toISOString(),
+      lastUsedAt: new Date().toISOString(),
+      busy: false,
+      worker: { card: "TP-REKEY-CLEAN", round: 3, status: "idle", worktree: f.app, agent: "Developer" },
+    });
+    enqueueCard(f.dir, {
+      ...card(f, "TP-REKEY-CLEAN", f.app),
+      id: "TP-REKEY-CLEAN-r3",
+      round: 3,
+      rework: true,
+      carry_from_round: 2,
+    });
+    await pool.tick();
+    assert.equal(pool.sessions.get(k3)?.handle?.pid, r1Pid, "r2 rekeyed to r3 after closing stubborn conflict");
+    const persisted = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    const leakKey = `leaked:${k3}:${stubbornPid}`;
+    assert.equal(persisted.projects[leakKey]?.leaked, true, "failed conflict close must preserve leaked tombstone");
+    assert.equal(persisted.projects[leakKey]?.pid, stubbornPid);
+    table.assertNoProcessLeak(pool, {
+      stateDir: f.dir,
+      kindPools: [kindPool],
+      allowLeakedTombstones: true,
+      label: "after stubborn conflict rekey",
+    });
+
+    // Clean up stubborn leaked pid via scanOrphans() so we can verify busy conflict cleanly next.
+    failClosePid = null;
+    await pool.scanOrphans();
+    assert.equal(table.isAlive(stubbornPid), false);
+
+    // 3. Busy conflict at target key -> rekey must defer without overwriting or killing the busy entry!
+    const k4 = workerKey("TP-REKEY-CLEAN", 4);
+    const busyHandle = kindPool.openSession({ cwd: f.app, role: "worker" });
+    const busyPid = busyHandle.pid;
+    pool.sessions.set(k4, {
+      key: k4,
+      cwd: f.app,
+      role: "worker",
+      actorKind: "claude",
+      handle: busyHandle,
+      sessionId: busyHandle.sessionId,
+      startedAt: new Date().toISOString(),
+      lastUsedAt: new Date().toISOString(),
+      busy: true,
+      worker: { card: "TP-REKEY-CLEAN", round: 4, status: "running", worktree: f.app, agent: "Developer" },
+    });
+    enqueueCard(f.dir, {
+      ...card(f, "TP-REKEY-CLEAN", f.app),
+      id: "TP-REKEY-CLEAN-r4",
+      round: 4,
+      rework: true,
+      carry_from_round: 3,
+    });
+    await pool.tick();
+    assert.equal(pool.sessions.get(k4)?.handle?.pid, busyPid, "busy target entry must NOT be overwritten");
+    assert.equal(table.isAlive(busyPid), true, "busy target entry process must stay alive");
+    assert.equal(pool.sessions.get(k3)?.handle?.pid, r1Pid, "source entry remains intact when rekey defers");
+
+    // Release busy flag and stop cleanly.
+    pool.sessions.get(k4).busy = false;
+    pool.sessions.get(k4).worker.status = "idle";
+    await pool.stop();
+    await kindPool.close();
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [kindPool], stopped: true });
+  });
+
+  it("invalidateKind() persists leaked:server tombstone immediately on shared server close failure and scanOrphans() reaps it", async (t) => {
+    const f = fixture(t);
+    const table = createFakeProcessTable({ startPid: 64_000 });
+    let failServerClose = true;
+    const codexPool = table.createSharedServerKindPool({
+      actorKind: "codex",
+      shouldFailServerClose: () => failServerClose,
+    });
+    const opts = optsFor(f, { actorKind: "codex", projectIdleMs: 60_000 });
+    const pool = createSessionPool({
+      opts,
+      createKindPool: () => codexPool,
+      isAlive: table.isAlive,
+      processInspector: table.processInspector,
+      orphanGraceMs: 20,
+      orphanKillGraceMs: 40,
+      log: () => {},
+    });
+    t.after(async () => {
+      failServerClose = false;
+      await pool.stop();
+      table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [codexPool], stopped: true });
+    });
+    assert.equal((await pool.start()).ok, true);
+
+    enqueueCard(f.dir, { ...card(f, "TP-INV-CODEX", f.app), actor_kind: "codex" });
+    await pool.tick();
+    const serverPid = codexPool.pid;
+    assert.ok(Number.isInteger(serverPid) && table.isAlive(serverPid));
+    const serverToken = table.startToken(serverPid);
+
+    // invalidateKind("codex") fails to close the shared server -> must IMMEDIATELY persist leaked:server tombstone!
+    const inv = await pool.invalidateKind("codex", { reason: "llm_config_changed" });
+    assert.equal(inv.ok, true);
+    const afterInv = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    const leakKey = `leaked:server:codex:${serverPid}`;
+    assert.equal(afterInv.projects[leakKey]?.leaked, true, "invalidateKind must persist leaked:server tombstone immediately");
+    assert.equal(afterInv.projects[leakKey]?.pid, serverPid);
+    assert.equal(afterInv.projects[leakKey]?.pidStart, serverToken);
+    assert.equal(
+      afterInv.managedPids.includes(serverPid),
+      false,
+      "leaked shared server PID must be excluded from healthy managedPids",
+    );
+    table.assertNoProcessLeak(pool, {
+      stateDir: f.dir,
+      kindPools: [codexPool],
+      allowLeakedTombstones: true,
+      label: "after invalidateKind close failure",
+    });
+
+    // scanOrphans() must NOT be blocked by kindPool.pids and must reap leaked:server:codex:<pid>!
+    const scan = await pool.scanOrphans();
+    assert.equal(scan.reaped, 1, "scanOrphans() must reap leaked shared server tombstone");
+    assert.equal(table.isAlive(serverPid), false, "leaked shared server must be dead after scanOrphans()");
+    const afterScan = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(afterScan.projects[leakKey], undefined, "reaped leaked:server tombstone cleared");
+    table.assertNoProcessLeak(pool, {
+      stateDir: f.dir,
+      kindPools: [codexPool],
+      label: "after scanOrphans reaped leaked server",
+    });
+  });
+
+  it("Layer 3 end-to-end lifecycle transition matrix (open -> evict -> replace -> interrupt -> invalidate -> stop) maintains zero leaks across per-session and shared pools", async (t) => {
+    const f = fixture(t);
+    const table = createFakeProcessTable({ startPid: 65_000 });
+    let clock = Date.parse("2026-12-20T02:00:00.000Z");
+    const claudePool = table.createPerSessionKindPool({ actorKind: "claude" });
+    const codexPool = table.createSharedServerKindPool({ actorKind: "codex" });
+    const kindPoolsMap = new Map([
+      ["claude", claudePool],
+      ["codex", codexPool],
+    ]);
+    const pool = createSessionPool({
+      opts: optsFor(f, { projectIdleMs: 5_000, sessionMaxAgeMs: 600_000 }),
+      kindPools: kindPoolsMap,
+      now: () => clock,
+      isAlive: table.isAlive,
+      processInspector: table.processInspector,
+      log: () => {},
+    });
+    assert.equal((await pool.start()).ok, true);
+
+    // 1. Open both per-session (claude) and shared-server (codex) cards.
+    enqueueCard(f.dir, { ...card(f, "TP-MX-1", f.app), task_id: "uuid-mx-1", actor_kind: "claude" });
+    enqueueCard(f.dir, { ...card(f, "TP-MX-2", f.api), task_id: "uuid-mx-2", actor_kind: "codex" });
+    await pool.tick();
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [claudePool, codexPool], label: "after open" });
+
+    // 2. Replace via force_fresh on claude card.
+    enqueueCard(f.dir, {
+      ...card(f, "TP-MX-1", f.app),
+      id: "TP-MX-1-worker-fresh",
+      task_id: "uuid-mx-1",
+      actor_kind: "claude",
+      force_fresh: true,
+    });
+    await pool.tick();
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [claudePool, codexPool], label: "after replace" });
+
+    // 3. Terminal interrupt on claude card.
+    requestInterrupt(f.dir, {
+      taskId: "uuid-mx-1",
+      card: "TP-MX-1",
+      from: "in_review",
+      to: "done",
+      requestedAt: new Date(clock + 1000).toISOString(),
+    });
+    await pool.drainInterrupts();
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [claudePool, codexPool], label: "after interrupt" });
+
+    // 4. Invalidate codex kind -> closes idle codex session and shared server.
+    await pool.invalidateKind("codex", { reason: "llm_config_changed" });
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [claudePool, codexPool], label: "after invalidate" });
+
+    // 5. Re-open claude card, advance past idle, evict idle.
+    enqueueCard(f.dir, { ...card(f, "TP-MX-3", f.app), actor_kind: "claude" });
+    await pool.tick();
+    clock += 10_000;
+    await pool.evictIdle();
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [claudePool, codexPool], label: "after evictIdle" });
+
+    // 6. Stop pool -> zero live processes remain!
+    await pool.stop();
+    await claudePool.close();
+    await codexPool.close();
+    table.assertNoProcessLeak(pool, {
+      stateDir: f.dir,
+      kindPools: [claudePool, codexPool],
+      stopped: true,
+      label: "after stop",
+    });
   });
 });

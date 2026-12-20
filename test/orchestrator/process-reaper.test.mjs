@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import {
   detectOrphanedChildren,
   isSharedAgentServerCommand,
+  listDescendantPids,
   reapVerifiedPids,
 } from "../../src/orchestrator/process-reaper.mjs";
 
@@ -252,5 +253,181 @@ describe("orchestrator/process-reaper — TP-0843 process-group reaping & orphan
     const idleDetail = detected.excess.find((item) => item.pid === 5002);
     assert.equal(idleDetail.ppid, 4000);
     assert.match(idleDetail.command, /claude -p/);
+  });
+
+  it("listDescendantPids & reapVerifiedPids collect recursive POSIX descendants fail-closed without touching <=1, process.pid, ancestors, self pgid, or pidStart-mismatched PIDs (TP-0847)", async () => {
+    const selfPid = process.pid;
+    const selfPgid = selfPid;
+    const rows = [
+      { pid: 1, ppid: 0, pgid: 1, pidStart: "t-1" },
+      { pid: 900, ppid: 1, pgid: 900, pidStart: "t-900" }, // ancestor of self
+      { pid: selfPid, ppid: 900, pgid: selfPgid, pidStart: "t-self" },
+      // Root parent 60000 (detached pgid 60000)
+      { pid: 60000, ppid: selfPid, pgid: 60000, pidStart: "t-60000" },
+      // Same-group child 60001
+      { pid: 60001, ppid: 60000, pgid: 60000, pidStart: "t-60001" },
+      // Detached (setsid) grandchild 60002 (own pgid 60002)
+      { pid: 60002, ppid: 60001, pgid: 60002, pidStart: "t-60002" },
+      // Great-grandchild inside 60002's group
+      { pid: 60003, ppid: 60002, pgid: 60002, pidStart: "t-60003" },
+      // Pathological entry sharing selfPgid: must never receive -selfPgid!
+      { pid: 60004, ppid: 60000, pgid: selfPgid, pidStart: "t-60004" },
+      // Unrelated sibling process
+      { pid: 70000, ppid: selfPid, pgid: 70000, pidStart: "t-70000" },
+    ];
+
+    const descendants = listDescendantPids([60000], {
+      platform: "darwin",
+      listProcessTable: () => rows,
+    });
+    assert.deepEqual(
+      descendants.map((d) => d.pid).sort((a, b) => a - b),
+      [60001, 60002, 60003, 60004],
+    );
+    assert.equal(descendants.some((d) => d.pid === selfPid || d.pid === 900 || d.pid <= 1 || d.pid === 70000), false);
+
+    // Simulate reapVerifiedPids where 60000 exits on SIGTERM, 60002 ignores SIGTERM (detached!),
+    // and 60003's PID gets reused with a different pidStart before SIGKILL -> 60003 must NOT get SIGKILL.
+    const alive = new Set([60000, 60001, 60002, 60003, 60004, 70000]);
+    const tokens = new Map([
+      [60000, "t-60000"],
+      [60001, "t-60001"],
+      [60002, "t-60002"],
+      [60003, "t-60003"],
+      [60004, "t-60004"],
+      [70000, "t-70000"],
+    ]);
+    const sent = [];
+    const res = await reapVerifiedPids([60000], {
+      platform: "darwin",
+      termGraceMs: 25,
+      killGraceMs: 25,
+      listProcessTable: () => rows,
+      isAlive: (pid) => alive.has(pid),
+      startToken: (pid) => tokens.get(pid) ?? null,
+      kill: (target, sig) => {
+        assert.notEqual(target, -selfPgid, "must never signal self process group");
+        assert.notEqual(Math.abs(target), selfPid, "must never signal self PID");
+        assert.notEqual(Math.abs(target), 900, "must never signal ancestor PID");
+        assert.notEqual(Math.abs(target), 70000, "must never signal unrelated process");
+        sent.push({ target, sig });
+        if (target === -60000 && sig === "SIGTERM") {
+          alive.delete(60000);
+          alive.delete(60001);
+        } else if (target === 60004 && sig === "SIGTERM") {
+          alive.delete(60004);
+        } else if (target === -60002 && sig === "SIGTERM") {
+          // 60002 ignores SIGTERM; 60003 exits and its PID is immediately reused by another process!
+          tokens.set(60003, "reused-other-proc");
+        } else if (target === -60002 && sig === "SIGKILL") {
+          alive.delete(60002);
+        }
+      },
+    });
+    assert.deepEqual(res, { reaped: [60000], killed: [60000], survivors: [] });
+    assert.ok(
+      sent.some((s) => s.target === -60002 && s.sig === "SIGKILL"),
+      "detached grandchild group -60002 must receive SIGKILL",
+    );
+    assert.equal(
+      sent.some((s) => s.target === 60003 && s.sig === "SIGKILL"),
+      false,
+      "reused PID 60003 with mismatched pidStart must NOT receive SIGKILL",
+    );
+    assert.equal(alive.has(70000), true, "unrelated process must stay alive");
+  });
+
+  it("reapVerifiedPids terminates a real POSIX parent PLUS both same-group and detached (setsid) SIGTERM-ignoring grandchildren (TP-0847 Layer 4)", async (t) => {
+    if (process.platform === "win32") {
+      t.skip("POSIX detached process groups are not supported on win32");
+      return;
+    }
+    const dir = mkdtempSync(join(tmpdir(), "tp-reaper-detached-gc-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+    const gcSamePidFile = join(dir, "gc-same.pid");
+    const gcDetachedPidFile = join(dir, "gc-detached.pid");
+    const gcScript = join(dir, "stubborn-gc.mjs");
+    const parentScript = join(dir, "parent.mjs");
+
+    writeFileSync(
+      gcScript,
+      [
+        'import { writeFileSync } from "node:fs";',
+        'process.on("SIGTERM", () => {});',
+        'writeFileSync(process.argv[2], String(process.pid));',
+        "setInterval(() => {}, 1000);",
+      ].join("\n"),
+    );
+    writeFileSync(
+      parentScript,
+      [
+        'import { spawn } from "node:child_process";',
+        // Grandchild 1: same process group as parent, ignores SIGTERM.
+        `spawn(process.execPath, [${JSON.stringify(gcScript)}, ${JSON.stringify(gcSamePidFile)}], { stdio: "ignore" });`,
+        // Grandchild 2: detached (setsid / own pgid), ALSO ignores SIGTERM!
+        `const detachedGc = spawn(process.execPath, [${JSON.stringify(gcScript)}, ${JSON.stringify(gcDetachedPidFile)}], { detached: true, stdio: "ignore" });`,
+        "detachedGc.unref();",
+        // Parent exits promptly on SIGTERM while both grandchildren resist.
+        'process.on("SIGTERM", () => process.exit(0));',
+        "setInterval(() => {}, 1000);",
+      ].join("\n"),
+    );
+
+    const parent = spawn(process.execPath, [parentScript], {
+      detached: true,
+      stdio: "ignore",
+    });
+    let gcSamePid = null;
+    let gcDetachedPid = null;
+    t.after(() => {
+      for (const pid of [parent.pid, gcSamePid, gcDetachedPid]) {
+        if (!Number.isInteger(pid) || pid <= 1) continue;
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+    });
+
+    const readPidFile = (file) => {
+      try {
+        const raw = readFileSync(file, "utf8").trim();
+        return /^\d+$/.test(raw) ? Number(raw) : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const ready = await waitUntil(() => {
+      gcSamePid = readPidFile(gcSamePidFile);
+      gcDetachedPid = readPidFile(gcDetachedPidFile);
+      return (
+        Number.isInteger(gcSamePid) &&
+        isPidAlive(gcSamePid) &&
+        Number.isInteger(gcDetachedPid) &&
+        isPidAlive(gcDetachedPid)
+      );
+    }, 4_000);
+    assert.equal(ready, true, "both same-group and detached grandchildren should start");
+
+    const res = await reapVerifiedPids([parent.pid], {
+      termGraceMs: 80,
+      killGraceMs: 1_500,
+    });
+    assert.deepEqual(res.survivors, []);
+    assert.deepEqual(res.reaped, [parent.pid]);
+    assert.deepEqual(res.killed, [parent.pid]);
+    assert.equal(
+      await waitUntil(() => !isPidAlive(parent.pid) && !isPidAlive(gcSamePid) && !isPidAlive(gcDetachedPid), 2_000),
+      true,
+      "parent, same-group grandchild, and detached (setsid) grandchild must all exit (ESRCH)",
+    );
   });
 });

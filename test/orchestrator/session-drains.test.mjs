@@ -9,6 +9,7 @@ import { readDeliveryRecords, writeDeliveryRecord } from "../../src/orchestrator
 import { readInterruptRequestIndex, requestInterrupt } from "../../src/orchestrator/interrupts.mjs";
 import { claimCards, enqueueCard, readCards, requeueCards } from "../../src/orchestrator/queue.mjs";
 import { createSessionDrains } from "../../src/orchestrator/session-drains.mjs";
+import { createFakeProcessTable } from "./fake-process-table.mjs";
 
 function makeTempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), "tp-session-drains-"));
@@ -746,5 +747,135 @@ describe("orchestrator/session-drains — interrupt and pending-delivery drains"
       "timed-out abortEntry must not blindly call forgetSession over an unconfirmed close",
     );
     releaseHungClose?.();
+  });
+
+  it("Layer 3 zero-leak matrix: drainInterrupts and abortEntry preserve sessions/kindPool parity and leave zero leaked processes (TP-0847)", async (t) => {
+    const dir = makeTempDir(t);
+    const table = createFakeProcessTable();
+    let hangPid = null;
+    const kindPool = table.createPerSessionKindPool({
+      actorKind: "claude",
+      shouldHangClose: (proc) => proc.pid === hangPid,
+    });
+
+    const sessions = new Map();
+    const projects = {};
+    const openTracked = (key, card, queueId) => {
+      const handle = kindPool.openSession({ cwd: dir });
+      const entry = {
+        key,
+        cwd: dir,
+        actorKind: "claude",
+        handle,
+        worker: { card, queueId, status: "idle" },
+      };
+      sessions.set(key, entry);
+      projects[key] = {
+        actorKind: "claude",
+        cwd: dir,
+        card,
+        pid: handle.pid,
+        pidStart: table.startToken(handle.pid),
+        leaked: false,
+      };
+      return entry;
+    };
+
+    // 1. Terminal row with live idle handle -> closed cleanly.
+    const termEntry = openTracked("worker:TP-M1:r1", "TP-M1", "TP-M1-worker");
+    enqueueCard(dir, {
+      id: "TP-M1-worker",
+      card: "TP-M1",
+      task_id: "uuid-m1",
+      role: "worker",
+      round: 1,
+      worker_key: termEntry.key,
+      target_dir: dir,
+      enqueuedAt: "2026-12-20T00:00:00.000Z",
+    });
+    const claimedM1 = claimCards(dir, { claimedBy: dir, pid: process.pid, limit: 1 });
+    assert.equal(claimedM1.cards.length, 1);
+    const m1Row = claimedM1.cards[0];
+
+    // 2. Live abortEntry with hanging close -> bounded timeout marks leaked tombstone!
+    const hangEntry = openTracked("worker:TP-M2:r1", "TP-M2", "TP-M2-worker");
+    hangPid = hangEntry.handle.pid;
+    enqueueCard(dir, {
+      id: "TP-M2-worker",
+      card: "TP-M2",
+      task_id: "uuid-m2",
+      role: "worker",
+      round: 1,
+      worker_key: hangEntry.key,
+      target_dir: dir,
+      enqueuedAt: "2026-12-20T00:00:00.000Z",
+    });
+    const claimedM2 = claimCards(dir, { claimedBy: dir, pid: process.pid, limit: 1 });
+    const m2Row = claimedM2.cards[0];
+
+    let ledger = { version: 1, subagents: [] };
+    const poolFacade = {
+      sessions,
+      status: () => ({ projects }),
+    };
+    const drains = createSessionDrains({
+      opts: { actorKind: "claude" },
+      stateDir: dir,
+      sessions,
+      now: () => Date.parse("2026-12-20T00:05:00.000Z"),
+      log: () => {},
+      isAlive: table.isAlive,
+      getLedger: () => ledger,
+      setLedger: (next) => {
+        ledger = next;
+      },
+      writeLedgerState: () => {},
+      markRowInterrupted: () => {},
+      clearRowInterrupted: () => {},
+      interruptSettleMs: 25,
+      closeEntry: async (entry, { dropSession = true } = {}) => {
+        await entry.handle.close();
+        if (sessions.get(entry.key) === entry) sessions.delete(entry.key);
+        if (dropSession) delete projects[entry.key];
+        return { ok: true, leaked: false };
+      },
+      markEntryLeaked: (entry) => {
+        const pid = entry.handle.pid;
+        if (sessions.get(entry.key) === entry) sessions.delete(entry.key);
+        projects[entry.key] = {
+          ...(projects[entry.key] ?? {}),
+          pid,
+          pidStart: table.startToken(pid),
+          leaked: true,
+        };
+      },
+      forgetSession: async (key) => {
+        const live = sessions.get(key);
+        if (live) {
+          await live.handle.close();
+          sessions.delete(key);
+        }
+        delete projects[key];
+      },
+    });
+
+    // Cleanly settle M1 via settleInterrupted -> zero leaks, handle dropped from both tables.
+    const r1 = await drains.settleInterrupted(m1Row, termEntry);
+    assert.equal(r1.ok, true);
+    assert.equal(table.isAlive(termEntry.handle.pid), false, "M1 fake process must be dead");
+    table.assertNoProcessLeak(poolFacade, { kindPools: [kindPool], label: "after settleInterrupted M1" });
+
+    // Abort M2 with hung close -> bounded timeout records leaked tombstone with pid+pidStart!
+    const r2 = await drains.abortEntry(hangEntry, m2Row, null);
+    assert.equal(r2.ok, true);
+    assert.equal(sessions.has(hangEntry.key), false);
+    assert.equal(projects[hangEntry.key]?.leaked, true);
+    assert.equal(projects[hangEntry.key]?.pid, hangPid);
+    // Because the handle hung inside close(), remove from kindPool only to verify tombstone accounting:
+    table.assertNoProcessLeak(poolFacade, {
+      allowLeakedTombstones: true,
+      stopped: true,
+      label: "after hung abortEntry M2",
+    });
   });
 });
