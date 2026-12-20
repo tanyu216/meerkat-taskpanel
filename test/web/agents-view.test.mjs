@@ -481,10 +481,10 @@ describe("web/agents-view — 7d fleet pulse strip projection", () => {
 
     const roster = deriveAgentRoster({ assignees, tasks, activeTasks: tasks, activeLoaded: true });
     assert.deepEqual(
-      roster.map((r) => [r.name, r.presence, r.activeTask?.identifier ?? null]),
+      roster.map((r) => [r.name, r.platform, r.presence, r.activeTask?.identifier ?? null]),
       [
-        ["Developer", "running", "TP-101"],
-        ["linus", "running", "TP-100"],
+        ["Developer", "antigravity", "running", "TP-101"],
+        ["linus", "codex", "running", "TP-100"],
       ],
     );
 
@@ -493,5 +493,43 @@ describe("web/agents-view — 7d fleet pulse strip projection", () => {
     assert.equal(pulse.workload.inProgress, 1);
     assert.equal(pulse.workload.inReview, 1);
     assert.equal(pulse.workload.total, 2);
+  });
+
+  it("uses the active claim's platform instead of stale roster kind or generic agent fallback", () => {
+    const assignees = [
+      { display_name: "Developer", kind: "agent" },
+      { display_name: "Reviewer", kind: "claude" },
+    ];
+    const tasks = [
+      {
+        identifier: "TP-201",
+        title: "Unclaimed in-review card",
+        status: "in_review",
+        assignee: { display_name: "Developer", kind: "agent" },
+      },
+      {
+        identifier: "TP-202",
+        title: "Claimed by antigravity",
+        status: "in_progress",
+        assignee: { display_name: "Developer", kind: "agent" },
+        claimed_by_actor: { display_name: "Developer", kind: "antigravity" },
+      },
+      {
+        identifier: "TP-203",
+        title: "Reviewed by codex",
+        status: "in_progress",
+        assignee: { display_name: "Reviewer", kind: "agent" },
+        claimed_by_actor: { display_name: "Reviewer", kind: "codex" },
+      },
+    ];
+
+    const roster = deriveAgentRoster({ assignees, tasks, activeTasks: tasks, activeLoaded: true });
+    assert.deepEqual(
+      roster.map((r) => [r.name, r.platform, r.presence, r.activeTask?.identifier ?? null]),
+      [
+        ["Developer", "antigravity", "running", "TP-202"],
+        ["Reviewer", "codex", "running", "TP-203"],
+      ],
+    );
   });
 });

@@ -136,6 +136,40 @@ describe("commands/dictionary — no management surface (V8)", () => {
       });
     });
   });
+
+  it("reports a concrete claimed_kind over generic assignee_kind='agent' on claim and heartbeat", async () => {
+    await board(({ commands }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "Work on antigravity",
+        status: "todo",
+        assignee: "Developer",
+        assigneeKind: "agent",
+        actor: HUMAN,
+      });
+      assert.equal(commands.listActors({ q: "developer" })[0].kind, "agent");
+
+      commands.claim({
+        id: task.id,
+        actor: { kind: "antigravity", id: "Developer" },
+      });
+      assert.equal(
+        commands.listActors({ q: "developer" })[0].kind,
+        "antigravity",
+        "concrete claimed_kind must beat generic assignee_kind='agent' on a timestamp tie",
+      );
+
+      commands.heartbeat({
+        id: task.id,
+        actor: { kind: "antigravity", id: "Developer" },
+      });
+      assert.equal(
+        commands.listActors({ q: "developer" })[0].kind,
+        "antigravity",
+        "heartbeat advancing updated_at must not let generic assignee_kind='agent' shadow claimed_kind",
+      );
+    });
+  });
 });
 
 describe("commands/relations", () => {

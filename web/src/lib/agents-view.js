@@ -68,16 +68,27 @@ export function formatUsd(value) {
  */
 export function deriveAgentRoster(state = {}) {
   const reading = state.activeLoaded ? (state.activeTasks ?? []) : (state.tasks ?? []);
-  /** @type {Map<string, {identifier: string, title: string}>} */
+  /** @type {Map<string, {identifier: string, title: string, platform: string|null, claimed: boolean}>} */
   const busyByName = new Map();
   for (const task of reading) {
     if (task?.status !== STATUS.IN_PROGRESS && task?.status !== STATUS.IN_REVIEW) continue;
-    const name = displayActorOf(task).name;
-    if (name === "" || busyByName.has(name)) continue;
-    busyByName.set(name, {
-      identifier: typeof task.identifier === "string" ? task.identifier : "",
-      title: typeof task.title === "string" ? task.title : "",
-    });
+    const display = displayActorOf(task);
+    const name = display.name;
+    if (name === "") continue;
+    const taskPlatform = platformForActor(name, display.kind);
+    const existing = busyByName.get(name);
+    if (
+      !existing ||
+      (existing.platform === null && taskPlatform !== null) ||
+      (!existing.claimed && display.claimed && taskPlatform !== null)
+    ) {
+      busyByName.set(name, {
+        identifier: typeof task.identifier === "string" ? task.identifier : "",
+        title: typeof task.title === "string" ? task.title : "",
+        platform: taskPlatform,
+        claimed: display.claimed,
+      });
+    }
   }
 
   const rows = [];
@@ -86,9 +97,10 @@ export function deriveAgentRoster(state = {}) {
     if (!isAgentKind(entry?.kind)) continue;
     const name = entry.display_name;
     if (typeof name !== "string" || name === "") continue;
-    const platform = platformForActor(name, entry.kind) ?? "claude";
+    const active = busyByName.get(name) ?? null;
+    const platform = active?.platform ?? platformForActor(name, entry.kind) ?? "claude";
     if (!platformRank.has(platform)) platformRank.set(platform, platformRank.size);
-    const activeTask = busyByName.get(name) ?? null;
+    const activeTask = active !== null ? { identifier: active.identifier, title: active.title } : null;
     rows.push({
       name,
       platform,
