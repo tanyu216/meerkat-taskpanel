@@ -5,10 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import { SESSION_TOKEN_ENV } from "../../src/foundation/constants.mjs";
 import {
   detectOrphanedChildren,
+  extractEnvValueFromNullDelimited,
+  extractEnvValueFromPsLine,
+  findProcessesByEnvTokens,
   isSharedAgentServerCommand,
   listDescendantPids,
+  reapProcessesByEnvTokens,
   reapVerifiedPids,
 } from "../../src/orchestrator/process-reaper.mjs";
 
@@ -476,5 +481,219 @@ describe("orchestrator/process-reaper — TP-0843 process-group reaping & orphan
       true,
       "parent, same-group grandchild, and detached (setsid) grandchild must all exit (ESRCH)",
     );
+  });
+});
+
+describe("orchestrator/process-reaper — TP-0850 fail-closed session-token env probing & escaped-grandchild reaping", () => {
+  it("parses Linux NUL-delimited environ and macOS ps eww lines with exact key/value matching", () => {
+    const tokA = "11111111-2222-4333-8444-555555555555";
+    const tokB = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+
+    assert.equal(
+      extractEnvValueFromNullDelimited(
+        `PATH=/usr/bin\0${SESSION_TOKEN_ENV}=${tokA}\0HOME=/tmp\0`,
+        SESSION_TOKEN_ENV,
+      ),
+      tokA,
+    );
+    assert.equal(
+      extractEnvValueFromNullDelimited(
+        `OTHER_${SESSION_TOKEN_ENV}=${tokA}\0${SESSION_TOKEN_ENV}_EXTRA=${tokA}\0`,
+        SESSION_TOKEN_ENV,
+      ),
+      null,
+      "must not match prefix/suffix env key names",
+    );
+    assert.equal(
+      extractEnvValueFromNullDelimited(`PATH=/usr/bin\0${SESSION_TOKEN_ENV}=\0`, SESSION_TOKEN_ENV),
+      null,
+      "empty token value must fail closed",
+    );
+
+    assert.equal(
+      extractEnvValueFromPsLine(
+        `/usr/bin/node worker.mjs PATH=/usr/bin ${SESSION_TOKEN_ENV}=${tokB} HOME=/tmp`,
+        SESSION_TOKEN_ENV,
+      ),
+      tokB,
+    );
+    assert.equal(
+      extractEnvValueFromPsLine(
+        `/usr/bin/node worker.mjs OTHER_${SESSION_TOKEN_ENV}=${tokB} HOME=/tmp`,
+        SESSION_TOKEN_ENV,
+      ),
+      null,
+    );
+    // When token appears in args and again in env tail, last occurrence (env) wins.
+    assert.equal(
+      extractEnvValueFromPsLine(
+        `node -e "${SESSION_TOKEN_ENV}=${tokA}" PATH=/usr/bin ${SESSION_TOKEN_ENV}=${tokB}`,
+        SESSION_TOKEN_ENV,
+      ),
+      tokB,
+    );
+  });
+
+  it("findProcessesByEnvTokens enforces fail-closed Linux /proc, macOS ps eww, Windows degradation, and buildSelfProtection", () => {
+    const retiredTok = "12345678-1234-4123-8123-1234567890ab";
+    const activeTok = "abcdefab-1234-4123-8123-abcdefabcdef";
+    const ancestorPid = 70001;
+    const selfPgid = 70000;
+
+    // 1. Windows always degrades gracefully to [].
+    assert.deepEqual(
+      findProcessesByEnvTokens([retiredTok], {
+        platform: "win32",
+        execFileSync: () => {
+          throw new Error("must not invoke external tools on win32");
+        },
+      }),
+      [],
+    );
+
+    // 2. Empty retired set (or retired token shadowed by activeTokens) returns [] with zero OS calls.
+    assert.deepEqual(
+      findProcessesByEnvTokens([activeTok], {
+        platform: "linux",
+        activeTokens: [activeTok],
+        readdirSync: () => {
+          throw new Error("must not scan /proc when no retired tokens remain");
+        },
+      }),
+      [],
+    );
+
+    // 3. Linux /proc/<pid>/{stat,environ}: enforces self-protection, skips unreadable environ,
+    //    excludes active token, excludes excludePids, and returns only exact retired-token escapees.
+    const linuxProc = new Map([
+      // Self + ancestor + same-pgid process — ALL must be protected even if carrying retiredTok!
+      [ancestorPid, { stat: `${ancestorPid} (sh) S 1 ${ancestorPid} 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 100`, env: `${SESSION_TOKEN_ENV}=${retiredTok}\0` }],
+      [process.pid, { stat: `${process.pid} (node) S ${ancestorPid} ${selfPgid} 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 200`, env: `${SESSION_TOKEN_ENV}=${retiredTok}\0` }],
+      [70002, { stat: `70002 (helper) S ${process.pid} ${selfPgid} 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 300`, env: `${SESSION_TOKEN_ENV}=${retiredTok}\0` }],
+      // Unreadable environ (EACCES) — must be skipped fail-closed.
+      [70003, { stat: `70003 (rootd) S 1 70003 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 400`, envError: true }],
+      // Active token process — must never be matched.
+      [70004, { stat: `70004 (mcp) S 1 70004 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 500`, env: `${SESSION_TOKEN_ENV}=${activeTok}\0` }],
+      // Unrelated process with no token — must never be matched.
+      [70005, { stat: `70005 (chrome) S 1 70005 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 600`, env: "HOME=/tmp\0" }],
+      // Excluded PID — must never be matched.
+      [70006, { stat: `70006 (excluded) S 1 70006 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 700`, env: `${SESSION_TOKEN_ENV}=${retiredTok}\0` }],
+      // Escaped detached grandchild carrying retiredTok — MUST be matched!
+      [70007, { stat: `70007 (mcp-escaped) S 1 70007 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 800`, env: `PATH=/usr/bin\0${SESSION_TOKEN_ENV}=${retiredTok}\0` }],
+    ]);
+
+    const linuxHits = findProcessesByEnvTokens([retiredTok], {
+      platform: "linux",
+      activeTokens: [activeTok],
+      excludePids: [70006],
+      readdirSync: () => [...linuxProc.keys()].map(String),
+      readFileSync: (path) => {
+        const m = /^\/proc\/(\d+)\/(stat|environ)$/.exec(String(path));
+        if (!m) throw new Error("ENOENT");
+        const rec = linuxProc.get(Number(m[1]));
+        if (!rec) throw new Error("ENOENT");
+        if (m[2] === "stat") return rec.stat;
+        if (rec.envError) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+        return rec.env;
+      },
+    });
+    assert.deepEqual(linuxHits, [
+      { pid: 70007, ppid: 1, pgid: 70007, pidStart: "800", token: retiredTok },
+    ]);
+
+    // 4. macOS ps eww: parses lines, enforces self-protection, skips null pidStart fail-closed.
+    const psOut = [
+      `1 0 1 /sbin/launchd`,
+      `${ancestorPid} 1 ${ancestorPid} /bin/zsh ${SESSION_TOKEN_ENV}=${retiredTok}`,
+      `${process.pid} ${ancestorPid} ${selfPgid} node test ${SESSION_TOKEN_ENV}=${retiredTok}`,
+      `71001 ${process.pid} ${selfPgid} node same-pgid ${SESSION_TOKEN_ENV}=${retiredTok}`,
+      `71002 1 71002 node active-gc ${SESSION_TOKEN_ENV}=${activeTok}`,
+      `71003 1 71003 node unrelated HOME=/tmp`,
+      `71004 1 71004 node missing-start ${SESSION_TOKEN_ENV}=${retiredTok}`,
+      `71005 1 71005 node escaped-gc PATH=/usr/bin ${SESSION_TOKEN_ENV}=${retiredTok}`,
+    ].join("\n");
+
+    const darwinHits = findProcessesByEnvTokens([retiredTok], {
+      platform: "darwin",
+      activeTokens: [activeTok],
+      execFileSync: (cmd, args) => {
+        assert.equal(cmd, "ps");
+        assert.ok(args.includes("eww"));
+        return psOut;
+      },
+      startToken: (pid) => (pid === 71004 ? null : `mac-start-${pid}`),
+    });
+    assert.deepEqual(darwinHits, [
+      { pid: 71005, ppid: 1, pgid: 71005, pidStart: "mac-start-71005", token: retiredTok },
+    ]);
+  });
+
+  it("reapProcessesByEnvTokens kills ONLY a real detached POSIX process with a retired token and spares active-token and unrelated processes", async (t) => {
+    if (process.platform === "win32") {
+      t.skip("POSIX env-token reaping is not supported on win32");
+      return;
+    }
+    const retiredTok = "99999999-1111-4222-8333-444444444444";
+    const activeTok = "88888888-1111-4222-8333-444444444444";
+    const dir = mkdtempSync(join(tmpdir(), "tp-reaper-env-tok-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+    const sleeper = join(dir, "sleeper.mjs");
+    writeFileSync(
+      sleeper,
+      [
+        'process.on("SIGTERM", () => {});',
+        "setInterval(() => {}, 1000);",
+      ].join("\n"),
+    );
+
+    const retiredChild = spawn(process.execPath, [sleeper], {
+      detached: true,
+      stdio: "ignore",
+      env: { ...process.env, [SESSION_TOKEN_ENV]: retiredTok },
+    });
+    const activeChild = spawn(process.execPath, [sleeper], {
+      detached: true,
+      stdio: "ignore",
+      env: { ...process.env, [SESSION_TOKEN_ENV]: activeTok },
+    });
+    const cleanEnv = { ...process.env };
+    delete cleanEnv[SESSION_TOKEN_ENV];
+    const unrelatedChild = spawn(process.execPath, [sleeper], {
+      detached: true,
+      stdio: "ignore",
+      env: cleanEnv,
+    });
+    retiredChild.unref();
+    activeChild.unref();
+    unrelatedChild.unref();
+
+    t.after(() => {
+      for (const child of [retiredChild, activeChild, unrelatedChild]) {
+        if (!Number.isInteger(child.pid) || child.pid <= 1) continue;
+        try { process.kill(-child.pid, "SIGKILL"); } catch {}
+        try { process.kill(child.pid, "SIGKILL"); } catch {}
+      }
+    });
+
+    assert.equal(
+      await waitUntil(
+        () => isPidAlive(retiredChild.pid) && isPidAlive(activeChild.pid) && isPidAlive(unrelatedChild.pid),
+        3_000,
+      ),
+      true,
+      "all three real processes should be alive",
+    );
+
+    const res = await reapProcessesByEnvTokens([retiredTok], {
+      activeTokens: [activeTok],
+      termGraceMs: 80,
+      killGraceMs: 1_500,
+    });
+    assert.deepEqual(res.reaped, [retiredChild.pid], "only the retired-token process must be reaped");
+    assert.deepEqual(res.survivors, []);
+    assert.equal(await waitUntil(() => !isPidAlive(retiredChild.pid), 2_000), true, "retired-token process must exit");
+    assert.equal(isPidAlive(activeChild.pid), true, "active-token process must stay alive");
+    assert.equal(isPidAlive(unrelatedChild.pid), true, "unrelated no-token process must stay alive");
   });
 });
