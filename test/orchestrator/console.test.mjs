@@ -1134,6 +1134,7 @@ describe("the live-session console — the stall watchdog", () => {
     assert.equal(parsed.leaked_processes, 2);
     assert.equal(parsed.orphaned_children.live_children, 3);
     assert.equal(parsed.orphaned_children.running_sessions, 1);
+    assert.equal(parsed.orphaned_children.total, 2);
 
     let humanOut = "";
     const humanCode = await main(
@@ -1149,7 +1150,7 @@ describe("the live-session console — the stall watchdog", () => {
       { out: (chunk) => { humanOut += chunk; }, err: () => {} },
     );
     assert.equal(humanCode, 0);
-    assert.match(humanOut, /leaked processes: 2 \(live children 3, running sessions 1\)/);
+    assert.match(humanOut, /leaked processes: 2 \(live children 3, running sessions 1, orphaned 2\)/);
   });
 });
 

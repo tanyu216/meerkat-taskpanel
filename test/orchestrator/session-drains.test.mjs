@@ -182,7 +182,7 @@ describe("orchestrator/session-drains — interrupt and pending-delivery drains"
     });
 
     // 1. Stale gen-1 settleInterrupted must not wipe gen-2's session or ledger.
-    const settled = drains.settleInterrupted(gen1, { key: "worker:TP-3:r1", worker: { queueId: gen1.id } });
+    const settled = await drains.settleInterrupted(gen1, { key: "worker:TP-3:r1", worker: { queueId: gen1.id } });
     assert.equal(settled.updated, 0);
     assert.deepEqual(settled.staleIds, [gen1.id]);
     assert.equal(forgotten.length, 0, "stale settleInterrupted must not call forgetSession");
@@ -533,5 +533,218 @@ describe("orchestrator/session-drains — interrupt and pending-delivery drains"
         failed: true,
       },
     ]);
+  });
+
+  it("drainInterrupts closes active session handles on terminal and pending rows instead of only calling forgetSession (TP-0843)", async (t) => {
+    const dir = makeTempDir(t);
+    // 1. Terminal row with a live idle session still in `sessions`.
+    enqueueCard(dir, {
+      id: "TP-843-TERM-worker",
+      card: "TP-843-TERM",
+      task_id: "uuid-tp-843-term",
+      role: "worker",
+      round: 1,
+      worker_key: "worker:TP-843-TERM:r1",
+      target_dir: dir,
+      enqueuedAt: "2026-12-20T00:00:00.000Z",
+    });
+    const [claimedTerm] = claimCards(dir, { claimedBy: dir, pid: process.pid, limit: 1 }).cards;
+    // Complete it via drainDeliveries or queue write so it is terminal (`done`).
+    writeDeliveryRecord(dir, {
+      id: claimedTerm.id,
+      card: "TP-843-TERM",
+      role: "worker",
+      round: 1,
+      outcome: "completed",
+      report: "ok",
+      at: "2026-12-20T00:01:00.000Z",
+    });
+
+    // 2. Pending row with a live idle session still in `sessions` (same-round re-dispatch).
+    enqueueCard(dir, {
+      id: "TP-843-PEND-worker",
+      card: "TP-843-PEND",
+      task_id: "uuid-tp-843-pend",
+      role: "worker",
+      round: 1,
+      worker_key: "worker:TP-843-PEND:r1",
+      target_dir: dir,
+      enqueuedAt: "2026-12-20T00:00:00.000Z",
+    });
+
+    const termEntry = {
+      key: "worker:TP-843-TERM:r1",
+      worker: { queueId: "TP-843-TERM-worker", card: "TP-843-TERM" },
+      handle: { pid: 55101, closed: false, exited: false, close: async () => ({ ok: true, method: "clean" }) },
+    };
+    const pendEntry = {
+      key: "worker:TP-843-PEND:r1",
+      worker: { queueId: "TP-843-PEND-worker", card: "TP-843-PEND" },
+      handle: { pid: 55102, closed: false, exited: false, close: async () => ({ ok: true, method: "clean" }) },
+    };
+    const sessions = new Map([
+      [termEntry.key, termEntry],
+      [pendEntry.key, pendEntry],
+    ]);
+
+    const events = [];
+    let ledger = { version: 1, subagents: [] };
+    const drains = createSessionDrains({
+      opts: { actorKind: "claude" },
+      stateDir: dir,
+      sessions,
+      now: () => Date.parse("2026-12-20T00:05:00.000Z"),
+      log: () => {},
+      revalidateCard: null,
+      getLedger: () => ledger,
+      setLedger: (next) => {
+        ledger = next;
+      },
+      writeLedgerState: () => {},
+      markRowInterrupted: () => {},
+      clearRowInterrupted: () => {},
+      closeEntry: async (entry, opts) => {
+        events.push({ op: "closeEntry", key: entry.key, dropSession: opts?.dropSession });
+        sessions.delete(entry.key);
+        return { ok: true, leaked: false };
+      },
+      forgetSession: async (key) => {
+        events.push({ op: "forgetSession", key });
+      },
+    });
+
+    // Walk TP-843-TERM to terminal (`done`) first.
+    await drains.drainDeliveries();
+    assert.equal(readCards(dir).value.cards.find((c) => c.card === "TP-843-TERM").status, "done");
+
+    requestInterrupt(dir, {
+      taskId: "uuid-tp-843-term",
+      card: "TP-843-TERM",
+      from: "in_progress",
+      to: "todo",
+      requestedAt: "2026-12-20T00:02:00.000Z",
+    });
+    requestInterrupt(dir, {
+      taskId: "uuid-tp-843-pend",
+      card: "TP-843-PEND",
+      from: "in_progress",
+      to: "todo",
+      requestedAt: "2026-12-20T00:02:00.000Z",
+    });
+
+    const outcome = await drains.drainInterrupts();
+    assert.equal(outcome.ok, true);
+    assert.equal(outcome.pending, 1);
+    assert.equal(sessions.size, 0);
+    const termCloseIdx = events.findIndex((e) => e.op === "closeEntry" && e.key === "worker:TP-843-TERM:r1");
+    const termForgetIdx = events.findIndex((e) => e.op === "forgetSession" && e.key === "worker:TP-843-TERM:r1");
+    assert.ok(termCloseIdx !== -1, "terminal interrupt branch must invoke closeEntry for live session");
+    assert.ok(termCloseIdx < termForgetIdx, "closeEntry must run before forgetSession on terminal branch");
+    const pendCloseIdx = events.findIndex((e) => e.op === "closeEntry" && e.key === "worker:TP-843-PEND:r1");
+    const pendForgetIdx = events.findIndex((e) => e.op === "forgetSession" && e.key === "worker:TP-843-PEND:r1");
+    assert.ok(pendCloseIdx !== -1, "pending interrupt branch must invoke closeEntry for live session");
+    assert.ok(pendCloseIdx < pendForgetIdx, "closeEntry must run before forgetSession on pending branch");
+  });
+
+  it("settleInterrupted closes active entry via closeEntry and abortEntry marks leaked tombstone on close timeout (TP-0843)", async (t) => {
+    const dir = makeTempDir(t);
+    enqueueCard(dir, {
+      id: "TP-843-SETTLE-worker",
+      card: "TP-843-SETTLE",
+      task_id: "uuid-tp-843-settle",
+      role: "worker",
+      round: 1,
+      worker_key: "worker:TP-843-SETTLE:r1",
+      target_dir: dir,
+      enqueuedAt: "2026-12-20T00:00:00.000Z",
+    });
+    const [settleRow] = claimCards(dir, { claimedBy: dir, pid: process.pid, limit: 1 }).cards;
+
+    enqueueCard(dir, {
+      id: "TP-843-ABORT-worker",
+      card: "TP-843-ABORT",
+      task_id: "uuid-tp-843-abort",
+      role: "worker",
+      round: 1,
+      worker_key: "worker:TP-843-ABORT:r1",
+      target_dir: dir,
+      enqueuedAt: "2026-12-20T00:00:00.000Z",
+    });
+    const [abortRow] = claimCards(dir, { claimedBy: dir, pid: process.pid, limit: 1 }).cards;
+
+    const settleEntry = {
+      key: "worker:TP-843-SETTLE:r1",
+      worker: { queueId: settleRow.id, card: "TP-843-SETTLE" },
+      handle: { pid: 55201, closed: false, exited: false, close: async () => ({ ok: true }) },
+    };
+    const abortEntryObj = {
+      key: "worker:TP-843-ABORT:r1",
+      worker: { queueId: abortRow.id, card: "TP-843-ABORT" },
+      handle: { pid: 55202, closed: false, exited: false, interrupt: async () => {} },
+    };
+    const sessions = new Map([
+      [settleEntry.key, settleEntry],
+      [abortEntryObj.key, abortEntryObj],
+    ]);
+
+    const calls = [];
+    const leakedMarked = [];
+    let releaseHungClose = null;
+    let ledger = { version: 1, subagents: [] };
+    const drains = createSessionDrains({
+      opts: { actorKind: "claude" },
+      stateDir: dir,
+      sessions,
+      now: () => Date.parse("2026-12-20T00:05:00.000Z"),
+      log: () => {},
+      revalidateCard: null,
+      getLedger: () => ledger,
+      setLedger: (next) => {
+        ledger = next;
+      },
+      writeLedgerState: () => {},
+      markRowInterrupted: () => {},
+      clearRowInterrupted: () => {},
+      interruptSettleMs: 30,
+      closeEntry: async (entry, opts) => {
+        calls.push({ op: "closeEntry", key: entry.key, dropSession: opts?.dropSession });
+        if (entry.key === abortEntryObj.key) {
+          await new Promise((resolve) => {
+            releaseHungClose = resolve;
+          });
+          return { ok: false, leaked: true };
+        }
+        sessions.delete(entry.key);
+        return { ok: true, leaked: false };
+      },
+      markEntryLeaked: (entry, opts) => {
+        leakedMarked.push({ key: entry.key, dropSession: opts?.dropSession, reason: opts?.reason });
+        sessions.delete(entry.key);
+      },
+      forgetSession: async (key) => {
+        calls.push({ op: "forgetSession", key });
+      },
+    });
+
+    // 1. settleInterrupted must closeEntry before forgetSession.
+    const settled = await drains.settleInterrupted(settleRow, settleEntry);
+    assert.equal(settled.ok, true);
+    const sCloseIdx = calls.findIndex((c) => c.op === "closeEntry" && c.key === settleEntry.key);
+    const sForgetIdx = calls.findIndex((c) => c.op === "forgetSession" && c.key === settleEntry.key);
+    assert.ok(sCloseIdx !== -1, "settleInterrupted must close active entry via closeEntry");
+    assert.ok(sCloseIdx < sForgetIdx, "settleInterrupted must closeEntry before forgetSession");
+
+    // 2. abortEntry when closeEntry exceeds interruptSettleMs must mark leaked tombstone and NOT silently drop it.
+    const aborted = await drains.abortEntry(abortEntryObj, abortRow, null);
+    assert.equal(aborted.ok, true);
+    assert.equal(leakedMarked.length, 1, "timed-out abortEntry close must persist leaked tombstone");
+    assert.equal(leakedMarked[0].key, abortEntryObj.key);
+    assert.equal(leakedMarked[0].dropSession, true);
+    assert.equal(
+      calls.some((c) => c.op === "forgetSession" && c.key === abortEntryObj.key),
+      false,
+      "timed-out abortEntry must not blindly call forgetSession over an unconfirmed close",
+    );
+    releaseHungClose?.();
   });
 });
