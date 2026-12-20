@@ -2800,4 +2800,64 @@ describe("TP-0847 — JSON-RPC invalidate leak reporting & POSIX detached grandc
       "JSON-RPC pool.close() must terminate server, same-group grandchild, and detached grandchild (ESRCH)",
     );
   });
+
+  it("terminateChildProcess fails closed when a detached descendant lacks pidStart while still reaping verified descendants (TP-0847 R2)", async (t) => {
+    if (skipOnWindows(t, "POSIX detached process groups are not supported on win32")) return;
+    const sent = [];
+    const alive = new Set([62001, 62002]);
+    let procExited = false;
+    const fakeProc = {
+      pid: 62000,
+      detached: true,
+      get exited() {
+        return procExited;
+      },
+      get groupAlive() {
+        return false;
+      },
+      sigtermSent: false,
+      sigkillSent: false,
+      markTerminating() {},
+      endStdin() {
+        procExited = true;
+      },
+      kill(sig) {
+        sent.push({ target: 62000, sig });
+        procExited = true;
+      },
+    };
+    const res = await terminateChildProcess(fakeProc, {
+      stdinGraceMs: 25,
+      termGraceMs: 25,
+      killGraceMs: 25,
+      listDescendants: () => [
+        // Missing pidStart (null) -> must be dropped / fail closed and NEVER signaled!
+        { pid: 62001, ppid: 62000, pgid: 62001, pidStart: null, rootPid: 62000 },
+        // Verified detached descendant with valid pidStart -> MUST be signaled!
+        { pid: 62002, ppid: 62000, pgid: 62002, pidStart: "tok-62002", rootPid: 62000 },
+      ],
+      isAlive: (pid) => alive.has(pid),
+      isGroupAlive: (pid) => alive.has(pid),
+      startToken: (pid) => (pid === 62001 ? "reused-unrelated-tok" : `tok-${pid}`),
+      killProcess: (target, sig) => {
+        sent.push({ target, sig });
+        if (target === -62002 && sig === "SIGTERM") {
+          alive.delete(62002);
+        }
+      },
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.method, "sigterm");
+    assert.equal(
+      sent.some((s) => Math.abs(s.target) === 62001),
+      false,
+      "terminateChildProcess must NEVER signal a detached descendant missing pidStart",
+    );
+    assert.ok(
+      sent.some((s) => s.target === -62002 && s.sig === "SIGTERM"),
+      "terminateChildProcess must still signal a verified detached descendant with valid pidStart",
+    );
+    assert.equal(alive.has(62001), true, "reused unrelated PID 62001 must remain untouched");
+    assert.equal(alive.has(62002), false, "verified detached descendant 62002 must be reaped");
+  });
 });

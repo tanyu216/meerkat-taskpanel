@@ -337,6 +337,53 @@ describe("orchestrator/process-reaper — TP-0843 process-group reaping & orphan
     assert.equal(alive.has(70000), true, "unrelated process must stay alive");
   });
 
+  it("reapVerifiedPids fails closed when active startToken provider yields null pidStart for a descendant (PID reuse protection, TP-0847 R2)", async () => {
+    const selfPid = process.pid;
+    const rows = [
+      { pid: 1, ppid: 0, pgid: 1, pidStart: null },
+      { pid: selfPid, ppid: 1, pgid: selfPid, pidStart: null },
+      { pid: 61000, ppid: selfPid, pgid: 61000, pidStart: null },
+      // Descendant whose pidStart could NOT be read at snapshot time (e.g. short-lived exit/ps failure),
+      // then OS reused PID 61001 for an unrelated process with a brand-new token!
+      { pid: 61001, ppid: 61000, pgid: 61001, pidStart: null },
+    ];
+
+    const alive = new Set([61000, 61001]);
+    let tokenCalls = 0;
+    const sent = [];
+    const res = await reapVerifiedPids([61000], {
+      platform: "darwin",
+      termGraceMs: 25,
+      killGraceMs: 25,
+      listProcessTable: () => rows,
+      isAlive: (pid) => alive.has(pid),
+      isGroupAlive: (pid) => alive.has(pid),
+      startToken: (pid) => {
+        if (pid === 61001) {
+          tokenCalls += 1;
+          // At snapshot capture time (first call), descendant exited/ps failed -> null.
+          // Later, OS reused PID 61001 with a new unrelated process token.
+          return tokenCalls === 1 ? null : "reused-unrelated-tok";
+        }
+        return `tok-${pid}`;
+      },
+      kill: (target, sig) => {
+        sent.push({ target, sig });
+        if (target === -61000 && sig === "SIGTERM") {
+          alive.delete(61000);
+        }
+      },
+    });
+
+    assert.deepEqual(res, { reaped: [61000], killed: [], survivors: [] });
+    assert.equal(
+      sent.some((s) => Math.abs(s.target) === 61001),
+      false,
+      "descendant with null pidStart under active startToken provider must NEVER receive -pid or pid signals",
+    );
+    assert.equal(alive.has(61001), true, "reused unrelated PID 61001 must remain untouched");
+  });
+
   it("reapVerifiedPids terminates a real POSIX parent PLUS both same-group and detached (setsid) SIGTERM-ignoring grandchildren (TP-0847 Layer 4)", async (t) => {
     if (process.platform === "win32") {
       t.skip("POSIX detached process groups are not supported on win32");

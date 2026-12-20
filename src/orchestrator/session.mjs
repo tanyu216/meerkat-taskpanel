@@ -1242,6 +1242,11 @@ export function createSessionPool(input = {}) {
     }
     const victims = [];
     const evaluatedPids = new Set();
+    // TP-0847 R2: record `previousProjects` legacy rejections (`cwd_mismatch`,
+    // `cmdline_mismatch`, `process_unreadable`, `missing_cwd`) so the weaker
+    // `recordedToken === null` fallback in `managedPids` never overrides them
+    // (while an explicit matching `managedPidMeta.pidStart` is still honored).
+    const legacyRejectedPids = new Set();
     for (const [key, record] of Object.entries(previousProjects ?? {})) {
       const recPid = Number(record?.pid);
       const verdict = verifyRecordReapEligibility(record, {
@@ -1253,13 +1258,18 @@ export function createSessionPool(input = {}) {
         evaluatedPids.add(verdict.pid);
         victims.push({ key, pid: verdict.pid, proof: verdict.proof, leaked: record?.leaked === true });
       } else {
-        if (
-          Number.isInteger(recPid) &&
-          recPid > 1 &&
-          (verdict.reason === "pidStart_mismatch" || verdict.reason === "not_alive")
-        ) {
-          // A `pidStart_mismatch` in `projects` proves PID reuse; never override it via `managedPids`.
-          evaluatedPids.add(recPid);
+        if (Number.isInteger(recPid) && recPid > 1) {
+          if (verdict.reason === "pidStart_mismatch" || verdict.reason === "not_alive") {
+            // A `pidStart_mismatch` in `projects` proves PID reuse; never override it via `managedPids`.
+            evaluatedPids.add(recPid);
+          } else if (
+            verdict.reason === "cwd_mismatch" ||
+            verdict.reason === "cmdline_mismatch" ||
+            verdict.reason === "process_unreadable" ||
+            verdict.reason === "missing_cwd"
+          ) {
+            legacyRejectedPids.add(recPid);
+          }
         }
         if (
           record?.leaked === true &&
@@ -1310,6 +1320,11 @@ export function createSessionPool(input = {}) {
         // Fail-closed on pidStart mismatch / unreadable token: never kill reused PID.
         continue;
       }
+
+      // Never let the weaker legacy `recordedToken === null` fallback override
+      // an explicit rejection from `previousProjects` (`cwd_mismatch` /
+      // `cmdline_mismatch` / `process_unreadable` / `missing_cwd`).
+      if (legacyRejectedPids.has(pid)) continue;
 
       // Legacy `managedPids` entry without `pidStart`: fail-closed on agent CLI cmdline check.
       const info = inspectProcessInfo(pid);

@@ -223,9 +223,26 @@ export async function terminateChildProcess(proc, options = {}) {
   const killGraceMs = boundedGrace(options.killGraceMs ?? opts.closeKillGraceMs, CLOSE_KILL_GRACE_MS);
 
   const elapsed = () => Math.max(0, Date.now() - startedAt);
+  const listDescendantsFn =
+    typeof options.listDescendants === "function"
+      ? options.listDescendants
+      : (roots) => listDescendantPids(roots, { captureStartTokens: true });
+  const isPidAliveFn = typeof options.isAlive === "function" ? options.isAlive : pidAlive;
+  const getStartTokenFn =
+    typeof options.startToken === "function"
+      ? options.startToken
+      : (pid) => processStartToken(pid, { noCache: true });
+  const killProcessFn =
+    typeof options.killProcess === "function" ? options.killProcess : process.kill;
+  const isGroupAliveFn =
+    typeof options.isGroupAlive === "function"
+      ? options.isGroupAlive
+      : (pid) => isProcessGroupAlive(pid, { detached: true });
+
   // TP-0847: snapshot POSIX descendants that escaped the child's process group
   // (`setsid` / `detached: true`) BEFORE signaling or closing stdin, so they
-  // cannot escape to PID 1 when the child exits.
+  // cannot escape to PID 1 when the child exits. Fail closed (TP-0847 R2):
+  // discard any descendant whose `pidStart` could not be captured.
   const detachedDescendants =
     proc !== null &&
     proc !== undefined &&
@@ -233,8 +250,14 @@ export async function terminateChildProcess(proc, options = {}) {
     proc.detached === true &&
     isSafeChildPid(proc.pid) &&
     proc.exited !== true
-      ? listDescendantPids([proc.pid], { captureStartTokens: true })
-          .filter((d) => d.pgid !== proc.pid && isSafeChildPid(d.pid))
+      ? (listDescendantsFn([proc.pid]) ?? [])
+          .filter(
+            (d) =>
+              d.pgid !== proc.pid &&
+              isSafeChildPid(d.pid) &&
+              typeof d.pidStart === "string" &&
+              d.pidStart !== "",
+          )
           .map((d) => ({
             pid: d.pid,
             pgid: d.pgid,
@@ -245,34 +268,31 @@ export async function terminateChildProcess(proc, options = {}) {
 
   const isDescendantOwnedAndAlive = (desc) => {
     if (!isSafeChildPid(desc.pid)) return false;
-    if (pidAlive(desc.pid)) {
-      if (desc.pidStart !== null) {
-        const liveToken = processStartToken(desc.pid, { noCache: true });
-        if (liveToken === null || String(liveToken) !== String(desc.pidStart)) return false;
-      }
-      return true;
+    if (typeof desc.pidStart !== "string" || desc.pidStart === "") return false;
+    if (isPidAliveFn(desc.pid)) {
+      const liveToken = getStartTokenFn(desc.pid);
+      return liveToken !== null && String(liveToken) === String(desc.pidStart);
     }
-    return desc.useOwnGroup && isProcessGroupAlive(desc.pid, { detached: true });
+    return desc.useOwnGroup && isGroupAliveFn(desc.pid);
   };
 
   const signalDetachedDescendants = (sig) => {
     for (const desc of detachedDescendants) {
+      if (typeof desc.pidStart !== "string" || desc.pidStart === "") continue;
       if (!isDescendantOwnedAndAlive(desc)) continue;
       if (desc.useOwnGroup) {
         try {
-          process.kill(-desc.pid, sig);
+          killProcessFn(-desc.pid, sig);
           continue;
         } catch {
           // Group gone — fall back to single pid below if still owned.
         }
       }
-      if (!pidAlive(desc.pid)) continue;
-      if (desc.pidStart !== null) {
-        const liveToken = processStartToken(desc.pid, { noCache: true });
-        if (liveToken === null || String(liveToken) !== String(desc.pidStart)) continue;
-      }
+      if (!isPidAliveFn(desc.pid)) continue;
+      const liveToken = getStartTokenFn(desc.pid);
+      if (liveToken === null || String(liveToken) !== String(desc.pidStart)) continue;
       try {
-        process.kill(desc.pid, sig);
+        killProcessFn(desc.pid, sig);
       } catch {
         // Already exited.
       }

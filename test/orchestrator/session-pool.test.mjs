@@ -11003,6 +11003,123 @@ describe("TP-0847 — remaining leak boundary hardening & Layer 3 zero-leak life
     table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [kindPool], label: "after crash-restart reap" });
   });
 
+  it("reapPreviousChildren() never lets legacy managedPids fallback override previousProjects cwd_mismatch, cmdline_mismatch, or process_unreadable rejections (TP-0847 R2)", async (t) => {
+    const f = fixture(t);
+    const table = createFakeProcessTable({ startPid: 61_500 });
+    const deadPoolPid = 61_499;
+
+    // 1. Legacy record (no pidStart, no managedPidMeta): live process IS an agent CLI (`claude -p`),
+    //    but its cwd is a different project (`f.api` instead of `f.app`) -> cwd_mismatch!
+    const cwdMismatchProc = table.spawnProcess({
+      actorKind: "claude",
+      cwd: f.api,
+      ppid: 1,
+      trackedByFixture: false,
+    });
+    // 2. Legacy record: projects says `actorKind: "claude"`, but live process is `codex app-server`
+    //    in `f.app` -> cmdline_mismatch for claude!
+    const kindMismatchProc = table.spawnProcess({
+      actorKind: "codex",
+      cwd: f.app,
+      ppid: 1,
+      trackedByFixture: false,
+    });
+    // 3. Legacy record: process is alive, but readProcessInfo returns null -> process_unreadable!
+    const unreadableProc = table.spawnProcess({
+      actorKind: "claude",
+      cwd: f.app,
+      ppid: 1,
+      trackedByFixture: false,
+    });
+    // 4. Positive control: a legacy record rejected ONLY by missing cwd in projects, BUT with an
+    //    explicit matching `managedPidMeta.pidStart` -> explicit pidStart proof IS still honored!
+    const explicitTokenProc = table.spawnProcess({
+      actorKind: "codex",
+      shared: true,
+      cwd: f.app,
+      ppid: 1,
+    });
+
+    writeFileSync(
+      join(f.dir, "sessions.state.json"),
+      JSON.stringify({
+        version: 3,
+        poolPid: deadPoolPid,
+        poolPidStart: "dead-pool-r2",
+        phase: "running",
+        managedPids: [
+          cwdMismatchProc.pid,
+          kindMismatchProc.pid,
+          unreadableProc.pid,
+          explicitTokenProc.pid,
+        ],
+        managedPidMeta: {
+          // Only explicitTokenProc carries an explicit pidStart; the first 3 are legacy bare managedPids.
+          [String(explicitTokenProc.pid)]: {
+            pidStart: explicitTokenProc.pidStart,
+            actorKind: "codex",
+            shared: true,
+          },
+        },
+        projects: {
+          "worker:TP-CWD-MISMATCH:r1": {
+            actorKind: "claude",
+            cwd: f.app,
+            pid: cwdMismatchProc.pid,
+            pidStart: null,
+          },
+          "worker:TP-KIND-MISMATCH:r1": {
+            actorKind: "claude",
+            cwd: f.app,
+            pid: kindMismatchProc.pid,
+            pidStart: null,
+          },
+          "worker:TP-UNREADABLE:r1": {
+            actorKind: "claude",
+            cwd: f.app,
+            pid: unreadableProc.pid,
+            pidStart: null,
+          },
+          "worker:TP-EXPLICIT-TOKEN:r1": {
+            actorKind: "codex",
+            cwd: null,
+            pid: explicitTokenProc.pid,
+            pidStart: null,
+          },
+        },
+      }),
+    );
+
+    const kindPool = table.createPerSessionKindPool({ actorKind: "claude" });
+    const inspector = {
+      ...table.processInspector,
+      readProcessInfo: (pid) =>
+        pid === unreadableProc.pid ? null : table.processInspector.readProcessInfo(pid),
+    };
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      isAlive: table.isAlive,
+      processInspector: inspector,
+      reapGraceMs: 20,
+      orphanKillGraceMs: 40,
+      log: () => {},
+    });
+    t.after(async () => {
+      await pool.stop();
+      table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [kindPool], stopped: true });
+    });
+
+    const started = await pool.start();
+    assert.equal(started.ok, true);
+    assert.equal(started.reaped, 1, "only explicit pidStart match should be reaped");
+    assert.equal(table.isAlive(explicitTokenProc.pid), false, "explicit managedPidMeta pidStart match must be reaped");
+    assert.equal(table.isAlive(cwdMismatchProc.pid), true, "legacy cwd_mismatch must NEVER be overridden by managedPids");
+    assert.equal(table.isAlive(kindMismatchProc.pid), true, "legacy cmdline_mismatch (actorKind) must NEVER be overridden by managedPids");
+    assert.equal(table.isAlive(unreadableProc.pid), true, "legacy process_unreadable must NEVER be overridden by managedPids");
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [kindPool], label: "after legacy rejection guard" });
+  });
+
   it("during enospcCircuit.open, tick() still runs evictIdle() and scanOrphans() without disk write storms and flushes cleanly on recovery", async (t) => {
     const f = fixture(t);
     const table = createFakeProcessTable({ startPid: 62_000 });

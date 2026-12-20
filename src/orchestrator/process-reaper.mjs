@@ -747,6 +747,13 @@ export async function reapVerifiedPids(pids, options = {}) {
     });
     for (const desc of captured) {
       if (protectedPids.has(desc.pid)) continue;
+      // TP-0847 R2 (fail-closed): when an active start-token provider is in use
+      // and could not capture `pidStart` (e.g. short-lived descendant exited or
+      // `ps` failed between snapshot and token lookup), drop it immediately so
+      // a subsequently reused PID can never be signaled.
+      if (getStartToken !== null && (typeof desc.pidStart !== "string" || desc.pidStart === "")) {
+        continue;
+      }
       const useOwnGroup =
         Number.isInteger(desc.pgid) &&
         desc.pgid === desc.pid &&
@@ -768,13 +775,17 @@ export async function reapVerifiedPids(pids, options = {}) {
   }
 
   const isDescendantTokenValid = (desc) => {
-    if (desc.pidStart === null || getStartToken === null) return true;
+    if (getStartToken === null) return true;
+    if (typeof desc.pidStart !== "string" || desc.pidStart === "") return false;
     const liveToken = getStartToken(desc.pid);
     return liveToken !== null && String(liveToken) === String(desc.pidStart);
   };
 
   const isDescendantAlive = (desc) => {
     if (protectedPids.has(desc.pid)) return false;
+    if (getStartToken !== null && (typeof desc.pidStart !== "string" || desc.pidStart === "")) {
+      return false;
+    }
     if (isAlive(desc.pid)) {
       return isDescendantTokenValid(desc);
     }
