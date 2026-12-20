@@ -17,7 +17,7 @@
  * Pure: no Vue, no DOM, no I/O.
  */
 
-import { isAgentKind, platformForActor, platformOfKind } from "./actor-kind.js";
+import { displayActorOf, isAgentKind, platformForActor, platformOfKind } from "./actor-kind.js";
 import { SESSION_STATUS, STATUS } from "./board-enums.js";
 import { identifierText } from "./identifier.js";
 import { formatDuration } from "./session-telemetry.js";
@@ -68,16 +68,27 @@ export function formatUsd(value) {
  */
 export function deriveAgentRoster(state = {}) {
   const reading = state.activeLoaded ? (state.activeTasks ?? []) : (state.tasks ?? []);
-  /** @type {Map<string, {identifier: string, title: string}>} */
+  /** @type {Map<string, {identifier: string, title: string, platform: string|null, claimed: boolean}>} */
   const busyByName = new Map();
   for (const task of reading) {
     if (task?.status !== STATUS.IN_PROGRESS && task?.status !== STATUS.IN_REVIEW) continue;
-    const name = task?.assignee?.display_name;
-    if (typeof name !== "string" || name === "" || busyByName.has(name)) continue;
-    busyByName.set(name, {
-      identifier: typeof task.identifier === "string" ? task.identifier : "",
-      title: typeof task.title === "string" ? task.title : "",
-    });
+    const display = displayActorOf(task);
+    const name = display.name;
+    if (name === "") continue;
+    const taskPlatform = platformForActor(name, display.kind);
+    const existing = busyByName.get(name);
+    if (
+      !existing ||
+      (existing.platform === null && taskPlatform !== null) ||
+      (!existing.claimed && display.claimed && taskPlatform !== null)
+    ) {
+      busyByName.set(name, {
+        identifier: typeof task.identifier === "string" ? task.identifier : "",
+        title: typeof task.title === "string" ? task.title : "",
+        platform: taskPlatform,
+        claimed: display.claimed,
+      });
+    }
   }
 
   const rows = [];
@@ -86,9 +97,10 @@ export function deriveAgentRoster(state = {}) {
     if (!isAgentKind(entry?.kind)) continue;
     const name = entry.display_name;
     if (typeof name !== "string" || name === "") continue;
-    const platform = platformForActor(name, entry.kind) ?? "claude";
+    const active = busyByName.get(name) ?? null;
+    const platform = active?.platform ?? platformForActor(name, entry.kind) ?? "claude";
     if (!platformRank.has(platform)) platformRank.set(platform, platformRank.size);
-    const activeTask = busyByName.get(name) ?? null;
+    const activeTask = active !== null ? { identifier: active.identifier, title: active.title } : null;
     rows.push({
       name,
       platform,
@@ -180,7 +192,10 @@ export function buildRosterRows(roster, summaryEntries, options = {}) {
     const durationValue = hasWindowData ? formatSummaryDuration(entry?.duration_ms) : null;
 
     // Redline R4: cost is claude-only; non-claude or missing stays null (never 0).
-    const isClaude = (entry?.owner_kind ?? agent.platform) === COST_REPORTING_PLATFORM && agent.platform === COST_REPORTING_PLATFORM;
+    // Trust the matched summary entry's own `owner_kind` when present so a role
+    // whose 7d summary came from claude still reports its claude cost while
+    // actively running a card on another platform.
+    const isClaude = (entry?.owner_kind ?? agent.platform) === COST_REPORTING_PLATFORM;
     const costValue = hasWindowData && isClaude ? formatUsd(entry?.cost_usd) : null;
     const costMissingKey = hasWindowData ? notReportedReason : emptyReason;
 
@@ -427,7 +442,7 @@ export function buildAgentsPulse(roster, summaryEntries, inboxTasks = [], meta =
   let queued = 0;
   let liveSessions = 0;
   for (const task of tasks) {
-    if (!isAgentKind(task?.assignee?.kind)) continue;
+    if (!displayActorOf(task).isAgent) continue;
     if (task?.live_session === true) liveSessions += 1;
     if (task?.status === STATUS.IN_PROGRESS) inProgress += 1;
     else if (task?.status === STATUS.IN_REVIEW) inReview += 1;

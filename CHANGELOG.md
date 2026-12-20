@@ -7,6 +7,21 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-20
+
+### Added
+
+- **web:** prefer claimed_by_actor across views and add Activity agent/human badge (TP-0844)
+
+### Fixed
+
+- **ci:** preserve claude summary cost, satisfy actor-kind SQL scan, and clear bounded drain timers
+- **agents:** show active claim platform instead of stale/fallback claude in sidebar
+- **orchestrator:** shrink delivered resident sessions, reap crash-escaped grandchildren by session token, and drain aborted card heartbeats (TP-0850)
+- **orchestrator:** fail closed on legacy managedPids fallback and null descendant pidStart (TP-0847)
+- **orchestrator:** harden remaining process-leak boundaries and add 4-layer leak guardrails (TP-0847)
+- **orchestrator:** close active sessions on forget/drain/replace, isolate per-session PIDs, reap POSIX groups, and surface excess children in doctor (TP-0843)
+
 ## [0.5.4] - 2026-12-18
 
 ### Added
@@ -826,5 +841,6 @@ First public release.
 [0.5.2]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.2
 [0.5.3]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.3
 [0.5.4]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.4
-[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.5.4...HEAD
+[0.5.5]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.5
+[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.5.5...HEAD
 [0.1.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.1.0

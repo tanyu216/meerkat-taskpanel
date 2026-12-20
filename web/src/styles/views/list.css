@@ -22,7 +22,7 @@
 /* Single shared track declaration so header columns and row cells stay aligned. */
 .td-list-head,
 .td-list-row {
-  grid-template-columns: 74px minmax(0, 1fr) 108px 132px 96px 72px;
+  grid-template-columns: 74px minmax(0, 1fr) 108px 180px 96px 72px;
   gap: var(--space-3);
   padding: 0 var(--space-3);
 }
@@ -52,6 +52,30 @@
   gap: 6px;
   justify-self: stretch;
   min-width: 0;
+}
+
+@layer components {
+  .td-list-owner {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    min-width: 0;
+    font-size: var(--text-12);
+    color: var(--brand-text-3);
+  }
+  .td-list-owner-claimed {
+    padding: 1px 6px 1px 4px;
+    background-color: color-mix(in srgb, var(--agent-color, var(--brand-accent)) 6%, var(--brand-surface));
+    border: 1px solid color-mix(in srgb, var(--agent-color, var(--brand-accent)) 32%, var(--brand-border));
+    border-radius: var(--radius-full);
+  }
+  .td-list-owner-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 .td-list-stall {
   flex: 0 0 auto;

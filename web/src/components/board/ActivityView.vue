@@ -616,7 +616,10 @@ onUnmounted(() => {
             >
               <div class="td-activity-line" data-activity-line @click="onLine($event, item)">
                 <span class="td-activity-tick" aria-hidden="true"></span>
-                <span class="td-activity-actor td-mono" data-activity-actor :data-assignee-kind="item.actorKind">{{ item.actor }}</span>
+                <span class="td-activity-actor td-mono" data-activity-actor :data-assignee-kind="item.actorKind" :title="item.actor || undefined">{{ item.actor }}</span>
+                <!-- Unified agent/human badge: deliberately carries no `data-activity-*`
+                     attribute so B26's closed 40-hook vocabulary remains intact. -->
+                <span class="td-actor-badge" :data-assignee-kind="item.actorKind" :data-i18n="`comment.${item.actorKind}`">{{ $t(`comment.${item.actorKind}`) }}</span>
                 <span class="td-activity-sentence" data-activity-sentence :data-i18n="`activity.verb.${item.verb}`">{{ $t(`activity.verb.${item.verb}`) }}</span>
                 <a class="td-activity-task" data-activity-task :href="`#/task/${item.identifier}`" @click="onTask($event, item)">
                   <span class="td-activity-task-id td-mono" data-activity-task-id>{{ item.identifier }}</span>

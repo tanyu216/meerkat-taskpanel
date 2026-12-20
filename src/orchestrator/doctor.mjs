@@ -1919,6 +1919,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
         total: 0,
         leaked: [],
         untracked: [],
+        excess: [],
         live_children: 0,
         running_sessions: workers.running,
         excess_children: 0,
@@ -2016,6 +2017,9 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   }
   if (orphanedChildren.total > 0) {
     attentionReasons.push(`orphaned_children: ${orphanedChildren.total}`);
+  }
+  if (orphanedChildren.excess_children > 0) {
+    attentionReasons.push(`excess_children: ${orphanedChildren.excess_children}`);
   }
   if (cycles.needs_human > 0) {
     attentionReasons.push(`cycles: ${cycles.needs_human} need a human`);
@@ -2213,6 +2217,20 @@ function humanReport(report) {
         `(live children ${report.orphaned_children?.live_children ?? 0}, ` +
         `running sessions ${report.orphaned_children?.running_sessions ?? 0})`,
     );
+    const excessItems = Array.isArray(report.orphaned_children?.excess)
+      ? report.orphaned_children.excess
+      : [];
+    const untrackedPids = new Set(
+      (report.orphaned_children?.untracked ?? []).map((item) => item.pid),
+    );
+    for (const item of excessItems) {
+      if (untrackedPids.has(item.pid)) continue;
+      const meta = [item.key, item.status].filter(Boolean).join(" ");
+      lines.push(
+        `  pid ${item.pid}  excess  ppid ${item.ppid}` +
+          `${meta ? `  ${meta}` : ""}  ${oneLine(item.command)}`.trimEnd(),
+      );
+    }
   }
   if ((report.orphaned_children?.total ?? 0) > 0) {
     lines.push(

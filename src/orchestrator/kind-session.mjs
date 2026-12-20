@@ -25,15 +25,18 @@
  */
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve, win32 } from "node:path";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
-import { UNKNOWN_VALUE } from "../foundation/constants.mjs";
+import { SESSION_TOKEN_ENV, UNKNOWN_VALUE } from "../foundation/constants.mjs";
+import { pidAlive, processStartToken } from "../foundation/daemon-state.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { isWindowsBatchCommand, prepareWin32BatchSpawn } from "../foundation/fs-atomic.mjs";
 import { DEFAULT_TURN_IDLE_MS, DEFAULT_TURN_TOOL_MS } from "../foundation/loop-state.mjs";
 import { resolveCommand } from "./platforms.mjs";
+import { listDescendantPids, reapProcessesByEnvTokens } from "./process-reaper.mjs";
 import { RESUME_REJECTED, isResumeRejectedState } from "./resume-lifecycle.mjs";
 import {
   CAPABILITY_REASON,
@@ -107,6 +110,105 @@ const CLOSE_STDIN_GRACE_MS = 5_000;
 const CLOSE_TERM_GRACE_MS = 2_000;
 const CLOSE_KILL_GRACE_MS = 2_000;
 const ORPHAN_GROUP_KILL_GRACE_MS = 200;
+
+/**
+ * Short bounded window during which a crashed child's `MEERKAT_SESSION_TOKEN`
+ * remains eligible for fail-closed escaped-grandchild reaping (TP-0850).
+ */
+export const RETIRED_SESSION_TOKEN_TTL_MS = 5 * 60_000;
+
+/** Hard upper bound on retained retired session tokens to prevent memory growth. */
+export const MAX_RETIRED_SESSION_TOKENS = 256;
+
+const activeSessionTokens = new Set();
+const retiredSessionTokens = new Map();
+
+/**
+ * Prune expired and over-capacity entries from the retired session-token window.
+ *
+ * @param {number} [nowMs]
+ * @param {{ttlMs?: number, maxEntries?: number}} [options]
+ * @returns {number} number of removed entries
+ */
+export function pruneRetiredSessionTokens(nowMs = Date.now(), options = {}) {
+  const ttlMs =
+    Number.isFinite(Number(options.ttlMs)) && Number(options.ttlMs) >= 0
+      ? Number(options.ttlMs)
+      : RETIRED_SESSION_TOKEN_TTL_MS;
+  const maxEntries =
+    Number.isInteger(options.maxEntries) && options.maxEntries >= 0
+      ? options.maxEntries
+      : MAX_RETIRED_SESSION_TOKENS;
+  let removed = 0;
+  for (const [token, entry] of retiredSessionTokens.entries()) {
+    if (activeSessionTokens.has(token) || nowMs - entry.retiredAt > ttlMs) {
+      retiredSessionTokens.delete(token);
+      removed += 1;
+    }
+  }
+  while (retiredSessionTokens.size > maxEntries) {
+    const oldest = retiredSessionTokens.keys().next().value;
+    if (oldest === undefined) break;
+    retiredSessionTokens.delete(oldest);
+    removed += 1;
+  }
+  return removed;
+}
+
+/**
+ * Mark a session token as retired (eligible for fail-closed escaped-grandchild
+ * reaping within the bounded window). Removes it from the active set first.
+ *
+ * @param {string} token
+ * @param {{nowMs?: number, pid?: number|null, label?: string}} [meta]
+ * @returns {boolean}
+ */
+export function retireSessionToken(token, meta = {}) {
+  if (typeof token !== "string" || token === "") return false;
+  activeSessionTokens.delete(token);
+  const nowMs = Number.isFinite(Number(meta.nowMs)) ? Number(meta.nowMs) : Date.now();
+  pruneRetiredSessionTokens(nowMs);
+  retiredSessionTokens.delete(token);
+  retiredSessionTokens.set(token, {
+    retiredAt: nowMs,
+    pid: Number.isInteger(meta.pid) && meta.pid > 1 ? meta.pid : null,
+    label: typeof meta.label === "string" && meta.label !== "" ? meta.label : "session",
+  });
+  pruneRetiredSessionTokens(nowMs);
+  return true;
+}
+
+/** List currently active `createStdioProcess` session tokens (read-only snapshot). */
+export function listActiveSessionTokens() {
+  return [...activeSessionTokens];
+}
+
+/**
+ * List currently non-expired retired session tokens (read-only snapshot),
+ * excluding any token currently active.
+ *
+ * @param {number} [nowMs]
+ * @param {{ttlMs?: number, maxEntries?: number}} [options]
+ * @returns {string[]}
+ */
+export function listRetiredSessionTokens(nowMs = Date.now(), options = {}) {
+  pruneRetiredSessionTokens(nowMs, options);
+  return [...retiredSessionTokens.keys()].filter((tok) => !activeSessionTokens.has(tok));
+}
+
+/**
+ * Remove retired tokens that have been verified drained (zero surviving processes).
+ *
+ * @param {Iterable<string>} tokens
+ */
+export function clearRetiredSessionTokens(tokens) {
+  if (!tokens) return;
+  for (const token of tokens) {
+    if (typeof token === "string" && token !== "") {
+      retiredSessionTokens.delete(token);
+    }
+  }
+}
 
 function boundedGrace(raw, fallback) {
   const value = Number(raw);
@@ -221,7 +323,86 @@ export async function terminateChildProcess(proc, options = {}) {
   const killGraceMs = boundedGrace(options.killGraceMs ?? opts.closeKillGraceMs, CLOSE_KILL_GRACE_MS);
 
   const elapsed = () => Math.max(0, Date.now() - startedAt);
-  const isProcessTreeGone = () => proc.exited === true && proc.groupAlive !== true;
+  const listDescendantsFn =
+    typeof options.listDescendants === "function"
+      ? options.listDescendants
+      : (roots) => listDescendantPids(roots, { captureStartTokens: true });
+  const isPidAliveFn = typeof options.isAlive === "function" ? options.isAlive : pidAlive;
+  const getStartTokenFn =
+    typeof options.startToken === "function"
+      ? options.startToken
+      : (pid) => processStartToken(pid, { noCache: true });
+  const killProcessFn =
+    typeof options.killProcess === "function" ? options.killProcess : process.kill;
+  const isGroupAliveFn =
+    typeof options.isGroupAlive === "function"
+      ? options.isGroupAlive
+      : (pid) => isProcessGroupAlive(pid, { detached: true });
+
+  // TP-0847: snapshot POSIX descendants that escaped the child's process group
+  // (`setsid` / `detached: true`) BEFORE signaling or closing stdin, so they
+  // cannot escape to PID 1 when the child exits. Fail closed (TP-0847 R2):
+  // discard any descendant whose `pidStart` could not be captured.
+  const detachedDescendants =
+    proc !== null &&
+    proc !== undefined &&
+    process.platform !== "win32" &&
+    proc.detached === true &&
+    isSafeChildPid(proc.pid) &&
+    proc.exited !== true
+      ? (listDescendantsFn([proc.pid]) ?? [])
+          .filter(
+            (d) =>
+              d.pgid !== proc.pid &&
+              isSafeChildPid(d.pid) &&
+              typeof d.pidStart === "string" &&
+              d.pidStart !== "",
+          )
+          .map((d) => ({
+            pid: d.pid,
+            pgid: d.pgid,
+            pidStart: d.pidStart,
+            useOwnGroup: Number.isInteger(d.pgid) && d.pgid === d.pid && isSafeChildPid(d.pgid),
+          }))
+      : [];
+
+  const isDescendantOwnedAndAlive = (desc) => {
+    if (!isSafeChildPid(desc.pid)) return false;
+    if (typeof desc.pidStart !== "string" || desc.pidStart === "") return false;
+    if (isPidAliveFn(desc.pid)) {
+      const liveToken = getStartTokenFn(desc.pid);
+      return liveToken !== null && String(liveToken) === String(desc.pidStart);
+    }
+    return desc.useOwnGroup && isGroupAliveFn(desc.pid);
+  };
+
+  const signalDetachedDescendants = (sig) => {
+    for (const desc of detachedDescendants) {
+      if (typeof desc.pidStart !== "string" || desc.pidStart === "") continue;
+      if (!isDescendantOwnedAndAlive(desc)) continue;
+      if (desc.useOwnGroup) {
+        try {
+          killProcessFn(-desc.pid, sig);
+          continue;
+        } catch {
+          // Group gone — fall back to single pid below if still owned.
+        }
+      }
+      if (!isPidAliveFn(desc.pid)) continue;
+      const liveToken = getStartTokenFn(desc.pid);
+      if (liveToken === null || String(liveToken) !== String(desc.pidStart)) continue;
+      try {
+        killProcessFn(desc.pid, sig);
+      } catch {
+        // Already exited.
+      }
+    }
+  };
+
+  const isProcessTreeGone = () =>
+    proc.exited === true &&
+    proc.groupAlive !== true &&
+    !detachedDescendants.some(isDescendantOwnedAndAlive);
   if (proc === null || proc === undefined || isProcessTreeGone()) {
     const method =
       proc?.sigkillSent === true ? "sigkill" : proc?.sigtermSent === true ? "sigterm" : "clean";
@@ -242,17 +423,20 @@ export async function terminateChildProcess(proc, options = {}) {
     }
   }
 
-  if (proc.sigtermSent !== true) {
+  if (proc.sigtermSent !== true || detachedDescendants.some(isDescendantOwnedAndAlive)) {
     log(`${label} did not exit after stdin close (${stdinGraceMs}ms), sending SIGTERM`, {
       level: "warn",
       event: "session_close_sigterm",
       pid: proc.pid ?? null,
     });
-    try {
-      proc.kill("SIGTERM");
-    } catch {
-      // Already gone.
+    if (proc.sigtermSent !== true) {
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+        // Already gone.
+      }
     }
+    signalDetachedDescendants("SIGTERM");
   }
 
   const termed = await waitFor(isProcessTreeGone, termGraceMs, pollStepFor(termGraceMs));
@@ -270,6 +454,7 @@ export async function terminateChildProcess(proc, options = {}) {
   } catch {
     // Already gone.
   }
+  signalDetachedDescendants("SIGKILL");
 
   const killed = await waitFor(isProcessTreeGone, killGraceMs, pollStepFor(killGraceMs));
   if (killed || isProcessTreeGone()) {
@@ -1232,10 +1417,16 @@ function createStdioProcess({
   let sigkillSent = false;
   let terminating = false;
   let orphanGroupTimer = null;
+  let escapedTokenTimer = null;
   const useProcessGroup = process.platform !== "win32";
-  const prepared = prepareSpawn(bin, args, { env });
+  const sessionToken = randomUUID();
+  const spawnEnv = {
+    ...(env ?? {}),
+    [SESSION_TOKEN_ENV]: sessionToken,
+  };
+  const prepared = prepareSpawn(bin, args, { env: spawnEnv });
   const spawnOptions = {
-    env,
+    env: spawnEnv,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
     ...(useProcessGroup ? { detached: true } : {}),
@@ -1250,6 +1441,7 @@ function createStdioProcess({
     }
   };
 
+  activeSessionTokens.add(sessionToken);
   const child = spawn(prepared.command, prepared.args, spawnOptions);
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
@@ -1271,6 +1463,7 @@ function createStdioProcess({
 
   child.on("error", (err) => {
     exited = true;
+    activeSessionTokens.delete(sessionToken);
     clearOrphanGroupTimer();
     log(`${label} spawn error: ${err.message}`, { level: "error", event: "turn_spawn_failed" });
     onSpawnError?.(err);
@@ -1278,10 +1471,15 @@ function createStdioProcess({
 
   child.on("exit", (code, signal) => {
     exited = true;
+    activeSessionTokens.delete(sessionToken);
+    const unexpectedExit = !terminating;
+    if (unexpectedExit) {
+      retireSessionToken(sessionToken, { pid: child.pid ?? null, label });
+    }
     // If the child exited outside terminateChildProcess (e.g. unexpected crash)
     // while grandchildren remain alive in its POSIX process group, reap the group
     // so descendants never escape to PID 1.
-    if (!terminating && isProcessGroupAlive(child.pid, { detached: useProcessGroup })) {
+    if (unexpectedExit && isProcessGroupAlive(child.pid, { detached: useProcessGroup })) {
       const pgid = child.pid;
       signalProcessTarget({ pid: pgid, signal: "SIGTERM", detached: useProcessGroup });
       clearOrphanGroupTimer();
@@ -1293,6 +1491,29 @@ function createStdioProcess({
       }, ORPHAN_GROUP_KILL_GRACE_MS);
       orphanGroupTimer.unref?.();
     }
+    // TP-0850 — on abnormal unexpected exit (crash), grandchildren that called
+    // `setsid()` / `detached: true` prior to exit already escaped `-pgid` to
+    // PID 1. Schedule a non-blocking, fail-closed retired-token sweep; `scanOrphans()`
+    // also sweeps the retired-token window as a durable backstop.
+    if (unexpectedExit && useProcessGroup && (code !== 0 || signal !== null)) {
+      escapedTokenTimer = setTimeout(() => {
+        escapedTokenTimer = null;
+        void reapProcessesByEnvTokens([sessionToken], {
+          activeTokens: activeSessionTokens,
+          termGraceMs: ORPHAN_GROUP_KILL_GRACE_MS,
+          killGraceMs: ORPHAN_GROUP_KILL_GRACE_MS,
+        })
+          .then((res) => {
+            if (res.matched.length > 0 && res.survivors.length === 0) {
+              clearRetiredSessionTokens([sessionToken]);
+            }
+          })
+          .catch(() => {
+            // Fail-closed: leave in retired window for scanOrphans() / TTL expiry.
+          });
+      }, 20);
+      escapedTokenTimer.unref?.();
+    }
     const cleanExit = code === 0 && signal === null;
     const message = `${exitLabel} exited (code=${code ?? "null"}, signal=${signal ?? "null"})`;
     onExit?.({ code, signal, cleanExit, message });
@@ -1301,6 +1522,9 @@ function createStdioProcess({
   return {
     get pid() {
       return child.pid ?? null;
+    },
+    get sessionToken() {
+      return sessionToken;
     },
     get detached() {
       return useProcessGroup;
@@ -1362,6 +1586,11 @@ export function createPerSessionAdapter(spec) {
     return {
       actorKind: spec.actorKind,
       declaredCapabilities,
+      ownsProcess: true,
+      sharedProcess: false,
+      listSessions() {
+        return [...sessions];
+      },
       openSession(options) {
         const cwd = options.cwd;
         const role = options.role ?? ROLE_LANE.WORKER;
@@ -2042,10 +2271,17 @@ export function createJsonRpcAdapter(spec) {
           evictingServers.delete(targetServer);
           leakedServers.delete(targetServer);
         },
-        () => {
+        (err) => {
           evictingServers.delete(targetServer);
           if (!targetServer.exited) {
             leakedServers.add(targetServer);
+            if (isSafeChildPid(targetServer.pid)) {
+              poolInput.onServerLeaked?.({
+                actorKind: spec.actorKind,
+                pid: targetServer.pid,
+                error: err?.message ?? String(err),
+              });
+            }
           } else {
             leakedServers.delete(targetServer);
           }
@@ -2132,6 +2368,8 @@ export function createJsonRpcAdapter(spec) {
     return {
       actorKind: spec.actorKind,
       declaredCapabilities,
+      ownsProcess: false,
+      sharedProcess: true,
       get pid() {
         return servers.get("")?.pid ?? null;
       },
@@ -2160,6 +2398,18 @@ export function createJsonRpcAdapter(spec) {
         let draining = 0;
         let serversClosed = 0;
         let serversDraining = 0;
+        const invalidateLeaked = [];
+        const recordInvalidateLeak = (server, err) => {
+          if (!server.exited && isSafeChildPid(server.pid)) {
+            if (!invalidateLeaked.some((item) => item.pid === server.pid)) {
+              invalidateLeaked.push({
+                actorKind: spec.actorKind,
+                pid: server.pid,
+                error: typeof err === "string" ? err : (err?.message ?? String(err)),
+              });
+            }
+          }
+        };
 
         for (const [key, server] of detached) {
           server.markRetired();
@@ -2169,6 +2419,7 @@ export function createJsonRpcAdapter(spec) {
               await evictServer(key, server);
               serversClosed += 1;
             } catch (err) {
+              recordInvalidateLeak(server, err);
               log(`${spec.actorKind}: invalidate server close failed: ${err?.message ?? String(err)}`, {
                 level: "warn",
                 event: "pool_invalidate_close_failed",
@@ -2209,6 +2460,7 @@ export function createJsonRpcAdapter(spec) {
               await evictServer(key, server);
               serversClosed += 1;
             } catch (err) {
+              recordInvalidateLeak(server, err);
               log(`${spec.actorKind}: invalidate server close failed: ${err?.message ?? String(err)}`, {
                 level: "warn",
                 event: "pool_invalidate_close_failed",
@@ -2216,6 +2468,8 @@ export function createJsonRpcAdapter(spec) {
                 pid: server.pid ?? null,
               });
             }
+          } else if (!server.exited && leakedServers.has(server)) {
+            recordInvalidateLeak(server, "shared server failed to exit during invalidate");
           } else if (server.exited || !drainingServers.has(server)) {
             serversClosed += 1;
           } else {
@@ -2230,8 +2484,8 @@ export function createJsonRpcAdapter(spec) {
             try {
               await evictServer("", server);
               serversClosed += 1;
-            } catch {
-              // Tracked by evictServer / leakedServers.
+            } catch (err) {
+              recordInvalidateLeak(server, err);
             }
           }
         }
@@ -2243,6 +2497,7 @@ export function createJsonRpcAdapter(spec) {
           draining,
           serversClosed,
           serversDraining,
+          leakedServers: invalidateLeaked,
         };
       },
       async close() {

@@ -26,9 +26,9 @@ import { t, unit } from "../../i18n/index.js";
 import {
   allowedTargets,
   board,
-  cardBadgeOf,
+  displayActorOf,
   isAwaiting,
-  kindLabel,
+  ownerTooltipText,
   priorityOf,
   projectNameOf,
   stageOf,
@@ -170,20 +170,21 @@ const reviewMetrics = computed(() => {
     .join(" · ");
 });
 
-const assigneeName = computed(() => props.task.assignee?.display_name ?? "");
+const displayActor = computed(() => displayActorOf(props.task));
+const assigneeName = computed(() => displayActor.value.name);
 // `data-assignee-kind` is a closed design domain (`agent | human`), so it is
-// derived from the kind rather than carrying it: since 0023 a kind is a platform.
-const assigneeKind = computed(() => kindLabel(props.task.assignee?.kind));
+// derived from the displayed actor's kind rather than carrying the platform.
+const assigneeKind = computed(() => displayActor.value.kindLabel);
 /**
- * TP-0440 — the badge reads the card's **own** assignee snapshot and nothing
- * else. A platform kind states its platform; a kind that names none (the
- * generic `agent`, the 96% case on the live board) states the generic marker,
- * so an agent card's badge is never empty. It does **not** fall back to the
- * assignee's name or the roster: an assignee moves between platforms, and the
- * snapshot is what this card recorded at assignment time.
+ * TP-0440 / TP-0844 — the badge reads the displayed actor's own snapshot
+ * (`claimed_by_actor` when claimed, else `assignee`). A platform kind states
+ * its platform; a generic `agent` snapshot states the generic marker, so an
+ * agent card's badge is never empty. It never infers a platform from a handle.
  */
-const badge = computed(() => cardBadgeOf(props.task.assignee?.kind));
-const isAgent = computed(() => badge.value !== null);
+const badge = computed(() => displayActor.value.badge);
+const isAgent = computed(() => displayActor.value.isAgent);
+const isClaimed = computed(() => displayActor.value.claimed);
+const ownerTooltip = computed(() => ownerTooltipText(displayActor.value, t));
 const badgeText = computed(() =>
   badge.value === null ? "" : badge.value.platform ?? t("card.agentUnrecorded"),
 );
@@ -411,21 +412,30 @@ function onMenu(event) {
     </div>
 
     <div class="td-card-foot">
-      <span class="td-pri" data-card-priority role="img" :aria-label="$t('prop.priorityValue', $t(`priority.${priorityOf(task)}`))" :title="$t(`priority.${priorityOf(task)}`)">
+      <span class="td-pri shrink-0" data-card-priority role="img" :aria-label="$t('prop.priorityValue', $t(`priority.${priorityOf(task)}`))" :title="$t(`priority.${priorityOf(task)}`)">
         <svg class="td-pri-glyph" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" rx="1" /></svg>
       </span>
 
-      <!-- Identity: an agent card hides the avatar but keeps the monogram in the
-           DOM (the platform badge and the role name already say who it is); a
-           human card keeps it visible. `hidden` on the wrapper, never on the
-           `[data-card-assignee]` element itself, so the hook is always present. -->
-      <span class="avatar" :hidden="isAgent">
-        <span class="inline-flex items-center justify-center size-5 rounded-[999px] bg-(--brand-active) text-(--brand-text-2) text-[11px] font-medium" data-card-assignee :title="assigneeName">{{ monogram }}</span>
+      <!-- Identity: prefers `claimed_by_actor` when claimed, else `assignee`.
+           An agent hides the avatar but keeps the monogram in the DOM (the
+           platform badge and role name say who it is); a human keeps it visible.
+           `hidden` stays on the wrapper, never on `[data-card-assignee]`, so the
+           hook is always present. Native `title` preserves claimer/assignee
+           provenance inside scrollable `[data-column-body]` (TP-0787). -->
+      <span
+        class="td-card-owner"
+        :class="{ 'td-card-owner-claimed': isClaimed }"
+        :data-agent-brand="badge?.platform ?? undefined"
+        :title="ownerTooltip || undefined"
+      >
+        <span class="avatar shrink-0" :hidden="isAgent">
+          <span class="inline-flex items-center justify-center size-5 rounded-[999px] bg-(--brand-active) text-(--brand-text-2) text-[11px] font-medium" data-card-assignee :title="ownerTooltip || undefined">{{ monogram }}</span>
+        </span>
+        <span class="badge badge-xs normal-case shrink-0" data-card-agent-badge :data-agent-platform="badge?.platform ?? undefined" :hidden="badge === null">{{ badgeText }}</span>
+        <span v-if="isAgent" class="td-mono td-card-agent-role text-[11px] text-(--brand-text-3)" data-card-agent-role>{{ assigneeName }}</span>
       </span>
-      <span class="badge badge-xs normal-case" data-card-agent-badge :data-agent-platform="badge?.platform ?? undefined" :hidden="badge === null">{{ badgeText }}</span>
-      <span v-if="isAgent" class="td-mono text-[11px] text-(--brand-text-3)" data-card-agent-role>{{ assigneeName }}</span>
 
-      <div class="inline-flex items-center gap-2 ms-auto">
+      <div class="inline-flex items-center gap-2 ms-auto shrink-0">
         <span class="inline-flex items-center gap-1 text-[11px] text-(--brand-text-3)" data-card-relations :hidden="!hasRelations">
           <span data-relation-parent>{{ relationsParent }}</span>
           <span data-relation-blocks>{{ relationsBlocks }}</span>

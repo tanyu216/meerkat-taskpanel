@@ -280,6 +280,11 @@ export function createRuntimeWatcher(input = {}) {
     typeof input.rolesFingerprintFn === "function"
       ? input.rolesFingerprintFn
       : rolesSkillsFingerprint;
+  let stopped = false;
+  let watchTimer = null;
+  let slowPathTimer = null;
+  const watchAbort = new AbortController();
+
   const readRoutingRulesFn =
     typeof input.readRoutingRulesFn === "function"
       ? input.readRoutingRulesFn
@@ -287,14 +292,11 @@ export function createRuntimeWatcher(input = {}) {
           const res = await runCliAsync(opts, BOARD_ACTOR_ID, ["llm", "rules", "list"], {
             actorKind: SYSTEM_KIND,
             timeoutMs: MODEL_PROBE_TIMEOUT_MS,
+            signal: watchAbort.signal,
           });
           if (res?.ok !== true) return { ok: false, rules: [] };
           return { ok: true, rules: Array.isArray(res.data?.rules) ? res.data.rules : [] };
         };
-
-  let stopped = false;
-  let watchTimer = null;
-  let slowPathTimer = null;
 
   // Per-kind local config stat baselines, debounce timers, and single-flight guards.
   const configPathsByKind = configPathsByKindFn(home);
@@ -835,6 +837,7 @@ export function createRuntimeWatcher(input = {}) {
 
   function stop() {
     stopped = true;
+    watchAbort.abort();
     if (watchTimer !== null) {
       clearInterval(watchTimer);
       watchTimer = null;

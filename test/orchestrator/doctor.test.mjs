@@ -3630,6 +3630,14 @@ describe("taskctl doctor — TP-0799 orphaned and leaked child processes", () =>
     assert.equal(report.orphaned_children.running_sessions, 1);
     assert.equal(report.orphaned_children.excess_children, 2);
     assert.equal(report.orphaned_children.leaked_processes, 2);
+    assert.ok(
+      report.attention_reasons.includes("excess_children: 2"),
+      `expected excess_children: 2 in ${JSON.stringify(report.attention_reasons)}`,
+    );
+    assert.deepEqual(
+      report.orphaned_children.excess.map((item) => item.pid).sort((a, b) => a - b),
+      [5102, 5103],
+    );
 
     let stdout = "";
     await main(
@@ -3639,6 +3647,70 @@ describe("taskctl doctor — TP-0799 orphaned and leaked child processes", () =>
       { out: (chunk) => { stdout += chunk; }, err: () => {} },
     );
     assert.match(stdout, /leaked processes: 2 \(live children 3, running sessions 1\)/);
+    assert.match(stdout, /pid 5102\s+excess\s+ppid 4001/);
+    assert.match(stdout, /pid 5103\s+excess\s+ppid 4001/);
+    assert.match(stdout, /excess_children: 2/);
+  });
+
+  it("does not allow managedPids to hide detached per-session claude children in doctor and lists their PID details (TP-0843)", async () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: 4010,
+      phase: "running",
+      heartbeatAt: new Date(NOW).toISOString(),
+      // Simulates the v0.5.4 bug: detached claude children stayed in managedPids without projects entries.
+      managedPids: [6101, 6102, 6103],
+      projects: {
+        "worker:T-ALIVE:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "T-ALIVE",
+          cwd: "/tmp/wt-alive",
+          worktree: dir,
+          pid: 6101,
+          pidStart: "tok-6101",
+          status: "running",
+        },
+      },
+    });
+
+    const customDeps = deps({
+      isAlive: (pid) => [4010, 6101, 6102, 6103].includes(pid),
+      startToken: (pid) => `tok-${pid}`,
+      listChildProcesses: (ppid) =>
+        ppid === 4010
+          ? [
+              { pid: 6101, ppid: 4010, command: "claude -p --input-format stream-json --output-format stream-json" },
+              { pid: 6102, ppid: 4010, command: "claude -p --input-format stream-json --output-format stream-json --resume ghost-1" },
+              { pid: 6103, ppid: 4010, command: "claude -p --input-format stream-json --output-format stream-json --resume ghost-2" },
+            ]
+          : [],
+    });
+
+    const opts = optsFor(dir, script);
+    const report = doctorReport(opts, { HOME: dir }, customDeps);
+    assert.equal(report.orphaned_children.total, 2, "detached claude children must not be hidden by managedPids");
+    assert.deepEqual(
+      report.orphaned_children.untracked.map((item) => item.pid).sort((a, b) => a - b),
+      [6102, 6103],
+    );
+    assert.equal(report.orphaned_children.excess_children, 2);
+    assert.equal(report.attention, true);
+    assert.ok(report.attention_reasons.includes("orphaned_children: 2"));
+    assert.ok(report.attention_reasons.includes("excess_children: 2"));
+
+    let stdout = "";
+    await main(
+      ["--state", join(dir, "state.json"), "--config", join(dir, "config.env"), "--cli", script],
+      { HOME: dir },
+      customDeps,
+      { out: (chunk) => { stdout += chunk; }, err: () => {} },
+    );
+    assert.match(stdout, /pid 6102\s+untracked\s+ppid 4010.*ghost-1/);
+    assert.match(stdout, /pid 6103\s+untracked\s+ppid 4010.*ghost-2/);
   });
 
   it("surfaces orphan-session recovery/escalation trail and dual-condition orphaned rows in doctor JSON and human output (TP-0829)", async () => {

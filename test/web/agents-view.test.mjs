@@ -134,6 +134,24 @@ describe("web/agents-view — 5-metric strip projection (P2 contract)", () => {
     assert.equal(formatUsd(2.874), "$2.87");
   });
 
+  it("still shows claude summary cost when the role's active claim is on another platform", () => {
+    const roster = [{ name: "jobs", platform: "antigravity", presence: "running", activeTask: { identifier: "TD-5", title: "Work" } }];
+    const entries = [
+      {
+        role: "jobs",
+        owner_kind: "claude",
+        turns: 42,
+        outcomes: { completed: 39, failed: 3, interrupted: 0 },
+        duration_ms: { p50: 240_000, p90: 1_080_000 },
+        cost_usd: 2.87,
+        last_active_at: "2026-12-08T03:48:00Z",
+        running_tasks: [],
+      },
+    ];
+    const [row] = buildRosterRows(roster, entries, { now: NOW });
+    assert.equal(row.metrics.cost.value, "$2.87");
+  });
+
   it("matches summary entries case-insensitively with exact platform preferred", () => {
     const entries = [
       { role: "Linus", owner_kind: "antigravity", turns: 3 },
@@ -448,5 +466,88 @@ describe("web/agents-view — 7d fleet pulse strip projection", () => {
     assert.equal(pulse.turns.successRatePct, null);
     assert.equal(pulse.cost.value, null);
     assert.equal(pulse.cost.rangeText, null);
+  });
+
+  it("derives roster presence and workload from claimed_by_actor when claimed (TP-0844)", () => {
+    const assignees = [
+      { display_name: "Developer", kind: "claude" },
+      { display_name: "linus", kind: "codex" },
+    ];
+    const tasks = [
+      {
+        identifier: "TP-100",
+        title: "Claimed by linus",
+        status: "in_progress",
+        assignee: { display_name: "Developer", kind: "agent" },
+        claimed_by_actor: { display_name: "linus", kind: "codex" },
+      },
+      {
+        identifier: "TP-101",
+        title: "Human-assigned but claimed by agent",
+        status: "in_review",
+        assignee: { display_name: "Terry", kind: "human" },
+        claimed_by_actor: { display_name: "Developer", kind: "antigravity" },
+      },
+      {
+        identifier: "TP-102",
+        title: "Agent-assigned but claimed by human",
+        status: "in_progress",
+        assignee: { display_name: "Developer", kind: "agent" },
+        claimed_by_actor: { display_name: "Terry", kind: "human" },
+      },
+    ];
+
+    const roster = deriveAgentRoster({ assignees, tasks, activeTasks: tasks, activeLoaded: true });
+    assert.deepEqual(
+      roster.map((r) => [r.name, r.platform, r.presence, r.activeTask?.identifier ?? null]),
+      [
+        ["Developer", "antigravity", "running", "TP-101"],
+        ["linus", "codex", "running", "TP-100"],
+      ],
+    );
+
+    const pulse = buildAgentsPulse(roster, [], tasks, { window: "7d" });
+    // TP-100 (in_progress, agent claimer) + TP-101 (in_review, agent claimer); TP-102 is human-claimed so excluded.
+    assert.equal(pulse.workload.inProgress, 1);
+    assert.equal(pulse.workload.inReview, 1);
+    assert.equal(pulse.workload.total, 2);
+  });
+
+  it("uses the active claim's platform instead of stale roster kind or generic agent fallback", () => {
+    const assignees = [
+      { display_name: "Developer", kind: "agent" },
+      { display_name: "Reviewer", kind: "claude" },
+    ];
+    const tasks = [
+      {
+        identifier: "TP-201",
+        title: "Unclaimed in-review card",
+        status: "in_review",
+        assignee: { display_name: "Developer", kind: "agent" },
+      },
+      {
+        identifier: "TP-202",
+        title: "Claimed by antigravity",
+        status: "in_progress",
+        assignee: { display_name: "Developer", kind: "agent" },
+        claimed_by_actor: { display_name: "Developer", kind: "antigravity" },
+      },
+      {
+        identifier: "TP-203",
+        title: "Reviewed by codex",
+        status: "in_progress",
+        assignee: { display_name: "Reviewer", kind: "agent" },
+        claimed_by_actor: { display_name: "Reviewer", kind: "codex" },
+      },
+    ];
+
+    const roster = deriveAgentRoster({ assignees, tasks, activeTasks: tasks, activeLoaded: true });
+    assert.deepEqual(
+      roster.map((r) => [r.name, r.platform, r.presence, r.activeTask?.identifier ?? null]),
+      [
+        ["Developer", "antigravity", "running", "TP-202"],
+        ["Reviewer", "codex", "running", "TP-203"],
+      ],
+    );
   });
 });

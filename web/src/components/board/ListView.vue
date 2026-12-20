@@ -31,9 +31,10 @@ import { isStalled, stallNeedsHuman, stallShortReasonText, stallTooltipText } fr
 import { t } from "../../i18n/index.js";
 import {
   board,
-  kindLabel,
+  displayActorOf,
   matchesBoardFilters,
   openDetail,
+  ownerTooltipText,
   priorityOf,
   projectLoading,
   stallFilterValue,
@@ -133,15 +134,21 @@ const visibleListTasks = computed(() => {
 const rows = computed(() =>
   visibleListTasks.value.map((task) => {
     const stall = isStalled(task) ? task.stall : null;
+    const display = displayActorOf(task);
     return {
       id: task.id,
       identifier: task.identifier,
       title: task.title,
       status: task.status,
       priority: priorityOf(task),
-      assignee: task.assignee?.display_name ?? "—",
+      assignee: display.name || "—",
       // Two-valued for the closed design attribute; the kind itself is a platform.
-      assigneeKind: kindLabel(task.assignee?.kind),
+      assigneeKind: display.kindLabel,
+      assigneeBadge: display.badge,
+      assigneeBadgeText:
+        display.badge === null ? "" : display.badge.platform ?? t("card.agentUnrecorded"),
+      assigneeClaimed: display.claimed,
+      assigneeTitle: ownerTooltipText(display, t),
       version: task.version,
       stall,
       stallHuman: stallNeedsHuman(stall),
@@ -165,9 +172,9 @@ const listEmpty = computed(() =>
 // middle cells are the ones the ≤759px rule drops, exactly as the prototype
 // marks them (`td-hide-sm`).
 const SKELETON_ROWS = [
-  ["48px", "60%", "64px", "80px", "56px", "40px"],
-  ["48px", "72%", "64px", "80px", "56px", "40px"],
-  ["48px", "52%", "64px", "80px", "56px", "40px"],
+  ["48px", "60%", "64px", "112px", "56px", "40px"],
+  ["48px", "72%", "64px", "112px", "56px", "40px"],
+  ["48px", "52%", "64px", "112px", "56px", "40px"],
 ];
 const SKELETON_HIDE = [false, false, true, true, true, false];
 </script>
@@ -226,7 +233,10 @@ const SKELETON_HIDE = [false, false, true, true, true, false];
           <span class="td-status-dot" aria-hidden="true"></span>
           <span data-list-status-label></span>
         </span>
-        <span class="td-mono text-[12px] text-(--brand-text-3) td-hide-sm" data-list-assignee></span>
+        <span class="td-list-owner td-hide-sm" data-list-assignee>
+          <span class="badge badge-xs td-agent-badge shrink-0" hidden></span>
+          <span class="td-mono td-list-owner-name"></span>
+        </span>
         <span class="td-pri td-hide-sm" data-list-priority role="img">
           <svg class="td-pri-glyph" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
             <rect x="2.5" y="2.5" width="7" height="7" rx="1" />
@@ -300,7 +310,21 @@ const SKELETON_HIDE = [false, false, true, true, true, false];
               <span class="td-status-dot" aria-hidden="true"></span>
               <span data-list-status-label>{{ $t(`status.${row.status}`) }}</span>
             </span>
-            <span class="td-mono text-[12px] text-(--brand-text-3) td-hide-sm" data-list-assignee>{{ row.assignee }}</span>
+            <span
+              class="td-list-owner td-hide-sm"
+              :class="{ 'td-list-owner-claimed': row.assigneeClaimed }"
+              data-list-assignee
+              :data-assignee-kind="row.assigneeKind"
+              :data-agent-brand="row.assigneeBadge?.platform ?? undefined"
+              :title="row.assigneeTitle || undefined"
+            >
+              <span
+                v-if="row.assigneeBadge"
+                class="badge badge-xs td-agent-badge shrink-0"
+                :data-agent-platform="row.assigneeBadge.platform ?? undefined"
+              >{{ row.assigneeBadgeText }}</span>
+              <span class="td-mono td-list-owner-name">{{ row.assignee }}</span>
+            </span>
             <span
               class="td-pri td-hide-sm"
               data-list-priority

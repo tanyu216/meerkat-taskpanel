@@ -173,9 +173,14 @@ describe("B26 · folding", () => {
     assert.equal(items[0].verb, "updated");
   });
 
-  it("does not fold across the window, across actors, across tasks, or across a comment", () => {
+  it("does not fold across the window, across actors, across actorKinds, across tasks, or across a comment", () => {
     assert.equal(foldBursts([edit("a2", 20, ["title"]), edit("a1", 1, ["title"])]).length, 2, "a gap longer than five minutes opens a new row");
     assert.equal(foldBursts([edit("a2", 2, ["title"]), { ...edit("a1", 1, ["title"]), actor: "linus" }]).length, 2, "two actors never fold together");
+    assert.equal(
+      foldBursts([edit("a2", 2, ["title"]), { ...edit("a1", 1, ["title"]), actorKind: "human" }]).length,
+      2,
+      "same actor name with different actorKind never folds together",
+    );
     assert.equal(foldBursts([edit("a2", 2, ["title"]), { ...edit("a1", 1, ["title"]), taskId: "td_2" }]).length, 2, "two tasks never fold together");
     const broken = foldBursts([edit("a2", 2, ["title"]), rowsOf([wire("a1", "comment_added", { created_at: at(1) })])[0]]);
     assert.equal(broken.length, 2, "a comment is an event of its own and ends the run");
@@ -192,6 +197,20 @@ describe("B26 · folding", () => {
     assert.equal(items.length, 1);
     assert.equal(items[0].event, "created");
     assert.deepEqual(items[0].extra.map((item) => item.id), ["a2"]);
+  });
+
+  it("does not fold a self-claim into creation when actorKind differs", () => {
+    const items = foldBursts(
+      rowsOf([
+        wire("a2", "task_claimed", { actor_id: "Terry", actor_kind: "claude", created_at: at(1), changes: { from: "todo", to: "in_progress" } }),
+        wire("a1", "task_created", { actor_id: "Terry", actor_kind: "human", created_at: at(2), changes: { identifier: "TD-1" } }),
+      ]),
+    );
+    assert.equal(items.length, 2);
+    assert.deepEqual(items.map((item) => [item.event, item.actorKind]), [
+      ["claimed", "agent"],
+      ["created", "human"],
+    ]);
   });
 
   it("keeps a burst's own window at five minutes and no further", () => {

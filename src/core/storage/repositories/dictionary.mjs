@@ -68,7 +68,7 @@ const AGGREGATED_KIND = `(
             SELECT reporter_kind, updated_at FROM tasks
              WHERE reporter_id = a.id AND reporter_kind IS NOT NULL
             UNION ALL
-            SELECT claimed_kind, COALESCE(claimed_at, updated_at) FROM tasks
+            SELECT claimed_kind, MAX(COALESCE(claimed_at, ''), COALESCE(heartbeat_at, ''), COALESCE(updated_at, '')) FROM tasks
              WHERE claimed_by = a.id AND claimed_kind IS NOT NULL
             UNION ALL
             SELECT author_kind, created_at FROM comments WHERE author_id = a.id
@@ -80,7 +80,9 @@ const AGGREGATED_KIND = `(
           -- ("a misread handle is the cheaper error") and the asymmetry is real:
           -- reading a person as an agent opens the agent-only affordances, where
           -- reading an agent as a person only costs a badge.
-          ORDER BY ts DESC, (kind = 'human') DESC, kind ASC
+          -- Next, concrete agent platforms beat the generic 'agent' routing marker
+          -- (ADR 0052) so an active claim's platform is not shadowed by assignee_kind='agent'.
+          ORDER BY ts DESC, (kind = 'human') DESC, CASE kind WHEN 'agent' THEN 1 ELSE 0 END ASC, kind ASC
           LIMIT 1
         ) AS ref
       ) AS kind`;
