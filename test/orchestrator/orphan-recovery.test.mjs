@@ -37,6 +37,7 @@ import {
 import { claimCards, enqueueCard, readCards } from "../../src/orchestrator/queue.mjs";
 import { createSessionPool } from "../../src/orchestrator/session.mjs";
 import { workerKey } from "../../src/orchestrator/worker-session.mjs";
+import { createFakeProcessTable } from "./fake-process-table.mjs";
 
 const MIN = 60_000;
 const NOW = Date.parse("2026-12-17T06:00:00.000Z");
@@ -1502,5 +1503,102 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
         `${boardStatus}: late exit after survivor abort must settle the queue row cleanly`,
       );
     }
+  });
+
+  it("Layer 3: reapOrphanedSessions converges on closeEntry/markEntryLeaked so sessions & kindPool stay synced with zero dangling handles (TP-0847)", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-orphan-sync-"));
+    const appDir = join(dir, "app");
+    mkdirSync(appDir, { recursive: true });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+    const cli = makeFakeCli(dir);
+    const table = createFakeProcessTable();
+    let currentNow = NOW;
+    const agoCur = (ms) => new Date(currentNow - ms).toISOString();
+    const releases = new Map();
+
+    // Per-session kindPool where handles stay in `listSessions()` until `handle.close()` is called
+    // (simulating the window before OS `exit` callback fires!).
+    const kindPool = table.createPerSessionKindPool({
+      actorKind: "claude",
+      onSend: ({ handle }) =>
+        new Promise((resolve) => {
+          releases.set(handle.pid, resolve);
+        }),
+    });
+
+    let boardStatus = "in_progress";
+    const pool = createSessionPool({
+      opts: {
+        state: join(dir, "supervisor.state.json"),
+        home: dir,
+        agents: ["Developer"],
+        actorKind: "claude",
+        cli: cli.script,
+        orphanIdleReapMs: 30 * MIN,
+        maxOrphanRecoveries: 1,
+        cpuSampler: { sample: () => 10 },
+        readDiskFreeGb: () => 50,
+      },
+      kindPool,
+      now: () => currentNow,
+      statMtimeMs: () => null,
+      isAlive: table.isAlive,
+      readCardLiveness: async () => ({
+        ok: true,
+        status: boardStatus,
+        heartbeat_at: agoCur(25 * MIN),
+        claimed_at: agoCur(50 * MIN),
+        delivery_round: 1,
+      }),
+      revalidateCard: async () => ({ ok: true, status: boardStatus }),
+      processInspector: table.processInspector,
+      orphanGraceMs: 20,
+      orphanKillGraceMs: 20,
+    });
+    t.after(async () => {
+      for (const release of releases.values()) release({ ok: false, error: "teardown" });
+      await pool.stop({ drainMs: 100 });
+    });
+    assert.equal((await pool.start()).ok, true);
+
+    // 1. RECOVER_RESUME on live entry: reapVerifiedPids kills OS pid AND closeEntry immediately drops handle from kindPool!
+    enqueueCard(dir, {
+      id: "T-SYNC-1-worker",
+      card: "T-SYNC-1",
+      role: "worker",
+      agent: "Developer",
+      actor_kind: "claude",
+      round: 1,
+      target_dir: appDir,
+      handoff: "run 1",
+    });
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(kindPool.size, 1);
+    assert.equal(pool.sessions.size, 1);
+
+    currentNow += 40 * MIN;
+    const r1 = await pool.reapOrphanedSessions();
+    assert.equal(r1.recovered, 1);
+    assert.equal(pool.sessions.size, 0, "reaped entry removed from sessions");
+    assert.equal(kindPool.size, 0, "closeEntry must immediately remove reaped handle from kindPool (no desync)");
+    table.assertNoProcessLeak(pool, { stateDir: dir, kindPools: [kindPool], label: "after RECOVER_RESUME" });
+
+    // 2. SETTLE on live entry (board is in_review): closeEntry drops from both sessions and kindPool.
+    boardStatus = "in_progress";
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(kindPool.size, 1);
+    boardStatus = "in_review";
+    currentNow += 40 * MIN;
+    const r2 = await pool.reapOrphanedSessions();
+    assert.equal(r2.settled, 1);
+    assert.equal(pool.sessions.size, 0);
+    assert.equal(kindPool.size, 0, "SETTLE must remove handle from kindPool via closeEntry");
+    table.assertNoProcessLeak(pool, { stateDir: dir, kindPools: [kindPool], label: "after SETTLE" });
+
+    // 3. Stop pool and assert zero process leak.
+    for (const release of releases.values()) release({ ok: false, error: "done" });
+    await pool.stop({ drainMs: 100 });
+    table.assertNoProcessLeak(pool, { stateDir: dir, kindPools: [kindPool], stopped: true, label: "after stop" });
   });
 });

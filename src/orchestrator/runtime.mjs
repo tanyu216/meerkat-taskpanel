@@ -285,27 +285,84 @@ export function runCli(opts, agent, args, { input = null, actorKind = null } = {
  * @param {object} opts
  * @param {string} agent
  * @param {string[]} args
- * @param {{actorKind?: string|null, timeoutMs?: number|null}} [options]
+ * @param {{
+ *   input?: string|null,
+ *   actorKind?: string|null,
+ *   timeoutMs?: number|null,
+ *   signal?: AbortSignal|null,
+ *   killGraceMs?: number|null,
+ *   spawnFn?: Function|null,
+ * }} [options]
  * @returns {Promise<ReturnType<typeof parseCliResult>>}
  */
-export function runCliAsync(opts, agent, args, { input = null, actorKind = null, timeoutMs = null } = {}) {
+export function runCliAsync(
+  opts,
+  agent,
+  args,
+  { input = null, actorKind = null, timeoutMs = null, signal = null, killGraceMs = 2_000, spawnFn = null } = {},
+) {
+  if (signal?.aborted) {
+    return Promise.resolve({ ok: false, error: "taskctl aborted", code: "ABORT_ERR", aborted: true });
+  }
   const { argv, env } = cliInvocation(opts, agent, args, { actorKind });
   const bound = Number(timeoutMs ?? opts.cliTimeoutMs ?? CLI_TIMEOUT_MS);
+  const graceMs = Number.isFinite(Number(killGraceMs)) && Number(killGraceMs) >= 0 ? Number(killGraceMs) : 2_000;
   const hasInput = input !== null && input !== undefined;
   return new Promise((resolveRun) => {
     let settled = false;
+    let aborted = false;
     let timer = null;
+    let killTimer = null;
     let stdout = "";
     let stderr = "";
+    let child = null;
+
+    const terminateForAbort = () => {
+      if (settled || aborted) return;
+      aborted = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (child === null) {
+        finish({ ok: false, error: "taskctl aborted", code: "ABORT_ERR", aborted: true });
+        return;
+      }
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // Already gone; close handler will settle.
+      }
+      killTimer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      }, Math.max(1, graceMs));
+    };
+
     const finish = (result) => {
       if (settled) return;
       settled = true;
-      if (timer !== null) clearTimeout(timer);
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (killTimer !== null) {
+        clearTimeout(killTimer);
+        killTimer = null;
+      }
+      signal?.removeEventListener("abort", terminateForAbort);
       resolveRun(result);
     };
-    let child;
+
     try {
-      child = spawn(process.execPath, argv, { stdio: [hasInput ? "pipe" : "ignore", "pipe", "pipe"], env });
+      const spawnOpts = { stdio: [hasInput ? "pipe" : "ignore", "pipe", "pipe"], env };
+      child =
+        typeof spawnFn === "function"
+          ? spawnFn(process.execPath, argv, spawnOpts)
+          : spawn(process.execPath, argv, spawnOpts);
     } catch (err) {
       finish({ ok: false, error: err.message });
       return;
@@ -323,20 +380,33 @@ export function runCliAsync(opts, agent, args, { input = null, actorKind = null,
       stderr += chunk;
     });
     child.on("error", (err) => {
-      finish({ ok: false, error: err.message });
+      finish(
+        aborted
+          ? { ok: false, error: "taskctl aborted", code: "ABORT_ERR", aborted: true }
+          : { ok: false, error: err.message },
+      );
     });
     child.on("close", (code) => {
+      if (aborted || signal?.aborted) {
+        finish({ ok: false, error: "taskctl aborted", code: "ABORT_ERR", aborted: true });
+        return;
+      }
       finish(parseCliResult(stdout, stderr, code));
     });
-    timer = setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // Already gone; the close handler still settles the promise.
-      }
-      finish({ ok: false, error: `taskctl timed out after ${bound}ms` });
-    }, Math.max(1, bound));
-    timer.unref?.();
+    if (signal?.aborted) {
+      terminateForAbort();
+    } else {
+      signal?.addEventListener("abort", terminateForAbort, { once: true });
+      timer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Already gone; the close handler still settles the promise.
+        }
+        finish({ ok: false, error: `taskctl timed out after ${bound}ms` });
+      }, Math.max(1, bound));
+      timer.unref?.();
+    }
   });
 }
 
@@ -409,6 +479,9 @@ export function streamCli(opts, agent, args, hooks = {}) {
       } catch {
         // Already exited.
       }
+      // Keep `killTimer` referenced while actively terminating so parent exit
+      // cannot abandon a SIGTERM-ignoring child before SIGKILL escalation fires;
+      // `finish()` clears it as soon as the child closes (TP-0847).
       killTimer = setTimeout(() => {
         try {
           child.kill("SIGKILL");
@@ -416,7 +489,6 @@ export function streamCli(opts, agent, args, hooks = {}) {
           // Already exited.
         }
       }, Math.max(1, killGraceMs));
-      if (typeof killTimer.unref === "function") killTimer.unref();
     }
 
     function onAbort() {

@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
-import { streamCli } from "../../src/orchestrator/runtime.mjs";
+import { runCliAsync, streamCli } from "../../src/orchestrator/runtime.mjs";
 
 const dirs = [];
 after(() => {
@@ -220,6 +220,121 @@ describe("loop/streamCli — against the real CLI", () => {
     } finally {
       server.closeAllConnections?.();
       server.close();
+    }
+  });
+});
+
+describe("loop/runCliAsync & streamCli — AbortSignal & SIGKILL timer ref safety (TP-0847)", () => {
+  it("runCliAsync short-circuits pre-aborted AbortSignal without spawning", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    let spawned = false;
+    const res = await runCliAsync(opts("unused-cli.mjs"), "alice", ["board"], {
+      signal: controller.signal,
+      spawnFn: () => {
+        spawned = true;
+        throw new Error("should not spawn");
+      },
+    });
+    assert.equal(spawned, false, "pre-aborted signal must not spawn a child");
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "ABORT_ERR");
+    assert.equal(res.aborted, true);
+  });
+
+  it("runCliAsync terminates a real SIGTERM-ignoring child via SIGTERM -> SIGKILL when AbortSignal fires", async () => {
+    const dir = tempDir();
+    const pidFile = join(dir, "child.pid");
+    const { file } = fakeCli(`
+      import { writeFileSync } from "node:fs";
+      process.on("SIGTERM", () => {});
+      writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+      setInterval(() => {}, 1000);
+    `);
+
+    const controller = new AbortController();
+    const pending = runCliAsync(opts(file), "alice", ["issue", "heartbeat", "TP-1"], {
+      signal: controller.signal,
+      killGraceMs: 60,
+      timeoutMs: 10_000,
+    });
+
+    // Wait until the real child starts and writes its PID.
+    let childPid = null;
+    const deadline = Date.now() + 3_000;
+    while (Date.now() < deadline) {
+      try {
+        const raw = readFileSync(pidFile, "utf8").trim();
+        if (/^\d+$/.test(raw)) {
+          childPid = Number(raw);
+          break;
+        }
+      } catch {
+        // Not written yet.
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.ok(Number.isInteger(childPid) && childPid > 1, "child should have started");
+
+    controller.abort();
+    const res = await pending;
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "ABORT_ERR");
+    assert.equal(res.aborted, true);
+
+    let alive = true;
+    try {
+      process.kill(childPid, 0);
+    } catch {
+      alive = false;
+    }
+    assert.equal(alive, false, "aborted SIGTERM-ignoring child must be dead (ESRCH) when runCliAsync resolves");
+  });
+
+  it("streamCli keeps killTimer referenced during active termination so parent exit cannot abandon SIGKILL escalation", async () => {
+    let unrefCalledOnKillTimer = false;
+    const realSetTimeout = globalThis.setTimeout;
+    const signals = [];
+    const stdout = Object.assign(new EventEmitter(), { setEncoding() {} });
+    const stderr = Object.assign(new EventEmitter(), { setEncoding() {} });
+    const child = Object.assign(new EventEmitter(), {
+      stdout,
+      stderr,
+      kill(sig) {
+        signals.push(sig);
+        if (sig === "SIGKILL") {
+          queueMicrotask(() => child.emit("close", null));
+        }
+      },
+    });
+    const controller = new AbortController();
+
+    globalThis.setTimeout = (...args) => {
+      const timer = realSetTimeout(...args);
+      const origUnref = timer.unref?.bind(timer);
+      timer.unref = () => {
+        unrefCalledOnKillTimer = true;
+        return origUnref?.();
+      };
+      return timer;
+    };
+    try {
+      const p = streamCli(opts("fake-taskctl.mjs"), "alice", ["events", "tail"], {
+        signal: controller.signal,
+        killGraceMs: 25,
+        spawnFn: () => child,
+      });
+      controller.abort();
+      const res = await p;
+      assert.equal(res.reason, "aborted");
+      assert.deepEqual(signals, ["SIGTERM", "SIGKILL"]);
+      assert.equal(
+        unrefCalledOnKillTimer,
+        false,
+        "streamCli killTimer must stay referenced while actively escalating SIGTERM -> SIGKILL",
+      );
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
     }
   });
 });

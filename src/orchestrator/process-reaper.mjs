@@ -124,10 +124,10 @@ export function isAgentCliCommand(command, actorKind = null) {
 }
 
 /**
- * Parse `/proc/<pid>/stat` into `{ ppid, pidStart }`.
+ * Parse `/proc/<pid>/stat` into `{ ppid, pgid, pidStart }`.
  *
  * @param {string} statText
- * @returns {{ppid: number, pidStart: string|null}|null}
+ * @returns {{ppid: number, pgid: number|null, pidStart: string|null}|null}
  */
 function parseLinuxProcStat(statText) {
   const end = statText.lastIndexOf(")");
@@ -135,8 +135,10 @@ function parseLinuxProcStat(statText) {
   const fields = statText.slice(end + 2).trim().split(/\s+/);
   const ppid = Number(fields[1]);
   if (!Number.isInteger(ppid) || ppid < 0) return null;
+  const rawPgid = Number(fields[2]);
+  const pgid = Number.isInteger(rawPgid) && rawPgid > 0 ? rawPgid : null;
   const pidStart = typeof fields[19] === "string" && fields[19] !== "" ? fields[19] : null;
-  return { ppid, pidStart };
+  return { ppid, pgid, pidStart };
 }
 
 /**
@@ -395,6 +397,201 @@ export function listChildProcesses(parentPid, options = {}) {
 }
 
 /**
+ * Snapshot `(pid, ppid, pgid, pidStart)` rows from the POSIX OS process table
+ * in one pass (read-only). Returns `[]` on Windows or error.
+ *
+ * @param {{
+ *   platform?: string,
+ *   execFileSync?: typeof execFileSync,
+ *   readdirSync?: typeof readdirSync,
+ *   readFileSync?: typeof readFileSync,
+ *   listProcessTable?: () => Array<{pid: number, ppid: number, pgid?: number|null, pidStart?: string|null}>,
+ * }} [options]
+ * @returns {Array<{pid: number, ppid: number, pgid: number|null, pidStart: string|null}>}
+ */
+function snapshotPosixProcessTable(options = {}) {
+  if (typeof options.listProcessTable === "function") {
+    try {
+      const rows = options.listProcessTable() ?? [];
+      return rows
+        .map((row) => ({
+          pid: Number(row?.pid),
+          ppid: Number(row?.ppid),
+          pgid: Number.isInteger(Number(row?.pgid)) && Number(row.pgid) > 0 ? Number(row.pgid) : null,
+          pidStart: typeof row?.pidStart === "string" && row.pidStart !== "" ? row.pidStart : null,
+        }))
+        .filter((row) => Number.isInteger(row.pid) && row.pid > 0 && Number.isInteger(row.ppid) && row.ppid >= 0);
+    } catch {
+      return [];
+    }
+  }
+  const platform = options.platform ?? process.platform;
+  if (platform === "win32") return [];
+  const execFile = typeof options.execFileSync === "function" ? options.execFileSync : execFileSync;
+  const readdir = typeof options.readdirSync === "function" ? options.readdirSync : readdirSync;
+  const readFile = typeof options.readFileSync === "function" ? options.readFileSync : readFileSync;
+
+  if (platform === "linux") {
+    const rows = [];
+    let entries;
+    try {
+      entries = readdir("/proc");
+    } catch {
+      return [];
+    }
+    for (const entry of entries) {
+      if (!/^\d+$/.test(entry)) continue;
+      const pid = Number(entry);
+      if (!Number.isInteger(pid) || pid <= 0) continue;
+      try {
+        const parsed = parseLinuxProcStat(readFile(`/proc/${pid}/stat`, "utf8"));
+        if (parsed !== null) {
+          rows.push({ pid, ppid: parsed.ppid, pgid: parsed.pgid, pidStart: parsed.pidStart });
+        }
+      } catch {
+        // Exited mid-scan.
+      }
+    }
+    return rows;
+  }
+
+  try {
+    const out = execFile("ps", ["-eo", "pid=,ppid=,pgid="], {
+      encoding: "utf8",
+      timeout: 2_000,
+      stdio: ["ignore", "pipe", "ignore"],
+      env: { ...process.env, LC_ALL: "C", LANG: "C" },
+    });
+    const rows = [];
+    for (const rawLine of String(out ?? "").split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line === "") continue;
+      const match = /^(\d+)\s+(\d+)\s+(\d+)$/.exec(line);
+      if (match === null) continue;
+      const pid = Number(match[1]);
+      const ppid = Number(match[2]);
+      const pgid = Number(match[3]);
+      if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(ppid) || ppid < 0) continue;
+      rows.push({ pid, ppid, pgid: Number.isInteger(pgid) && pgid > 0 ? pgid : null, pidStart: null });
+    }
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Compute fail-closed self-protection sets (`<= 1`, `process.pid`, every
+ * ancestor up to PID 1, and our own process group) from a process table.
+ */
+function buildSelfProtection(rows) {
+  const byPid = new Map();
+  for (const row of rows) {
+    byPid.set(row.pid, row);
+  }
+  const protectedPids = new Set([0, 1, process.pid]);
+  let cursor = byPid.get(process.pid);
+  let hops = 0;
+  while (cursor && hops < 128) {
+    hops += 1;
+    const parent = cursor.ppid;
+    if (!Number.isInteger(parent) || parent <= 1 || protectedPids.has(parent)) break;
+    protectedPids.add(parent);
+    cursor = byPid.get(parent);
+  }
+  const selfPgid = byPid.get(process.pid)?.pgid ?? null;
+  const protectedPgids = new Set([0, 1]);
+  if (Number.isInteger(selfPgid) && selfPgid > 1) {
+    protectedPgids.add(selfPgid);
+  }
+  return { protectedPids, protectedPgids, selfPgid };
+}
+
+/**
+ * Recursively collect POSIX descendant processes of `rootPids` by walking
+ * `ppid` edges on a single process-table snapshot (TP-0847).
+ *
+ * Strictly fail-closed: never returns `pid <= 1`, `process.pid`, any ancestor
+ * of `process.pid`, or any root PID itself.
+ *
+ * @param {number[]} rootPids
+ * @param {{
+ *   platform?: string,
+ *   execFileSync?: typeof execFileSync,
+ *   readdirSync?: typeof readdirSync,
+ *   readFileSync?: typeof readFileSync,
+ *   listProcessTable?: () => Array<{pid: number, ppid: number, pgid?: number|null, pidStart?: string|null}>,
+ *   startToken?: (pid: number) => string|null,
+ *   captureStartTokens?: boolean,
+ * }} [options]
+ * @returns {Array<{pid: number, ppid: number, pgid: number|null, pidStart: string|null, rootPid: number}>}
+ */
+export function listDescendantPids(rootPids, options = {}) {
+  const platform = options.platform ?? process.platform;
+  if (platform === "win32") return [];
+  const rows = snapshotPosixProcessTable(options);
+  if (rows.length === 0) return [];
+  const { protectedPids } = buildSelfProtection(rows);
+
+  const roots = [
+    ...new Set(
+      (Array.isArray(rootPids) ? rootPids : []).filter(
+        (pid) => Number.isInteger(pid) && pid > 1 && !protectedPids.has(pid),
+      ),
+    ),
+  ];
+  if (roots.length === 0) return [];
+
+  const childrenByPpid = new Map();
+  for (const row of rows) {
+    if (row.pid <= 1 || protectedPids.has(row.pid)) continue;
+    let bucket = childrenByPpid.get(row.ppid);
+    if (bucket === undefined) {
+      bucket = [];
+      childrenByPpid.set(row.ppid, bucket);
+    }
+    bucket.push(row);
+  }
+
+  const getStartToken =
+    typeof options.startToken === "function"
+      ? options.startToken
+      : options.captureStartTokens === true
+        ? (p) => processStartToken(p, { noCache: true })
+        : null;
+
+  const visited = new Set(roots);
+  const descendants = [];
+  for (const rootPid of roots) {
+    const queue = [rootPid];
+    while (queue.length > 0) {
+      const current = queue.shift();
+      const children = childrenByPpid.get(current);
+      if (!children) continue;
+      for (const child of children) {
+        if (visited.has(child.pid) || protectedPids.has(child.pid)) continue;
+        visited.add(child.pid);
+        const token =
+          child.pidStart !== null
+            ? child.pidStart
+            : getStartToken !== null
+              ? getStartToken(child.pid)
+              : null;
+        descendants.push({
+          pid: child.pid,
+          ppid: child.ppid,
+          pgid: child.pgid,
+          pidStart: typeof token === "string" && token !== "" ? token : null,
+          rootPid,
+        });
+        queue.push(child.pid);
+      }
+    }
+  }
+  return descendants;
+}
+
+/**
  * Decide whether a recorded session entry's PID can be safely reaped.
  *
  * Two authorized proofs (fail-closed):
@@ -464,11 +661,17 @@ export function verifyRecordReapEligibility(record, deps = {}) {
  * Reap a batch of verified orphan PIDs with `SIGTERM` → grace → `SIGKILL` →
  * post-SIGKILL exit verification.
  *
- * On POSIX (`platform !== "win32"`), targets the process group (`-pid`, with
- * fail-closed `pid > 1 && pid !== process.pid` guards) first and falls back to
- * the single `pid` on error (e.g. `ESRCH` when not a process-group leader), so
- * detached children and their grandchild subtrees (such as MCP servers) are
- * terminated together. On Windows, falls back to single-PID termination.
+ * On POSIX (`platform !== "win32"`):
+ *   1. Snapshots the recursive descendant tree (`ppid` graph) BEFORE signaling
+ *      the parent, so grandchildren that called `setsid` / `{ detached: true }`
+ *      cannot escape to PID 1 after the parent exits (TP-0847).
+ *   2. Targets the process group (`-pid`, with fail-closed `pid > 1`,
+ *      `pid !== process.pid`, ancestor, and self-`pgid` guards) first and falls
+ *      back to single `pid` on error (e.g. `ESRCH`).
+ *   3. Signals captured descendants (using `-d.pid` only when `d` is its own
+ *      detached group leader outside self-`pgid`, and verifying `pidStart`
+ *      before every signal) alongside their roots through `SIGTERM` → `SIGKILL`.
+ * On Windows, falls back to single-PID termination.
  *
  * @param {number[]} pids
  * @param {{
@@ -477,6 +680,8 @@ export function verifyRecordReapEligibility(record, deps = {}) {
  *   killGraceMs?: number,
  *   isAlive?: (pid: number) => boolean,
  *   isGroupAlive?: (pid: number) => boolean,
+ *   startToken?: (pid: number) => string|null,
+ *   listProcessTable?: () => Array<{pid: number, ppid: number, pgid?: number|null, pidStart?: string|null}>,
  *   kill?: (pid: number, signal: string) => void,
  * }} [options]
  * @returns {Promise<{reaped: number[], killed: number[], survivors: number[]}>}
@@ -489,7 +694,14 @@ export async function reapVerifiedPids(pids, options = {}) {
   const useProcessGroup = platform !== "win32";
   const hasInjectedIsAlive = typeof options.isAlive === "function";
   const hasInjectedKill = typeof options.kill === "function";
+  const hasInjectedTable = typeof options.listProcessTable === "function";
   const isAlive = hasInjectedIsAlive ? options.isAlive : pidAlive;
+  const getStartToken =
+    typeof options.startToken === "function"
+      ? options.startToken
+      : !hasInjectedIsAlive && !hasInjectedKill
+        ? (p) => processStartToken(p, { noCache: true })
+        : null;
   const isGroupAlive =
     typeof options.isGroupAlive === "function"
       ? options.isGroupAlive
@@ -514,11 +726,80 @@ export async function reapVerifiedPids(pids, options = {}) {
       ? Number(options.killGraceMs)
       : DEFAULT_REAP_KILL_GRACE_MS;
 
-  const isTargetAlive = (pid) => isAlive(pid) || (useProcessGroup && isGroupAlive(pid));
+  // TP-0847: snapshot POSIX descendants BEFORE signaling roots so `setsid` /
+  // `detached: true` grandchildren are captured before parent exit reparents them.
+  let protectedPids = new Set([0, 1, process.pid]);
+  let protectedPgids = new Set([0, 1]);
+  const descendantsByRoot = new Map();
+  if (useProcessGroup && (hasInjectedTable || (!hasInjectedIsAlive && !hasInjectedKill))) {
+    const tableRows = snapshotPosixProcessTable({
+      platform,
+      listProcessTable: options.listProcessTable,
+    });
+    const protection = buildSelfProtection(tableRows);
+    protectedPids = protection.protectedPids;
+    protectedPgids = protection.protectedPgids;
+    const captured = listDescendantPids(unique, {
+      platform,
+      listProcessTable: () => tableRows,
+      startToken: getStartToken ?? undefined,
+      captureStartTokens: !hasInjectedIsAlive && !hasInjectedKill,
+    });
+    for (const desc of captured) {
+      if (protectedPids.has(desc.pid)) continue;
+      // TP-0847 R2 (fail-closed): when an active start-token provider is in use
+      // and could not capture `pidStart` (e.g. short-lived descendant exited or
+      // `ps` failed between snapshot and token lookup), drop it immediately so
+      // a subsequently reused PID can never be signaled.
+      if (getStartToken !== null && (typeof desc.pidStart !== "string" || desc.pidStart === "")) {
+        continue;
+      }
+      const useOwnGroup =
+        Number.isInteger(desc.pgid) &&
+        desc.pgid === desc.pid &&
+        desc.pgid > 1 &&
+        !protectedPgids.has(desc.pgid);
+      const entry = {
+        pid: desc.pid,
+        pgid: desc.pgid,
+        pidStart: desc.pidStart,
+        useOwnGroup,
+      };
+      let bucket = descendantsByRoot.get(desc.rootPid);
+      if (bucket === undefined) {
+        bucket = [];
+        descendantsByRoot.set(desc.rootPid, bucket);
+      }
+      bucket.push(entry);
+    }
+  }
+
+  const isDescendantTokenValid = (desc) => {
+    if (getStartToken === null) return true;
+    if (typeof desc.pidStart !== "string" || desc.pidStart === "") return false;
+    const liveToken = getStartToken(desc.pid);
+    return liveToken !== null && String(liveToken) === String(desc.pidStart);
+  };
+
+  const isDescendantAlive = (desc) => {
+    if (protectedPids.has(desc.pid)) return false;
+    if (getStartToken !== null && (typeof desc.pidStart !== "string" || desc.pidStart === "")) {
+      return false;
+    }
+    if (isAlive(desc.pid)) {
+      return isDescendantTokenValid(desc);
+    }
+    return desc.useOwnGroup && isGroupAlive(desc.pid);
+  };
+
+  const isTargetAlive = (pid) =>
+    isAlive(pid) ||
+    (useProcessGroup && !protectedPgids.has(pid) && isGroupAlive(pid)) ||
+    (descendantsByRoot.get(pid) ?? []).some(isDescendantAlive);
 
   const signalTarget = (pid, sig) => {
-    if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return;
-    if (useProcessGroup) {
+    if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid || protectedPids.has(pid)) return;
+    if (useProcessGroup && !protectedPgids.has(pid)) {
       try {
         sendKill(-pid, sig);
         return;
@@ -533,8 +814,36 @@ export async function reapVerifiedPids(pids, options = {}) {
     }
   };
 
+  const signalDescendant = (desc, sig) => {
+    if (!Number.isInteger(desc.pid) || desc.pid <= 1 || desc.pid === process.pid || protectedPids.has(desc.pid)) {
+      return;
+    }
+    if (!isDescendantAlive(desc)) return;
+    if (desc.useOwnGroup && !protectedPgids.has(desc.pid)) {
+      try {
+        sendKill(-desc.pid, sig);
+        return;
+      } catch {
+        // Group gone — fall back to single pid below if still owned.
+      }
+    }
+    if (!isAlive(desc.pid) || !isDescendantTokenValid(desc)) return;
+    try {
+      sendKill(desc.pid, sig);
+    } catch {
+      // Already gone.
+    }
+  };
+
+  const signalTree = (rootPid, sig) => {
+    signalTarget(rootPid, sig);
+    for (const desc of descendantsByRoot.get(rootPid) ?? []) {
+      signalDescendant(desc, sig);
+    }
+  };
+
   for (const pid of unique) {
-    signalTarget(pid, "SIGTERM");
+    signalTree(pid, "SIGTERM");
   }
 
   const waitUntilAllGone = async (list, budgetMs) => {
@@ -548,7 +857,7 @@ export async function reapVerifiedPids(pids, options = {}) {
 
   const needKill = unique.filter((pid) => isTargetAlive(pid));
   for (const pid of needKill) {
-    signalTarget(pid, "SIGKILL");
+    signalTree(pid, "SIGKILL");
   }
 
   if (needKill.length > 0 && killGraceMs > 0) {
