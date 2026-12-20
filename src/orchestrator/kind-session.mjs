@@ -1362,6 +1362,11 @@ export function createPerSessionAdapter(spec) {
     return {
       actorKind: spec.actorKind,
       declaredCapabilities,
+      ownsProcess: true,
+      sharedProcess: false,
+      listSessions() {
+        return [...sessions];
+      },
       openSession(options) {
         const cwd = options.cwd;
         const role = options.role ?? ROLE_LANE.WORKER;
@@ -2132,6 +2137,8 @@ export function createJsonRpcAdapter(spec) {
     return {
       actorKind: spec.actorKind,
       declaredCapabilities,
+      ownsProcess: false,
+      sharedProcess: true,
       get pid() {
         return servers.get("")?.pid ?? null;
       },

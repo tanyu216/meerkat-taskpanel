@@ -59,6 +59,41 @@ export function cwdsMatch(actualCwd, expectedCwd) {
   return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
+function matchesClaudeCommand(cmd) {
+  return (
+    (/--input-format(?:=|\s+)stream-json\b/.test(cmd) && /--output-format(?:=|\s+)stream-json\b/.test(cmd)) ||
+    (/\bclaude\b/i.test(cmd) && /(?:^|\s)-p(?:\s|$)/.test(cmd) && /stream-json/.test(cmd))
+  );
+}
+
+function matchesCodexCommand(cmd) {
+  return /\bapp-server\b/.test(cmd) && /--listen(?:=|\s+)stdio:\/\//.test(cmd);
+}
+
+function matchesPiCommand(cmd) {
+  return /--mode(?:=|\s+)rpc\b/.test(cmd) && /--approve\b/.test(cmd);
+}
+
+function matchesAntigravityCommand(cmd) {
+  return /\bacp\b/.test(cmd) && /--stdio\b/.test(cmd);
+}
+
+/**
+ * Whether a live process command line matches a shared multiplexed JSON-RPC
+ * agent server (`codex app-server` or `agy acp`), which may legitimately stay
+ * idle in `managedPids` without a corresponding active record in `projects`.
+ *
+ * Per-session CLIs (`claude -p`, `pi --mode rpc`) return `false`.
+ *
+ * @param {unknown} command
+ * @returns {boolean}
+ */
+export function isSharedAgentServerCommand(command) {
+  const cmd = typeof command === "string" ? command.trim() : "";
+  if (cmd === "") return false;
+  return matchesCodexCommand(cmd) || matchesAntigravityCommand(cmd);
+}
+
 /**
  * Whether a live process command line matches one of Meerkat TaskPanel's
  * resident agent CLI invocations (`claude`, `codex`, `pi`, `antigravity`).
@@ -76,21 +111,16 @@ export function isAgentCliCommand(command, actorKind = null) {
   if (cmd === "") return false;
   const kind = typeof actorKind === "string" && actorKind.trim() !== "" ? actorKind.trim().toLowerCase() : null;
 
-  const matchesClaude = () =>
-    (/--input-format(?:=|\s+)stream-json\b/.test(cmd) && /--output-format(?:=|\s+)stream-json\b/.test(cmd)) ||
-    (/\bclaude\b/i.test(cmd) && /(?:^|\s)-p(?:\s|$)/.test(cmd) && /stream-json/.test(cmd));
-  const matchesCodex = () =>
-    /\bapp-server\b/.test(cmd) && /--listen(?:=|\s+)stdio:\/\//.test(cmd);
-  const matchesPi = () =>
-    /--mode(?:=|\s+)rpc\b/.test(cmd) && /--approve\b/.test(cmd);
-  const matchesAntigravity = () =>
-    /\bacp\b/.test(cmd) && /--stdio\b/.test(cmd);
-
-  if (kind === "claude") return matchesClaude();
-  if (kind === "codex") return matchesCodex();
-  if (kind === "pi") return matchesPi();
-  if (kind === "antigravity") return matchesAntigravity();
-  return matchesClaude() || matchesCodex() || matchesPi() || matchesAntigravity();
+  if (kind === "claude") return matchesClaudeCommand(cmd);
+  if (kind === "codex") return matchesCodexCommand(cmd);
+  if (kind === "pi") return matchesPiCommand(cmd);
+  if (kind === "antigravity") return matchesAntigravityCommand(cmd);
+  return (
+    matchesClaudeCommand(cmd) ||
+    matchesCodexCommand(cmd) ||
+    matchesPiCommand(cmd) ||
+    matchesAntigravityCommand(cmd)
+  );
 }
 
 /**
@@ -434,11 +464,19 @@ export function verifyRecordReapEligibility(record, deps = {}) {
  * Reap a batch of verified orphan PIDs with `SIGTERM` → grace → `SIGKILL` →
  * post-SIGKILL exit verification.
  *
+ * On POSIX (`platform !== "win32"`), targets the process group (`-pid`, with
+ * fail-closed `pid > 1 && pid !== process.pid` guards) first and falls back to
+ * the single `pid` on error (e.g. `ESRCH` when not a process-group leader), so
+ * detached children and their grandchild subtrees (such as MCP servers) are
+ * terminated together. On Windows, falls back to single-PID termination.
+ *
  * @param {number[]} pids
  * @param {{
+ *   platform?: string,
  *   termGraceMs?: number,
  *   killGraceMs?: number,
  *   isAlive?: (pid: number) => boolean,
+ *   isGroupAlive?: (pid: number) => boolean,
  *   kill?: (pid: number, signal: string) => void,
  * }} [options]
  * @returns {Promise<{reaped: number[], killed: number[], survivors: number[]}>}
@@ -447,8 +485,26 @@ export async function reapVerifiedPids(pids, options = {}) {
   const unique = [...new Set(pids.filter((pid) => Number.isInteger(pid) && pid > 1 && pid !== process.pid))];
   if (unique.length === 0) return { reaped: [], killed: [], survivors: [] };
 
-  const isAlive = typeof options.isAlive === "function" ? options.isAlive : pidAlive;
-  const sendKill = typeof options.kill === "function" ? options.kill : (pid, sig) => process.kill(pid, sig);
+  const platform = options.platform ?? process.platform;
+  const useProcessGroup = platform !== "win32";
+  const hasInjectedIsAlive = typeof options.isAlive === "function";
+  const hasInjectedKill = typeof options.kill === "function";
+  const isAlive = hasInjectedIsAlive ? options.isAlive : pidAlive;
+  const isGroupAlive =
+    typeof options.isGroupAlive === "function"
+      ? options.isGroupAlive
+      : useProcessGroup && !hasInjectedIsAlive && !hasInjectedKill
+        ? (pid) => {
+            if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return false;
+            try {
+              process.kill(-pid, 0);
+              return true;
+            } catch (err) {
+              return err?.code === "EPERM";
+            }
+          }
+        : () => false;
+  const sendKill = hasInjectedKill ? options.kill : (pid, sig) => process.kill(pid, sig);
   const termGraceMs =
     Number.isFinite(Number(options.termGraceMs)) && Number(options.termGraceMs) >= 0
       ? Number(options.termGraceMs)
@@ -458,37 +514,48 @@ export async function reapVerifiedPids(pids, options = {}) {
       ? Number(options.killGraceMs)
       : DEFAULT_REAP_KILL_GRACE_MS;
 
-  for (const pid of unique) {
+  const isTargetAlive = (pid) => isAlive(pid) || (useProcessGroup && isGroupAlive(pid));
+
+  const signalTarget = (pid, sig) => {
+    if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return;
+    if (useProcessGroup) {
+      try {
+        sendKill(-pid, sig);
+        return;
+      } catch {
+        // Group gone or target is not a process-group leader — fall back to single pid.
+      }
+    }
     try {
-      sendKill(pid, "SIGTERM");
+      sendKill(pid, sig);
     } catch {
       // Already gone.
     }
+  };
+
+  for (const pid of unique) {
+    signalTarget(pid, "SIGTERM");
   }
 
   const waitUntilAllGone = async (list, budgetMs) => {
     const deadline = Date.now() + budgetMs;
-    while (list.some((pid) => isAlive(pid)) && Date.now() < deadline) {
+    while (list.some((pid) => isTargetAlive(pid)) && Date.now() < deadline) {
       await new Promise((done) => setTimeout(done, 20));
     }
   };
 
   await waitUntilAllGone(unique, termGraceMs);
 
-  const needKill = unique.filter((pid) => isAlive(pid));
+  const needKill = unique.filter((pid) => isTargetAlive(pid));
   for (const pid of needKill) {
-    try {
-      sendKill(pid, "SIGKILL");
-    } catch {
-      // Already gone.
-    }
+    signalTarget(pid, "SIGKILL");
   }
 
   if (needKill.length > 0 && killGraceMs > 0) {
     await waitUntilAllGone(needKill, killGraceMs);
   }
 
-  const survivors = unique.filter((pid) => isAlive(pid));
+  const survivors = unique.filter((pid) => isTargetAlive(pid));
   const survivorSet = new Set(survivors);
   const reaped = unique.filter((pid) => !survivorSet.has(pid));
   const killed = needKill.filter((pid) => !survivorSet.has(pid));
@@ -525,6 +592,8 @@ export function detectOrphanedChildren(input = {}) {
   const leaked = [];
   const leakedPids = new Set();
   const activeTrackedPids = new Set();
+  const runningSessionPids = new Set();
+  const projectByPid = new Map();
   let derivedRunningSessions = 0;
 
   for (const [key, record] of Object.entries(projects)) {
@@ -564,20 +633,34 @@ export function detectOrphanedChildren(input = {}) {
       if (pid !== null) leakedPids.add(pid);
     } else if (pid !== null) {
       activeTrackedPids.add(pid);
-      if (record.closedAt == null && record.status === SESSION_STATUS.RUNNING) {
+      const isRunning = record.closedAt == null && record.status === SESSION_STATUS.RUNNING;
+      const existing = projectByPid.get(pid);
+      if (existing === undefined || (isRunning && existing.status !== SESSION_STATUS.RUNNING)) {
+        projectByPid.set(pid, {
+          key,
+          status: typeof record.status === "string" ? record.status : null,
+        });
+      }
+      if (isRunning) {
         derivedRunningSessions += 1;
+        runningSessionPids.add(pid);
       }
     }
   }
 
   const untracked = [];
+  const liveAgentChildren = [];
   let liveChildren = 0;
   const poolPid = Number(input.poolPid);
+  // TP-0843: `managedPids` may only exempt shared multiplexed JSON-RPC servers
+  // (`codex app-server` / `agy acp`); it must never hide detached per-session
+  // children (`claude -p` / `pi --mode rpc`) that lack an active `projects` entry.
+  const sharedManagedPids = new Set();
   if (Array.isArray(input.managedPids)) {
     for (const raw of input.managedPids) {
       const pid = Number(raw);
       if (Number.isInteger(pid) && pid > 1 && pid !== poolPid && !leakedPids.has(pid)) {
-        activeTrackedPids.add(pid);
+        sharedManagedPids.add(pid);
       }
     }
   }
@@ -595,12 +678,26 @@ export function detectOrphanedChildren(input = {}) {
       if (ppid !== poolPid) continue;
       if (!isAgentCliCommand(child?.command)) continue;
       liveChildren += 1;
-      if (activeTrackedPids.has(pid) || leakedPids.has(pid)) continue;
-      untracked.push({
-        kind: "untracked",
+      const command = String(child.command ?? "").slice(0, 200);
+      const trackedByProject = activeTrackedPids.has(pid);
+      const trackedSharedServer =
+        sharedManagedPids.has(pid) && isSharedAgentServerCommand(child?.command);
+      const tracked = trackedByProject || trackedSharedServer;
+      if (!tracked && !leakedPids.has(pid)) {
+        untracked.push({
+          kind: "untracked",
+          pid,
+          ppid,
+          command,
+        });
+      }
+      liveAgentChildren.push({
         pid,
         ppid,
-        command: String(child.command ?? "").slice(0, 200),
+        command,
+        tracked,
+        running: runningSessionPids.has(pid),
+        project: projectByPid.get(pid) ?? null,
       });
     }
   }
@@ -611,12 +708,27 @@ export function detectOrphanedChildren(input = {}) {
       : derivedRunningSessions;
   const excessChildren =
     input.poolLive === true ? Math.max(0, liveChildren - runningSessions) : 0;
+  const excess =
+    excessChildren > 0
+      ? liveAgentChildren
+          .filter((child) => !child.running)
+          .map((child) => ({
+            kind: "excess",
+            pid: child.pid,
+            ppid: child.ppid,
+            command: child.command,
+            key: child.project?.key ?? null,
+            status: child.project?.status ?? null,
+            tracked: child.tracked,
+          }))
+      : [];
   const total = leaked.length + untracked.length;
 
   return {
     total,
     leaked,
     untracked,
+    excess,
     live_children: liveChildren,
     running_sessions: runningSessions,
     excess_children: excessChildren,

@@ -591,7 +591,7 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
         startToken: (pid) => (pid === 6001 ? "tok-6001" : null),
         kill: (pid, sig) => {
           signals.push({ pid, sig });
-          alivePids.delete(pid);
+          alivePids.delete(Math.abs(pid));
         },
         listChildProcesses: () => [],
       },
@@ -935,7 +935,7 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
         startToken: (pid) => (pid === sharedServerPid ? "tok-shared-srv" : null),
         kill: (pid, sig) => {
           signals.push({ pid, sig });
-          alivePids.delete(pid);
+          alivePids.delete(Math.abs(pid));
         },
         listChildProcesses: () => [],
       },
@@ -1074,7 +1074,7 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
         startToken: (pid) => (pid === sharedPid ? "tok-8888" : null),
         kill: (pid, sig) => {
           signals.push({ pid, sig });
-          alivePids.delete(pid);
+          alivePids.delete(Math.abs(pid));
         },
         listChildProcesses: () => [],
       },
@@ -1165,7 +1165,7 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
         startToken: (pid) => `tok-${pid}`,
         kill: (pid, sig) => {
           signals.push({ pid, sig });
-          alivePids.delete(pid);
+          alivePids.delete(Math.abs(pid));
         },
         listChildProcesses: () => [],
       },
@@ -1314,7 +1314,7 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
         startToken: (pid) => (pid === 6501 ? "tok-6501" : null),
         kill: (pid, sig) => {
           signals.push({ pid, sig });
-          alivePids.delete(pid);
+          alivePids.delete(Math.abs(pid));
         },
         listChildProcesses: () => [],
       },
@@ -1350,7 +1350,9 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
     const res = await pool.reapOrphanedSessions();
     assert.equal(res.recovered, 1);
     assert.equal(liveEntry.orphanReaping, true, "reaped live entry keeps orphanReaping=true to block settleOneJob race");
-    assert.deepEqual(signals, [{ pid: 6501, sig: "SIGTERM" }]);
+    assert.deepEqual(signals, [
+      { pid: process.platform === "win32" ? 6501 : -6501, sig: "SIGTERM" },
+    ]);
     assert.equal(pool.sessions.has(key), false, "reaped entry evicted from live sessions map");
 
     // Simulate the killed adapter's send() promise rejecting AFTER reapOrphanedSessions:

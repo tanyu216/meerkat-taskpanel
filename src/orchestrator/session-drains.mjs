@@ -136,8 +136,10 @@ export function deliveryHoldBody(record) {
  *   persistState?: () => unknown,
  *   markRowInterrupted: (row: object) => void,
  *   clearRowInterrupted: (row: object) => void,
- *   forgetSession: (key: string|null|undefined) => void,
+ *   forgetSession: (key: string|null|undefined) => Promise<void>|void,
  *   closeEntry: (entry: object, options?: object) => Promise<unknown>,
+ *   markEntryLeaked?: ((entry: object, options?: object) => void)|null,
+ *   interruptSettleMs?: number,
  *   settleAnalytics?: (entry: object, outcome: string) => object|undefined,
  * }} deps
  */
@@ -158,6 +160,8 @@ export function createSessionDrains(deps) {
     clearRowInterrupted,
     forgetSession,
     closeEntry,
+    markEntryLeaked = null,
+    interruptSettleMs = INTERRUPT_SETTLE_MS,
     closeBoardSession = null,
     settleAnalytics = () => undefined,
     boardSession = null,
@@ -206,18 +210,93 @@ export function createSessionDrains(deps) {
     );
   }
 
+  const resolveSettleMs = () =>
+    Number.isFinite(Number(interruptSettleMs)) && Number(interruptSettleMs) > 0
+      ? Number(interruptSettleMs)
+      : INTERRUPT_SETTLE_MS;
+
+  function findActiveEntry(key, row = null) {
+    if (typeof key === "string" && key !== "" && sessions.has(key)) {
+      return sessions.get(key);
+    }
+    if (row?.id !== undefined && row?.id !== null) {
+      return [...sessions.values()].find((item) => item?.worker?.queueId === row.id);
+    }
+    return undefined;
+  }
+
+  function isClosableEntry(entry) {
+    if (entry === null || entry === undefined) return false;
+    if (sessions.get(entry.key) === entry) return true;
+    const handle = entry.handle;
+    if (handle === null || handle === undefined) return false;
+    return handle.closed !== true || handle.exited === false;
+  }
+
+  /**
+   * Close an active session entry within the bounded interrupt settle window.
+   * When `closeEntry` hangs past the budget, record a `leaked: true` tombstone
+   * instead of silently dropping the entry or forgetting its PID.
+   */
+  async function closeEntryBounded(
+    entry,
+    { dropSession = true, analytics, reason = "interrupt close timed out" } = {},
+  ) {
+    const TIMEOUT_SENTINEL = Symbol("close_timeout");
+    const budgetMs = resolveSettleMs();
+    let closeError = null;
+    const outcome = await Promise.race([
+      Promise.resolve()
+        .then(() => closeEntry(entry, { dropSession, analytics }))
+        .catch((err) => {
+          closeError = err;
+          return { ok: false, leaked: true, error: err?.message ?? String(err) };
+        }),
+      boundedWait(budgetMs).then(() => TIMEOUT_SENTINEL),
+    ]);
+    if (outcome === TIMEOUT_SENTINEL) {
+      if (typeof markEntryLeaked === "function") {
+        markEntryLeaked(entry, { dropSession, reason });
+      } else if (sessions.get(entry?.key) === entry) {
+        sessions.delete(entry.key);
+      }
+      return { ok: false, leaked: true, timedOut: true };
+    }
+    if (closeError !== null || outcome?.leaked === true || outcome?.ok === false) {
+      return { ok: false, leaked: true, timedOut: false };
+    }
+    return { ok: true, leaked: false, timedOut: false };
+  }
+
+  async function closeAndForgetSession(key, row, reason) {
+    const liveEntry = findActiveEntry(key, row);
+    let timedOut = false;
+    if (isClosableEntry(liveEntry)) {
+      const closed = await closeEntryBounded(liveEntry, {
+        dropSession: true,
+        analytics: settleAnalytics(liveEntry, TURN_OUTCOME.INTERRUPTED),
+        reason,
+      });
+      timedOut = closed.timedOut === true;
+    }
+    if (!timedOut) {
+      await forgetSession(key);
+    }
+  }
+
   /** Interrupt one live handoff and make its row terminal. */
   async function abortEntry(entry, row, request) {
     const sameHandoff =
       entry?.worker?.queueId === row?.id ||
       (typeof row?.worker_key === "string" && entry?.key === row.worker_key);
     if (!sameHandoff) return { ok: false, error: "entry does not own this handoff" };
+    const settleMs = resolveSettleMs();
     markRowInterrupted(row);
     entry.interrupted = true;
     if (entry.handle?.capabilities !== undefined && entry.handle?.capabilities !== null) {
       const intr = await Promise.race([
         invokeInterrupt(entry.handle),
-        boundedWait(INTERRUPT_SETTLE_MS).then(() => null),
+        boundedWait(settleMs).then(() => null),
       ]);
       if (intr !== null && intr.supported === false) {
         log(
@@ -230,7 +309,7 @@ export function createSessionDrains(deps) {
         Promise.resolve()
           .then(() => entry.handle.interrupt())
           .catch(() => {}),
-        boundedWait(INTERRUPT_SETTLE_MS),
+        boundedWait(settleMs),
       ]);
     }
     const completed = completeCards(stateDir, [row.id], {
@@ -259,20 +338,23 @@ export function createSessionDrains(deps) {
         return { ok: false, stale: false, error: "stale or already-settled dispatch" };
       }
     }
-    await Promise.race([
-      // The row's close carries outcome=interrupted (TP-0611): the claim-cycle
-      // exit is the turn's story even though the status stays `closed`.
-      closeEntry(entry, { dropSession: true, analytics: settleAnalytics(entry, TURN_OUTCOME.INTERRUPTED) }).catch(() => {}),
-      boundedWait(INTERRUPT_SETTLE_MS),
-    ]);
-    forgetSession(entry.key);
+    // The row's close carries outcome=interrupted (TP-0611): the claim-cycle
+    // exit is the turn's story even though the status stays `closed`.
+    const closed = await closeEntryBounded(entry, {
+      dropSession: true,
+      analytics: settleAnalytics(entry, TURN_OUTCOME.INTERRUPTED),
+      reason: "abortEntry close timed out",
+    });
+    if (closed.timedOut !== true) {
+      await forgetSession(entry.key);
+    }
     if (walkedHere) recordInterrupt(row, entry.key);
     if (request !== null && request !== undefined) removeInterruptRequest(request);
     return { ok: true, error: null };
   }
 
   /** Settlement path for a turn whose card already left its claim cycle. */
-  function settleInterrupted(row, entry) {
+  async function settleInterrupted(row, entry) {
     const key = entry?.key ?? (typeof row?.worker_key === "string" ? row.worker_key : null);
     const completed = completeCards(stateDir, [row.id], {
       ...dispatchFenceOf(row),
@@ -282,7 +364,22 @@ export function createSessionDrains(deps) {
     });
     const stale = Array.isArray(completed.staleIds) && completed.staleIds.length > 0;
     if (completedOwnRow(completed, row.id)) {
-      forgetSession(key);
+      const liveEntry =
+        (entry !== undefined && entry !== null ? entry : null) ??
+        findActiveEntry(key, row) ??
+        null;
+      let timedOut = false;
+      if (isClosableEntry(liveEntry)) {
+        const closed = await closeEntryBounded(liveEntry, {
+          dropSession: true,
+          analytics: settleAnalytics(liveEntry, TURN_OUTCOME.INTERRUPTED),
+          reason: "settleInterrupted close timed out",
+        });
+        timedOut = closed.timedOut === true;
+      }
+      if (!timedOut) {
+        await forgetSession(key);
+      }
       recordInterrupt(row, key);
       clearRowInterrupted(row);
     } else if (completed.ok === true && !stale) {
@@ -338,7 +435,7 @@ export function createSessionDrains(deps) {
           }
         };
         if (isTerminalCardRow(row)) {
-          forgetSession(row.worker_key);
+          await closeAndForgetSession(row.worker_key, row, "drainInterrupts terminal close timed out");
           consume();
           continue;
         }
@@ -350,7 +447,7 @@ export function createSessionDrains(deps) {
             error: "card left its claim cycle before its turn started",
           });
           if (completedOwnRow(completed, row.id)) {
-            forgetSession(row.worker_key);
+            await closeAndForgetSession(row.worker_key, row, "drainInterrupts pending close timed out");
             recordInterrupt(row, row.worker_key);
             consume();
             pending += 1;
@@ -394,7 +491,7 @@ export function createSessionDrains(deps) {
           error: "card left its claim cycle; no live turn to interrupt",
         });
         if (completedOwnRow(completed, row.id)) {
-          forgetSession(row.worker_key);
+          await closeAndForgetSession(row.worker_key, row, "drainInterrupts unmatched close timed out");
           recordInterrupt(row, row.worker_key);
           consume();
           interrupted += 1;
