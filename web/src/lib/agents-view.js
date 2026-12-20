@@ -192,7 +192,10 @@ export function buildRosterRows(roster, summaryEntries, options = {}) {
     const durationValue = hasWindowData ? formatSummaryDuration(entry?.duration_ms) : null;
 
     // Redline R4: cost is claude-only; non-claude or missing stays null (never 0).
-    const isClaude = (entry?.owner_kind ?? agent.platform) === COST_REPORTING_PLATFORM && agent.platform === COST_REPORTING_PLATFORM;
+    // Trust the matched summary entry's own `owner_kind` when present so a role
+    // whose 7d summary came from claude still reports its claude cost while
+    // actively running a card on another platform.
+    const isClaude = (entry?.owner_kind ?? agent.platform) === COST_REPORTING_PLATFORM;
     const costValue = hasWindowData && isClaude ? formatUsd(entry?.cost_usd) : null;
     const costMissingKey = hasWindowData ? notReportedReason : emptyReason;
 

@@ -134,6 +134,24 @@ describe("web/agents-view — 5-metric strip projection (P2 contract)", () => {
     assert.equal(formatUsd(2.874), "$2.87");
   });
 
+  it("still shows claude summary cost when the role's active claim is on another platform", () => {
+    const roster = [{ name: "jobs", platform: "antigravity", presence: "running", activeTask: { identifier: "TD-5", title: "Work" } }];
+    const entries = [
+      {
+        role: "jobs",
+        owner_kind: "claude",
+        turns: 42,
+        outcomes: { completed: 39, failed: 3, interrupted: 0 },
+        duration_ms: { p50: 240_000, p90: 1_080_000 },
+        cost_usd: 2.87,
+        last_active_at: "2026-12-08T03:48:00Z",
+        running_tasks: [],
+      },
+    ];
+    const [row] = buildRosterRows(roster, entries, { now: NOW });
+    assert.equal(row.metrics.cost.value, "$2.87");
+  });
+
   it("matches summary entries case-insensitively with exact platform preferred", () => {
     const entries = [
       { role: "Linus", owner_kind: "antigravity", turns: 3 },

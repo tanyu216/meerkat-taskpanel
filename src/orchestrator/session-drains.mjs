@@ -70,11 +70,17 @@ import { appendWorkerTurn, roundOf } from "./worker-session.mjs";
 
 export const INTERRUPT_SETTLE_MS = 10_000;
 
-/** A bounded wait; the pool's drain clock must never hang on an adapter. */
-function boundedWait(ms) {
-  return new Promise((resolveWait) => {
-    const timer = setTimeout(resolveWait, ms);
-    timer.unref?.();
+/**
+ * Race `promise` against a bounded timeout, clearing the timer on settlement so
+ * the event loop stays alive until the race finishes and never leaks past it.
+ */
+function raceBounded(promise, ms, onTimeout = () => undefined) {
+  let timer = null;
+  const timeout = new Promise((resolveTimeout) => {
+    timer = setTimeout(() => resolveTimeout(onTimeout()), ms);
+  });
+  return Promise.race([Promise.resolve(promise), timeout]).finally(() => {
+    if (timer !== null) clearTimeout(timer);
   });
 }
 
@@ -245,15 +251,16 @@ export function createSessionDrains(deps) {
     const TIMEOUT_SENTINEL = Symbol("close_timeout");
     const budgetMs = resolveSettleMs();
     let closeError = null;
-    const outcome = await Promise.race([
+    const outcome = await raceBounded(
       Promise.resolve()
         .then(() => closeEntry(entry, { dropSession, analytics }))
         .catch((err) => {
           closeError = err;
           return { ok: false, leaked: true, error: err?.message ?? String(err) };
         }),
-      boundedWait(budgetMs).then(() => TIMEOUT_SENTINEL),
-    ]);
+      budgetMs,
+      () => TIMEOUT_SENTINEL,
+    );
     if (outcome === TIMEOUT_SENTINEL) {
       if (typeof markEntryLeaked === "function") {
         markEntryLeaked(entry, { dropSession, reason });
@@ -294,10 +301,7 @@ export function createSessionDrains(deps) {
     markRowInterrupted(row);
     entry.interrupted = true;
     if (entry.handle?.capabilities !== undefined && entry.handle?.capabilities !== null) {
-      const intr = await Promise.race([
-        invokeInterrupt(entry.handle),
-        boundedWait(settleMs).then(() => null),
-      ]);
+      const intr = await raceBounded(invokeInterrupt(entry.handle), settleMs, () => null);
       if (intr !== null && intr.supported === false) {
         log(
           `session: ${row.card} adapter (${entry.handle.actorKind ?? UNKNOWN_VALUE}) does not declare interrupt capability — closing session directly`,
@@ -305,12 +309,12 @@ export function createSessionDrains(deps) {
         );
       }
     } else if (typeof entry.handle?.interrupt === "function") {
-      await Promise.race([
+      await raceBounded(
         Promise.resolve()
           .then(() => entry.handle.interrupt())
           .catch(() => {}),
-        boundedWait(settleMs),
-      ]);
+        settleMs,
+      );
     }
     const completed = completeCards(stateDir, [row.id], {
       ...dispatchFenceOf(row),
@@ -880,7 +884,7 @@ export function createSessionDrains(deps) {
             body: hydrated.body,
           });
 
-          const outcome = await Promise.race([
+          const outcome = await raceBounded(
             invokeSupplement(matched.handle, {
               id: hydrated.supplement_id,
               seq: hydrated.seq,
@@ -888,14 +892,15 @@ export function createSessionDrains(deps) {
               body: hydrated.body,
               author: hydrated.author_name,
             }),
-            boundedWait(supplementInvokeTimeoutMs).then(() => ({
+            supplementInvokeTimeoutMs,
+            () => ({
               ok: false,
               supported: true,
               retryable: false,
               reason: SUPPLEMENT_FAILURE_REASON.TIMEOUT,
               error: `supplement delivery timed out after ${supplementInvokeTimeoutMs}ms`,
-            })),
-          ]);
+            }),
+          );
 
           if (outcome.ok === true) {
             // Persist delivered guidance into bounded replay transcript so a crash

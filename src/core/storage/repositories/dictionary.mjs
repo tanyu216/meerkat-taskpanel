@@ -82,7 +82,7 @@ const AGGREGATED_KIND = `(
           -- reading an agent as a person only costs a badge.
           -- Next, concrete agent platforms beat the generic 'agent' routing marker
           -- (ADR 0052) so an active claim's platform is not shadowed by assignee_kind='agent'.
-          ORDER BY ts DESC, (kind = 'human') DESC, (kind = 'agent') ASC, kind ASC
+          ORDER BY ts DESC, (kind = 'human') DESC, CASE kind WHEN 'agent' THEN 1 ELSE 0 END ASC, kind ASC
           LIMIT 1
         ) AS ref
       ) AS kind`;
