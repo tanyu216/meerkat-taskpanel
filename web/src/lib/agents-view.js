@@ -17,7 +17,7 @@
  * Pure: no Vue, no DOM, no I/O.
  */
 
-import { isAgentKind, platformForActor, platformOfKind } from "./actor-kind.js";
+import { displayActorOf, isAgentKind, platformForActor, platformOfKind } from "./actor-kind.js";
 import { SESSION_STATUS, STATUS } from "./board-enums.js";
 import { identifierText } from "./identifier.js";
 import { formatDuration } from "./session-telemetry.js";
@@ -72,8 +72,8 @@ export function deriveAgentRoster(state = {}) {
   const busyByName = new Map();
   for (const task of reading) {
     if (task?.status !== STATUS.IN_PROGRESS && task?.status !== STATUS.IN_REVIEW) continue;
-    const name = task?.assignee?.display_name;
-    if (typeof name !== "string" || name === "" || busyByName.has(name)) continue;
+    const name = displayActorOf(task).name;
+    if (name === "" || busyByName.has(name)) continue;
     busyByName.set(name, {
       identifier: typeof task.identifier === "string" ? task.identifier : "",
       title: typeof task.title === "string" ? task.title : "",
@@ -427,7 +427,7 @@ export function buildAgentsPulse(roster, summaryEntries, inboxTasks = [], meta =
   let queued = 0;
   let liveSessions = 0;
   for (const task of tasks) {
-    if (!isAgentKind(task?.assignee?.kind)) continue;
+    if (!displayActorOf(task).isAgent) continue;
     if (task?.live_session === true) liveSessions += 1;
     if (task?.status === STATUS.IN_PROGRESS) inProgress += 1;
     else if (task?.status === STATUS.IN_REVIEW) inReview += 1;

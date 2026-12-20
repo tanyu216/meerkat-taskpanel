@@ -356,25 +356,28 @@
     order: 1;
     width: auto;
   }
-  .td-activity-sentence {
+  .td-activity-line > .td-actor-badge {
     order: 2;
   }
-  .td-activity-burst-count {
+  .td-activity-sentence {
     order: 3;
   }
+  .td-activity-burst-count {
+    order: 4;
+  }
   .td-activity-at {
-    order: 3;
+    order: 4;
     width: auto;
     margin-left: auto;
   }
   .td-activity-open {
-    order: 4;
-  }
-  .td-activity-detail {
     order: 5;
   }
-  .td-activity-task {
+  .td-activity-detail {
     order: 6;
+  }
+  .td-activity-task {
+    order: 7;
     flex-basis: 100%;
     padding-left: 10px;
   }

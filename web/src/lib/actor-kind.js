@@ -167,3 +167,87 @@ export function platformForActor(displayName, kind) {
   const key = typeof displayName === "string" ? displayName.trim().toLowerCase() : "";
   return DESIGN_PLATFORM_SET.has(key) ? key : null;
 }
+
+/**
+ * Extract a non-empty actor wire object (`{ id, display_name, kind }`), or `null`.
+ *
+ * @param {unknown} value
+ * @returns {{ id?: string, display_name?: string, kind?: string|null } | null}
+ */
+function nonEmptyActor(value) {
+  if (!value || typeof value !== "object") return null;
+  const name = typeof value.display_name === "string" ? value.display_name.trim() : "";
+  const id = typeof value.id === "string" ? value.id.trim() : "";
+  return name !== "" || id !== "" ? value : null;
+}
+
+/** @param {{ id?: string, display_name?: string } | null} actor */
+function actorDisplayName(actor) {
+  if (!actor) return "";
+  if (typeof actor.display_name === "string" && actor.display_name.trim() !== "") {
+    return actor.display_name;
+  }
+  return typeof actor.id === "string" ? actor.id : "";
+}
+
+/**
+ * Resolve the effective display actor for a task card: prefer `claimed_by_actor`
+ * when claimed (carrying its claim-time agent platform), and fall back to
+ * `assignee` when unclaimed.
+ *
+ * Single source of truth across Board cards, List view, Waiting view, Agents
+ * view, and Review summaries so every surface agrees on who is currently
+ * holding a card.
+ *
+ * @param {object|null|undefined} task
+ * @returns {{
+ *   actor: { id?: string, display_name?: string, kind?: string|null } | null,
+ *   name: string,
+ *   kind: string | null,
+ *   kindLabel: "agent" | "human",
+ *   badge: null | { platform: string | null },
+ *   isAgent: boolean,
+ *   claimed: boolean,
+ *   assigneeName: string,
+ * }}
+ */
+export function displayActorOf(task) {
+  const claimedActor = nonEmptyActor(task?.claimed_by_actor);
+  const assigneeActor = nonEmptyActor(task?.assignee);
+  const claimed = claimedActor !== null;
+  const actor = claimed ? claimedActor : assigneeActor;
+  const name = actorDisplayName(actor);
+  const kind = typeof actor?.kind === "string" && actor.kind.trim() !== "" ? actor.kind.trim() : null;
+  const badge = cardBadgeOf(kind);
+  return {
+    actor,
+    name,
+    kind,
+    kindLabel: kindLabel(kind),
+    badge,
+    isAgent: badge !== null,
+    claimed,
+    assigneeName: actorDisplayName(assigneeActor),
+  };
+}
+
+/**
+ * Native `title` tooltip preserving claimer / original assignee provenance for
+ * scrollable card and list cells (TP-0787: native `title`, never CSS `.tooltip`).
+ *
+ * @param {ReturnType<typeof displayActorOf>|null|undefined} display
+ * @param {(key: string, ...args: unknown[]) => string} t
+ * @returns {string}
+ */
+export function ownerTooltipText(display, t) {
+  if (!display || !display.name) return "";
+  const label = display.badge?.platform ? `${display.name} (${display.badge.platform})` : display.name;
+  if (display.claimed) {
+    const claimedText = t("owner.claimedBy", label);
+    if (display.assigneeName && display.assigneeName !== display.name) {
+      return `${claimedText} · ${t("owner.originallyAssigned", display.assigneeName)}`;
+    }
+    return claimedText;
+  }
+  return t("owner.assignedTo", label);
+}

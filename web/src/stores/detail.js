@@ -26,6 +26,7 @@ import {
   createSupplement,
   dependsCandidates,
   detailDepends,
+  displayActorOf,
   isAgentKind,
   kindLabel,
   labelRoster,
@@ -175,6 +176,15 @@ export function createDetailStore() {
   const isAgent = computed(() => isAgentKind(task.value?.assignee?.kind));
   const assigneeKind = computed(() => kindLabel(task.value?.assignee?.kind));
   const assigneeBadge = computed(() => cardBadgeOf(task.value?.assignee?.kind));
+  const claimedBy = computed(() => {
+    const display = displayActorOf(task.value);
+    if (!display.claimed) return null;
+    return {
+      name: display.name,
+      kind: display.kindLabel,
+      badge: display.badge,
+    };
+  });
   const platform = computed(() => platformOfKind(task.value?.assignee?.kind) ?? platformOf(assigneeName.value));
   const projectLabel = computed(() => board.projects.find((p) => p.id === task.value?.project_id)?.name ?? "");
 
@@ -205,6 +215,7 @@ export function createDetailStore() {
       id: row.id,
       actor: row.actor_id ?? "—",
       agent: isAgentKind(row.actor_kind),
+      actorKind: kindLabel(row.actor_kind),
       line: activityLine(row),
       stamp: relativeTime(row.created_at),
     })),
@@ -219,6 +230,7 @@ export function createDetailStore() {
         name,
         initials: initial(name),
         agent: isAgentKind(row.author_kind),
+        actorKind: kindLabel(row.author_kind),
         label: authorLabel(row.author_kind),
         decision,
         stamp: relativeTime(row.created_at),
@@ -804,6 +816,7 @@ export function createDetailStore() {
     isAgent,
     assigneeKind,
     assigneeBadge,
+    claimedBy,
     platform,
     projectLabel,
     comments,

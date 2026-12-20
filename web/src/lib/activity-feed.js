@@ -389,6 +389,7 @@ export function foldBursts(rows, windowMs = BURST_WINDOW_MS) {
       previous === undefined ||
       !foldable(row) ||
       previous.actor !== row.actor ||
+      previous.actorKind !== row.actorKind ||
       previous.taskId !== row.taskId ||
       !foldable(members.at(-1)) ||
       distance(members.at(-1).at, row.at) > windowMs;
@@ -418,6 +419,7 @@ function mergeSelfClaims(rows, windowMs) {
       row.event === "created" &&
       newer.event === "claimed" &&
       newer.actor === row.actor &&
+      newer.actorKind === row.actorKind &&
       newer.taskId === row.taskId &&
       distance(newer.at, row.at) <= windowMs
     ) {

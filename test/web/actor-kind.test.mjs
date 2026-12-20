@@ -20,9 +20,11 @@ import {
   DESIGN_PLATFORMS,
   authorLabel,
   cardBadgeOf,
+  displayActorOf,
   isAgentKind,
   isSystemKind,
   kindLabel,
+  ownerTooltipText,
   platformForActor,
   platformOfKind,
 } from "../../web/src/lib/actor-kind.js";
@@ -116,5 +118,125 @@ describe("platformForActor", () => {
   it("never gives a human a platform, even one named after a platform", () => {
     assert.equal(platformForActor("cursor", "human"), null);
     assert.equal(platformForActor("linus", ""), null);
+  });
+});
+
+describe("displayActorOf — prefers claimed_by_actor over assignee", () => {
+  it("returns claimed_by_actor with its claim-time platform when claimed", () => {
+    const task = {
+      assignee: { id: "a1", display_name: "Developer", kind: "agent" },
+      claimed_by_actor: { id: "a2", display_name: "linus", kind: "antigravity" },
+    };
+    assert.deepEqual(displayActorOf(task), {
+      actor: task.claimed_by_actor,
+      name: "linus",
+      kind: "antigravity",
+      kindLabel: "agent",
+      badge: { platform: "antigravity" },
+      isAgent: true,
+      claimed: true,
+      assigneeName: "Developer",
+    });
+  });
+
+  it("reads a human claimer as human with no agent badge even when assignee was an agent", () => {
+    const task = {
+      assignee: { id: "a1", display_name: "Developer", kind: "claude" },
+      claimed_by_actor: { id: "h1", display_name: "Terry", kind: "human" },
+    };
+    const info = displayActorOf(task);
+    assert.equal(info.claimed, true);
+    assert.equal(info.name, "Terry");
+    assert.equal(info.kindLabel, "human");
+    assert.equal(info.isAgent, false);
+    assert.equal(info.badge, null);
+    assert.equal(info.assigneeName, "Developer");
+  });
+
+  it("falls back to assignee when unclaimed or claimed_by_actor is null", () => {
+    const task = {
+      assignee: { id: "a1", display_name: "Developer", kind: "codex" },
+      claimed_by_actor: null,
+    };
+    assert.deepEqual(displayActorOf(task), {
+      actor: task.assignee,
+      name: "Developer",
+      kind: "codex",
+      kindLabel: "agent",
+      badge: { platform: "codex" },
+      isAgent: true,
+      claimed: false,
+      assigneeName: "Developer",
+    });
+  });
+
+  it("handles generic agent kind, human assignee, and nullish tasks safely", () => {
+    const generic = displayActorOf({ assignee: { id: "a4", display_name: "assistant", kind: "agent" } });
+    assert.equal(generic.claimed, false);
+    assert.equal(generic.isAgent, true);
+    assert.deepEqual(generic.badge, { platform: null });
+
+    const human = displayActorOf({ assignee: { id: "h1", display_name: "Terry", kind: "human" } });
+    assert.equal(human.claimed, false);
+    assert.equal(human.isAgent, false);
+    assert.equal(human.badge, null);
+    assert.equal(human.kindLabel, "human");
+
+    const empty = displayActorOf(null);
+    assert.equal(empty.name, "");
+    assert.equal(empty.claimed, false);
+    assert.equal(empty.isAgent, false);
+    assert.equal(empty.badge, null);
+    assert.equal(empty.kindLabel, "human");
+    assert.equal(empty.assigneeName, "");
+  });
+});
+
+describe("ownerTooltipText — preserves claimer and original assignee provenance", () => {
+  const EN = {
+    "owner.claimedBy": "Claimed by %s",
+    "owner.assignedTo": "Assigned to %s",
+    "owner.originallyAssigned": "Assigned to %s",
+  };
+  const ZH = {
+    "owner.claimedBy": "认领者：%s",
+    "owner.assignedTo": "指派给：%s",
+    "owner.originallyAssigned": "原指派：%s",
+  };
+  const makeT = (table) => (key, ...args) => {
+    let out = table[key] ?? key;
+    for (const arg of args) out = out.replace("%s", String(arg));
+    return out;
+  };
+  const tEn = makeT(EN);
+  const tZh = makeT(ZH);
+
+  it("shows claimer + platform and omits duplicate assignee when names match", () => {
+    const display = displayActorOf({
+      assignee: { display_name: "Developer", kind: "agent" },
+      claimed_by_actor: { display_name: "Developer", kind: "antigravity" },
+    });
+    assert.equal(ownerTooltipText(display, tEn), "Claimed by Developer (antigravity)");
+    assert.equal(ownerTooltipText(display, tZh), "认领者：Developer (antigravity)");
+  });
+
+  it("includes original assignee provenance when claimer differs from assignee", () => {
+    const display = displayActorOf({
+      assignee: { display_name: "Developer", kind: "agent" },
+      claimed_by_actor: { display_name: "linus", kind: "claude" },
+    });
+    assert.equal(ownerTooltipText(display, tEn), "Claimed by linus (claude) · Assigned to Developer");
+    assert.equal(ownerTooltipText(display, tZh), "认领者：linus (claude) · 原指派：Developer");
+  });
+
+  it("shows assigned provenance when unclaimed and empty string when unassigned", () => {
+    const agent = displayActorOf({ assignee: { display_name: "jobs", kind: "codex" } });
+    assert.equal(ownerTooltipText(agent, tEn), "Assigned to jobs (codex)");
+    assert.equal(ownerTooltipText(agent, tZh), "指派给：jobs (codex)");
+
+    const human = displayActorOf({ assignee: { display_name: "Terry", kind: "human" } });
+    assert.equal(ownerTooltipText(human, tEn), "Assigned to Terry");
+
+    assert.equal(ownerTooltipText(displayActorOf(null), tEn), "");
   });
 });

@@ -235,6 +235,40 @@ describe("web/review — the Acceptance tab's review rounds", () => {
     assert.deepEqual(reviewRoundsFor(card, undefined), []);
   });
 
+  it("prefers claimed_by_actor over assignee on review round rows (TP-0844)", () => {
+    const claimedReview = {
+      id: "r1",
+      identifier: "PROJ-10",
+      kind: "review",
+      role: "review",
+      status: "in_progress",
+      review_of_id: "card-1",
+      review_of: "PROJ-1",
+      review_round: 1,
+      assignee: { display_name: "Reviewer", kind: "agent" },
+      claimed_by_actor: { display_name: "turing", kind: "claude" },
+    };
+    const unclaimedReview = {
+      id: "r2",
+      identifier: "PROJ-11",
+      kind: "review",
+      role: "review",
+      status: "todo",
+      review_of_id: "card-1",
+      review_of: "PROJ-1",
+      review_round: 2,
+      assignee: { display_name: "Reviewer", kind: "agent" },
+      claimed_by_actor: null,
+    };
+    assert.deepEqual(
+      reviewRoundsFor(card, [claimedReview, unclaimedReview]).map((row) => [row.identifier, row.assignee]),
+      [
+        ["PROJ-10", "turing"],
+        ["PROJ-11", "Reviewer"],
+      ],
+    );
+  });
+
   it("names its section in both languages", () => {
     for (const key of ["drawer.acceptance.reviews"]) {
       assert.ok(EXTRA.en[key], `en is missing ${key}`);
