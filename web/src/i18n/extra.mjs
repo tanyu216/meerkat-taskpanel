@@ -482,6 +482,11 @@ export const EXTRA = {
     "routing.rule.labelsLabel": "Labels",
     "routing.rule.allLabels": "All labels",
     "routing.rule.noLabels": "No labels on board yet",
+    // TP-0844 — claimed-actor provenance tooltips and read-only drawer property row.
+    "owner.claimedBy": "Claimed by %s",
+    "owner.assignedTo": "Assigned to %s",
+    "owner.originallyAssigned": "Assigned to %s",
+    "prop.claimedBy": "Claimed by",
   },
   zh: {
     "access.token.placeholder": "保存时将重新生成 access token",
@@ -816,5 +821,10 @@ export const EXTRA = {
     "routing.rule.labelsLabel": "标签",
     "routing.rule.allLabels": "全部标签",
     "routing.rule.noLabels": "看板暂无标签",
+    // TP-0844 — 认领者/原指派溯源提示与抽屉只读认领者属性行。
+    "owner.claimedBy": "认领者：%s",
+    "owner.assignedTo": "指派给：%s",
+    "owner.originallyAssigned": "原指派：%s",
+    "prop.claimedBy": "认领者",
   },
 };

@@ -275,3 +275,70 @@ describe("web/detail — structured stall projection (TP-0823)", () => {
     assert.equal(store.stallCommand.value, "cd /repo/app && git status");
   });
 });
+
+describe("web/detail — claimedBy property & Activity tab actorKind projection (TP-0844)", () => {
+  it("projects read-only claimedBy (with platform badge) separately from editable assignee", () => {
+    const store = createDetailStore();
+
+    setDetail(makeTask({ claimed_by_actor: null }));
+    assert.equal(store.claimedBy.value, null);
+    assert.equal(store.assigneeName.value, "Alice");
+    assert.deepEqual(store.assigneeBadge.value, { platform: "claude" });
+
+    setDetail(
+      makeTask({
+        status: "in_progress",
+        assignee: { id: "a-1", display_name: "Developer", kind: "agent" },
+        claimed_by_actor: { id: "a-2", display_name: "linus", kind: "antigravity" },
+      }),
+    );
+    assert.deepEqual(store.claimedBy.value, {
+      name: "linus",
+      kind: "agent",
+      badge: { platform: "antigravity" },
+    });
+    assert.equal(store.assigneeName.value, "Developer");
+    assert.deepEqual(store.assigneeBadge.value, { platform: null });
+
+    setDetail(
+      makeTask({
+        status: "in_progress",
+        claimed_by_actor: { id: "h-1", display_name: "Terry", kind: "human" },
+      }),
+    );
+    assert.deepEqual(store.claimedBy.value, {
+      name: "Terry",
+      kind: "human",
+      badge: null,
+    });
+  });
+
+  it("projects actorKind (agent | human) for all drawer activity rows and comments", () => {
+    const store = createDetailStore();
+    setDetail(makeTask(), {
+      activities: [
+        { id: "act-1", actor_id: "Developer", actor_kind: "antigravity", event: "task_claimed", changes: {}, created_at: "2026-12-01T10:02:00.000Z" },
+        { id: "act-2", actor_id: "Terry", actor_kind: "human", event: "task_created", changes: {}, created_at: "2026-12-01T10:00:00.000Z" },
+      ],
+      comments: [
+        { id: "c-1", author_id: "Developer", author_kind: "claude", kind: "decision", body: "Decided", created_at: "2026-12-01T10:03:00.000Z" },
+        { id: "c-2", author_id: "Terry", author_kind: "human", kind: "note", body: "Looks good", created_at: "2026-12-01T10:01:00.000Z" },
+      ],
+    });
+
+    assert.deepEqual(
+      store.activityRows.value.map((r) => [r.id, r.actorKind]),
+      [
+        ["act-1", "agent"],
+        ["act-2", "human"],
+      ],
+    );
+    assert.deepEqual(
+      store.commentRows.value.map((r) => [r.id, r.actorKind, r.label, r.decision]),
+      [
+        ["c-1", "agent", "agent", true],
+        ["c-2", "human", "human", false],
+      ],
+    );
+  });
+});

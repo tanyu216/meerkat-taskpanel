@@ -449,4 +449,49 @@ describe("web/agents-view — 7d fleet pulse strip projection", () => {
     assert.equal(pulse.cost.value, null);
     assert.equal(pulse.cost.rangeText, null);
   });
+
+  it("derives roster presence and workload from claimed_by_actor when claimed (TP-0844)", () => {
+    const assignees = [
+      { display_name: "Developer", kind: "claude" },
+      { display_name: "linus", kind: "codex" },
+    ];
+    const tasks = [
+      {
+        identifier: "TP-100",
+        title: "Claimed by linus",
+        status: "in_progress",
+        assignee: { display_name: "Developer", kind: "agent" },
+        claimed_by_actor: { display_name: "linus", kind: "codex" },
+      },
+      {
+        identifier: "TP-101",
+        title: "Human-assigned but claimed by agent",
+        status: "in_review",
+        assignee: { display_name: "Terry", kind: "human" },
+        claimed_by_actor: { display_name: "Developer", kind: "antigravity" },
+      },
+      {
+        identifier: "TP-102",
+        title: "Agent-assigned but claimed by human",
+        status: "in_progress",
+        assignee: { display_name: "Developer", kind: "agent" },
+        claimed_by_actor: { display_name: "Terry", kind: "human" },
+      },
+    ];
+
+    const roster = deriveAgentRoster({ assignees, tasks, activeTasks: tasks, activeLoaded: true });
+    assert.deepEqual(
+      roster.map((r) => [r.name, r.presence, r.activeTask?.identifier ?? null]),
+      [
+        ["Developer", "running", "TP-101"],
+        ["linus", "running", "TP-100"],
+      ],
+    );
+
+    const pulse = buildAgentsPulse(roster, [], tasks, { window: "7d" });
+    // TP-100 (in_progress, agent claimer) + TP-101 (in_review, agent claimer); TP-102 is human-claimed so excluded.
+    assert.equal(pulse.workload.inProgress, 1);
+    assert.equal(pulse.workload.inReview, 1);
+    assert.equal(pulse.workload.total, 2);
+  });
 });

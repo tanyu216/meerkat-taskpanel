@@ -126,6 +126,7 @@ function fixture(projectId, status, overrides = {}) {
     status_changed_at: overrides.status_changed_at ?? "2026-10-01T00:00:00Z",
     meta: overrides.meta ?? {},
     assignee: overrides.assignee ?? { id: "a1", display_name: "linus", kind: "agent" },
+    claimed_by_actor: overrides.claimed_by_actor ?? null,
     reporter: { id: "h1", display_name: "Terry", kind: "human" },
     version: 1,
     created_at: "2026-10-01T00:00:00Z",
@@ -294,10 +295,18 @@ export function fixtureApi() {
     // The Relations tab must list it beside the current increment, with the same
     // identifier/title/status row — never a kind- or round-specific renderer.
     fixture("p1", "todo", { identifier: "TD-4", title: "Polish the empty states", priority: "medium", labels: ["ui"], assignee: AGENT.codex, meta: { evolution_of: "TD-EVO", plan_round: "1" } }),
-    // TP-0260 — the one card with a genuinely live session (the fixture serves
-    // `live_session: true`), so the Live badge has one render; the harness's
-    // control endpoint closes it and the SSE leg expects the badge to leave.
-    fixture("p1", "in_progress", { identifier: "TD-5", title: "Fix the renderer", priority: "urgent", labels: ["bug", "ui"], assignee: AGENT.codex, live_session: true }),
+    // TP-0260 / TP-0844 — the one card with a genuinely live session (`live_session: true`)
+    // AND a concrete claimer (`claimed_by_actor.kind = "antigravity"` over `assignee.kind = "codex"`),
+    // proving Board, List and Drawer prefer `claimed_by_actor` while preserving editable `assignee`.
+    fixture("p1", "in_progress", {
+      identifier: "TD-5",
+      title: "Fix the renderer",
+      priority: "urgent",
+      labels: ["bug", "ui"],
+      assignee: AGENT.codex,
+      claimed_by_actor: { id: "a2", display_name: "jobs", kind: "antigravity" },
+      live_session: true,
+    }),
     // The evolution container's one current-increment card. It is an ordinary
     // `task`, so the drawer's Children group is proven to be **data-driven**:
     // a card with descendants renders the group whatever its kind, and the
@@ -2458,6 +2467,29 @@ export async function run() {
       humanBadge !== undefined && humanBadge.hidden === true && humanBadge.text === "" && humanBadge.platform === null,
       `the human card's badge is ${JSON.stringify(humanBadge)}, expected hidden, empty and platformless`,
     );
+    // TP-0844 — claimed card TD-5 prefers `claimed_by_actor` (`antigravity`) over `assignee` (`codex`),
+    // renders `.td-card-owner-claimed` and keeps claimer provenance in native `title`.
+    const claimedCardCheck = await page.evaluate(() => {
+      const card = document.querySelector('[data-card][data-identifier="TD-5"]');
+      const owner = card?.querySelector(".td-card-owner");
+      const badge = card?.querySelector("[data-card-agent-badge]");
+      const role = card?.querySelector("[data-card-agent-role]");
+      return {
+        platform: badge?.getAttribute("data-agent-platform") ?? null,
+        badgeText: badge?.textContent?.trim() ?? null,
+        roleText: role?.textContent?.trim() ?? null,
+        claimedClass: owner?.classList.contains("td-card-owner-claimed") ?? false,
+        title: owner?.getAttribute("title") ?? "",
+      };
+    });
+    cardBadgeCheck(
+      claimedCardCheck.platform === "antigravity" &&
+        claimedCardCheck.badgeText === "antigravity" &&
+        claimedCardCheck.roleText === "jobs" &&
+        claimedCardCheck.claimedClass === true &&
+        claimedCardCheck.title.includes("jobs (antigravity)"),
+      `TP-0844: claimed card TD-5 owner reads ${JSON.stringify(claimedCardCheck)}, expected antigravity/jobs with claimed border and title`,
+    );
 
     /* TP-0260 — the live-session badge (`live_session`, a derived wire field).
      *
@@ -2858,6 +2890,38 @@ export async function run() {
       `list view TD-9 stall badge reads label=${JSON.stringify(listStall.td9Label)} title=${JSON.stringify(listStall.td9Title)}`,
     );
     stallCheck(!listStall.td6HasBadge, "list view clean row TD-6 rendered a [data-list-stall] badge");
+
+    // TP-0844 — list view prefers claimed_by_actor + platform badge and syncs `<template data-list-row-template>`.
+    const listClaimed = await page.evaluate(() => {
+      const td5 = [...document.querySelectorAll("[data-list-rows] [data-list-row]")].find(
+        (el) => el.getAttribute("data-identifier") === "TD-5",
+      );
+      const cell = td5?.querySelector("[data-list-assignee]");
+      const badge = cell?.querySelector("[data-agent-platform]");
+      const name = cell?.querySelector(".td-list-owner-name");
+      const tpl = document.querySelector("template[data-list-row-template]");
+      const tplRoot = tpl?.content?.childElementCount ? tpl.content : tpl;
+      const tplCell = tplRoot?.querySelector("[data-list-assignee]") ?? null;
+      return {
+        platform: badge?.getAttribute("data-agent-platform") ?? null,
+        badgeText: badge?.textContent?.trim() ?? null,
+        nameText: name?.textContent?.trim() ?? null,
+        claimedClass: cell?.classList.contains("td-list-owner-claimed") ?? false,
+        title: cell?.getAttribute("title") ?? "",
+        templateHasOwner: Boolean(tplCell?.classList.contains("td-list-owner")),
+        templateHasName: Boolean(tplCell?.querySelector(".td-list-owner-name")),
+      };
+    });
+    cardBadgeCheck(
+      listClaimed.platform === "antigravity" &&
+        listClaimed.badgeText === "antigravity" &&
+        listClaimed.nameText === "jobs" &&
+        listClaimed.claimedClass === true &&
+        listClaimed.title.includes("jobs (antigravity)") &&
+        listClaimed.templateHasOwner === true &&
+        listClaimed.templateHasName === true,
+      `TP-0844: list view claimed owner reads ${JSON.stringify(listClaimed)}, expected antigravity/jobs + synced row template`,
+    );
 
     /* TP-0094 — the list is a **server-paged** reading of its own.
      *
@@ -6833,6 +6897,54 @@ export async function run() {
       humanSnapshot.present === false,
       `the human card's drawer badge reads ${JSON.stringify(humanSnapshot)}, expected no [data-detail-assignee-platform]`,
     );
+    // TP-0844 — claimed card TD-5 shows editable Assignee (`codex`) alongside read-only Claimed by (`antigravity`);
+    // unclaimed card TD-15 omits Claimed by; Activity tab renders `.td-actor-badge` on comments & activity rows.
+    const readDrawerClaimedAndActivity = async (identifier) => {
+      await page.click(`[data-card][data-identifier="${identifier}"] [data-card-title]`);
+      await page.waitForTimeout(400);
+      const reading = await page.evaluate(async () => {
+        const drawer = document.querySelector("[data-detail-drawer]");
+        const claimed = drawer?.querySelector("[data-detail-claimed]");
+        const claimedBadge = claimed?.querySelector("[data-detail-claimed-platform]");
+        const assigneeBadge = drawer?.querySelector("[data-detail-assignee-platform]");
+        drawer?.querySelector('[data-detail-tab="activity"]')?.click();
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        const comments = [...(drawer?.querySelectorAll("[data-detail-comments] .td-comment") ?? [])];
+        const activities = [...(drawer?.querySelectorAll("[data-detail-activity] [data-activity-row]") ?? [])];
+        return {
+          assigneePlatform: assigneeBadge?.getAttribute("data-agent-platform") ?? null,
+          claimedPresent: claimed !== null,
+          claimedName: claimed?.querySelector("[data-detail-claimed-label]")?.textContent?.trim() ?? null,
+          claimedPlatform: claimedBadge?.getAttribute("data-agent-platform") ?? null,
+          claimedBadgeText: claimedBadge?.textContent?.trim() ?? null,
+          commentsCount: comments.length,
+          commentsWithBadge: comments.filter((c) => c.querySelector(".td-comment-meta .td-actor-badge") !== null).length,
+          activitiesCount: activities.length,
+          activitiesWithBadge: activities.filter((a) => a.querySelector(".td-actor-badge") !== null).length,
+        };
+      });
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(250);
+      return reading;
+    };
+    const claimedDrawer = await readDrawerClaimedAndActivity("TD-5");
+    drawerBadgeCheck(
+      claimedDrawer.assigneePlatform === "codex" &&
+        claimedDrawer.claimedPresent === true &&
+        claimedDrawer.claimedName === "jobs" &&
+        claimedDrawer.claimedPlatform === "antigravity" &&
+        claimedDrawer.claimedBadgeText === "antigravity",
+      `TP-0844: TD-5 drawer Claimed by reads ${JSON.stringify(claimedDrawer)}, expected assignee=codex & claimed=jobs/antigravity`,
+    );
+    const unclaimedDrawer = await readDrawerClaimedAndActivity("TD-1");
+    drawerBadgeCheck(
+      unclaimedDrawer.claimedPresent === false &&
+        unclaimedDrawer.commentsCount > 0 &&
+        unclaimedDrawer.commentsWithBadge === unclaimedDrawer.commentsCount &&
+        unclaimedDrawer.activitiesCount > 0 &&
+        unclaimedDrawer.activitiesWithBadge === unclaimedDrawer.activitiesCount,
+      `TP-0844: TD-1 drawer Claimed by / Activity tab badges read ${JSON.stringify(unclaimedDrawer)}`,
+    );
 
     // --- R12 · the filters bar's one line, and the board's equal-height chain ---
     //
@@ -8536,6 +8648,7 @@ export async function run() {
         incompleteRows: rows.filter(
           (row) =>
             row.querySelectorAll(":scope [data-activity-line] > [data-activity-actor]").length !== 1 ||
+            row.querySelectorAll(":scope [data-activity-line] > .td-actor-badge").length !== 1 ||
             row.querySelectorAll(":scope [data-activity-sentence]").length !== 1 ||
             row.querySelectorAll(":scope [data-activity-task]").length !== 1 ||
             row.querySelectorAll(":scope [data-activity-task-id]").length !== 1 ||
@@ -9116,6 +9229,21 @@ export async function run() {
       });
       if (overflow.scrollWidth > overflow.clientWidth + 1) {
         b26ViewportFailures.push(`activity view overflows at ${width}: ${overflow.scrollWidth} > ${overflow.clientWidth}`);
+      }
+      if (width <= 760) {
+        const orderCheck = await page.evaluate(() => {
+          const line = document.querySelector("[data-activity-view] [data-activity-row] [data-activity-line]");
+          if (!line) return null;
+          const ord = (sel) => Number(getComputedStyle(line.querySelector(sel)).order);
+          return {
+            actor: ord("[data-activity-actor]"),
+            badge: ord(".td-actor-badge"),
+            sentence: ord("[data-activity-sentence]"),
+          };
+        });
+        if (!orderCheck || !(orderCheck.actor < orderCheck.badge && orderCheck.badge < orderCheck.sentence)) {
+          b26ViewportFailures.push(`activity narrow order at ${width}: ${JSON.stringify(orderCheck)}`);
+        }
       }
     }
     await page.setViewportSize({ width: 1512, height: 900 });
