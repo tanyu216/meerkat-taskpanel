@@ -293,6 +293,13 @@ export const SUPPLEMENT_MAX_ATTEMPTS_DEFAULT = 3;
  * themselves even if they pass `--as-human`. Never written by hand; stripped from spawned `taskd`.
  */
 export const AGENT_TURN_ENV = "MEERKAT_TASKPANEL_AGENT_TURN";
+/**
+ * Unique per-process session token injected into resident agent child processes
+ * (`createStdioProcess`) so escaped detached grandchildren that reparent to PID 1
+ * on an unexpected parent crash can be identified and reaped fail-closed (TP-0850).
+ * Internal runtime tag only (outside `CONFIG_NAMESPACES`); stripped from spawned `taskd`.
+ */
+export const SESSION_TOKEN_ENV = "MEERKAT_SESSION_TOKEN";
 
 /**
  * Keys `.env` may carry. Anything else in our namespaces is a typo; keys
@@ -447,6 +454,7 @@ export const SPAWN_ENV_OMIT = Object.freeze([
   AGENT_ENV,
   ...SHIM_CONFIG_KEYS,
   ...LANE_CONFIG_KEYS,
+  SESSION_TOKEN_ENV,
   HUMAN_ENV,
 ]);
 

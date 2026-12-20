@@ -19,6 +19,7 @@ import { readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
+import { SESSION_TOKEN_ENV } from "../foundation/constants.mjs";
 import { pidAlive, pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 
 /** Default grace period after `SIGTERM` before escalating to `SIGKILL`. */
@@ -26,6 +27,12 @@ export const DEFAULT_REAP_TERM_GRACE_MS = 2_000;
 
 /** Default verification wait after `SIGKILL`. */
 export const DEFAULT_REAP_KILL_GRACE_MS = 2_000;
+
+/** Max stdout buffer for macOS `ps eww -A` process-environment probes. */
+const PS_ENV_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
+
+/** Safe character class for generated session tokens (UUIDs / opaque IDs). */
+const SAFE_SESSION_TOKEN_RE = /^[A-Za-z0-9_-]+$/;
 
 /**
  * Normalize a filesystem path for equality comparison across macOS `/var` ->
@@ -589,6 +596,280 @@ export function listDescendantPids(rootPids, options = {}) {
     }
   }
   return descendants;
+}
+
+/**
+ * Extract an exact `envName=VALUE` entry from a Linux NUL-delimited
+ * `/proc/<pid>/environ` payload. Fails closed (`null`) on empty/invalid values.
+ *
+ * @param {string|Buffer|null|undefined} rawEnviron
+ * @param {string} [envName]
+ * @returns {string|null}
+ */
+export function extractEnvValueFromNullDelimited(rawEnviron, envName = SESSION_TOKEN_ENV) {
+  if (rawEnviron === null || rawEnviron === undefined) return null;
+  if (typeof envName !== "string" || envName === "") return null;
+  const text = Buffer.isBuffer(rawEnviron) ? rawEnviron.toString("utf8") : String(rawEnviron);
+  if (text === "") return null;
+  const prefix = `${envName}=`;
+  let found = null;
+  for (const entry of text.split("\0")) {
+    if (!entry.startsWith(prefix)) continue;
+    const value = entry.slice(prefix.length);
+    if (value !== "" && SAFE_SESSION_TOKEN_RE.test(value)) {
+      found = value;
+    }
+  }
+  return found;
+}
+
+/**
+ * Extract an exact `envName=VALUE` token from a macOS `ps eww` command+env line.
+ * When multiple occurrences exist, the last occurrence wins (environment entries
+ * follow argv in `ps eww` output). Fails closed (`null`) on empty/invalid values.
+ *
+ * @param {string|null|undefined} line
+ * @param {string} [envName]
+ * @returns {string|null}
+ */
+export function extractEnvValueFromPsLine(line, envName = SESSION_TOKEN_ENV) {
+  if (typeof line !== "string" || line === "") return null;
+  if (typeof envName !== "string" || envName === "") return null;
+  const escaped = envName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(?:^|\\s)${escaped}=([A-Za-z0-9_-]+)(?=\\s|$)`, "g");
+  let found = null;
+  let match;
+  while ((match = re.exec(line)) !== null) {
+    if (match[1] !== "" && SAFE_SESSION_TOKEN_RE.test(match[1])) {
+      found = match[1];
+    }
+  }
+  return found;
+}
+
+/**
+ * Read-only, cross-platform, fail-closed probe for POSIX processes carrying an
+ * exact retired session token in their environment (TP-0850).
+ *
+ *   - Linux: reads `/proc/<pid>/{stat,environ}` (unreadable entries skipped).
+ *   - macOS (`darwin`): runs one `ps eww -A -o pid=,ppid=,pgid=,command=` pass
+ *     and captures `pidStart` only for exact matches.
+ *   - Windows (`win32`) and unsupported/unreadable environments: degrades to `[]`.
+ *
+ * Strictly fail-closed:
+ *   - Never returns `pid <= 1`, `process.pid`, any ancestor of `process.pid`,
+ *     any process in our own process group (`buildSelfProtection`), or any PID
+ *     in `excludePids`.
+ *   - Never matches any token present in `activeTokens`.
+ *   - Drops any candidate whose `pidStart` cannot be verified.
+ *
+ * @param {Iterable<string>} retiredTokens
+ * @param {{
+ *   envName?: string,
+ *   activeTokens?: Iterable<string>,
+ *   excludePids?: Iterable<number>,
+ *   platform?: string,
+ *   execFileSync?: typeof execFileSync,
+ *   readdirSync?: typeof readdirSync,
+ *   readFileSync?: typeof readFileSync,
+ *   startToken?: (pid: number) => string|null,
+ *   listProcessTable?: () => Array<{pid: number, ppid: number, pgid?: number|null, pidStart?: string|null}>,
+ *   readProcessEnv?: (pid: number, envName: string) => string|null,
+ * }} [options]
+ * @returns {Array<{pid: number, ppid: number, pgid: number|null, pidStart: string, token: string}>}
+ */
+export function findProcessesByEnvTokens(retiredTokens, options = {}) {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "linux" && platform !== "darwin") return [];
+  const envName =
+    typeof options.envName === "string" && options.envName !== ""
+      ? options.envName
+      : SESSION_TOKEN_ENV;
+
+  const activeSet = new Set();
+  if (options.activeTokens) {
+    for (const tok of options.activeTokens) {
+      if (typeof tok === "string" && tok !== "" && SAFE_SESSION_TOKEN_RE.test(tok)) {
+        activeSet.add(tok);
+      }
+    }
+  }
+  const retiredSet = new Set();
+  if (retiredTokens) {
+    for (const tok of retiredTokens) {
+      if (
+        typeof tok === "string" &&
+        tok !== "" &&
+        SAFE_SESSION_TOKEN_RE.test(tok) &&
+        !activeSet.has(tok)
+      ) {
+        retiredSet.add(tok);
+      }
+    }
+  }
+  if (retiredSet.size === 0) return [];
+
+  const excludeSet = new Set();
+  if (options.excludePids) {
+    for (const rawPid of options.excludePids) {
+      const pid = Number(rawPid);
+      if (Number.isInteger(pid) && pid > 0) excludeSet.add(pid);
+    }
+  }
+
+  const execFile = typeof options.execFileSync === "function" ? options.execFileSync : execFileSync;
+  const readdir = typeof options.readdirSync === "function" ? options.readdirSync : readdirSync;
+  const readFile = typeof options.readFileSync === "function" ? options.readFileSync : readFileSync;
+  const getStartToken =
+    typeof options.startToken === "function"
+      ? options.startToken
+      : (p) => processStartToken(p, { noCache: true });
+
+  // Test/injected process table + custom env reader seam.
+  if (typeof options.listProcessTable === "function" || typeof options.readProcessEnv === "function") {
+    const rows = snapshotPosixProcessTable({
+      platform,
+      listProcessTable: options.listProcessTable,
+      execFileSync: execFile,
+      readdirSync: readdir,
+      readFileSync: readFile,
+    });
+    if (rows.length === 0) return [];
+    const { protectedPids, protectedPgids } = buildSelfProtection(rows);
+    const readEnv = typeof options.readProcessEnv === "function" ? options.readProcessEnv : null;
+    const matches = [];
+    for (const row of rows) {
+      if (row.pid <= 1 || protectedPids.has(row.pid) || excludeSet.has(row.pid)) continue;
+      if (row.pgid !== null && protectedPgids.has(row.pgid)) continue;
+      let token = null;
+      if (readEnv !== null) {
+        try {
+          const raw = readEnv(row.pid, envName);
+          token = typeof raw === "string" && SAFE_SESSION_TOKEN_RE.test(raw) ? raw : null;
+        } catch {
+          token = null;
+        }
+      }
+      if (token === null || !retiredSet.has(token) || activeSet.has(token)) continue;
+      const pidStart =
+        typeof row.pidStart === "string" && row.pidStart !== ""
+          ? row.pidStart
+          : getStartToken(row.pid);
+      if (typeof pidStart !== "string" || pidStart === "") continue;
+      matches.push({ pid: row.pid, ppid: row.ppid, pgid: row.pgid, pidStart, token });
+    }
+    return matches;
+  }
+
+  if (platform === "linux") {
+    const rows = snapshotPosixProcessTable({
+      platform: "linux",
+      readdirSync: readdir,
+      readFileSync: readFile,
+    });
+    if (rows.length === 0) return [];
+    const { protectedPids, protectedPgids } = buildSelfProtection(rows);
+    const matches = [];
+    for (const row of rows) {
+      if (row.pid <= 1 || protectedPids.has(row.pid) || excludeSet.has(row.pid)) continue;
+      if (row.pgid !== null && protectedPgids.has(row.pgid)) continue;
+      if (typeof row.pidStart !== "string" || row.pidStart === "") continue;
+      let rawEnviron;
+      try {
+        rawEnviron = readFile(`/proc/${row.pid}/environ`, "utf8");
+      } catch {
+        continue;
+      }
+      const token = extractEnvValueFromNullDelimited(rawEnviron, envName);
+      if (token === null || !retiredSet.has(token) || activeSet.has(token)) continue;
+      matches.push({ pid: row.pid, ppid: row.ppid, pgid: row.pgid, pidStart: row.pidStart, token });
+    }
+    return matches;
+  }
+
+  if (platform === "darwin") {
+    let rawOut;
+    try {
+      rawOut = execFile("ps", ["eww", "-A", "-o", "pid=,ppid=,pgid=,command="], {
+        encoding: "utf8",
+        timeout: 3_000,
+        maxBuffer: PS_ENV_MAX_BUFFER_BYTES,
+        stdio: ["ignore", "pipe", "ignore"],
+        env: { ...process.env, LC_ALL: "C", LANG: "C" },
+      });
+    } catch {
+      return [];
+    }
+    const rows = [];
+    for (const rawLine of String(rawOut ?? "").split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line === "") continue;
+      const match = /^(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+      if (match === null) continue;
+      const pid = Number(match[1]);
+      const ppid = Number(match[2]);
+      const pgid = Number(match[3]);
+      if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(ppid) || ppid < 0) continue;
+      rows.push({
+        pid,
+        ppid,
+        pgid: Number.isInteger(pgid) && pgid > 0 ? pgid : null,
+        pidStart: null,
+        commandTail: match[4],
+      });
+    }
+    if (rows.length === 0) return [];
+    const { protectedPids, protectedPgids } = buildSelfProtection(rows);
+    const matches = [];
+    for (const row of rows) {
+      if (row.pid <= 1 || protectedPids.has(row.pid) || excludeSet.has(row.pid)) continue;
+      if (row.pgid !== null && protectedPgids.has(row.pgid)) continue;
+      const token = extractEnvValueFromPsLine(row.commandTail, envName);
+      if (token === null || !retiredSet.has(token) || activeSet.has(token)) continue;
+      const pidStart = getStartToken(row.pid);
+      if (typeof pidStart !== "string" || pidStart === "") continue;
+      matches.push({ pid: row.pid, ppid: row.ppid, pgid: row.pgid, pidStart, token });
+    }
+    return matches;
+  }
+
+  return [];
+}
+
+/**
+ * Find and fail-closed reap POSIX processes carrying any exact retired session
+ * token (re-verifying `isAlive` and `pidStart` immediately before signaling).
+ *
+ * @param {Iterable<string>} retiredTokens
+ * @param {Parameters<typeof findProcessesByEnvTokens>[1] & Parameters<typeof reapVerifiedPids>[1]} [options]
+ * @returns {Promise<{matched: Array<{pid: number, ppid: number, pgid: number|null, pidStart: string, token: string}>, reaped: number[], killed: number[], survivors: number[]}>}
+ */
+export async function reapProcessesByEnvTokens(retiredTokens, options = {}) {
+  const candidates = findProcessesByEnvTokens(retiredTokens, options);
+  if (candidates.length === 0) {
+    return { matched: [], reaped: [], killed: [], survivors: [] };
+  }
+  const isAlive = typeof options.isAlive === "function" ? options.isAlive : pidAlive;
+  const getStartToken =
+    typeof options.startToken === "function"
+      ? options.startToken
+      : (p) => processStartToken(p, { noCache: true });
+
+  const verified = [];
+  for (const candidate of candidates) {
+    if (!isAlive(candidate.pid)) continue;
+    const liveToken = getStartToken(candidate.pid);
+    if (liveToken === null || String(liveToken) !== String(candidate.pidStart)) continue;
+    verified.push(candidate);
+  }
+  if (verified.length === 0) {
+    return { matched: [], reaped: [], killed: [], survivors: [] };
+  }
+  const reap = await reapVerifiedPids(
+    verified.map((v) => v.pid),
+    options,
+  );
+  return { matched: verified, ...reap };
 }
 
 /**

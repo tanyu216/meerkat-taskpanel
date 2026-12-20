@@ -74,7 +74,13 @@ import {
   readInterruptRequestIndex,
   removeInterruptRequest,
 } from "./interrupts.mjs";
-import { createKindPool, invokeResumeRejected } from "./kind-session.mjs";
+import {
+  clearRetiredSessionTokens,
+  createKindPool,
+  invokeResumeRejected,
+  listActiveSessionTokens,
+  listRetiredSessionTokens,
+} from "./kind-session.mjs";
 import { createRuntimeWatcher } from "./runtime-watch.mjs";
 import { agentPaths } from "./options.mjs";
 import {
@@ -87,6 +93,7 @@ import {
   recordOrphanRecoveryEvent,
 } from "./orphan-recovery.mjs";
 import {
+  findProcessesByEnvTokens,
   isAgentCliCommand,
   isSharedAgentServerCommand,
   listChildProcesses,
@@ -572,6 +579,16 @@ export function createSessionPool(input = {}) {
     typeof inspector.kill === "function"
       ? inspector.kill
       : (pid, signal) => process.kill(pid, signal);
+  const hasFakeProcessInspector =
+    typeof inspector.listChildProcesses === "function" ||
+    typeof inspector.kill === "function" ||
+    typeof input.isAlive === "function";
+  const inspectEnvTokenProcesses =
+    typeof inspector.findProcessesByEnvTokens === "function"
+      ? inspector.findProcessesByEnvTokens
+      : hasFakeProcessInspector
+        ? () => []
+        : findProcessesByEnvTokens;
   const reapPidsOptions = (termGraceMs, killGraceMs) => ({
     termGraceMs,
     killGraceMs,
@@ -713,6 +730,7 @@ export function createSessionPool(input = {}) {
   const kindPools = new Map();
   const kindGenerations = new Map();
   let poolAbortController = new AbortController();
+  const activeCardHeartbeats = new Set();
   const managedPidTokens = new Map();
   let runtimeWatchSnapshot = null;
   let lastRecycle = null;
@@ -1414,7 +1432,7 @@ export function createSessionPool(input = {}) {
    */
   async function scanOrphans() {
     if (scanningOrphans) {
-      return { scanned: false, reaped: 0, killed: 0, survivors: 0, leaked: 0, untracked: 0 };
+      return { scanned: false, reaped: 0, killed: 0, survivors: 0, leaked: 0, untracked: 0, escaped: 0 };
     }
     scanningOrphans = true;
     lastOrphanScanAt = now();
@@ -1512,6 +1530,30 @@ export function createSessionPool(input = {}) {
         untrackedVictims.push({ pid, command: String(child.command ?? ""), pidStart: token });
       }
 
+      const untrackedPidSet = new Set(untrackedVictims.map((v) => v.pid));
+      // TP-0850 — fail-closed retired-token sweep for escaped detached
+      // grandchildren whose parent crashed and reparented them to PID 1.
+      const retiredTokens = listRetiredSessionTokens(now());
+      const activeTokens = listActiveSessionTokens();
+      let escapedVictims = [];
+      if (retiredTokens.length > 0) {
+        try {
+          escapedVictims =
+            inspectEnvTokenProcesses(retiredTokens, {
+              activeTokens,
+              excludePids: new Set([
+                ...tracked,
+                ...leakedPidSet,
+                ...danglingPidSet,
+                ...untrackedPidSet,
+              ]),
+              startToken: getStartToken,
+            }) ?? [];
+        } catch {
+          escapedVictims = [];
+        }
+      }
+
       // Re-check live tracking and start tokens right before signaling.
       const trackedNow = activeTrackedPids();
       const verifiedLeaked = leakedVictims.filter((v) => !trackedNow.has(v.pid));
@@ -1533,11 +1575,28 @@ export function createSessionPool(input = {}) {
         }
         return true;
       });
+      const alreadyTargetedPids = new Set([
+        ...verifiedLeaked.map((v) => v.pid),
+        ...verifiedDangling.map((v) => v.pid),
+        ...verifiedUntracked.map((v) => v.pid),
+      ]);
+      const verifiedEscaped = escapedVictims.filter((v) => {
+        const pid = Number(v?.pid);
+        if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return false;
+        if (trackedNow.has(pid) || alreadyTargetedPids.has(pid)) return false;
+        if (typeof v?.pidStart !== "string" || v.pidStart === "") return false;
+        if (!isAlive(pid)) return false;
+        const liveToken = getStartToken(pid);
+        if (liveToken === null || String(liveToken) !== String(v.pidStart)) return false;
+        alreadyTargetedPids.add(pid);
+        return true;
+      });
 
       const targetPids = [
         ...verifiedLeaked.map((v) => v.pid),
         ...verifiedDangling.map((v) => v.pid),
         ...verifiedUntracked.map((v) => v.pid),
+        ...verifiedEscaped.map((v) => v.pid),
       ];
       const result =
         targetPids.length === 0
@@ -1546,6 +1605,18 @@ export function createSessionPool(input = {}) {
 
       const reapedSet = new Set(result.reaped);
       const survivorSet = new Set(result.survivors);
+      if (retiredTokens.length > 0) {
+        const survivingTokens = new Set();
+        for (const victim of verifiedEscaped) {
+          if (survivorSet.has(victim.pid) && typeof victim.token === "string") {
+            survivingTokens.add(victim.token);
+          }
+        }
+        const drainedTokens = retiredTokens.filter((tok) => !survivingTokens.has(tok));
+        if (drainedTokens.length > 0) {
+          clearRetiredSessionTokens(drainedTokens);
+        }
+      }
       for (const victim of verifiedLeaked) {
         if (reapedSet.has(victim.pid)) {
           if (clearReapedRecord(victim.key)) dirty = true;
@@ -1596,7 +1667,7 @@ export function createSessionPool(input = {}) {
       if (totalReaped > 0) {
         log(
           `session: orphan scan reaped ${totalReaped} orphaned child process(es)` +
-            ` (leaked=${verifiedLeaked.length}, dangling=${danglingReaped + verifiedDangling.length}, untracked=${verifiedUntracked.length}` +
+            ` (leaked=${verifiedLeaked.length}, dangling=${danglingReaped + verifiedDangling.length}, untracked=${verifiedUntracked.length}, escaped=${verifiedEscaped.length}` +
             (totalKilled > 0 ? `, sigkill=${totalKilled}` : "") +
             ")",
           {
@@ -1607,6 +1678,7 @@ export function createSessionPool(input = {}) {
             leaked: verifiedLeaked.length,
             dangling: danglingReaped + verifiedDangling.length,
             untracked: verifiedUntracked.length,
+            escaped: verifiedEscaped.length,
           },
         );
       }
@@ -1636,6 +1708,7 @@ export function createSessionPool(input = {}) {
         leaked: verifiedLeaked.length,
         dangling: danglingReaped + verifiedDangling.length,
         untracked: verifiedUntracked.length,
+        escaped: verifiedEscaped.length,
         sessionsSettled: sessionReap.settled,
         sessionsRecovered: sessionReap.recovered,
         sessionsEscalated: sessionReap.escalated,
@@ -4765,29 +4838,31 @@ export function createSessionPool(input = {}) {
       const every = Math.max(1, Number(opts.cardHeartbeatMs ?? CARD_HEARTBEAT_MS));
       let stopped = false;
       let inFlight = false;
+      const poolSignal = poolAbortController.signal;
       const pulseAbort = new AbortController();
-      const onPoolAbort = () => pulseAbort.abort();
-      if (poolAbortController.signal.aborted) pulseAbort.abort();
-      else poolAbortController.signal.addEventListener("abort", onPoolAbort, { once: true });
       const stop = () => {
         if (stopped) return;
         stopped = true;
         clearInterval(timer);
-        poolAbortController.signal.removeEventListener("abort", onPoolAbort);
+        poolSignal.removeEventListener("abort", onPoolAbort);
         pulseAbort.abort();
       };
+      const onPoolAbort = () => stop();
       const timer = setInterval(() => {
         // One pulse at a time: a slow board must not stack calls, and one
         // refusal must be the end of the timer, not the first of several.
         if (stopped || inFlight) return;
         inFlight = true;
-        void runCliAsync(opts, agent, ["issue", "heartbeat", card], {
+        const pulsePromise = runCliAsync(opts, agent, ["issue", "heartbeat", card], {
           actorKind: row.actor_kind ?? opts.actorKind,
           signal: pulseAbort.signal,
-        })
+        });
+        activeCardHeartbeats.add(pulsePromise);
+        void pulsePromise
           .then((result) => {
             if (result.ok === true) return;
             stop();
+            if (result.aborted === true) return;
             log(
               `session: card heartbeat for ${card} refused (${result.code ?? result.error ?? UNKNOWN_VALUE}) — pulse stopped`,
               { level: "debug" },
@@ -4809,10 +4884,13 @@ export function createSessionPool(input = {}) {
             );
           })
           .finally(() => {
+            activeCardHeartbeats.delete(pulsePromise);
             inFlight = false;
           });
       }, every);
       timer.unref?.();
+      if (poolSignal.aborted) stop();
+      else poolSignal.addEventListener("abort", onPoolAbort, { once: true });
       return { stop };
     };
 
@@ -5411,11 +5489,15 @@ export function createSessionPool(input = {}) {
       return { dispatched };
     }
     if (outcome?.ok === true) {
+      let liveStatus = null;
       // A review turn's whole deliverable is the verdict, so a "successful"
       // turn that left the card in_progress did not do its job. Keep the row
       // for another turn instead of closing the handoff in silence.
       if (review && revalidateCard !== null) {
         const live = await revalidateCard({ card: row.card, row });
+        if (live?.ok === true && typeof live.status === "string") {
+          liveStatus = live.status;
+        }
         if (live?.ok === true && live.status === STATUS_IN_PROGRESS) {
           const error = "review turn ended without delivering a verdict";
           const settleRes = await settleFailedHandoff(row, true, error);
@@ -5446,6 +5528,9 @@ export function createSessionPool(input = {}) {
       // delivery, so the row closes exactly as it did before.
       if (!review && revalidateCard !== null) {
         const live = await revalidateCard({ card: row.card, row });
+        if (live?.ok === true && typeof live.status === "string") {
+          liveStatus = live.status;
+        }
         if (live?.ok === true && live.status === STATUS_IN_PROGRESS) {
           const question =
             readOpenQuestion === null ? null : await readOpenQuestion({ card: row.card, row });
@@ -5533,9 +5618,30 @@ export function createSessionPool(input = {}) {
       entry.worker.resumeState =
         plan === "resume" ? "resumed" : plan === "replay" ? "resumed_by_replay" : "fresh";
       entry.worker.lastResumeAt = nowIso(now);
-      closeBoardSession(entry, SESSION_STATUS.CLOSED, settleAnalytics(entry, TURN_OUTCOME.COMPLETED));
+      if (liveStatus !== null) entry.worker.lastBoardStatus = liveStatus;
+      const completedAnalytics = settleAnalytics(entry, TURN_OUTCOME.COMPLETED);
       dispatched += 1;
-      persistState();
+      // TP-0850 — once a worker/reviewer turn moves the card out of active
+      // editing (`in_progress` / `awaiting`), shrink the resident CLI child
+      // immediately while keeping `sessionId` and worker metadata for same-round
+      // resume or rework carry (`dropSession: false`).
+      const shouldShrinkResident =
+        liveStatus !== null &&
+        liveStatus !== STATUS_IN_PROGRESS &&
+        liveStatus !== STATUS_AWAITING;
+      if (shouldShrinkResident) {
+        if (isWorkerKey(entry.key) && sessions.get(entry.key) === entry) {
+          state.projects[entry.key] = workerPersistRecord(entry, state.projects[entry.key]);
+        }
+        await closeEntry(entry, {
+          dropSession: false,
+          boardStatus: SESSION_STATUS.CLOSED,
+          analytics: completedAnalytics,
+        });
+      } else {
+        closeBoardSession(entry, SESSION_STATUS.CLOSED, completedAnalytics);
+        persistState();
+      }
       writeLedgerState();
       return { dispatched };
     }
@@ -7055,6 +7161,11 @@ export function createSessionPool(input = {}) {
       started = false;
       phase = "stopped";
       poolAbortController.abort();
+      // TP-0850 — wait briefly for aborted in-flight card heartbeat `runCliAsync`
+      // children to terminate (SIGTERM -> SIGKILL) so none survive pool shutdown.
+      if (activeCardHeartbeats.size > 0) {
+        await drainInFlight(Promise.allSettled([...activeCardHeartbeats]), 2_500);
+      }
       // TP-0275 — the turns live outside the planner now, so the planner's drain
       // is no longer enough: give every in-flight send and its settlement the
       // same bounded window. The drain runs before the pools close, exactly as

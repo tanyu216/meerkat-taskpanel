@@ -25,10 +25,16 @@ import { describe, it } from "node:test";
 
 import { baseEnv } from "../helpers/base-env.mjs";
 import { rmSyncSafe, skipOnWindows, stopChildGracefully, writeFakeCli } from "../helpers/cross-platform.mjs";
+import { SESSION_TOKEN_ENV } from "../../src/foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../src/foundation/errors.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
 import { probeDirLock } from "../../src/foundation/dir-lock.mjs";
 import { skillFingerprint } from "../../src/foundation/roles.mjs";
+import {
+  clearRetiredSessionTokens,
+  listRetiredSessionTokens,
+  retireSessionToken,
+} from "../../src/orchestrator/kind-session.mjs";
 import { createAntigravityPool } from "../../src/orchestrator/actor-kinds/antigravity.mjs";
 import { createClaudePool } from "../../src/orchestrator/actor-kinds/claude.mjs";
 import { createCodexPool } from "../../src/orchestrator/actor-kinds/codex.mjs";
@@ -11486,5 +11492,373 @@ describe("TP-0847 — remaining leak boundary hardening & Layer 3 zero-leak life
       stopped: true,
       label: "after stop",
     });
+  });
+});
+
+describe("TP-0850 — post-delivery immediate shrink, retired-token reaping, and pool-stop heartbeat abort", () => {
+  function trackedPerSessionPool(table, extra = {}) {
+    const opened = [];
+    const base = table.createPerSessionKindPool({
+      actorKind: "claude",
+      ...extra,
+      onSend({ prompt, handle, openOpts }) {
+        handle.prompts.push(prompt);
+        if (typeof extra.onSend === "function") {
+          return extra.onSend({ prompt, handle, openOpts });
+        }
+        return { ok: true, result: "ok", sessionId: handle.sessionId, cwd: openOpts.cwd ?? null };
+      },
+    });
+    const origOpen = base.openSession.bind(base);
+    base.openSession = (openOpts = {}) => {
+      const handle = origOpen(openOpts);
+      handle.prompts = [];
+      handle.openOpts = openOpts;
+      opened.push(handle);
+      return handle;
+    };
+    base.opened = opened;
+    return base;
+  }
+
+  it("immediately closes resident worker process with dropSession=false on delivery (in_review/done/blocked/canceled) while preserving same-round resume and rework carry", async (t) => {
+    const f = fixture(t);
+    const table = createFakeProcessTable({ startPid: 66_000 });
+    const kindPool = trackedPerSessionPool(table);
+    let liveStatus = "in_review";
+    const pool = createSessionPool({
+      opts: optsFor(f, { projectIdleMs: 30 * 60_000, sessionMaxAgeMs: 60 * 60_000 }),
+      kindPool,
+      isAlive: table.isAlive,
+      processInspector: table.processInspector,
+      revalidateCard: async () => ({ ok: true, status: liveStatus, error: null }),
+      log: () => {},
+    });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    // 1. Worker delivers into in_review -> immediate shrink, sessionId & worker metadata preserved.
+    const k1 = workerKey("TP-SHRINK-1", 1);
+    enqueueCard(f.dir, {
+      ...card(f, "TP-SHRINK-1", f.app),
+      id: "TP-SHRINK-1-r1-a",
+      round: 1,
+      worker_key: k1,
+    });
+    await pool.tick();
+    assert.equal(kindPool.opened.length, 1);
+    const firstHandle = kindPool.opened[0];
+    const firstPid = firstHandle.pid;
+    assert.equal(pool.sessions.has(k1), false, "delivered worker must be evicted from live sessions map immediately");
+    assert.equal(firstHandle.closed, true, "delivered worker handle must be closed immediately");
+    assert.equal(table.isAlive(firstPid), false, "delivered worker OS process must be terminated immediately");
+    const stateAfterDeliver = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    const recAfterDeliver = stateAfterDeliver.projects[k1];
+    assert.ok(recAfterDeliver, "persisted session record must remain (dropSession=false)");
+    assert.equal(recAfterDeliver.sessionId, firstHandle.sessionId, "sessionId must be preserved for resume");
+    assert.equal(recAfterDeliver.pid, null);
+    assert.equal(recAfterDeliver.status, "idle");
+    assert.equal(recAfterDeliver.lastBoardStatus, "in_review");
+    assert.ok(typeof recAfterDeliver.closedAt === "string" && recAfterDeliver.closedAt !== "");
+    assert.ok(typeof recAfterDeliver.lastResumeAt === "string" && recAfterDeliver.lastResumeAt !== "");
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [kindPool], label: "after in_review shrink" });
+
+    // 2. Same-round resume picks up the preserved sessionId via openSession({ sessionId }).
+    liveStatus = "done";
+    enqueueCard(f.dir, {
+      ...card(f, "TP-SHRINK-1", f.app),
+      id: "TP-SHRINK-1-r1-b",
+      round: 1,
+      worker_key: k1,
+    });
+    await pool.tick();
+    assert.equal(kindPool.opened.length, 2, "same-round resume opens a fresh child resuming sessionId");
+    const resumedHandle = kindPool.opened[1];
+    assert.equal(
+      resumedHandle.sessionId,
+      firstHandle.sessionId,
+      "same-round resume must pass the preserved sessionId",
+    );
+    assert.equal(pool.sessions.has(k1), false, "worker moving to done must also shrink immediately");
+    assert.equal(table.isAlive(resumedHandle.pid), false);
+    const stateAfterDone = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(stateAfterDone.projects[k1]?.resumeState, "resumed");
+    assert.equal(stateAfterDone.projects[k1]?.lastBoardStatus, "done");
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [kindPool], label: "after done shrink" });
+
+    // 3. Rework round after shrunk round 1 carries bounded transcript via replay.
+    liveStatus = "blocked";
+    const k2 = workerKey("TP-SHRINK-1", 2);
+    enqueueCard(f.dir, {
+      ...card(f, "TP-SHRINK-1", f.app),
+      id: "TP-SHRINK-1-r2",
+      round: 2,
+      worker_key: k2,
+      rework: true,
+      carry_from_round: 1,
+    });
+    await pool.tick();
+    assert.equal(kindPool.opened.length, 3);
+    const reworkHandle = kindPool.opened[2];
+    assert.match(reworkHandle.prompts[0], /rework round 2/i, "rework after shrink must still carry bounded transcript");
+    assert.equal(pool.sessions.has(k2), false, "worker moving to blocked must shrink immediately");
+    assert.equal(table.isAlive(reworkHandle.pid), false);
+
+    // 4. Canceled also shrinks immediately.
+    liveStatus = "canceled";
+    const k3 = workerKey("TP-SHRINK-CANCELED", 1);
+    enqueueCard(f.dir, {
+      ...card(f, "TP-SHRINK-CANCELED", f.app),
+      id: "TP-SHRINK-CANCELED-r1",
+      round: 1,
+      worker_key: k3,
+    });
+    await pool.tick();
+    assert.equal(pool.sessions.has(k3), false, "worker moving to canceled must shrink immediately");
+    assert.equal(table.isAlive(kindPool.opened[3].pid), false);
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [kindPool], label: "after canceled shrink" });
+  });
+
+  it("immediately closes resident reviewer process with dropSession=false after delivering a verdict", async (t) => {
+    const f = fixture(t);
+    const table = createFakeProcessTable({ startPid: 66_200 });
+    const kindPool = trackedPerSessionPool(table);
+    const pool = createSessionPool({
+      opts: optsFor(f, { projectIdleMs: 30 * 60_000 }),
+      kindPool,
+      isAlive: table.isAlive,
+      processInspector: table.processInspector,
+      revalidateCard: async () => ({ ok: true, status: "in_review", error: null }),
+      log: () => {},
+    });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    const reviewKey = workerKey("R-SHRINK-1", 1, "reviewer");
+    enqueueCard(f.dir, {
+      ...card(f, "R-SHRINK-1", f.app, "reviewer"),
+      id: "R-SHRINK-1-r1",
+      round: 1,
+      worker_key: reviewKey,
+    });
+    await pool.tick();
+    assert.equal(kindPool.opened.length, 1);
+    const reviewerHandle = kindPool.opened[0];
+    assert.equal(pool.sessions.has(reviewKey), false, "delivered reviewer must be closed immediately");
+    assert.equal(reviewerHandle.closed, true);
+    assert.equal(table.isAlive(reviewerHandle.pid), false);
+    const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(state.projects[reviewKey]?.sessionId, reviewerHandle.sessionId, "reviewer sessionId preserved");
+    assert.equal(state.projects[reviewKey]?.pid, null);
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [kindPool], label: "after reviewer shrink" });
+  });
+
+  it("keeps resident worker process open when card remains in_progress (issue wait open question) and reuses it on resume", async (t) => {
+    const f = fixture(t);
+    const table = createFakeProcessTable({ startPid: 66_400 });
+    const kindPool = trackedPerSessionPool(table);
+    let liveStatus = "in_progress";
+    const pool = createSessionPool({
+      opts: optsFor(f, { projectIdleMs: 30 * 60_000 }),
+      kindPool,
+      isAlive: table.isAlive,
+      processInspector: table.processInspector,
+      revalidateCard: async () => ({ ok: true, status: liveStatus, error: null }),
+      readOpenQuestion: async () => ({ ok: true, open: true, error: null }),
+      log: () => {},
+    });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    const k1 = workerKey("TP-WAIT-1", 1);
+    enqueueCard(f.dir, {
+      ...card(f, "TP-WAIT-1", f.app),
+      id: "TP-WAIT-1-r1-wait",
+      round: 1,
+      worker_key: k1,
+    });
+    await pool.tick();
+    assert.equal(kindPool.opened.length, 1);
+    const handle = kindPool.opened[0];
+    assert.equal(pool.sessions.has(k1), true, "worker waiting in_progress must remain resident");
+    assert.equal(handle.closed, false);
+    assert.equal(table.isAlive(handle.pid), true, "resident process stays alive while waiting for answer");
+
+    // Once answered, next turn reuses the exact same resident process, then delivers -> shrinks.
+    liveStatus = "in_review";
+    enqueueCard(f.dir, {
+      ...card(f, "TP-WAIT-1", f.app),
+      id: "TP-WAIT-1-r1-deliver",
+      round: 1,
+      worker_key: k1,
+    });
+    await pool.tick();
+    assert.equal(kindPool.opened.length, 1, "resumed turn must reuse the warm in_progress resident process");
+    assert.equal(handle.prompts.length, 2);
+    assert.equal(pool.sessions.has(k1), false, "after final delivery to in_review, resident process shrinks");
+    assert.equal(table.isAlive(handle.pid), false);
+    table.assertNoProcessLeak(pool, { stateDir: f.dir, kindPools: [kindPool], label: "after wait then deliver" });
+  });
+
+  it("scanOrphans() reaps real detached escaped grandchildren matching a retired session token and spares unrelated processes", async (t) => {
+    if (skipOnWindows(t, "POSIX env-token reaping is not supported on win32")) return;
+    const f = fixture(t);
+    const retiredTok = "77777777-2222-4333-8444-555555555555";
+    const unrelatedTok = "66666666-2222-4333-8444-555555555555";
+    const sleeper = join(f.dir, "escaped-sleeper.mjs");
+    writeFileSync(
+      sleeper,
+      ['process.on("SIGTERM", () => {});', "setInterval(() => {}, 1000);"].join("\n"),
+    );
+
+    const escaped = spawn(process.execPath, [sleeper], {
+      detached: true,
+      stdio: "ignore",
+      env: { ...process.env, [SESSION_TOKEN_ENV]: retiredTok },
+    });
+    const unrelated = spawn(process.execPath, [sleeper], {
+      detached: true,
+      stdio: "ignore",
+      env: { ...process.env, [SESSION_TOKEN_ENV]: unrelatedTok },
+    });
+    escaped.unref();
+    unrelated.unref();
+
+    const isPidAlive = (pid) => {
+      if (!Number.isInteger(pid) || pid <= 1) return false;
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (err) {
+        return err?.code === "EPERM";
+      }
+    };
+
+    t.after(() => {
+      clearRetiredSessionTokens([retiredTok, unrelatedTok]);
+      for (const child of [escaped, unrelated]) {
+        if (!Number.isInteger(child.pid) || child.pid <= 1) continue;
+        try { process.kill(-child.pid, "SIGKILL"); } catch {}
+        try { process.kill(child.pid, "SIGKILL"); } catch {}
+      }
+    });
+
+    retireSessionToken(retiredTok, { pid: 999999, label: "crashed-worker" });
+    const fake = fakePool();
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      orphanGraceMs: 80,
+      orphanKillGraceMs: 1_500,
+      log: () => {},
+    });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    const scan = await pool.scanOrphans();
+    assert.equal(scan.scanned, true);
+    assert.equal(scan.escaped, 1, "scanOrphans must detect and reap the retired-token escapee");
+    assert.equal(scan.reaped >= 1, true);
+    assert.equal(isPidAlive(escaped.pid), false, "escaped retired-token process must be terminated");
+    assert.equal(isPidAlive(unrelated.pid), true, "unrelated process must remain alive");
+    assert.equal(
+      listRetiredSessionTokens().includes(retiredTok),
+      false,
+      "drained retired token with 0 survivors must be cleared after scanOrphans()",
+    );
+  });
+
+  it("pool.stop() immediately aborts an in-flight card heartbeat runCliAsync child without waiting for CLI_TIMEOUT_MS", async (t) => {
+    if (skipOnWindows(t, "POSIX SIGTERM/SIGKILL verification on fake CLI")) return;
+    const f = fixture(t);
+    const hbPidFile = join(f.dir, "heartbeat-child.pid");
+    // Fake taskctl that hangs for 60s on `issue heartbeat` (recording its PID),
+    // and answers fast on any other subcommand.
+    const slowCli = join(f.dir, "slow-heartbeat-cli.mjs");
+    writeFileSync(
+      slowCli,
+      `
+      import { writeFileSync } from "node:fs";
+      const args = process.argv.slice(2);
+      if (args.includes("issue") && args.includes("heartbeat")) {
+        writeFileSync(${JSON.stringify(hbPidFile)}, String(process.pid));
+        setTimeout(() => {
+          process.stdout.write(JSON.stringify({ ok: true, data: {} }));
+          process.exit(0);
+        }, 60_000);
+      } else {
+        process.stdout.write(JSON.stringify({ ok: true, data: {} }));
+        process.exit(0);
+      }
+      `,
+    );
+
+    const isPidAlive = (pid) => {
+      if (!Number.isInteger(pid) || pid <= 1) return false;
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (err) {
+        return err?.code === "EPERM";
+      }
+    };
+
+    let releaseTurn;
+    const turnInFlight = new Promise((r) => {
+      releaseTurn = r;
+    });
+    let hbPid = null;
+    t.after(() => {
+      releaseTurn?.({ ok: true, result: "done", sessionId: "sid-hb" });
+      if (Number.isInteger(hbPid) && hbPid > 1) {
+        try { process.kill(hbPid, "SIGKILL"); } catch {}
+      }
+    });
+
+    const fake = fakePool({
+      behavior: async () => turnInFlight,
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f, {
+        cli: slowCli,
+        cliTimeoutMs: 60_000,
+        cardHeartbeatMs: 20,
+      }),
+      kindPool: fake,
+      log: () => {},
+    });
+    assert.equal((await pool.start()).ok, true);
+
+    enqueueCard(f.dir, {
+      ...card(f, "TP-HB-STOP", f.app),
+      agent: "Developer",
+    });
+    // Start the turn in the background (it blocks on turnInFlight while heartbeat fires).
+    const tickPromise = pool.tick();
+
+    const deadline = Date.now() + 4_000;
+    while (Date.now() < deadline) {
+      try {
+        const raw = readFileSync(hbPidFile, "utf8").trim();
+        if (/^\d+$/.test(raw)) {
+          hbPid = Number(raw);
+          break;
+        }
+      } catch {}
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.ok(Number.isInteger(hbPid) && isPidAlive(hbPid), "in-flight card heartbeat child should be running");
+
+    const stopStartedAt = Date.now();
+    await pool.stop({ drainMs: 50 });
+    const stopElapsedMs = Date.now() - stopStartedAt;
+    assert.ok(
+      stopElapsedMs < 5_000,
+      `pool.stop() must abort heartbeat immediately without waiting for 60s CLI_TIMEOUT_MS (took ${stopElapsedMs}ms)`,
+    );
+    assert.equal(isPidAlive(hbPid), false, "in-flight card heartbeat child must be dead when pool.stop() resolves");
+
+    releaseTurn({ ok: true, result: "done", sessionId: "sid-hb" });
+    await tickPromise.catch(() => {});
   });
 });

@@ -16,16 +16,24 @@ import { after, describe, it } from "node:test";
 
 import { rmSyncSafe, writeFakeCli } from "../helpers/cross-platform.mjs";
 
+import { SESSION_TOKEN_ENV } from "../../src/foundation/constants.mjs";
 import {
+  MAX_RETIRED_SESSION_TOKENS,
+  RETIRED_SESSION_TOKEN_TTL_MS,
   RESUME_VERDICT,
   agentEnvKey,
+  clearRetiredSessionTokens,
   composeRoleSystemPrompt,
   createJsonRpcAdapter,
   createPerSessionAdapter,
   extractNpmCmdTarget,
   interruptWithSignal,
   isProcessGroupAlive,
+  listActiveSessionTokens,
+  listRetiredSessionTokens,
   prepareSpawn,
+  pruneRetiredSessionTokens,
+  retireSessionToken,
   signalProcessTarget,
   terminateChildProcess,
 } from "../../src/orchestrator/kind-session.mjs";
@@ -2859,5 +2867,169 @@ describe("TP-0847 — JSON-RPC invalidate leak reporting & POSIX detached grandc
     );
     assert.equal(alive.has(62001), true, "reused unrelated PID 62001 must remain untouched");
     assert.equal(alive.has(62002), false, "verified detached descendant 62002 must be reaped");
+  });
+});
+
+describe("TP-0850 — session-token injection, bounded retired-token window, and crash-escaped detached grandchild reaping", () => {
+  function isPidAlive(pid) {
+    if (!Number.isInteger(pid) || pid <= 1) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return err?.code === "EPERM";
+    }
+  }
+
+  async function waitUntil(predicate, timeoutMs = 4_000, stepMs = 25) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return true;
+      await new Promise((r) => setTimeout(r, stepMs));
+    }
+    return predicate();
+  }
+
+  it("bounds retired session tokens by TTL and max capacity without unbounded memory growth", () => {
+    const baseNow = Date.parse("2026-12-20T05:00:00.000Z");
+    const created = [];
+    for (let i = 0; i < MAX_RETIRED_SESSION_TOKENS + 10; i += 1) {
+      const tok = `tp0850-cap-${String(i).padStart(4, "0")}`;
+      created.push(tok);
+      retireSessionToken(tok, { nowMs: baseNow + i });
+    }
+    const listed = listRetiredSessionTokens(baseNow + MAX_RETIRED_SESSION_TOKENS + 10);
+    assert.ok(listed.length <= MAX_RETIRED_SESSION_TOKENS, "retired token map must respect max capacity");
+    assert.equal(listed.includes(created[0]), false, "oldest retired tokens must be evicted first");
+    assert.equal(listed.includes(created.at(-1)), true, "newest retired tokens must be kept");
+
+    // TTL expiry prunes old tokens cleanly.
+    pruneRetiredSessionTokens(baseNow + RETIRED_SESSION_TOKEN_TTL_MS + MAX_RETIRED_SESSION_TOKENS + 100);
+    const afterTtl = listRetiredSessionTokens(
+      baseNow + RETIRED_SESSION_TOKEN_TTL_MS + MAX_RETIRED_SESSION_TOKENS + 100,
+    );
+    for (const tok of created) {
+      assert.equal(afterTtl.includes(tok), false, `expired token ${tok} must be pruned`);
+    }
+    clearRetiredSessionTokens(created);
+  });
+
+  it("injects unique MEERKAT_SESSION_TOKEN per child and reaps a real detached grandchild when parent crashes (process.exit(1)), sparing active and unrelated processes", async (t) => {
+    if (skipOnWindows(t, "POSIX detached process groups and env-token reaping are not supported on win32")) return;
+    const { spawn } = await import("node:child_process");
+    const dir = makeTempDir();
+    const gcPidFile = join(dir, "escaped-gc.pid");
+    const tokenLogFile = join(dir, "tokens.log");
+    const gcScript = join(dir, "detached-gc.mjs");
+    writeFileSync(
+      gcScript,
+      [
+        'import { writeFileSync } from "node:fs";',
+        'process.on("SIGTERM", () => {});',
+        'writeFileSync(process.argv[2], String(process.pid));',
+        "setInterval(() => {}, 1000);",
+      ].join("\n"),
+    );
+
+    const cliBin = makeFakeCli(
+      dir,
+      "crash-with-detached-gc.mjs",
+      `
+      import { spawn } from "node:child_process";
+      import { appendFileSync } from "node:fs";
+      import readline from "node:readline";
+      const token = process.env[${JSON.stringify(SESSION_TOKEN_ENV)}] || "";
+      appendFileSync(${JSON.stringify(tokenLogFile)}, token + "\\n");
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.prompt === "crash") {
+          const gc = spawn(process.execPath, [${JSON.stringify(gcScript)}, ${JSON.stringify(gcPidFile)}], {
+            detached: true,
+            stdio: "ignore",
+          });
+          gc.unref();
+          setTimeout(() => process.exit(1), 150);
+          return;
+        }
+        console.log(JSON.stringify({ type: "done", result: token }));
+      });
+      `,
+    );
+
+    const createTestPool = createPerSessionAdapter({
+      actorKind: "token-crash-test",
+      defaultBin: "token-crash-test",
+      args: () => [],
+      send(prompt, ctx) {
+        ctx.writeJson({ prompt });
+      },
+      onLine(msg, ctx) {
+        if (msg.type === "done") ctx.finish({ ok: true, terminal: true, result: msg.result });
+      },
+    });
+    const pool = createTestPool({ bin: cliBin, opts: { closeStdinGraceMs: 40, closeTermGraceMs: 80, closeKillGraceMs: 1_000 } });
+
+    // Start an unrelated process without MEERKAT_SESSION_TOKEN.
+    const cleanEnv = { ...process.env };
+    delete cleanEnv[SESSION_TOKEN_ENV];
+    const unrelated = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      detached: true,
+      stdio: "ignore",
+      env: cleanEnv,
+    });
+    unrelated.unref();
+
+    // Open two sessions: sibling stays healthy (active token), crashingSession spawns detached grandchild and crashes.
+    const sibling = pool.openSession({ cwd: dir });
+    const siblingRes = await sibling.send("hello");
+    assert.equal(siblingRes.ok, true);
+    const siblingToken = siblingRes.result;
+    assert.ok(typeof siblingToken === "string" && siblingToken.length >= 16, "sibling must receive unique session token");
+    assert.ok(listActiveSessionTokens().includes(siblingToken), "live sibling token must be active");
+
+    const crashing = pool.openSession({ cwd: dir });
+    const crashingReady = await crashing.send("ready");
+    assert.equal(crashingReady.ok, true);
+    const crashingToken = crashingReady.result;
+    assert.ok(typeof crashingToken === "string" && crashingToken.length >= 16);
+    assert.notEqual(crashingToken, siblingToken, "each spawned child must receive a distinct MEERKAT_SESSION_TOKEN");
+
+    let gcPid = null;
+    t.after(async () => {
+      clearRetiredSessionTokens([crashingToken, siblingToken]);
+      await pool.close().catch(() => {});
+      for (const p of [gcPid, unrelated.pid]) {
+        if (!Number.isInteger(p) || p <= 1) continue;
+        try { process.kill(-p, "SIGKILL"); } catch {}
+        try { process.kill(p, "SIGKILL"); } catch {}
+      }
+    });
+
+    // Trigger crash: parent spawns detached SIGTERM-ignoring grandchild and exits(1).
+    const crashOutcome = await crashing.send("crash");
+    assert.equal(crashOutcome.ok, false);
+
+    // Wait for grandchild PID file to appear (grandchild started before parent exit(1)).
+    const sawGc = await waitUntil(() => {
+      try {
+        const raw = readFileSync(gcPidFile, "utf8").trim();
+        if (/^\d+$/.test(raw)) {
+          gcPid = Number(raw);
+          return true;
+        }
+      } catch {}
+      return false;
+    }, 3_000);
+    assert.equal(sawGc, true, "detached grandchild should have started before parent crashed");
+    assert.equal(listActiveSessionTokens().includes(crashingToken), false, "crashed token must leave active set");
+
+    // Escaped detached grandchild must be reaped via retired-token fallback even though it escaped -pgid!
+    const gcReaped = await waitUntil(() => !isPidAlive(gcPid), 5_000);
+    assert.equal(gcReaped, true, `escaped detached grandchild pid=${gcPid} must be reaped after parent crash`);
+
+    // Active sibling session and unrelated no-token process must remain completely untouched!
+    assert.equal(isPidAlive(sibling.pid), true, "active sibling session must stay alive");
+    assert.equal(isPidAlive(unrelated.pid), true, "unrelated no-token process must stay alive");
   });
 });
