@@ -28,6 +28,7 @@ const props = defineProps({
   assigneeName: { type: String, default: "" },
   assigneeKind: { type: String, default: "" },
   assigneeBadge: { type: Object, default: null },
+  claimedBy: { type: Object, default: null },
   assigneeDraft: { type: String, default: "" },
   canEditAssignee: { type: Boolean, default: false },
   peopleOptions: { type: Array, default: () => [] },
@@ -242,6 +243,25 @@ function onFiles(event) {
           />
           <span v-if="assigneeBadge" class="badge badge-xs td-agent-badge" data-detail-assignee-platform :data-agent-platform="assigneeBadge.platform ?? undefined">{{ assigneeBadge.platform ?? $t("card.agentUnrecorded") }}</span>
         </div>
+
+        <template v-if="claimedBy">
+          <span class="td-prop-label" data-i18n="prop.claimedBy" data-detail-claimed-row>{{ $t("prop.claimedBy") }}</span>
+          <div
+            class="td-prop-value"
+            data-detail-claimed
+            data-detail-claimed-row
+            :data-assignee-kind="claimedBy.kind"
+          >
+            <span class="avatar"><span class="td-avatar" data-detail-claimed-avatar :data-assignee-kind="claimedBy.kind">{{ initial(claimedBy.name) }}</span></span>
+            <span class="td-mono" data-detail-claimed-label>{{ claimedBy.name }}</span>
+            <span
+              v-if="claimedBy.badge"
+              class="badge badge-xs td-agent-badge"
+              data-detail-claimed-platform
+              :data-agent-platform="claimedBy.badge.platform ?? undefined"
+            >{{ claimedBy.badge.platform ?? $t("card.agentUnrecorded") }}</span>
+          </div>
+        </template>
 
         <span class="td-prop-label" data-i18n="prop.reporter">{{ $t("prop.reporter") }}</span>
         <div class="td-prop-value" data-detail-reporter>

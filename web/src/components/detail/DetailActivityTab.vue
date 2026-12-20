@@ -73,8 +73,12 @@ function isCommentFocused(id) {
           <div>
             <div class="td-comment-meta">
               <span class="font-medium text-(--brand-text)" :class="{ 'td-mono': row.agent }">{{ row.name }}</span>
+              <span
+                class="td-actor-badge"
+                :data-assignee-kind="row.actorKind"
+                :data-i18n="`comment.${row.label}`"
+              >{{ $t(`comment.${row.label}`) }}</span>
               <span v-if="row.decision" class="badge badge-sm td-chip" data-i18n="comment.decision">{{ $t("comment.decision") }}</span>
-              <span v-else :data-i18n="`comment.${row.label}`">{{ $t(`comment.${row.label}`) }}</span>
               <span v-if="row.stamp" class="td-mono" :title="row.stamp.absolute" :data-i18n="`${row.stamp.key}`">{{ $t(row.stamp.key, row.stamp.arg) }}</span>
             </div>
             <MarkdownBlock class="td-comment-body" :source="row.body" />
@@ -88,6 +92,11 @@ function isCommentFocused(id) {
       <div data-detail-activity>
         <div v-for="row in activityRows" :key="row.id" class="td-activity" data-activity-row>
           <span class="font-medium" :class="{ 'td-mono': row.agent }" data-activity-actor>{{ row.actor }}</span>
+          <span
+            class="td-actor-badge"
+            :data-assignee-kind="row.actorKind"
+            :data-i18n="`comment.${row.actorKind}`"
+          >{{ $t(`comment.${row.actorKind}`) }}</span>
           <span v-if="row.line.sentence" :data-i18n="`activity.${row.line.sentence}`">{{ $t(`activity.${row.line.sentence}`) }}</span>
           <span v-else class="td-mono">{{ row.line.text }}</span>
           <span v-if="row.stamp" class="td-activity-ts" data-activity-ts :title="row.stamp.absolute">{{ $t(row.stamp.key, row.stamp.arg) }}</span>

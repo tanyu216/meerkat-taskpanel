@@ -66,6 +66,28 @@
   min-width: 0;
 }
 
+@layer components {
+  .td-card-owner {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .td-card-owner-claimed {
+    padding: 1px 6px 1px 4px;
+    background-color: color-mix(in srgb, var(--agent-color, var(--brand-accent)) 6%, var(--brand-surface));
+    border: 1px solid color-mix(in srgb, var(--agent-color, var(--brand-accent)) 32%, var(--brand-border));
+    border-radius: var(--radius-full);
+  }
+  .td-card-agent-role {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
 .td-card-title {
   display: -webkit-box;
   width: 100%;

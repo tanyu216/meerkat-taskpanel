@@ -74,6 +74,7 @@ const {
   isAgent,
   assigneeKind,
   assigneeBadge,
+  claimedBy,
   platform,
   projectLabel,
   stall,
@@ -479,6 +480,7 @@ onBeforeUnmount(() => {
         :assignee-name="assigneeName"
         :assignee-kind="assigneeKind"
         :assignee-badge="assigneeBadge"
+        :claimed-by="claimedBy"
         v-model:assignee-draft="assigneeDraft"
         :can-edit-assignee="canEditAssignee"
         :people-options="peopleOptions"

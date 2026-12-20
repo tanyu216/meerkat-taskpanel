@@ -45,7 +45,7 @@
  * time vocabulary" across the two views, and a second copy of the same ladder is
  * exactly how the two would drift apart.
  */
-import { kindLabel } from "./actor-kind.js";
+import { displayActorOf } from "./actor-kind.js";
 import { feedTime } from "./activity-feed.js";
 import { ACCEPTANCE_MODE, AWAITING, AWAITING_CATEGORIES, BLOCKED_REASON, COMMENT_KIND, HUMAN_KIND, STATUS, TASK_KIND } from "./board-enums.js";
 import { identifierText } from "./identifier.js";
@@ -274,6 +274,7 @@ export function waitingRow(task, payload = null) {
   const reasonKind = reasonKindOf(task);
   const preview = firstSentence(payload?.body);
   const { fullBody, bodyRest, hasExtraBody } = bodyRestOf(payload?.body, preview);
+  const display = displayActorOf(task);
   return {
     id: task.id,
     identifier: task.identifier,
@@ -281,11 +282,11 @@ export function waitingRow(task, payload = null) {
     // carries the whole value.
     display: identifierText(task.identifier),
     title: task.title ?? "",
-    // "Who is waiting on you": the agent the card is parked on, not the human it
-    // is parked *for*.
-    actor: task.assignee?.display_name ?? "",
-    // The design attribute's two values: is the assignee *not* the human?
-    actorKind: kindLabel(task.assignee?.kind),
+    // "Who is waiting on you": the active holder (claimer if claimed, else
+    // assignee), not the human the card is parked *for*.
+    actor: display.name,
+    // The design attribute's two values: is the active actor *not* the human?
+    actorKind: display.kindLabel,
     // TP-0661 — the row is board-wide now, so it names the project it waits in
     // (`annotateProject` resolves the badge's prefix + name off the project list).
     projectId: task.project_id ?? null,
@@ -362,14 +363,15 @@ function acceptanceCountOf(task) {
  */
 export function acceptanceRow(task) {
   const round = deliveryRoundOf(task);
+  const display = displayActorOf(task);
   return {
     id: task.id,
     identifier: task.identifier,
     display: identifierText(task.identifier),
     title: task.title ?? "",
-    // The agent that delivered it, not the human it waits for.
-    actor: task.assignee?.display_name ?? "",
-    actorKind: kindLabel(task.assignee?.kind),
+    // The actor that delivered it (claimer if claimed, else assignee), not the human it waits for.
+    actor: display.name,
+    actorKind: display.kindLabel,
     projectId: task.project_id ?? null,
     priority: task.priority ?? "none",
     cardKind: task.role ?? task.kind ?? TASK_KIND.TASK,
@@ -546,13 +548,13 @@ export function projectPulse(tasks, projects) {
     let liveCount = 0;
     for (const card of cards) {
       if (card?.live_session === true) liveCount += 1;
+      const display = displayActorOf(card);
       if (
         (card?.status === STATUS.IN_PROGRESS || card?.status === STATUS.IN_REVIEW || card?.status === AWAITING) &&
-        kindLabel(card?.assignee?.kind) === "agent" &&
-        typeof card?.assignee?.display_name === "string" &&
-        card.assignee.display_name !== ""
+        display.isAgent &&
+        display.name !== ""
       ) {
-        agentSet.add(card.assignee.display_name);
+        agentSet.add(display.name);
       }
     }
 
@@ -573,7 +575,7 @@ export function projectPulse(tasks, projects) {
       agents: [...agentSet].sort(),
       liveCount,
       next: next
-        ? { identifier: next.identifier, title: next.title ?? "", actor: next.assignee?.display_name ?? "" }
+        ? { identifier: next.identifier, title: next.title ?? "", actor: displayActorOf(next).name }
         : null,
     };
   });
@@ -639,13 +641,13 @@ export function waitingSummaryOf(rows, inboxTasks) {
     if (task?.live_session === true) live += 1;
     if (task?.stall !== null && task?.stall !== undefined) stalled += 1;
 
+    const display = displayActorOf(task);
     if (
       (status === STATUS.IN_PROGRESS || status === STATUS.IN_REVIEW || status === AWAITING) &&
-      kindLabel(task?.assignee?.kind) === "agent" &&
-      typeof task?.assignee?.display_name === "string" &&
-      task.assignee.display_name !== ""
+      display.isAgent &&
+      display.name !== ""
     ) {
-      activeAgentNames.add(task.assignee.display_name);
+      activeAgentNames.add(display.name);
     }
 
     if (status === STATUS.IN_PROGRESS) inProgress += 1;
@@ -692,6 +694,7 @@ export function waitingSummaryOf(rows, inboxTasks) {
 function watchRowOf(task, byProject, now) {
   const proj = byProject.get(task?.project_id);
   const instant = task?.status_changed_at ?? task?.updated_at ?? "";
+  const display = displayActorOf(task);
   return {
     id: task.id,
     identifier: task.identifier ?? "",
@@ -700,8 +703,8 @@ function watchRowOf(task, byProject, now) {
     status: task.status ?? STATUS.TODO,
     priority: task.priority ?? "none",
     cardKind: task.role ?? task.kind ?? TASK_KIND.TASK,
-    actor: task.assignee?.display_name ?? "",
-    actorKind: kindLabel(task.assignee?.kind),
+    actor: display.name,
+    actorKind: display.kindLabel,
     live: task.live_session === true,
     deliveryRound: Number.isInteger(task.delivery_round) && task.delivery_round > 0 ? task.delivery_round : null,
     reviewOf: task.review_target?.identifier ?? task.review_of ?? null,

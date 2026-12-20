@@ -24,7 +24,16 @@ import { api, ApiError } from "../services/api.js";
 // pure row builders can use it without pulling Vue into their unit tests. It is
 // re-exported here so a component has one import site.
 import { actorMatches } from "../lib/assignee-filter.js";
-import { authorLabel, cardBadgeOf, isAgentKind, kindLabel, platformForActor, platformOfKind } from "../lib/actor-kind.js";
+import {
+  authorLabel,
+  cardBadgeOf,
+  displayActorOf,
+  isAgentKind,
+  kindLabel,
+  ownerTooltipText,
+  platformForActor,
+  platformOfKind,
+} from "../lib/actor-kind.js";
 import {
   ACTIVITY_EVENT,
   AWAITING,
@@ -45,7 +54,16 @@ import { cardKind, isEvolution } from "../lib/evolution.js";
 import { currentReviewRoundOf } from "../lib/review.js";
 import { isStalled, stallNeedsHuman } from "../lib/stall.js";
 
-export { authorLabel, cardBadgeOf, isAgentKind, kindLabel, platformForActor, platformOfKind };
+export {
+  authorLabel,
+  cardBadgeOf,
+  displayActorOf,
+  isAgentKind,
+  kindLabel,
+  ownerTooltipText,
+  platformForActor,
+  platformOfKind,
+};
 import { safeFileName } from "../lib/attachments.js";
 import {
   acceptanceWaitingTasks,

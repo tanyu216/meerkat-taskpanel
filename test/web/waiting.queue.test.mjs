@@ -743,4 +743,51 @@ describe("TP-0661 · the inbox desk's projections", () => {
     assert.equal(pulse[0].liveCount, 1);
     assert.equal(pulse[1].blocked, 2);
   });
+
+  it("prefers claimed_by_actor over assignee across waiting rows, acceptance rows, watchlist, pulse and summary (TP-0844)", () => {
+    const projects = [{ id: "p1", name: "TaskPanel", prefix: "TP" }];
+    const tasks = [
+      card("w1", "TP-10", {
+        project_id: "p1",
+        status: "awaiting",
+        assignee: { display_name: "Developer", kind: "agent" },
+        claimed_by_actor: { display_name: "linus", kind: "claude" },
+      }),
+      card("a1", "TP-11", {
+        project_id: "p1",
+        status: "in_review",
+        acceptance_mode: "human",
+        acceptance_ready: true,
+        awaiting_reason: null,
+        assignee: { display_name: "Developer", kind: "agent" },
+        claimed_by_actor: { display_name: "Terry", kind: "human" },
+      }),
+      card("r1", "TP-12", {
+        project_id: "p1",
+        status: "in_progress",
+        awaiting_reason: null,
+        assignee: { display_name: "Terry", kind: "human" },
+        claimed_by_actor: { display_name: "jobs", kind: "antigravity" },
+      }),
+    ];
+
+    const [waitRow] = waitingRows([tasks[0]], {}, NOW);
+    assert.equal(waitRow.actor, "linus");
+    assert.equal(waitRow.actorKind, "agent");
+
+    const [accRow] = acceptanceRowsFrom([tasks[1]], NOW);
+    assert.equal(accRow.actor, "Terry");
+    assert.equal(accRow.actorKind, "human");
+
+    const watch = waitingWatchlistOf(tasks, projects, NOW);
+    assert.equal(watch.inFlight.length, 1);
+    assert.equal(watch.inFlight[0].actor, "jobs");
+    assert.equal(watch.inFlight[0].actorKind, "agent");
+
+    const pulse = projectPulse(tasks, projects);
+    assert.deepEqual(pulse[0].agents, ["jobs", "linus"]);
+
+    const summary = waitingSummaryOf([waitRow, accRow], tasks);
+    assert.equal(summary.running.activeAgents, 2);
+  });
 });

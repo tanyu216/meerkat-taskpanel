@@ -20,6 +20,7 @@
  * Pure: no Vue, no DOM, no clock.
  */
 
+import { displayActorOf } from "./actor-kind.js";
 import { TASK_KIND } from "./board-enums.js";
 
 /**
@@ -138,7 +139,7 @@ export function reviewRoundsFor(task, tasks) {
       status: typeof other.status === "string" ? other.status : "",
       role: other.role ?? (other.kind === TASK_KIND.REVIEW ? TASK_KIND.REVIEW : TASK_KIND.TASK),
       title: other.title ?? "",
-      assignee: other.assignee?.display_name ?? "",
+      assignee: displayActorOf(other).name,
     }));
 
   // A null round sorts before any numbered round; two rows of the same round
