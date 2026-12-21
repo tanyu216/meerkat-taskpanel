@@ -7,6 +7,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-21
+
+### Added
+
+- **projects:** implement project status management (TP-0852)
+
+### Changed
+
+- **web:** move project status control to sidebar only and prevent hover menu overlap
+
+### Fixed
+
+- **web:** align archived switcher icon and guard stale project-list reads
+
 ## [0.5.5] - 2026-12-20
 
 ### Added
@@ -842,5 +856,6 @@ First public release.
 [0.5.3]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.3
 [0.5.4]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.4
 [0.5.5]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.5
-[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.5.5...HEAD
+[0.5.6]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.6
+[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.5.6...HEAD
 [0.1.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.1.0

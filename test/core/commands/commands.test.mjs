@@ -1539,3 +1539,174 @@ describe("commands/agent-sessions — 7d summary aggregation (TP-0612)", () => {
     });
   });
 });
+
+describe("commands — project lifecycle status & claim gate (TP-0852)", () => {
+  it("supports active/paused/archived transitions, archived_at sync, idempotent updates, status filtering, and audit events", async () => {
+    let now = TS;
+    await board(({ commands, repos }) => {
+      const p1 = commands.createProject({ id: "p1", name: "Alpha", actor: HUMAN });
+      assert.equal(p1.status, "active");
+      assert.equal(p1.archivedAt, null);
+
+      // Pause
+      now = TS2;
+      const paused = commands.updateProject({ id: "p1", patch: { status: "paused" }, actor: HUMAN });
+      assert.equal(paused.status, "paused");
+      assert.equal(paused.archivedAt, null);
+
+      // Idempotent pause
+      const pausedAgain = commands.updateProject({ id: "p1", patch: { status: "paused" }, actor: HUMAN });
+      assert.equal(pausedAgain.status, "paused");
+
+      // Archive sets archived_at and preserves it on repeated archive
+      const archTime = "2026-10-08T00:05:00.000Z";
+      now = archTime;
+      const archived = commands.updateProject({ id: "p1", patch: { status: "archived" }, actor: HUMAN });
+      assert.equal(archived.status, "archived");
+      assert.equal(archived.archivedAt, archTime);
+
+      now = "2026-10-08T00:10:00.000Z";
+      const archivedAgain = commands.updateProject({ id: "p1", patch: { status: "archived" }, actor: HUMAN });
+      assert.equal(archivedAgain.archivedAt, archTime, "repeated archive preserves original archived_at");
+
+      // List filters: default excludes archived, includeArchived includes all, status filters explicitly
+      commands.createProject({ id: "p2", name: "Beta", actor: HUMAN });
+      commands.updateProject({ id: "p2", patch: { status: "paused" }, actor: HUMAN });
+      commands.createProject({ id: "p3", name: "Gamma", actor: HUMAN });
+
+      assert.deepEqual(commands.listProjects().map((p) => p.id).sort(), ["p2", "p3", "proj"]);
+      assert.deepEqual(commands.listProjects({ includeArchived: true }).map((p) => p.id).sort(), ["p1", "p2", "p3", "proj"]);
+      assert.deepEqual(commands.listProjects({ status: "active" }).map((p) => p.id).sort(), ["p3", "proj"]);
+      assert.deepEqual(commands.listProjects({ status: "paused" }).map((p) => p.id), ["p2"]);
+      assert.deepEqual(commands.listProjects({ status: "archived" }).map((p) => p.id), ["p1"]);
+      assert.deepEqual(commands.listProjects({ status: ["active", "archived"] }).map((p) => p.id).sort(), ["p1", "p3", "proj"]);
+
+      // Invalid status refused
+      assert.throws(
+        () => commands.updateProject({ id: "p1", patch: { status: "unknown" }, actor: HUMAN }),
+        (err) => err.code === "VALIDATION_FAILED" && err.details.field === "status",
+      );
+      assert.throws(
+        () => commands.listProjects({ status: "unknown" }),
+        (err) => err.code === "VALIDATION_FAILED" && err.details.field === "status",
+      );
+
+      // Resume clears archived_at and writes project_updated activity with from/to
+      const resumed = commands.updateProject({ id: "p1", patch: { status: "active" }, actor: HUMAN });
+      assert.equal(resumed.status, "active");
+      assert.equal(resumed.archivedAt, null);
+
+      const updates = repos.activities
+        .list({ limit: 50 })
+        .filter((a) => a.event === "project_updated" && a.changes?.project === "p1");
+      const last = updates.at(-1);
+      assert.deepEqual(last.changes.fields, ["status"]);
+      assert.equal(last.changes.from, "archived");
+      assert.equal(last.changes.to, "active");
+    }, { clock: () => now });
+  });
+
+  it("blocks claim, stale re-claim, todo->in_progress move, and candidates on paused/archived projects while keeping all other operations open", async () => {
+    let now = TS;
+    await board(({ commands }) => {
+      commands.createProject({ id: "act", name: "Active", actor: HUMAN });
+      commands.createProject({ id: "pau", name: "Paused", actor: HUMAN });
+      commands.createProject({ id: "arc", name: "Archived", actor: HUMAN });
+
+      const activeTask = commands.createTask({ projectId: "act", title: "Act todo", assignee: "linus", allowDup: true, actor: HUMAN });
+      const pausedTodo = commands.createTask({ projectId: "pau", title: "Pau todo", assignee: "linus", allowDup: true, actor: HUMAN });
+      const pausedInProg = commands.createTask({ projectId: "pau", title: "Pau prog", assignee: "linus", allowDup: true, actor: HUMAN });
+      const archivedTodo = commands.createTask({ projectId: "arc", title: "Arc todo", assignee: "linus", allowDup: true, actor: HUMAN });
+
+      // Claim pausedInProg while project is still active
+      commands.claim({ id: pausedInProg.id, actor: AGENT });
+
+      // Now pause & archive the projects
+      commands.updateProject({ id: "pau", patch: { status: "paused" }, actor: HUMAN });
+      commands.updateProject({ id: "arc", patch: { status: "archived" }, actor: HUMAN });
+
+      // 1. Direct claim refused with 409 PROJECT_NOT_ACTIVE
+      assert.throws(
+        () => commands.claim({ id: pausedTodo.id, actor: AGENT }),
+        (err) => err.code === "PROJECT_NOT_ACTIVE" && err.http === 409 && err.details.projectStatus === "paused",
+      );
+      assert.throws(
+        () => commands.claim({ id: archivedTodo.id, actor: AGENT }),
+        (err) => err.code === "PROJECT_NOT_ACTIVE" && err.http === 409 && err.details.projectStatus === "archived",
+      );
+
+      // 2. todo -> in_progress move refused with 409 PROJECT_NOT_ACTIVE, and canMove reports it
+      assert.throws(
+        () => commands.moveStatus({ id: pausedTodo.id, to: "in_progress", actor: AGENT }),
+        (err) => err.code === "PROJECT_NOT_ACTIVE",
+      );
+      const check = commands.canMove({ taskId: pausedTodo.id, to: "in_progress" });
+      assert.equal(check.ok, false);
+      assert.equal(check.reason, "PROJECT_NOT_ACTIVE");
+
+      // 3. Stale re-claim refused after > 30 min heartbeat age
+      now = "2026-10-08T01:00:00.000Z";
+      assert.throws(
+        () => commands.claim({ id: pausedInProg.id, actor: AGENT }),
+        (err) => err.code === "PROJECT_NOT_ACTIVE",
+      );
+
+      // 4. Candidates excludes paused/archived projects (ready, unassigned, and stale)
+      const candidates = commands.listCandidates({ assignee: "linus", stale: true, includeUnassigned: true });
+      assert.deepEqual(candidates.map((c) => c.identifier), [activeTask.identifier]);
+
+      // 5. All other operations remain unaffected on paused & archived projects:
+      //    create task, edit task, comment, heartbeat, deliver, accept, reopen
+      const createdInArchived = commands.createTask({ projectId: "arc", title: "Created while archived", actor: HUMAN });
+      assert.equal(createdInArchived.status, "todo");
+
+      const edited = commands.updateTask({ id: pausedTodo.id, patch: { title: "Renamed while paused" }, actor: HUMAN });
+      assert.equal(edited.title, "Renamed while paused");
+
+      const comment = commands.addComment({ taskId: pausedTodo.id, kind: "note", body: "still works", actor: HUMAN });
+      assert.equal(comment.body, "still works");
+
+      const pulsed = commands.heartbeat({ id: pausedInProg.id, actor: AGENT });
+      assert.equal(pulsed.heartbeatAt, now);
+
+      const delivered = commands.deliver({
+        taskId: pausedInProg.id,
+        report: {
+          conclusion: "Finished work while project paused",
+          acceptance: [{ text: "works", status: "met", note: "verified (evidence[1])" }],
+          evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+        },
+        actor: AGENT,
+      });
+      assert.equal(delivered.task.status, "in_review");
+
+      // Rework (in_review -> in_progress) works while paused
+      const reworked = commands.moveStatus({ id: pausedInProg.id, to: "in_progress", actor: HUMAN });
+      assert.equal(reworked.status, "in_progress");
+
+      // Deliver again & accept (off mode) & reopen
+      commands.updateTask({ id: pausedInProg.id, acceptanceMode: "off", reason: "test acceptance in paused project", actor: HUMAN });
+      commands.deliver({
+        taskId: pausedInProg.id,
+        report: {
+          conclusion: "Second round done",
+          acceptance: [{ text: "works", status: "met", note: "verified (evidence[1])" }],
+          evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+        },
+        actor: AGENT,
+      });
+      const done = commands.moveStatus({ id: pausedInProg.id, to: "done", actor: HUMAN });
+      assert.equal(done.status, "done");
+
+      const reopened = commands.reopenStatus({ id: pausedInProg.id, reason: "reopening in paused project", actor: HUMAN });
+      assert.equal(reopened.status, "todo");
+
+      // 6. Resuming project re-enables candidates and claiming
+      commands.updateProject({ id: "pau", patch: { status: "active" }, actor: HUMAN });
+      const resumedCandidates = commands.listCandidates({ assignee: "linus" });
+      assert.ok(resumedCandidates.some((c) => c.identifier === pausedTodo.identifier));
+      const claimed = commands.claim({ id: pausedTodo.id, actor: AGENT });
+      assert.equal(claimed.task.status, "in_progress");
+    }, { clock: () => now });
+  });
+});

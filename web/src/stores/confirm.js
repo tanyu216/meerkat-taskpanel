@@ -19,6 +19,7 @@ export const confirm = reactive({
   titleKey: null,
   bodyKey: null,
   actionKey: null,
+  dismissKey: "confirm.keep",
   run: null,
   busy: false,
 });
@@ -26,14 +27,15 @@ export const confirm = reactive({
 /**
  * Open the dialog for one write.
  *
- * @param {{titleKey: string, bodyKey: string, actionKey: string, run: () => Promise<unknown>|unknown}} request
+ * @param {{titleKey: string, bodyKey: string, actionKey: string, dismissKey?: string, run: () => Promise<unknown>|unknown}} request
  */
-export function askConfirm({ titleKey, bodyKey, actionKey, run }) {
+export function askConfirm({ titleKey, bodyKey, actionKey, dismissKey = "confirm.keep", run }) {
   if (typeof run !== "function") return false;
   confirm.open = true;
   confirm.titleKey = titleKey;
   confirm.bodyKey = bodyKey;
   confirm.actionKey = actionKey;
+  confirm.dismissKey = dismissKey;
   confirm.run = run;
   confirm.busy = false;
   return true;
@@ -70,5 +72,6 @@ function resetConfirm() {
   confirm.titleKey = null;
   confirm.bodyKey = null;
   confirm.actionKey = null;
+  confirm.dismissKey = "confirm.keep";
   confirm.run = null;
 }

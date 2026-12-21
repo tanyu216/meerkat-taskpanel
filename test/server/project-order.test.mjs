@@ -105,6 +105,24 @@ describe("project-order — the pure ranking", () => {
     assert.deepEqual(rankProjects([]), []);
   });
 
+  it("ranks three tiers active -> paused -> archived while preserving weight order inside each tier", () => {
+    const ranked = rankProjects([
+      { id: "arch-busy", name: "ArchBusy", status: "archived", archivedAt: "2026-09-02T00:00:00.000Z", a7: 100, a30: 100, createdAt: "2026-09-01T00:00:00.000Z" },
+      { id: "pause-busy", name: "PauseBusy", status: "paused", a7: 50, a30: 50, createdAt: "2026-08-01T00:00:00.000Z" },
+      { id: "pause-quiet", name: "PauseQuiet", status: "paused", a7: 1, a30: 1, createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "act-quiet", name: "ActQuiet", status: "active", a7: 0, a30: 0, createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "act-busy", name: "ActBusy", status: "active", a7: 5, a30: 5, createdAt: "2026-05-01T00:00:00.000Z" },
+    ]);
+    assert.deepEqual(
+      ranked.map((item) => item.entry.id),
+      ["act-busy", "act-quiet", "pause-busy", "pause-quiet", "arch-busy"],
+    );
+    assert.deepEqual(
+      ranked.map((item) => orderDebugEntry(item).status),
+      ["active", "active", "paused", "paused", "archived"],
+    );
+  });
+
   it("projects a debug view with the raw factors, ranks and scores", () => {
     const [item] = rankProjects([{ id: "a", name: "A", a7: 4, a30: 9, createdAt: "2026-01-01T00:00:00.000Z" }]);
     const debug = orderDebugEntry(item);

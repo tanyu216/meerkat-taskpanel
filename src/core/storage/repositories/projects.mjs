@@ -11,6 +11,7 @@
  * one transaction, or two concurrent creates hand out the same number.
  */
 
+import { PROJECT_STATUS, PROJECT_STATUSES } from "../../../foundation/board-vocabulary.mjs";
 import { PROJECT_ACTIVITY_WINDOW_DAYS, SSE_NOISE_EVENTS } from "../../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { newId, projectPrefix } from "../../../foundation/ids.mjs";
@@ -25,6 +26,7 @@ const CAMEL = {
   labels: "labels",
   meta_json: "meta",
   readme: "readme",
+  status: "status",
   archived_at: "archivedAt",
   created_at: "createdAt",
   updated_at: "updatedAt",
@@ -56,7 +58,7 @@ export function createProjectsRepository(db) {
   const selectById = db.prepare("SELECT * FROM projects WHERE id = ?");
 
   return {
-    /** @param {{id?: string, name: string, labels?: unknown, meta?: object, readme?: string|null, now: string}} input */
+    /** @param {{id?: string, name: string, labels?: unknown, meta?: object, readme?: string|null, status?: string, now: string}} input */
     create(input) {
       const now = input.now;
       assertIsoMillis(now, "now");
@@ -64,16 +66,26 @@ export function createProjectsRepository(db) {
       if (typeof input.name !== "string" || input.name.trim() === "") {
         throw new DomainError(ERROR_CODE.VALIDATION_FAILED, { message: "project name is required", details: { field: "name" } });
       }
+      const status = input.status ?? PROJECT_STATUS.ACTIVE;
+      if (typeof status !== "string" || !PROJECT_STATUSES.includes(status)) {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+          message: `invalid project status ${JSON.stringify(status)}`,
+          details: { field: "status", received: status, allowed: [...PROJECT_STATUSES] },
+        });
+      }
+      const archivedAt = status === PROJECT_STATUS.ARCHIVED ? now : null;
       try {
         db.prepare(
-          `INSERT INTO projects(id, name, next_task_number, labels, meta_json, readme, created_at, updated_at)
-           VALUES (?, ?, 1, ?, ?, ?, ?, ?)`,
+          `INSERT INTO projects(id, name, next_task_number, labels, meta_json, readme, status, archived_at, created_at, updated_at)
+           VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           id,
           input.name.trim(),
           JSON.stringify(input.labels ?? []),
           JSON.stringify(input.meta ?? {}),
           input.readme ?? null,
+          status,
+          archivedAt,
           now,
           now,
         );
@@ -88,8 +100,17 @@ export function createProjectsRepository(db) {
       return projectFromRow(selectById.get(id));
     },
 
-    /** @param {{includeArchived?: boolean}} [options] */
+    /** @param {{includeArchived?: boolean, status?: string|string[]}} [options] */
     list(options = {}) {
+      if (options.status !== undefined) {
+        const statuses = Array.isArray(options.status) ? options.status : [options.status];
+        if (statuses.length === 0) return [];
+        const marks = statuses.map(() => "?").join(", ");
+        return db
+          .prepare(`SELECT * FROM projects WHERE status IN (${marks}) ORDER BY name`)
+          .all(...statuses)
+          .map(projectFromRow);
+      }
       const sql = options.includeArchived
         ? "SELECT * FROM projects ORDER BY name"
         : "SELECT * FROM projects WHERE archived_at IS NULL ORDER BY name";
@@ -98,7 +119,7 @@ export function createProjectsRepository(db) {
 
     /**
      * @param {string} id
-     * @param {{name?: string, labels?: unknown, meta?: object, readme?: string|null, now: string}} patch
+     * @param {{name?: string, labels?: unknown, meta?: object, readme?: string|null, status?: string, now: string}} patch
      */
     update(id, patch) {
       assertIsoMillis(patch.now, "now");
@@ -119,6 +140,22 @@ export function createProjectsRepository(db) {
       if (patch.readme !== undefined) {
         sets.push("readme = ?");
         values.push(patch.readme);
+      }
+      if (patch.status !== undefined) {
+        if (typeof patch.status !== "string" || !PROJECT_STATUSES.includes(patch.status)) {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+            message: `invalid project status ${JSON.stringify(patch.status)}`,
+            details: { field: "status", received: patch.status, allowed: [...PROJECT_STATUSES] },
+          });
+        }
+        sets.push("status = ?");
+        values.push(patch.status);
+        if (patch.status === PROJECT_STATUS.ARCHIVED) {
+          sets.push("archived_at = COALESCE(archived_at, ?)");
+          values.push(patch.now);
+        } else {
+          sets.push("archived_at = NULL");
+        }
       }
       if (sets.length === 0) {
         throw new DomainError(ERROR_CODE.VALIDATION_FAILED, { message: "project patch is empty" });

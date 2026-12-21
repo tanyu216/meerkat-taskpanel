@@ -13,7 +13,16 @@ import { computed, onMounted, onUnmounted } from "vue";
 
 import { installAnchoredMenus } from "./lib/anchored-menu.js";
 import { closeFloatingControls, installLightDismiss } from "./lib/light-dismiss.js";
-import { initBoard, reloadConflict, board, closeDetail } from "./stores/board.js";
+import {
+  PROJECT_STATUS,
+  board,
+  closeDetail,
+  currentProject,
+  currentProjectStatus,
+  initBoard,
+  reloadConflict,
+  updateProjectStatus,
+} from "./stores/board.js";
 import { confirm, dismissConfirm } from "./stores/confirm.js";
 import { applyLocation } from "./stores/route.js";
 import { accessOpen, closeMoveMenu, createProjectOpen, createTaskOpen, moveMenu, view } from "./stores/ui.js";
@@ -80,6 +89,18 @@ const truncatedCount = computed(() =>
   view.value === "waiting" ? board.inboxTotal : board.activeTotal,
 );
 
+const showProjectStatusBanner = computed(
+  () =>
+    Boolean(currentProject.value) &&
+    (view.value === "board" || view.value === "list") &&
+    currentProjectStatus.value !== PROJECT_STATUS.ACTIVE,
+);
+
+function restoreCurrentProject() {
+  if (!currentProject.value) return;
+  updateProjectStatus(currentProject.value.id, PROJECT_STATUS.ACTIVE).catch(() => {});
+}
+
 /**
  * R16 §4.2/§4.3 — the address's own two events. The reader is shared, so a deep
  * link and a back press take one code path and cannot drift apart; the wrapper
@@ -119,6 +140,31 @@ onUnmounted(() => {
 
     <main class="[grid-area:main] flex min-h-0 min-w-0 flex-col gap-3 overflow-auto py-5 px-6 max-[980px]:p-4">
       <FiltersBar />
+
+      <div
+        v-if="showProjectStatusBanner"
+        class="td-project-status-banner"
+        data-project-status-banner
+        :data-project-status="currentProjectStatus"
+        role="status"
+      >
+        <svg class="td-icon size-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path v-if="currentProjectStatus === PROJECT_STATUS.PAUSED" d="M8 5h3v14H8zM13 5h3v14h-3z" />
+          <path v-else d="M3 6h18v4H3zM5 10v10h14V10M10 14h4" />
+        </svg>
+        <span class="flex-1 text-[13px]" data-project-status-banner-text>
+          {{ currentProjectStatus === PROJECT_STATUS.PAUSED ? $t("project.status.banner.paused") : $t("project.status.banner.archived") }}
+        </span>
+        <button
+          type="button"
+          class="btn btn-sm"
+          :class="currentProjectStatus === PROJECT_STATUS.PAUSED ? 'btn-warning' : 'btn-outline'"
+          data-project-status-restore
+          @click="restoreCurrentProject"
+        >
+          {{ currentProjectStatus === PROJECT_STATUS.PAUSED ? $t("project.status.resume") : $t("project.status.unarchive") }}
+        </button>
+      </div>
 
       <!-- B17 · the document's single error state — a load failure. The contract
            allows exactly one `[data-error-state]` in the document; it used to be

@@ -555,13 +555,10 @@ describe("commands/workflowTick — 0031", () => {
         assignee: "linus",
         actor: HUMAN,
       });
-      // Archive the project after the card exists: the board must still read
-      // its gate, or the review card is created without the declared check.
-      db.prepare("UPDATE projects SET archived_at = ? WHERE id = ?").run(
-        "2026-10-19T10:00:00.000Z",
-        "p2",
-      );
+      // Claim the card first, then archive the project: delivering an already-claimed
+      // card and reading its project's review_gate must still work while archived.
       commands.moveStatus({ id: task.id, to: "in_progress", actor: WORKER });
+      commands.updateProject({ id: "p2", patch: { status: "archived" }, actor: HUMAN });
       commands.deliver({ taskId: task.id, report: DELIVERY, actor: WORKER });
 
       const result = commands.workflowTick({ assignee: "jobs" });

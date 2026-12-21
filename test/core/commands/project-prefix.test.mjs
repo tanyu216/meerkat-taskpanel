@@ -75,7 +75,7 @@ describe("project prefix · the create rule (M8)", () => {
   it("still reserves the prefix of an archived project", async () => {
     await board(({ db, commands }) => {
       create(commands, "km");
-      db.prepare("UPDATE projects SET archived_at = ? WHERE id = ?").run(TS, "km");
+      commands.updateProject({ id: "km", patch: { status: "archived" }, actor: HUMAN });
       assert.equal(commands.listProjects().length, 0, "archived, so absent from the default list");
       assert.throws(
         () => create(commands, "KM"),

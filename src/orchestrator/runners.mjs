@@ -299,6 +299,13 @@ export async function runPollTick(deps) {
     };
     const verdict = await claim(action.identifier, action.agent, claimOptions);
     if (!verdict?.ok) {
+      if (verdict?.code === ERROR_CODE.PROJECT_NOT_ACTIVE) {
+        // The project was paused or archived between `candidates` and `claim`:
+        // skip cleanly without recording a claim conflict or deferral streak.
+        log(`skip ${action.identifier} (project is not active) — not dispatching`);
+        if (release !== null) await release(action.identifier);
+        return;
+      }
       conflicts += 1;
       // A lost CAS is competition, not a card the loop cannot advance: it gets
       // its own counter so it can never push the handoff streak toward a hold.

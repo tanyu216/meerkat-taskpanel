@@ -229,6 +229,10 @@
       "http": 500
     },
     {
+      "code": "PROJECT_NOT_ACTIVE",
+      "http": 409
+    },
+    {
       "code": "PROJECT_REF_UNRESOLVED",
       "http": 422
     },
@@ -1056,6 +1060,9 @@
             },
             "order_debug": {
               "type": "string"
+            },
+            "status": {
+              "type": "string"
             }
           },
           "required": [],
@@ -1123,6 +1130,9 @@
               "type": "string"
             },
             "readme": {
+              "type": "string"
+            },
+            "status": {
               "type": "string"
             }
           },
@@ -2861,6 +2871,7 @@
         "name": "string",
         "prefix": "string",
         "readme": "string",
+        "status": "string",
         "task_count": "number",
         "updated_at": "string"
       },

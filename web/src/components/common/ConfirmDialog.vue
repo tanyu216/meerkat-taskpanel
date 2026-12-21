@@ -66,7 +66,7 @@ async function onAccept() {
         :disabled="confirm.busy"
         @click="dismissConfirm()"
       >
-        {{ $t("confirm.keep") }}
+        {{ $t(confirm.dismissKey || "confirm.keep") }}
       </button>
       <button
         type="button"

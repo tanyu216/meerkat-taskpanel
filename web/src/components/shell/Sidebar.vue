@@ -17,18 +17,25 @@
  * carries neither (see `test/web/blocks.contract.mjs`, where both blocks are
  * `prototype-only`).
  */
-import { computed } from "vue";
+import { computed, ref } from "vue";
 
 import {
+  PROJECT_STATUS,
+  PROJECT_STATUSES,
   assigneeFilterValue,
   board,
+  projectStatusOf,
   selectProject,
+  updateProjectStatus,
+  visibleProjects,
   waitingByProject,
   waitingCount,
 } from "../../stores/board.js";
+import { useFloatingMenu } from "../../composables/useFloatingMenu.js";
 import { deriveAgentRoster } from "../../lib/agents-view.js";
 import { unreadCount as activityUnreadCount } from "../../stores/activity.js";
 import { agents as agentsState } from "../../stores/agents.js";
+import { askConfirm } from "../../stores/confirm.js";
 import { navigate } from "../../stores/route.js";
 import { view } from "../../stores/ui.js";
 
@@ -50,9 +57,10 @@ const navIcons = {
 };
 
 const projects = computed(() =>
-  board.projects.map((project, index) => ({
+  visibleProjects.value.map((project, index) => ({
     id: project.id,
     name: project.name,
+    status: projectStatusOf(project),
     // C-RAIL-1 · the rail chip is the project's **effective prefix**, read off
     // the wire (`projectToWire` → `prefix`), rendered verbatim. It is *not*
     // derived here: the client has no copy of `identifierPrefix` and cannot
@@ -74,6 +82,49 @@ const projects = computed(() =>
     score: board.orderDebug[project.id]?.total ?? 0,
   })),
 );
+
+const menuPos = ref({ top: 0, left: 0 });
+const projectMenu = useFloatingMenu({
+  keyed: true,
+  insideSelector: "[data-sidebar-project-menu], [data-project-actions-trigger]",
+});
+const activeMenuProject = computed(
+  () => projects.value.find((p) => p.id === projectMenu.activeKey.value) ?? null,
+);
+
+function toggleProjectMenu(project, event) {
+  if (projectMenu.isKeyOpen(project.id)) {
+    projectMenu.closeMenu();
+    return;
+  }
+  const rect = event?.currentTarget?.getBoundingClientRect?.();
+  if (rect) {
+    const menuWidth = 232;
+    const menuHeight = 160;
+    const vw = typeof globalThis.innerWidth === "number" ? globalThis.innerWidth : 1280;
+    const vh = typeof globalThis.innerHeight === "number" ? globalThis.innerHeight : 800;
+    const left = Math.min(rect.right + 6, Math.max(8, vw - menuWidth - 8));
+    const top = Math.min(rect.top, Math.max(8, vh - menuHeight - 8));
+    menuPos.value = { top, left };
+  }
+  projectMenu.openMenu(project.id);
+}
+
+function chooseProjectStatus(project, nextStatus) {
+  projectMenu.closeMenu();
+  if (!project || project.status === nextStatus) return;
+  if (nextStatus === PROJECT_STATUS.ARCHIVED) {
+    askConfirm({
+      titleKey: "confirm.archiveProject.title",
+      bodyKey: "confirm.archiveProject.body",
+      actionKey: "confirm.archiveProject.action",
+      dismissKey: "modal.cancel",
+      run: () => updateProjectStatus(project.id, PROJECT_STATUS.ARCHIVED).catch(() => {}),
+    });
+    return;
+  }
+  updateProjectStatus(project.id, nextStatus).catch(() => {});
+}
 
 // Presence is derived from the board's own data via `deriveAgentRoster` — the
 // single shared derivation that keeps `Sidebar.vue` and `AgentsView.vue`
@@ -188,70 +239,63 @@ function onAssignee(name) {
              is the same string it was before (`MeerkatTaskPanel 12` either way)
              — the row gains a name in the rail and the desktop board does not
              move. The prototype's own markup, restored; not a supplement. -->
-        <button
+        <div
           v-for="project in projects"
           :key="project.id"
-          type="button"
-          class="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] border border-transparent bg-transparent px-2 text-left text-[13px] font-medium text-(--brand-text-2) hover:bg-(--brand-hover) hover:text-(--brand-text) aria-[current=page]:bg-(--brand-accent-soft) aria-[current=page]:text-(--brand-accent)"
-          :data-project="project.name"
-          :data-order-rank="project.rank"
-          :data-order-score="project.score"
-          :aria-current="project.id === board.currentProjectId ? 'page' : undefined"
-          :title="project.name"
-          @click="onSelectProject(project.id)"
+          class="td-project-row"
         >
-          <!-- The prefix monogram is the rail's stand-in for the name, so it is
-               desktop-hidden and rail-visible — one element, two faces
-               (BLOCKS.md B03: "prefix monogram, rail only"). -->
-          <!-- C-RAIL-1 U1a · change note (declarative supplement, prototype
-               untouched). The prototype's `[data-create-project-form]` handler
-               appends its row with `.td-side-name` + `[data-project-count]` and
-               **no** `.td-side-icon` (C-RAIL-1 §2 R6) — a gap in the prototype
-               itself, not a second reading of the chip. This template renders
-               *every* row of `[data-project-list]`, and `CreateProjectModal`
-               re-reads `/projects` before selecting the new id, so a project
-               created in the UI wears its chip from its first paint and no
-               hand-appended row exists to fall behind. Elon chose (a) — the
-               supplement lives in the implementation and `design/prototype/**`
-               keeps its static three rows (C-RAIL-1 §7 U1). -->
-          <!-- C-RAIL-2 P5 · U2 (approved) — the whole prefix, on the same
-               channel `DESIGN.md` §24.3 (R8) already uses for an over-long
-               identifier: the visible text may be a fragment, the `title`
-               carries the value. Here it is the *only* channel that can: the
-               chip is `aria-hidden`, so `title` reaches a pointer, not assistive
-               technology, and at ≤1023px the chip is the rail's only drawn
-               identity cue. The value itself is untouched — no slice, no `…`
-               (P3), which the 24px box makes pointless anyway: it fits three
-               characters, so any truncation would render `ORCHESTRA-1`,
-               `ORCHESTRA-2` and `ORC` as the same string (C-RAIL-2 §2.6). -->
-          <span class="td-mono" data-side-icon aria-hidden="true" :title="project.prefix">{{ project.prefix }}</span>
-          <span class="td-mono flex-1 overflow-hidden text-ellipsis whitespace-nowrap" data-side-name>{{ project.name }}</span>
-          <!-- R7 ② — the count is the brand's `.td-count` pill and it *is* the
-               `data-project-count` element (the prototype puts the hook on the
-               number, not on the row). The row keeps `data-side-count`, the
-               rail's hide hook, and no longer carries `data-project-count` at
-               all — so the hook names the number and only the number. `0`
-               renders, an unknown count (`null`) does not. -->
-          <!-- TP-0661 — when a project has waiting items, a brand-coloured
-               waiting badge replaces `task_count`; at 0 it falls back to
-               `task_count`. Both stay resident and swap via `hidden`, keeping
-               B03's `[data-project-count]` contract intact while painting only
-               the active badge. -->
-          <span
-            v-if="project.count !== null"
-            class="badge badge-sm td-count"
-            :data-project-count="project.count"
-            data-side-count
-            :hidden="project.waiting > 0"
-          >{{ project.count }}</span>
-          <span
-            class="badge badge-sm td-mono td-project-waiting bg-primary text-primary-content"
-            :data-project-waiting="project.waiting"
-            data-side-count
-            :hidden="project.waiting === 0"
-            :title="$t('sidebar.projectWaiting', project.waiting)"
-          >{{ project.waiting }}</span>
-        </button>
+          <button
+            type="button"
+            class="flex h-8 flex-1 min-w-0 cursor-pointer items-center gap-2 rounded-[6px] border border-transparent bg-transparent px-2 text-left text-[13px] font-medium text-(--brand-text-2) hover:bg-(--brand-hover) hover:text-(--brand-text) aria-[current=page]:bg-(--brand-accent-soft) aria-[current=page]:text-(--brand-accent)"
+            :data-project="project.name"
+            :data-project-status="project.status"
+            :data-order-rank="project.rank"
+            :data-order-score="project.score"
+            :aria-current="project.id === board.currentProjectId ? 'page' : undefined"
+            :title="project.name"
+            @click="onSelectProject(project.id)"
+          >
+            <span class="td-mono" data-side-icon aria-hidden="true" :title="project.prefix">{{ project.prefix }}</span>
+            <span class="td-mono flex-1 overflow-hidden text-ellipsis whitespace-nowrap" data-side-name>{{ project.name }}</span>
+            <span
+              v-if="project.status === PROJECT_STATUS.PAUSED"
+              class="td-project-status-dot"
+              :data-project-status="project.status"
+              data-side-text
+              aria-hidden="true"
+            ></span>
+            <span
+              v-if="project.count !== null"
+              class="badge badge-sm td-count"
+              :data-project-count="project.count"
+              data-side-count
+              :hidden="project.waiting > 0"
+            >{{ project.count }}</span>
+            <span
+              class="badge badge-sm td-mono td-project-waiting bg-primary text-primary-content"
+              :data-project-waiting="project.waiting"
+              data-side-count
+              :hidden="project.waiting === 0"
+              :title="$t('sidebar.projectWaiting', project.waiting)"
+            >{{ project.waiting }}</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-square td-iconbtn td-project-menu-btn"
+            data-project-actions-trigger
+            :data-project-actions-id="project.id"
+            :aria-label="$t('project.status.menuLabel')"
+            :aria-expanded="projectMenu.ariaExpandedFor(project.id)"
+            :title="$t('project.status.menuLabel')"
+            @click.stop="toggleProjectMenu(project, $event)"
+          >
+            <svg class="td-icon size-3.5" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+              <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+              <circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+        </div>
       </div>
     </section>
 
@@ -318,6 +362,37 @@ function onAssignee(name) {
       </div>
     </section>
     </div>
+
+    <ul
+      v-if="activeMenuProject"
+      class="td-details-menu menu td-project-status-menu"
+      data-sidebar-project-menu
+      :style="{ position: 'fixed', top: `${menuPos.top}px`, left: `${menuPos.left}px`, zIndex: 60 }"
+    >
+      <li v-for="status in PROJECT_STATUSES" :key="status">
+        <button
+          type="button"
+          :data-sidebar-status-option="status"
+          :aria-current="activeMenuProject.status === status ? 'true' : 'false'"
+          @click="chooseProjectStatus(activeMenuProject, status)"
+        >
+          <span class="td-project-status-dot" :data-project-status="status" aria-hidden="true"></span>
+          <span class="flex flex-1 flex-col text-left">
+            <span class="font-medium">{{ $t(`project.status.${status}`) }}</span>
+            <span class="td-project-status-desc">{{ $t(`project.status.${status}.desc`) }}</span>
+          </span>
+          <svg
+            v-if="activeMenuProject.status === status"
+            class="td-icon size-3.5 shrink-0"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M5 13l4 4L19 7" />
+          </svg>
+        </button>
+      </li>
+    </ul>
 
     <SidebarFooter />
   </aside>

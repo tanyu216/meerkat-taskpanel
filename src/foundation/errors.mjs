@@ -166,6 +166,13 @@ export const ERROR_CODES = Object.freeze({
   ),
   // An epic is a grouping card: it carries no work, so nothing may claim it.
   not_claimable: spec(409, "Epics are grouping cards and cannot be claimed."),
+  // 0021 — only `active` projects allow claiming tasks (first claim, stale
+  // recovery, or `todo → in_progress` move).
+  PROJECT_NOT_ACTIVE: spec(
+    409,
+    "Cannot claim a task in a paused or archived project.",
+    { fix: "resume the project first: taskctl project update <id> --status active" },
+  ),
   // `issue claim --check-blockers` (opt-in): the default claim trusts the
   // caller's own read of the dependency graph, and this is the refusal a caller
   // asks the board to re-derive for it. It is a domain fact (the live `blocks`
@@ -445,6 +452,8 @@ export const DB_RAISE_CODES = Object.freeze([
   "SUPPLEMENT_SELF_STEER_FORBIDDEN",
   "SUPPLEMENT_CAP_REACHED",
   "IMMUTABLE_RECORD",
+  // 0021 — project lifecycle claim guard (`tr_tasks_claim_project_active`).
+  "PROJECT_NOT_ACTIVE",
 ]);
 
 /** Codes produced by mapping SQLite failures (constraints, and lock contention). */

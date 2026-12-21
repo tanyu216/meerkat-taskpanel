@@ -107,6 +107,7 @@ describe("web/i18n — a code becomes a sentence", () => {
     }
     assert.equal(errorTextKey({ code: "REVIEW_AUTHOR_MISMATCH" }), "error.reviewAuthorMismatch");
     assert.equal(errorTextKey({ code: "ROUTING_BOOTSTRAP_NOT_FOUND" }), "error.routingBootstrapNotFound");
+    assert.equal(errorTextKey({ code: "PROJECT_NOT_ACTIVE" }), "error.projectNotActive");
     for (const language of LANGUAGES) {
       const text = errorText(language, { code: "REVIEW_AUTHOR_MISMATCH" }, ["TP-0568"]);
       assert.notEqual(text, resolveText(language, GENERIC_ERROR_KEY));
@@ -114,6 +115,9 @@ describe("web/i18n — a code becomes a sentence", () => {
       const bootText = errorText(language, { code: "ROUTING_BOOTSTRAP_NOT_FOUND" });
       assert.notEqual(bootText, resolveText(language, GENERIC_ERROR_KEY));
       assert.equal(bootText.includes("%s"), false);
+      const projectText = errorText(language, { code: "PROJECT_NOT_ACTIVE" });
+      assert.notEqual(projectText, resolveText(language, GENERIC_ERROR_KEY));
+      assert.equal(projectText.includes("%s"), false);
     }
   });
 

@@ -40,6 +40,7 @@ import {
   DEFAULT_BOARD_LIMIT,
   UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
+import { PROJECT_STATUS } from "../foundation/board-vocabulary.mjs";
 import { isContainer } from "../foundation/task-kind.mjs";
 import { candidateArgs } from "../foundation/scheduling.mjs";
 
@@ -124,6 +125,7 @@ export function explainDispatch(input = {}) {
     ready: null,
     blocked: [],
     roots: [],
+    inactive_projects: [],
     truncated: false,
     reason: null,
     errors,
@@ -178,6 +180,44 @@ export function explainDispatch(input = {}) {
   if (todoCards.length === 0) {
     return { ...base, checked: true, candidates: 0 };
   }
+
+  // TP-0852: paused/archived projects cannot be claimed. Read project statuses
+  // once so `todo` cards in inactive projects are reported as such instead of
+  // looking like unblocked ready cards with an unknown gate. Fails open when a
+  // board/fixture omits the `projects` payload.
+  const inactiveById = new Map();
+  const listedProjects = read(["project", "list", "--include-archived"]);
+  if (listedProjects.ok && Array.isArray(listedProjects.data?.projects)) {
+    for (const project of listedProjects.data.projects) {
+      if (project === null || typeof project !== "object" || typeof project.id !== "string") continue;
+      const status =
+        typeof project.status === "string"
+          ? project.status
+          : project.archived_at
+            ? PROJECT_STATUS.ARCHIVED
+            : PROJECT_STATUS.ACTIVE;
+      if (status !== PROJECT_STATUS.ACTIVE) {
+        inactiveById.set(project.id, {
+          id: project.id,
+          name: typeof project.name === "string" ? project.name : project.id,
+          status,
+          todo: 0,
+        });
+      }
+    }
+  }
+  const activeTodoCards = [];
+  for (const card of todoCards) {
+    const inactive = typeof card.project_id === "string" ? inactiveById.get(card.project_id) : undefined;
+    if (inactive !== undefined) {
+      inactive.todo += 1;
+    } else {
+      activeTodoCards.push(card);
+    }
+  }
+  const inactiveProjects = [...inactiveById.values()]
+    .filter((project) => project.todo > 0)
+    .sort((left, right) => left.id.localeCompare(right.id));
 
   // The active snapshot only. A blocker source it does not carry (the usual
   // case for a finished predecessor) is resolved by id below, never guessed.
@@ -284,7 +324,7 @@ export function explainDispatch(input = {}) {
 
   const blocked = [];
   let ready = 0;
-  for (const card of todoCards) {
+  for (const card of activeTodoCards) {
     const edges = blockedBy(card.identifier);
     if (edges === null) continue; // unreadable or truncated — never guessed as ready
     const open = edges.filter((edge) => {
@@ -333,6 +373,7 @@ export function explainDispatch(input = {}) {
     ready,
     blocked,
     roots,
+    inactive_projects: inactiveProjects,
     truncated,
   };
 }

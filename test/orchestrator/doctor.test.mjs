@@ -2512,7 +2512,7 @@ function seedScanRole(dir, skill = "linus", agent = "alice") {
  * that stops asking for the whole board is tested against the board it would
  * really see. `issue get` answers either id or identifier.
  */
-function sentinelApi(dir, { tasks, candidates = [], relations = {}, reports = {} } = {}) {
+function sentinelApi(dir, { tasks, candidates = [], relations = {}, reports = {}, projects = null } = {}) {
   const record = join(dir, "api-calls.jsonl");
   const script = join(dir, "sentinel-api.mjs");
   writeFileSync(
@@ -2534,8 +2534,11 @@ function sentinelApi(dir, { tasks, candidates = [], relations = {}, reports = {}
       `const candidates = ${JSON.stringify(candidates)};`,
       `const relations = ${JSON.stringify(relations)};`,
       `const reports = ${JSON.stringify(reports)};`,
+      `const projects = ${JSON.stringify(projects)};`,
       "let data = {};",
-      "if (has('issue', 'candidates')) {",
+      "if (has('project', 'list') && projects !== null) {",
+      "  data = { projects };",
+      "} else if (has('issue', 'candidates')) {",
       "  data = { candidates };",
       "} else if (has('issue', 'get')) {",
       "  const at = argv.indexOf('get');",
@@ -2713,6 +2716,36 @@ describe("taskctl doctor — dispatchability and the review watchdog", () => {
       false,
       "no relation read when the poll has work",
     );
+  });
+
+  it("explains 0 dispatchable when todo cards belong to paused/archived projects (TP-0852)", async () => {
+    const dir = tempDir();
+    seedState(dir);
+    seedScanRole(dir);
+    const { script } = sentinelApi(dir, {
+      tasks: [
+        { id: "id-p1", identifier: "PAU-0001", project_id: "pau", title: "Paused work", status: "todo" },
+        { id: "id-a1", identifier: "ARC-0001", project_id: "arc", title: "Archived work", status: "todo" },
+      ],
+      candidates: [],
+      projects: [
+        { id: "pau", name: "Paused Proj", status: "paused", archived_at: null },
+        { id: "arc", name: "Archived Proj", status: "archived", archived_at: "2026-10-01T00:00:00.000Z" },
+      ],
+    });
+
+    const { report, out } = await readDoctor(dir, script);
+    assert.equal(report.dispatch.checked, true);
+    assert.equal(report.dispatch.candidates, 0);
+    assert.equal(report.dispatch.todo, 2);
+    assert.equal(report.dispatch.ready, 0);
+    assert.deepEqual(report.dispatch.inactive_projects, [
+      { id: "arc", name: "Archived Proj", status: "archived", todo: 1 },
+      { id: "pau", name: "Paused Proj", status: "paused", todo: 1 },
+    ]);
+    assert.match(out, /2 todo card\(s\) in paused\/archived project\(s\)/);
+    assert.match(out, /project pau\s+paused\s+holds 1 todo card\(s\)/);
+    assert.match(out, /project arc\s+archived\s+holds 1 todo card\(s\)/);
   });
 
   it("flags a review report that was delivered but never applied", async () => {

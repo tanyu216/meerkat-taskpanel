@@ -42,8 +42,8 @@
 |---|---|
 | `project create [--id <id>] [--prefix <p>] --name <n> [--meta k=v]… [--label <l>]… [--readme <text>]` | See [cli/core.md](cli/core.md). |
 | `project ensure <id> [--name <n>] [--prefix <p>] [--meta k=v]… [--label <l>]… [--readme <text>]` | See [cli/core.md](cli/core.md). |
-| `project update <id> [--name] [--meta k=v]… [--label]… [--readme]` | See [cli/core.md](cli/core.md). |
-| `project list [--include-archived]` | See [cli/core.md](cli/core.md). |
+| `project update <id> [--name] [--status <active\|paused\|archived>] [--meta k=v]… [--label]… [--readme]` | See [cli/core.md](cli/core.md). |
+| `project list [--status <active\|paused\|archived>] [--include-archived]` | See [cli/core.md](cli/core.md). |
 | `project dir <id> [--require-dir]` | See [cli/core.md](cli/core.md). |
 | `project map list` / `show <id>` / `set <id> [--local-path <dir> \| --run-dir <dir> \| --no-dir] [--base-ref <ref> \| --no-base-ref] [--merge-ref <ref> \| --no-merge-ref]` / `remove <id>` | See [cli/core.md](cli/core.md). |
 | `project readme <id>` / `project readme <id> --set <text>` / `--file <path\|->` | See [cli/core.md](cli/core.md). |

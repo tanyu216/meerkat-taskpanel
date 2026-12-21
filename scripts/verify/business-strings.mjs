@@ -219,6 +219,9 @@ const FOUNDATION_VOCABULARIES = Object.freeze([
       boardVocabulary.SUPPLEMENT_STATUSES,
       boardVocabulary.SUPPLEMENT_AUTHOR_KIND,
       boardVocabulary.SUPPLEMENT_AUTHOR_KINDS,
+      // 0021 — project lifecycle status vocabulary (`active`, `paused`, `archived`).
+      boardVocabulary.PROJECT_STATUS,
+      boardVocabulary.PROJECT_STATUSES,
     ]),
   }),
   Object.freeze({
