@@ -16,7 +16,23 @@
  * already aggregated; this file only turns numbers into an order.
  */
 
+import { PROJECT_STATUS } from "./board-vocabulary.mjs";
 import { PROJECT_ORDER_WEIGHTS } from "./constants.mjs";
+
+const STATUS_TIER = Object.freeze({
+  [PROJECT_STATUS.ACTIVE]: 0,
+  [PROJECT_STATUS.PAUSED]: 1,
+  [PROJECT_STATUS.ARCHIVED]: 2,
+});
+
+function statusOf(entry) {
+  if (typeof entry.status === "string" && Object.hasOwn(STATUS_TIER, entry.status)) {
+    return entry.status;
+  }
+  return entry.archivedAt !== null && entry.archivedAt !== undefined
+    ? PROJECT_STATUS.ARCHIVED
+    : PROJECT_STATUS.ACTIVE;
+}
 
 /**
  * Rank values *descending* and normalise to `(N − rank + 1) / N`.
@@ -69,11 +85,14 @@ export function rankProjects(entries, options = {}) {
 
   const scored = entries.map((entry, index) => {
     const scores = { a7: a7.scores[index], a30: a30.scores[index], created: created.scores[index] };
+    const status = statusOf(entry);
     return {
       entry,
       order: 0,
       lastActivityAt: typeof entry.lastActivityAt === "string" ? entry.lastActivityAt : null,
-      archived: entry.archivedAt !== null && entry.archivedAt !== undefined,
+      status,
+      statusTier: STATUS_TIER[status],
+      archived: status === PROJECT_STATUS.ARCHIVED,
       scores,
       ranks: { a7: a7.ranks[index], a30: a30.ranks[index], created: created.ranks[index] },
       total: weights.a7 * scores.a7 + weights.a30 * scores.a30 + weights.created * scores.created,
@@ -81,8 +100,8 @@ export function rankProjects(entries, options = {}) {
   });
 
   scored.sort((left, right) => {
-    // Archived projects are fixed to the bottom (DESIGN.md §20) but keep their relative order.
-    if (left.archived !== right.archived) return left.archived ? 1 : -1;
+    // Lifecycle tiers: active -> paused -> archived; within each tier keep DESIGN.md §20 weight order.
+    if (left.statusTier !== right.statusTier) return left.statusTier - right.statusTier;
     if (right.total !== left.total) return right.total - left.total;
     // ① most recently active, ② project name ascending.
     const activity = stringDesc(left.lastActivityAt, right.lastActivityAt);
@@ -106,6 +125,7 @@ export function orderDebugEntry(item) {
     name: item.entry.name,
     order: item.order,
     total: round(item.total),
+    status: item.status,
     archived: item.archived,
     factors: {
       a7: { raw: Number(item.entry.a7 ?? 0), rank: item.ranks.a7, score: round(item.scores.a7) },

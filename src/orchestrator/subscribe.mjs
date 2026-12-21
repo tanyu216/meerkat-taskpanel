@@ -49,7 +49,7 @@ import {
   VERSION,
 } from "../foundation/constants.mjs";
 import { CLI_EXIT } from "../foundation/constants.mjs";
-import { ACTIVITY_EVENT, COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
+import { ACTIVITY_EVENT, COMMENT_KIND, PROJECT_STATUS } from "../foundation/board-vocabulary.mjs";
 import { STATE_FILES, statePathsForDir } from "../foundation/loop-state.mjs";
 import { localProjectIdentities } from "../foundation/project-dir.mjs";
 
@@ -111,7 +111,11 @@ export const DISPATCH_EVENTS = Object.freeze([
  * non-historical event is in exactly one of `DISPATCH_EVENTS`, `IGNORED_EVENTS`
  * or this set — a new board event cannot be forgotten here.
  */
-export const CONDITIONAL_EVENTS = Object.freeze([ACTIVITY_EVENT.TASK_UPDATED, ACTIVITY_EVENT.COMMENT_ADDED]);
+export const CONDITIONAL_EVENTS = Object.freeze([
+  ACTIVITY_EVENT.TASK_UPDATED,
+  ACTIVITY_EVENT.COMMENT_ADDED,
+  ACTIVITY_EVENT.PROJECT_UPDATED,
+]);
 
 /**
  * The declared events that deliberately do not wake a turn.
@@ -121,7 +125,6 @@ export const CONDITIONAL_EVENTS = Object.freeze([ACTIVITY_EVENT.TASK_UPDATED, AC
  */
 export const IGNORED_EVENTS = Object.freeze([
   ACTIVITY_EVENT.PROJECT_CREATED,
-  ACTIVITY_EVENT.PROJECT_UPDATED,
   ACTIVITY_EVENT.TASK_CLAIMED,
   ACTIVITY_EVENT.TASK_HEARTBEAT,
   ACTIVITY_EVENT.TASK_ARCHIVED,
@@ -266,6 +269,18 @@ export function classify(activity, context) {
   // whether triggered by a human in B28 or via `taskctl`, never an echo to suppress.
   if (event === ACTIVITY_EVENT.LLM_ROUTING_BOOTSTRAP_REQUESTED) {
     return "dispatch";
+  }
+  // TP-0852 — resuming a paused or archived project to `active` makes its queued
+  // `todo` cards immediately claimable; wake only the host that carries the project.
+  if (event === ACTIVITY_EVENT.PROJECT_UPDATED) {
+    if (changes.to !== PROJECT_STATUS.ACTIVE || changes.from === PROJECT_STATUS.ACTIVE) {
+      return "ignore";
+    }
+    const projectId =
+      typeof changes.project_id === "string" && changes.project_id.trim() !== ""
+        ? changes.project_id
+        : changes.project;
+    return isForLocalProject({ project_id: projectId }, context) ? "dispatch" : "ignore";
   }
   if (isOwnWrite(activity, context)) return "ignore";
   // A new card names its project on `changes`, so the same ownership rule

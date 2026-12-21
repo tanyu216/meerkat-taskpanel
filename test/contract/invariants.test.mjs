@@ -1747,3 +1747,132 @@ describe("contract/invariants — I8 CAS state machine and dispatch generation (
     }
   });
 });
+
+describe("contract/invariants — 0021 project status & claim guard", () => {
+  it("enforces projects.status enum and lockstep CHECK with archived_at, and bumps global_revision on status change", async () => {
+    await withBoard(({ db }) => {
+      insertProject(db, { id: "p1", name: "P1" });
+      const initial = db.prepare("SELECT status, archived_at FROM projects WHERE id = 'p1'").get();
+      assert.equal(initial.status, "active");
+      assert.equal(initial.archived_at, null);
+
+      // Invalid status literal is rejected by CHECK.
+      assert.equal(
+        reasonCode(() => db.prepare("UPDATE projects SET status = 'invalid' WHERE id = 'p1'").run()),
+        "VALIDATION_FAILED",
+      );
+      // archived status without archived_at is rejected by CHECK.
+      assert.equal(
+        reasonCode(() => db.prepare("UPDATE projects SET status = 'archived', archived_at = NULL WHERE id = 'p1'").run()),
+        "VALIDATION_FAILED",
+      );
+      // active/paused status with non-null archived_at is rejected by CHECK.
+      assert.equal(
+        reasonCode(() => db.prepare("UPDATE projects SET status = 'active', archived_at = ? WHERE id = 'p1'").run(TS)),
+        "VALIDATION_FAILED",
+      );
+      assert.equal(
+        reasonCode(() => db.prepare("UPDATE projects SET status = 'paused', archived_at = ? WHERE id = 'p1'").run(TS)),
+        "VALIDATION_FAILED",
+      );
+
+      // Legal transitions bump global_revision even when only `status` changes.
+      const revBefore = revision(db);
+      db.prepare("UPDATE projects SET status = 'paused' WHERE id = 'p1'").run();
+      assert.equal(revision(db), revBefore + 1);
+
+      db.prepare("UPDATE projects SET status = 'archived', archived_at = ? WHERE id = 'p1'").run(TS2);
+      assert.equal(revision(db), revBefore + 2);
+
+      db.prepare("UPDATE projects SET status = 'active', archived_at = NULL WHERE id = 'p1'").run();
+      assert.equal(revision(db), revBefore + 3);
+    });
+  });
+
+  it("tr_tasks_claim_project_active blocks first claim and stale re-claim in paused/archived projects while allowing all other updates", async () => {
+    await withBoard(({ db }) => {
+      insertProject(db, { id: "p-paused", name: "Paused" });
+      insertProject(db, { id: "p-arch", name: "Archived" });
+      ensureActor(db, "worker-1");
+      ensureActor(db, "worker-2");
+
+      // Tasks created before pausing/archiving
+      insertTask(db, { id: "t-todo-p", identifier: "PP-0001", project_id: "p-paused", status: "todo" });
+      insertTask(db, { id: "t-prog-p", identifier: "PP-0002", project_id: "p-paused", status: "in_progress", claimed_by: "worker-1", claimed_at: TS, heartbeat_at: TS });
+      insertTask(db, { id: "t-epic-p", identifier: "PP-0003", project_id: "p-paused", status: "todo", kind: "epic" });
+      insertTask(db, { id: "t-todo-a", identifier: "PA-0001", project_id: "p-arch", status: "todo" });
+      insertTask(db, { id: "t-prog-a", identifier: "PA-0002", project_id: "p-arch", status: "in_progress", claimed_by: "worker-1", claimed_at: TS, heartbeat_at: TS });
+
+      db.prepare("UPDATE projects SET status = 'paused' WHERE id = 'p-paused'").run();
+      db.prepare("UPDATE projects SET status = 'archived', archived_at = ? WHERE id = 'p-arch'").run(TS);
+
+      // 1. Direct claim (todo -> in_progress) refused in paused and archived projects.
+      assert.equal(
+        reasonCode(() => claimWith(db, { taskId: "t-todo-p", version: 1, actor: "worker-1", at: TS2 })),
+        "PROJECT_NOT_ACTIVE",
+      );
+      assert.equal(
+        reasonCode(() => claimWith(db, { taskId: "t-todo-a", version: 1, actor: "worker-1", at: TS2 })),
+        "PROJECT_NOT_ACTIVE",
+      );
+
+      // 2. Stale re-claim (in_progress -> in_progress changing claimed_by or claimed_at) refused.
+      assert.equal(
+        reasonCode(() =>
+          db
+            .prepare("UPDATE tasks SET claimed_by = ?, claimed_at = ?, heartbeat_at = ?, version = version + 1 WHERE id = ?")
+            .run("worker-2", TS2, TS2, "t-prog-p"),
+        ),
+        "PROJECT_NOT_ACTIVE",
+      );
+      assert.equal(
+        reasonCode(() =>
+          db
+            .prepare("UPDATE tasks SET claimed_at = ?, heartbeat_at = ?, version = version + 1 WHERE id = ?")
+            .run(TS2, TS2, "t-prog-a"),
+        ),
+        "PROJECT_NOT_ACTIVE",
+      );
+
+      // 3. Heartbeat on already-claimed in_progress task is allowed.
+      assert.equal(
+        reasonCode(() =>
+          db.prepare("UPDATE tasks SET heartbeat_at = ?, updated_at = ? WHERE id = ?").run(TS2, TS2, "t-prog-p"),
+        ),
+        "NO_ERROR",
+      );
+
+      // 4. Container auto-start (epic todo -> in_progress with claimed_by IS NULL) is allowed.
+      assert.equal(
+        reasonCode(() =>
+          db.prepare("UPDATE tasks SET status = 'in_progress', updated_at = ? WHERE id = ?").run(TS2, "t-epic-p"),
+        ),
+        "NO_ERROR",
+      );
+
+      // 5. Non-claim transitions (todo -> blocked, blocked -> in_progress, todo -> canceled, title edits) are allowed.
+      assert.equal(
+        reasonCode(() =>
+          db.prepare("UPDATE tasks SET status = 'blocked', updated_at = ? WHERE id = ?").run(TS2, "t-todo-p"),
+        ),
+        "NO_ERROR",
+      );
+      assert.equal(
+        reasonCode(() =>
+          db.prepare("UPDATE tasks SET status = 'in_progress', updated_at = ? WHERE id = ?").run(TS2, "t-todo-p"),
+        ),
+        "NO_ERROR",
+      );
+      assert.equal(
+        reasonCode(() =>
+          db.prepare("UPDATE tasks SET title = 'Edited in archived', updated_at = ? WHERE id = ?").run(TS2, "t-todo-a"),
+        ),
+        "NO_ERROR",
+      );
+
+      // 6. Resuming project to active restores claiming.
+      db.prepare("UPDATE projects SET status = 'active', archived_at = NULL WHERE id = 'p-arch'").run();
+      assert.equal(claimWith(db, { taskId: "t-todo-a", version: 1, actor: "worker-1", at: TS2 }), 1);
+    });
+  });
+});

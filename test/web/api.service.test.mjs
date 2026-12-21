@@ -105,6 +105,14 @@ describe("web/api — request shaping", () => {
     await api.sessions({ owner: "jobs", limit: 50 });
     assert.equal(calls[1].url, "/api/v1/sessions?owner=jobs&limit=50");
   });
+
+  it("patches a project's status through updateProject (TP-0852)", async () => {
+    const calls = installFetch(() => okEnvelope({ project: { id: "demo", name: "Demo", status: "paused" } }));
+    await api.updateProject("demo", { status: "paused" });
+    assert.equal(calls[0].options.method, "PATCH");
+    assert.equal(calls[0].url, "/api/v1/projects/demo");
+    assert.equal(calls[0].options.body, '{"status":"paused"}');
+  });
 });
 
 describe("web/api — if_version propagation (the move path)", () => {

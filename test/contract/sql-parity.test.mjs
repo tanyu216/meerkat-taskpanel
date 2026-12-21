@@ -88,6 +88,7 @@ describe("contract/sql-parity — migration files", () => {
       "0018_llm_routing_bootstrap.sql",
       "0019_run_supplements.sql",
       "0020_llm_routing_match_labels.sql",
+      "0021_project_status.sql",
     ]);
     const baseline = files.find((f) => f.file === "0001_init.sql");
     assert.deepEqual(addedColumns(baseline.sql), [], "the baseline declares every column in its CREATE TABLE");
@@ -97,6 +98,7 @@ describe("contract/sql-parity — migration files", () => {
     assert.match(files.find((f) => f.file === "0002_card_acceptance_model.sql").sql, /^-- @foreign-keys: off$/m);
     assert.match(files.find((f) => f.file === "0003_drop_project_reviewer.sql").sql, /^-- @foreign-keys: off$/m);
     assert.match(files.find((f) => f.file === "0004_review_kind.sql").sql, /^-- @foreign-keys: off$/m);
+    assert.match(files.find((f) => f.file === "0021_project_status.sql").sql, /^-- @foreign-keys: off$/m);
     assert.match(allSql, /report_latest_id/);
     assert.match(allSql, /delivery_round/);
     // 0031 — the project reviewer column is retired; neither the live table nor

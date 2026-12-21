@@ -13,7 +13,7 @@
  * keeps the projection usable (and testable) without a board.
  */
 
-import { ACCEPTANCE_MODE, ACTIVITY_EVENT, LLM_MODEL_ACTOR_KINDS, TASK_KIND } from "./board-vocabulary.mjs";
+import { ACCEPTANCE_MODE, ACTIVITY_EVENT, LLM_MODEL_ACTOR_KINDS, PROJECT_STATUS, TASK_KIND } from "./board-vocabulary.mjs";
 import { EVOLUTION_MAX_ROUNDS_DEFAULT, EVOLUTION_SLICE_ROUNDS_DEFAULT } from "./constants.mjs";
 import { projectPrefix } from "./ids.mjs";
 import { reviewIdentityOf } from "./review-identity.mjs";
@@ -313,6 +313,11 @@ export function projectToWire(project) {
     // itself, so a local `taskctl project` read (no board query behind it)
     // reports "not asked for" rather than a fabricated 0.
     task_count: Number.isInteger(project.taskCount) ? project.taskCount : null,
+    status:
+      project.status ??
+      (project.archivedAt !== null && project.archivedAt !== undefined
+        ? PROJECT_STATUS.ARCHIVED
+        : PROJECT_STATUS.ACTIVE),
     archived_at: project.archivedAt ?? null,
     created_at: project.createdAt ?? null,
     updated_at: project.updatedAt ?? null,

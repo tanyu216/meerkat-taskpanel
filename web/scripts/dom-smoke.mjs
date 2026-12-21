@@ -210,6 +210,7 @@ export function fixtureApi() {
     // chip renders empty — the fixture has to carry it, exactly as the real
     // route does.
     prefix,
+    status: "active",
     workspace_path: `/w/${id}`,
     labels: [],
     meta: {},
@@ -1446,6 +1447,35 @@ export function startServer() {
           created_at: nowIso,
         });
         ok(data.llmRouting);
+      });
+      return;
+    }
+    const projectPatch = path.match(/^\/api\/v1\/projects\/([^/]+)$/);
+    if (req.method === "PATCH" && projectPatch) {
+      const id = decodeURIComponent(projectPatch[1]);
+      let raw = "";
+      req.on("data", (chunk) => { raw += chunk; });
+      req.on("end", () => {
+        const body = raw ? JSON.parse(raw) : {};
+        const project = data.projects.find((item) => item.id === id);
+        if (!project) {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: { code: "NOT_FOUND", message: "no project", http: 404 } }));
+          return;
+        }
+        if (typeof body.status === "string") {
+          project.status = body.status;
+          project.archived_at = body.status === "archived" ? (project.archived_at ?? new Date().toISOString()) : null;
+        }
+        if (typeof body.name === "string") project.name = body.name;
+        const tier = { active: 0, paused: 1, archived: 2 };
+        const baseOrder = new Map(data.orderDebug.map((e, i) => [e.id, i]));
+        data.projects.sort(
+          (a, b) =>
+            (tier[a.status ?? "active"] ?? 0) - (tier[b.status ?? "active"] ?? 0) ||
+            (baseOrder.get(a.id) ?? 99) - (baseOrder.get(b.id) ?? 99),
+        );
+        ok({ project });
       });
       return;
     }
@@ -11505,6 +11535,170 @@ export async function run() {
       uiPrimitivesFailures.push(`UI primitives patrol could not run: ${err.message}`);
     }
 
+    // ---- TP-0852 — Project lifecycle status management (active / paused / archived) ----
+    const projectStatusFailures = [];
+    const projectStatusCheck = (ok, message) => {
+      if (!ok) projectStatusFailures.push(message);
+    };
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.waitForTimeout(80);
+
+      // 1. Initial state: p1 is active, status pill reads active, no non-active banner.
+      const initialPill = await page.evaluate(() => ({
+        status: document.querySelector("[data-project-status-trigger]")?.getAttribute("data-project-status") ?? null,
+        bannerVisible: Boolean(document.querySelector("[data-project-status-banner]")),
+      }));
+      projectStatusCheck(initialPill.status === "active", `TP-0852: expected initial pill status 'active', got ${JSON.stringify(initialPill)}`);
+      projectStatusCheck(!initialPill.bannerVisible, "TP-0852: active project must not render status banner");
+
+      // 2. Switch p1 -> paused via TopBar status pill dropdown.
+      await page.click("[data-project-status-trigger]");
+      await page.waitForSelector('[data-project-status-option="paused"]', { timeout: 5_000 });
+      await page.click('[data-project-status-option="paused"]');
+      await page.waitForSelector('[data-project-status-banner][data-project-status="paused"]', { timeout: 5_000 });
+
+      const pausedState = await page.evaluate(() => ({
+        pillStatus: document.querySelector("[data-project-status-trigger]")?.getAttribute("data-project-status") ?? null,
+        bannerStatus: document.querySelector("[data-project-status-banner]")?.getAttribute("data-project-status") ?? null,
+        sidebarStatus: document.querySelector('[data-project-list] [data-project="MeerkatTaskPanel"]')?.getAttribute("data-project-status") ?? null,
+      }));
+      projectStatusCheck(pausedState.pillStatus === "paused", `TP-0852: expected pill 'paused', got ${JSON.stringify(pausedState)}`);
+      projectStatusCheck(pausedState.bannerStatus === "paused", `TP-0852: expected banner 'paused', got ${JSON.stringify(pausedState)}`);
+      projectStatusCheck(pausedState.sidebarStatus === "paused", `TP-0852: expected sidebar row 'paused', got ${JSON.stringify(pausedState)}`);
+
+      // 3. Move menu on a `todo` card (TD-3) in a paused project shows disabled `in_progress` with reason while other moves stay enabled.
+      await page.click('[data-card][data-identifier="TD-3"] [data-card-menu]');
+      await page.waitForSelector('[data-move-menu]', { timeout: 5_000 });
+      const pausedMenu = await page.evaluate(() => {
+        const items = [...document.querySelectorAll("[data-move-menu] [data-move-to]")].map((btn) => ({
+          status: btn.getAttribute("data-status"),
+          disabled: btn.disabled,
+          disabledKind: btn.getAttribute("data-move-disabled"),
+          reason: btn.querySelector("[data-move-disabled-reason]")?.textContent?.trim() ?? null,
+        }));
+        return items;
+      });
+      const inProgressItem = pausedMenu.find((item) => item.status === "in_progress");
+      const backlogItem = pausedMenu.find((item) => item.status === "backlog");
+      projectStatusCheck(
+        Boolean(inProgressItem && inProgressItem.disabled && inProgressItem.disabledKind === "project-not-active" && inProgressItem.reason),
+        `TP-0852: paused todo move menu must disable in_progress with reason, got ${JSON.stringify(pausedMenu)}`,
+      );
+      projectStatusCheck(
+        Boolean(backlogItem && !backlogItem.disabled),
+        `TP-0852: paused todo move menu must keep backlog enabled, got ${JSON.stringify(pausedMenu)}`,
+      );
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(80);
+
+      // 4. Dragging `todo` card TD-3 onto `in_progress` column in a paused project is rejected with danger toast.
+      await page.evaluate(() => {
+        const card = document.querySelector('[data-card][data-identifier="TD-3"]');
+        const target = document.querySelector('[data-column][data-status="in_progress"] [data-column-body]');
+        if (!card || !target) return;
+        const dt = new DataTransfer();
+        dt.setData("text/plain", "TD-3");
+        card.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        target.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        card.dispatchEvent(new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      });
+      await page.waitForTimeout(120);
+      const dragRefusal = await page.evaluate(() => ({
+        cardStatus: document.querySelector('[data-card][data-identifier="TD-3"]')?.getAttribute("data-status") ?? null,
+        dangerToast: [...document.querySelectorAll('[data-toast][data-toast-kind="danger"]')].map((el) => el.textContent.trim()),
+      }));
+      projectStatusCheck(dragRefusal.cardStatus === "todo", `TP-0852: dragged todo card must stay todo, got ${JSON.stringify(dragRefusal)}`);
+      projectStatusCheck(
+        dragRefusal.dangerToast.some((msg) => /not active|进行中/i.test(msg)),
+        `TP-0852: expected project-not-active danger toast on drop, got ${JSON.stringify(dragRefusal)}`,
+      );
+
+      // 5. One-click resume on paused banner restores p1 to active and removes banner.
+      await page.click("[data-project-status-restore]");
+      await page.waitForFunction(() => !document.querySelector("[data-project-status-banner]"), { timeout: 5_000 });
+      const resumedStatus = await page.evaluate(() =>
+        document.querySelector("[data-project-status-trigger]")?.getAttribute("data-project-status") ?? null,
+      );
+      projectStatusCheck(resumedStatus === "active", `TP-0852: resume button must restore active, got ${resumedStatus}`);
+
+      // 6. Archive p2 (Orchestrator) via Sidebar inline `⋯` menu -> confirm dialog -> hidden from Sidebar & CreateTaskModal, shown only in TopBar dropdown bottom "Archived" group.
+      await page.evaluate(() => document.querySelector('[data-project-actions-id="p2"]')?.click());
+      await page.waitForSelector('[data-sidebar-project-menu] [data-sidebar-status-option="archived"]', { timeout: 5_000 });
+      await page.click('[data-sidebar-project-menu] [data-sidebar-status-option="archived"]');
+      await page.waitForSelector('[data-confirm-dialog]:not([hidden])', { timeout: 5_000 });
+      await page.click("[data-confirm-accept]");
+      await page.waitForFunction(
+        () => !document.querySelector('[data-project-list] [data-project="Orchestrator"]'),
+        { timeout: 5_000 },
+      );
+
+      const archivedSidebarPresent = await page.evaluate(() =>
+        Boolean(document.querySelector('[data-project-list] [data-project="Orchestrator"]')),
+      );
+      projectStatusCheck(!archivedSidebarPresent, "TP-0852: archived project must not appear in Sidebar");
+
+      // CreateTaskModal must exclude archived projects from its project selector.
+      await page.click("[data-new-task]");
+      await page.waitForSelector("[data-create-task]:not([hidden])", { timeout: 5_000 });
+      const createOptions = await page.evaluate(() =>
+        [...document.querySelectorAll("[data-create-task-project] [data-ui-select-option]")].map((el) => el.textContent.trim()),
+      );
+      projectStatusCheck(
+        !createOptions.some((label) => label.includes("Orchestrator")),
+        `TP-0852: archived project must not appear in CreateTaskModal, got ${JSON.stringify(createOptions)}`,
+      );
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(80);
+
+      // TopBar dropdown shows Archived group at bottom with Orchestrator; clicking switches to it and shows archived banner.
+      await page.click("[data-project-switcher] > summary");
+      await page.waitForSelector("[data-project-archived-group]", { timeout: 5_000 });
+      const archivedGroup = await page.evaluate(() => ({
+        header: document.querySelector("[data-project-archived-group]")?.textContent?.trim() ?? "",
+        optionStatus: document.querySelector('[data-project-switcher] [data-project-option="Orchestrator"]')?.getAttribute("data-project-status") ?? null,
+      }));
+      projectStatusCheck(
+        archivedGroup.optionStatus === "archived" && /Archived \(1\)|已归档 \(1\)/.test(archivedGroup.header),
+        `TP-0852: TopBar dropdown must show Archived (1) group with Orchestrator, got ${JSON.stringify(archivedGroup)}`,
+      );
+      await page.click('[data-project-switcher] [data-project-option="Orchestrator"]');
+      await page.waitForSelector('[data-project-status-banner][data-project-status="archived"]', { timeout: 5_000 });
+
+      // Opening CreateTaskModal while viewing an archived project defaults to a non-archived project (not p2).
+      await page.click("[data-new-task]");
+      await page.waitForSelector("[data-create-task]:not([hidden])", { timeout: 5_000 });
+      const createSelectedWhileArchived = await page.evaluate(() =>
+        document.querySelector("[data-create-task-project]")?.getAttribute("data-create-task-project-value") ?? null,
+      );
+      projectStatusCheck(
+        createSelectedWhileArchived !== "p2" && Boolean(createSelectedWhileArchived),
+        `TP-0852: CreateTaskModal while viewing archived project must default to a visible project, got ${createSelectedWhileArchived}`,
+      );
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(80);
+
+      // 7. Unarchive Orchestrator via archived banner restore button -> reappears in Sidebar, Archived group disappears.
+      await page.click("[data-project-status-restore]");
+      await page.waitForSelector('[data-project-list] [data-project="Orchestrator"]', { timeout: 5_000 });
+      const afterUnarchive = await page.evaluate(() => ({
+        inSidebar: Boolean(document.querySelector('[data-project-list] [data-project="Orchestrator"]')),
+        archivedGroupPresent: Boolean(document.querySelector("[data-project-archived-group]")),
+        bannerVisible: Boolean(document.querySelector("[data-project-status-banner]")),
+      }));
+      projectStatusCheck(
+        afterUnarchive.inSidebar && !afterUnarchive.archivedGroupPresent && !afterUnarchive.bannerVisible,
+        `TP-0852: unarchiving must restore project to Sidebar and remove archived group/banner, got ${JSON.stringify(afterUnarchive)}`,
+      );
+
+      // Restore p1 as current project for cleanliness.
+      await page.click('[data-project-list] [data-project="MeerkatTaskPanel"]');
+      await page.waitForTimeout(100);
+    } catch (err) {
+      projectStatusFailures.push(`TP-0852 project status patrol could not run: ${err.message}`);
+    }
+
     const results = [
       ...boardResults,
       ...listResults,
@@ -11616,6 +11810,7 @@ export async function run() {
         fieldsChecked: uiPrimitivesFieldsChecked,
         tooltipsChecked: uiPrimitivesTooltipsChecked,
       },
+      projectStatus: { failures: projectStatusFailures },
       geometry,
       notMeasured,
       counts: { rules: results.length, failed: failures.length, notMeasured: notMeasured.length, ...geometry },
@@ -11909,6 +12104,15 @@ if (isEntryPoint) run().then(
           `TP-0779/TP-0787 (UI primitives & tooltips) — ${report.uiPrimitives.iconsChecked} visible svg.td-icon measurements (10–28px), ${report.uiPrimitives.fieldsChecked} focused form fields, and ${report.uiPrimitives.tooltipsChecked} daisyUI .tooltip direction/i18n/overflow checks all pass`,
         );
       }
+      if (report.projectStatus.failures.length > 0) {
+        console.log(`TP-0852 (project status management) — ${report.projectStatus.failures.length} failed:`);
+        for (const failure of report.projectStatus.failures) console.log(`  ✗ ${failure}`);
+      } else {
+        console.log(
+          "TP-0852 (project status management) — 3-state pill, paused/archived banners & restore, archive confirmation, " +
+            "Sidebar/CreateTaskModal archive hiding, TopBar Archived group browsing, and non-active claim refusal all pass",
+        );
+      }
     }
     const interactionOk =
       report.interactions.drawerOpened &&
@@ -11960,6 +12164,7 @@ if (isEntryPoint) run().then(
       report.listPaging.failures.length === 0 &&
       report.b28.failures.length === 0 &&
       report.uiPrimitives.failures.length === 0 &&
+      report.projectStatus.failures.length === 0 &&
       interactionOk;
     process.exit(ok ? 0 : 1);
   },

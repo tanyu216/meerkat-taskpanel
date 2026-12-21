@@ -109,6 +109,15 @@ export const TASK_KIND = Object.freeze({
 
 export const TASK_KINDS = Object.freeze(Object.values(TASK_KIND));
 
+/** Project lifecycle statuses (TP-0852). */
+export const PROJECT_STATUS = Object.freeze({
+  ACTIVE: "active",
+  PAUSED: "paused",
+  ARCHIVED: "archived",
+});
+
+export const PROJECT_STATUSES = Object.freeze(Object.values(PROJECT_STATUS));
+
 /** The comment kinds the board writes. */
 export const COMMENT_KIND = Object.freeze({
   DISCUSS: "discuss",
@@ -237,6 +246,7 @@ export const ERROR_CODE = Object.freeze({
   VERSION_CONFLICT: "VERSION_CONFLICT",
   RELATION_CYCLE: "RELATION_CYCLE",
   ACCEPTANCE_INCOMPLETE: "ACCEPTANCE_INCOMPLETE",
+  PROJECT_NOT_ACTIVE: "PROJECT_NOT_ACTIVE",
   ROUTING_RULES_NOT_EMPTY: "ROUTING_RULES_NOT_EMPTY",
   ROUTING_BOOTSTRAP_NOT_FOUND: "ROUTING_BOOTSTRAP_NOT_FOUND",
   NO_INFLIGHT_RUN: "NO_INFLIGHT_RUN",

@@ -73,6 +73,7 @@ TS-12) derived from it. A call site references the named member, never the word.
 | Vocabulary | Wire-literal source | Meaning | Enumeration (TS-12) |
 |---|---|---|---|
 | card statuses | `src/foundation/constants.mjs` (`STATUS_*`, TS-11) | a card's stage, plus the `awaiting` overlay | `src/core/domain/enums.mjs` (`STATUSES`/`STATUS`) |
+| project statuses | `src/foundation/board-vocabulary.mjs` (`PROJECT_STATUS`, `PROJECT_STATUSES`) | a project's lifecycle: active / paused / archived (0021) | `src/core/domain/enums.mjs` (`PROJECT_STATUS`/`PROJECT_STATUSES`) |
 | task kinds, comment kinds, blocked reasons, acceptance modes, intake statuses, activity events | `src/foundation/board-vocabulary.mjs` | card kind, comment kind, block category, acceptance mode, intake lifecycle, activity event | `src/core/domain/enums.mjs` |
 | agent session statuses | `src/foundation/board-vocabulary.mjs` (`SESSION_STATUSES`) | a session's lifecycle: running / closed / failed | `src/core/domain/enums.mjs` |
 | dictionary kinds | `src/foundation/board-vocabulary.mjs` (`DICTIONARY_KINDS`) | which card column an actor fills: assignee / reporter | `src/core/domain/enums.mjs` |
@@ -126,6 +127,9 @@ the substitution, and the do-not-bind names the trap.
 | `unknown` | the display fallback for an absent field | `UNKNOWN_VALUE` (`constants.mjs`) | `BLOCKED_REASON.UNKNOWN` |
 | `low` | a card's priority | `PRIORITY.LOW` (`board-vocabulary.mjs`) | `DISK_STATUS.LOW` |
 | `low` | a host data-volume low-watermark disk status | `DISK_STATUS.LOW` (`host-disk.mjs`, TP-0826) | `PRIORITY.LOW` |
+| `active` | a project's lifecycle status | `PROJECT_STATUS.ACTIVE` (`board-vocabulary.mjs`, 0021) | the `--active` CLI flag or `?active=` non-terminal task query parameter |
+| `paused` | a project's lifecycle status | `PROJECT_STATUS.PAUSED` (`board-vocabulary.mjs`, 0021) | host-disk low-watermark transition `"paused"` (`host-disk.mjs` / `passes.mjs`) |
+| `archived` | a project's lifecycle status | `PROJECT_STATUS.ARCHIVED` (`board-vocabulary.mjs`, 0021) | web activity-feed display kind `"archived"` for `task_archived` |
 | `path` | an evidence anchor kind | `EVIDENCE_KIND.PATH` (`EVIDENCE_KINDS` member) | a file-path field name or CLI argument |
 | `path` | a field name / CLI name | the field or CLI surface's own source (e.g. `constants.mjs` for an option) | `EVIDENCE_KIND.PATH` |
 | `command` | an evidence anchor kind | `EVIDENCE_KIND.COMMAND` (`EVIDENCE_KINDS` member) | a CLI command name |
@@ -281,6 +285,13 @@ of a domain value.
 | value | file | meaning at this site | decision |
 |---|---|---|---|
 | `E2` | `src/core/domain/workflow.mjs` | the loop-hold E-code (`e_code`, `loop_hold_e_code`) — the E2 awaiting-reason category | bind `AWAITING_REASON.E2` |
+| `active` | `src/cli/argv.mjs` | the boolean `--active` CLI flag name | exempt — CLI flag name — non-terminal task filter, not `PROJECT_STATUS.ACTIVE` |
+| `active` | `src/cli/commands/issue.mjs` | the `--active` flag definition and key on `issue list` | exempt — CLI flag name — non-terminal task filter, not `PROJECT_STATUS.ACTIVE` |
+| `active` | `src/server/routes/tasks.mjs` | the `?active=` query parameter name on `GET /api/v1/tasks` | exempt — field position — query parameter for non-terminal tasks, not `PROJECT_STATUS.ACTIVE` |
+| `archived` | `web/src/lib/activity-feed.js` | the feed row's `kind` for `task_archived` events | exempt — web feed-kind vocabulary — task-archive display kind, not `PROJECT_STATUS.ARCHIVED` |
+| `archived` | `web/src/lib/activity.js` | the activity kind label for `task_archived` events | exempt — web feed-kind vocabulary — task-archive display kind, not `PROJECT_STATUS.ARCHIVED` |
+| `paused` | `src/foundation/host-disk.mjs` | the host-disk low-watermark transition word (`"paused"` / `"resumed"` / `"none"`) | exempt — host-disk transition vocabulary — not `PROJECT_STATUS.PAUSED` |
+| `paused` | `src/orchestrator/passes.mjs` | the host-disk low-watermark transition check (`diskGate.transition === "paused"`) | exempt — host-disk transition vocabulary — not `PROJECT_STATUS.PAUSED` |
 | `MEERKAT_TASKPANEL_CONFIG_DIR` | `src/foundation/agent-paths.mjs` | the machine-local config root key | bound in this card: `CONFIG_DIR_ENV` imported from `constants.mjs` |
 | `MEERKAT_TASKPANEL_STATE_DIR` | `src/foundation/state-dir.mjs` | the loop state directory key | bound in this card: `STATE_DIR_ENV` imported from `constants.mjs` |
 | `TASKCTL_ACTOR_KIND` | `src/foundation/env-config.mjs` | the identity key named in the `CONFIG_FILE_INVALID` refusal | bind `ACTOR_KIND_ENV` |

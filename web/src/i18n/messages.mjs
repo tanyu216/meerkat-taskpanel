@@ -57,6 +57,8 @@ export const ERROR_TEXT_KEYS = Object.freeze({
   // The routing lock and the two states a claim can be refused from.
   not_assignee: "error.notAssignee",
   EXECUTION_ACTIVE: "error.executionActive",
+  // TP-0852 — paused/archived projects cannot have tasks claimed.
+  PROJECT_NOT_ACTIVE: "error.projectNotActive",
   // The `tasks` CHECK: a backlog card may not hold a claim. Defensive — the
   // service releases the claim on the way out of the work cycle
   // (`src/core/domain/status.mjs#CLAIM_HOLDING_STATUSES`), so this is what a

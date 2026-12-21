@@ -43,6 +43,8 @@ import {
   INTAKE_STATUS,
   NON_TERMINAL_STATUSES,
   PRIORITIES,
+  PROJECT_STATUS,
+  PROJECT_STATUSES,
   RELATION_TYPE,
   STATUS,
   STATUSES,
@@ -101,7 +103,7 @@ import { pushStickyToast, pushToast } from "./ui.js";
 // The vocabulary itself lives in `lib/board-enums.js` — one browser-side copy,
 // held to `src/core/domain/enums.mjs` by `test/web/enums.drift.test.mjs` — and is
 // re-exported here so a component keeps one import site (`stores/board.js`).
-export { AWAITING, COLUMN_STATUSES, PRIORITIES, STATUSES };
+export { AWAITING, COLUMN_STATUSES, PRIORITIES, PROJECT_STATUS, PROJECT_STATUSES, STATUSES };
 /** The human owner the "Assignee: Me" filter resolves to (the prototype's `ME`). */
 export const ME = "Terry";
 
@@ -344,7 +346,35 @@ export const columnPages = reactive(
 
 /* --------------------------------------------------------------- accessors */
 
+/** Single reader for a project's lifecycle status (falls back to `archived_at` for older fixtures). */
+export function projectStatusOf(project) {
+  if (typeof project?.status === "string" && PROJECT_STATUSES.includes(project.status)) {
+    return project.status;
+  }
+  return project?.archived_at ? PROJECT_STATUS.ARCHIVED : PROJECT_STATUS.ACTIVE;
+}
+
+/** Active + paused projects, in server order (`active` before `paused`). Shown in Sidebar, CreateTaskModal, WaitingView. */
+export const visibleProjects = computed(() =>
+  board.projects.filter((project) => projectStatusOf(project) !== PROJECT_STATUS.ARCHIVED),
+);
+
+/** Archived projects, in server order. Shown only in the TopBar project dropdown's bottom "Archived" group. */
+export const archivedProjects = computed(() =>
+  board.projects.filter((project) => projectStatusOf(project) === PROJECT_STATUS.ARCHIVED),
+);
+
 export const currentProject = computed(() => board.projects.find((p) => p.id === board.currentProjectId) ?? null);
+
+/** Lifecycle status of the currently selected project, or `null` when none is selected. */
+export const currentProjectStatus = computed(() =>
+  currentProject.value ? projectStatusOf(currentProject.value) : null,
+);
+
+/** Whether tasks in the current project can be claimed (`active`, or no project loaded yet). */
+export const currentProjectActive = computed(
+  () => currentProjectStatus.value === null || currentProjectStatus.value === PROJECT_STATUS.ACTIVE,
+);
 
 /** id → project name, for a card's `data-project` scalar. */
 const projectNames = computed(() => Object.fromEntries(board.projects.map((p) => [p.id, p.name])));
@@ -1078,18 +1108,20 @@ function patchTaskLocal(id, patch) {
 /* ------------------------------------------------------------------ loads */
 
 export async function loadProjects() {
-  // The rail, the top-bar switcher and the create-task form all read
-  // `board.projects`, so this is the one list that must hold **active**
-  // projects only: an archived project is removed from the board, not a row
-  // with a different colour. The filter is defensive as well — the request
-  // already excludes archived rows, and the SPA must not resurrect one if an
-  // older server ignores the flag (DESIGN.md §20: archived projects never
-  // participate in the ranking).
-  const data = await api.projects({ order_debug: 1, include_archived: 0 });
-  board.projects = (data.projects ?? []).filter((project) => !project.archived_at);
+  // TP-0852 — load all three lifecycle tiers (`active`, `paused`, `archived`) in
+  // the server's three-tier order so archived projects remain browsable from the
+  // TopBar dropdown and card detail/project labels resolve cleanly. Consumers
+  // read `visibleProjects` (Sidebar, CreateTaskModal, WaitingView) or
+  // `archivedProjects` (TopBar dropdown bottom group).
+  const data = await api.projects({ order_debug: 1, include_archived: 1 });
+  board.projects = data.projects ?? [];
   board.orderDebug = Object.fromEntries((data.order_debug ?? []).map((entry) => [entry.id, entry]));
   if (!board.projects.some((p) => p.id === board.currentProjectId)) {
-    const next = board.projects[0]?.id ?? null;
+    const next =
+      board.projects.find((p) => projectStatusOf(p) === PROJECT_STATUS.ACTIVE)?.id ??
+      board.projects.find((p) => projectStatusOf(p) === PROJECT_STATUS.PAUSED)?.id ??
+      board.projects[0]?.id ??
+      null;
     if (next !== board.currentProjectId) {
       // A project that vanished (removed by another writer, delivered by the live
       // stream) is a switch like any other: withdraw the reading and the cards, so
@@ -1101,6 +1133,34 @@ export async function loadProjects() {
       resetColumns();
       resetActive();
     }
+  }
+}
+
+/**
+ * Update a project's lifecycle status (`active` | `paused` | `archived`) and
+ * refresh the server-ordered project list so tier ordering updates immediately.
+ *
+ * @param {string} projectId
+ * @param {string} nextStatus
+ */
+export async function updateProjectStatus(projectId, nextStatus) {
+  if (!projectId || !PROJECT_STATUSES.includes(nextStatus)) return null;
+  try {
+    const data = await api.updateProject(projectId, { status: nextStatus });
+    const updated = data?.project ?? null;
+    if (updated) {
+      board.projects = board.projects.map((p) => (p.id === updated.id ? { ...p, ...updated } : p));
+    }
+    await loadProjects().catch(() => {});
+    const name = updated?.name ?? board.projects.find((p) => p.id === projectId)?.name ?? projectId;
+    pushToast(
+      t("toast.projectStatusUpdated", name, t(`project.status.${nextStatus}`)),
+      "success",
+    );
+    return updated;
+  } catch (err) {
+    pushToast(t("toast.projectStatusFailed"), "danger");
+    throw err;
   }
 }
 

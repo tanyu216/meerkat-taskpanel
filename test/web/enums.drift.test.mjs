@@ -54,6 +54,8 @@ import {
   NON_TERMINAL_STATUSES,
   PRIORITIES as WEB_PRIORITIES,
   PRIORITY,
+  PROJECT_STATUS,
+  PROJECT_STATUSES,
   RELATION_TYPE,
   RELATION_TYPES,
   SESSION_STATUS,
@@ -124,6 +126,7 @@ describe("web/enums.drift — the browser's copies of the board's closed sets", 
 
   for (const [label, webValue, domainValue] of [
     ["task kinds", TASK_KIND, boardVocabulary.TASK_KIND],
+    ["project statuses", PROJECT_STATUS, boardVocabulary.PROJECT_STATUS],
     ["comment kinds", COMMENT_KIND, boardVocabulary.COMMENT_KIND],
     ["blocked reasons", BLOCKED_REASON, boardVocabulary.BLOCKED_REASON],
     ["session statuses", SESSION_STATUS, boardVocabulary.SESSION_STATUS],
@@ -142,6 +145,7 @@ describe("web/enums.drift — the browser's copies of the board's closed sets", 
   it("derives each mirrored array from its object, in the same order", () => {
     for (const [values, object] of [
       [TASK_KINDS, TASK_KIND],
+      [PROJECT_STATUSES, PROJECT_STATUS],
       [COMMENT_KINDS, COMMENT_KIND],
       [BLOCKED_REASONS, BLOCKED_REASON],
       [SESSION_STATUSES, SESSION_STATUS],

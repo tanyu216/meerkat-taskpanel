@@ -1561,7 +1561,9 @@ export async function runPollOnce(rawOpts, env = process.env) {
           ? options.actorKind
           : opts.actorKind;
       const claimed = runCli(opts, agent, args, { actorKind: claimKind });
-      return claimed.ok ? { ok: true } : { ok: false, error: claimed.error };
+      return claimed.ok
+        ? { ok: true }
+        : { ok: false, error: claimed.error, ...(claimed.code ? { code: claimed.code } : {}) };
     },
     // The explicit, audited Worker fallback (ADR 0015).
     reassign: (identifier, agent, options = {}) => reassignCard(opts, log, identifier, agent, options),

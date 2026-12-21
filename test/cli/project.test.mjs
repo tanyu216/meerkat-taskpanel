@@ -330,3 +330,55 @@ describe("cli/project — no project reviewer or acceptance (0031/0002)", () => 
     });
   });
 });
+
+describe("cli/project — lifecycle status (TP-0852)", () => {
+  it("updates status, filters list with --status, renders status column, and gates claim/candidates", async () => {
+    await withCli(async ({ run }) => {
+      run(["project", "create", "--id", "act", "--name", "Active Proj", "--json"]);
+      run(["project", "create", "--id", "pau", "--name", "Paused Proj", "--json"]);
+      run(["project", "create", "--id", "arc", "--name", "Archived Proj", "--json"]);
+
+      const paused = dataOf(run(["project", "update", "pau", "--status", "paused", "--json"]));
+      assert.equal(paused.project.status, "paused");
+      assert.equal(paused.project.archived_at, null);
+
+      const archived = dataOf(run(["project", "update", "arc", "--status", "archived", "--json"]));
+      assert.equal(archived.project.status, "archived");
+      assert.ok(typeof archived.project.archived_at === "string");
+
+      // Human table includes status column
+      const humanList = run(["project", "list"]);
+      assert.equal(humanList.status, 0);
+      assert.match(humanList.stdout, /status/);
+      assert.match(humanList.stdout, /act\s+Active Proj\s+active/);
+      assert.match(humanList.stdout, /pau\s+Paused Proj\s+paused/);
+      assert.doesNotMatch(humanList.stdout, /Archived Proj/);
+
+      // --status filtering
+      const onlyArchived = dataOf(run(["project", "list", "--status", "archived", "--json"]));
+      assert.deepEqual(onlyArchived.projects.map((p) => p.id), ["arc"]);
+
+      const activeAndPaused = dataOf(run(["project", "list", "--status", "active,paused", "--json"]));
+      assert.deepEqual(activeAndPaused.projects.map((p) => p.id), ["act", "pau"]);
+
+      // Create tasks in active & paused projects; candidates excludes paused and claim fails with PROJECT_NOT_ACTIVE
+      const actTask = dataOf(run(["issue", "create", "--project", "act", "--title", "Act work", "--assignee", "dev", "--json"])).task;
+      const pauTask = dataOf(run(["issue", "create", "--project", "pau", "--title", "Pau work", "--assignee", "dev", "--allow-dup", "--json"])).task;
+
+      const cands = dataOf(run(["issue", "candidates", "--assignee", "dev", "--json"])).candidates;
+      assert.deepEqual(cands.map((c) => c.identifier), [actTask.identifier]);
+
+      const refused = run(["--agent", "dev", "issue", "claim", pauTask.identifier, "--json"]);
+      assert.notEqual(refused.status, 0);
+      assert.equal(JSON.parse(refused.stdout).error.code, "PROJECT_NOT_ACTIVE");
+
+      // Resume paused project -> now appears in candidates and claim succeeds
+      dataOf(run(["project", "update", "pau", "--status", "active", "--json"]));
+      const resumedCands = dataOf(run(["issue", "candidates", "--assignee", "dev", "--json"])).candidates;
+      assert.ok(resumedCands.some((c) => c.identifier === pauTask.identifier));
+
+      const claimed = dataOf(run(["--agent", "dev", "issue", "claim", pauTask.identifier, "--json"])).task;
+      assert.equal(claimed.status, "in_progress");
+    });
+  });
+});

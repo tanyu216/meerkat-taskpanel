@@ -12,12 +12,26 @@
 import { computed } from "vue";
 
 import { dismissMemberFrom } from "../../lib/light-dismiss.js";
-import { board, selectProject } from "../../stores/board.js";
+import {
+  PROJECT_STATUS,
+  PROJECT_STATUSES,
+  archivedProjects,
+  board,
+  currentProject,
+  currentProjectStatus,
+  projectStatusOf,
+  selectProject,
+  updateProjectStatus,
+  visibleProjects,
+} from "../../stores/board.js";
+import { askConfirm } from "../../stores/confirm.js";
 import { navigate } from "../../stores/route.js";
 import { createProjectOpen, createTaskOpen, filtersOpen, toggleFilters, view } from "../../stores/ui.js";
 
-const projects = computed(() => board.projects);
-const currentName = computed(() => board.projects.find((p) => p.id === board.currentProjectId)?.name ?? "—");
+const currentName = computed(() => currentProject.value?.name ?? "—");
+const showStatusPill = computed(
+  () => Boolean(currentProject.value) && (view.value === "board" || view.value === "list"),
+);
 
 // The view-toggle glyphs, matching the prototype's B02 tabs (board = bars,
 // list = rules). At ≤759px only these show — the label text is dropped.
@@ -34,6 +48,28 @@ function switchProject(id, event) {
   dismissMemberFrom(event);
   if (id !== board.currentProjectId) selectProject(id).catch(() => {});
   if (view.value === "waiting") navigate("board");
+}
+
+function openCreateProject(event) {
+  dismissMemberFrom(event);
+  createProjectOpen.value = true;
+}
+
+function selectCurrentProjectStatus(nextStatus, event) {
+  dismissMemberFrom(event);
+  const project = currentProject.value;
+  if (!project || currentProjectStatus.value === nextStatus) return;
+  if (nextStatus === PROJECT_STATUS.ARCHIVED) {
+    askConfirm({
+      titleKey: "confirm.archiveProject.title",
+      bodyKey: "confirm.archiveProject.body",
+      actionKey: "confirm.archiveProject.action",
+      dismissKey: "modal.cancel",
+      run: () => updateProjectStatus(project.id, PROJECT_STATUS.ARCHIVED).catch(() => {}),
+    });
+    return;
+  }
+  updateProjectStatus(project.id, nextStatus).catch(() => {});
 }
 </script>
 
@@ -129,19 +165,114 @@ function switchProject(id, event) {
         </svg>
       </summary>
       <ul class="td-details-menu menu">
-        <li v-for="project in projects" :key="project.id">
+        <li v-for="project in visibleProjects" :key="project.id">
           <button
             type="button"
             :data-project-option="project.name"
+            :data-project-status="projectStatusOf(project)"
             :aria-current="project.id === board.currentProjectId ? 'true' : 'false'"
             @click="switchProject(project.id, $event)"
           >
-            <span class="td-mono">{{ project.name }}</span>
+            <span class="td-mono flex-1 text-left">{{ project.name }}</span>
+            <span
+              v-if="projectStatusOf(project) === PROJECT_STATUS.PAUSED"
+              class="td-project-status-dot"
+              :data-project-status="PROJECT_STATUS.PAUSED"
+              aria-hidden="true"
+            ></span>
           </button>
         </li>
         <li>
-          <button type="button" data-project-new :data-i18n="'project.new'" @click="createProjectOpen = true">
+          <button type="button" data-project-new :data-i18n="'project.new'" @click="openCreateProject($event)">
             {{ $t("project.new") }}
+          </button>
+        </li>
+        <template v-if="archivedProjects.length > 0">
+          <li class="menu-title td-archived-group-title" data-project-archived-group>
+            {{ $t("topbar.archivedProjects", archivedProjects.length) }}
+          </li>
+          <li v-for="project in archivedProjects" :key="project.id">
+            <button
+              type="button"
+              class="text-(--brand-text-3)"
+              :data-project-option="project.name"
+              :data-project-status="PROJECT_STATUS.ARCHIVED"
+              :aria-current="project.id === board.currentProjectId ? 'true' : 'false'"
+              @click="switchProject(project.id, $event)"
+            >
+              <svg class="td-icon size-3.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M3 6h18v4H3zM5 10v10h14V10M10 14h4" />
+              </svg>
+              <span class="td-mono flex-1 text-left">{{ project.name }}</span>
+            </button>
+          </li>
+        </template>
+      </ul>
+    </details>
+
+    <details
+      v-if="showStatusPill"
+      class="dropdown"
+      data-project-status-dropdown
+      data-dismiss-on-outside
+    >
+      <summary
+        class="btn btn-ghost btn-sm gap-1.5 cursor-pointer list-none [&::-webkit-details-marker]:hidden td-project-status-pill"
+        data-project-status-trigger
+        :data-project-status="currentProjectStatus"
+        :aria-label="$t('project.status.menuLabel')"
+      >
+        <span
+          v-if="currentProjectStatus === PROJECT_STATUS.ACTIVE"
+          class="td-project-status-dot"
+          :data-project-status="PROJECT_STATUS.ACTIVE"
+          aria-hidden="true"
+        ></span>
+        <svg
+          v-else-if="currentProjectStatus === PROJECT_STATUS.PAUSED"
+          class="td-icon size-3.5"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path d="M8 5h3v14H8zM13 5h3v14h-3z" />
+        </svg>
+        <svg
+          v-else
+          class="td-icon size-3.5"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path d="M3 6h18v4H3zM5 10v10h14V10M10 14h4" />
+        </svg>
+        <span data-project-status-label>{{ $t(`project.status.${currentProjectStatus}`) }}</span>
+        <svg class="td-icon size-3" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M6 9.5 12 15.5 18 9.5" />
+        </svg>
+      </summary>
+      <ul class="td-details-menu menu td-project-status-menu" data-project-status-menu>
+        <li v-for="status in PROJECT_STATUSES" :key="status">
+          <button
+            type="button"
+            :data-project-status-option="status"
+            :aria-current="currentProjectStatus === status ? 'true' : 'false'"
+            @click="selectCurrentProjectStatus(status, $event)"
+          >
+            <span class="td-project-status-dot" :data-project-status="status" aria-hidden="true"></span>
+            <span class="flex flex-1 flex-col text-left">
+              <span class="font-medium">{{ $t(`project.status.${status}`) }}</span>
+              <span class="td-project-status-desc">{{ $t(`project.status.${status}.desc`) }}</span>
+            </span>
+            <svg
+              v-if="currentProjectStatus === status"
+              class="td-icon size-3.5 shrink-0"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path d="M5 13l4 4L19 7" />
+            </svg>
           </button>
         </li>
       </ul>

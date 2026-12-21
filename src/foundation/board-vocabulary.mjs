@@ -15,6 +15,19 @@
  * no literal is spelled twice in this module; insertion order is the enumeration's order.
  */
 
+/**
+ * Project lifecycle status (0021). Only `active` projects allow claiming tasks
+ * and entering the candidate pool; `paused` and `archived` refuse claims with
+ * `PROJECT_NOT_ACTIVE` while leaving all other operations untouched.
+ */
+export const PROJECT_STATUS = Object.freeze({
+  ACTIVE: "active",
+  PAUSED: "paused",
+  ARCHIVED: "archived",
+});
+
+export const PROJECT_STATUSES = Object.freeze(Object.values(PROJECT_STATUS));
+
 /** Task kinds (ADR 0014, ADR 0027). */
 export const TASK_KIND = Object.freeze({
   TASK: "task",

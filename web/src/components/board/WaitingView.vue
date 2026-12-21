@@ -53,6 +53,7 @@ import {
   loadWaitingPayloads,
   openDetail,
   selectProject,
+  visibleProjects,
   waitingByProject,
   waitingTasks,
 } from "../../stores/board.js";
@@ -140,7 +141,7 @@ const visibleGroups = computed(() =>
 
 /** Per-project pulse (rail + duty board), enriched with the shared waiting count. */
 const pulse = computed(() =>
-  projectPulse(board.inboxTasks, board.projects).map((entry) => ({
+  projectPulse(board.inboxTasks, visibleProjects.value).map((entry) => ({
     ...entry,
     waiting: waitingByProject.value.get(entry.project.id) ?? 0,
   })),
@@ -153,7 +154,7 @@ const totals = computed(() => pulseTotalsOf(board.inboxTasks));
 const summary = computed(() => waitingSummaryOf(rows.value, board.inboxTasks));
 
 /** Always-on lower desk watchlist: active work advancing or queued across projects. */
-const watchlist = computed(() => waitingWatchlistOf(board.inboxTasks, board.projects));
+const watchlist = computed(() => waitingWatchlistOf(board.inboxTasks, visibleProjects.value));
 
 const BLOCKED_LABEL_KEYS = Object.freeze({
   decision: "waiting.blocked.decision",
@@ -227,8 +228,8 @@ function openProjectBoard(projectId) {
           class="td-waiting-scope"
           data-waiting-scope
           data-i18n="waiting.scope"
-          :data-i18n-arg="board.projects.length"
-        >{{ $t("waiting.scope", board.projects.length) }}</span>
+          :data-i18n-arg="visibleProjects.length"
+        >{{ $t("waiting.scope", visibleProjects.length) }}</span>
         <span
           class="td-waiting-count"
           data-waiting-count

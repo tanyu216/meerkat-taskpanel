@@ -151,6 +151,34 @@ describe("loop/subscribe — event rules", () => {
     assert.equal(classify(update(["priority"]), { agents: [] }), "ignore");
   });
 
+  it("wakes on project_updated only when a local project resumes to active (TP-0852)", () => {
+    const local = { agents: ["linus"], isLocalProject: (project) => project === "LOCAL" };
+    const projectUpdate = (changes, actor = { actor_kind: "human", actor_id: "terry" }) =>
+      activity("project_updated", { changes, ...actor });
+
+    // Resuming from paused or archived to active wakes the local host
+    assert.equal(classify(projectUpdate({ project: "LOCAL", fields: ["status"], from: "paused", to: "active" }), local), "dispatch");
+    assert.equal(classify(projectUpdate({ project: "LOCAL", fields: ["status"], from: "archived", to: "active" }), local), "dispatch");
+    // Even if triggered by an agent/CLI caller on this host
+    assert.equal(
+      classify(
+        projectUpdate(
+          { project: "LOCAL", fields: ["status"], from: "paused", to: "active" },
+          { actor_kind: "claude", actor_id: "linus" },
+        ),
+        local,
+      ),
+      "dispatch",
+    );
+    // Remote project resume is ignored
+    assert.equal(classify(projectUpdate({ project: "REMOTE", fields: ["status"], from: "paused", to: "active" }), local), "ignore");
+    // Pausing, archiving, no-op active->active, or non-status edits are ignored
+    assert.equal(classify(projectUpdate({ project: "LOCAL", fields: ["status"], from: "active", to: "paused" }), local), "ignore");
+    assert.equal(classify(projectUpdate({ project: "LOCAL", fields: ["status"], from: "active", to: "archived" }), local), "ignore");
+    assert.equal(classify(projectUpdate({ project: "LOCAL", fields: ["status"], from: "active", to: "active" }), local), "ignore");
+    assert.equal(classify(projectUpdate({ project: "LOCAL", fields: ["name"] }), local), "ignore");
+  });
+
   it("wakes the question lane for an own worker's question, but not its note", () => {
     const ctx = { agents: ["linus"] };
     assert.equal(

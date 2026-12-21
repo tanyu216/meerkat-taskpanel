@@ -36,13 +36,24 @@ import {
   isValidProjectPrefix,
   projectPrefix,
 } from "../../foundation/ids.mjs";
-import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
+import { ACTIVITY_EVENT, PROJECT_STATUSES } from "../../foundation/board-vocabulary.mjs";
 import { HUMAN_KIND } from "../../foundation/constants.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
 import { actorOf } from "./context.mjs";
 
 /** The request field a declared prefix arrives as — named in every refusal. */
 const PROJECT_PREFIX_FIELD = `meta.${PROJECT_PREFIX_META_KEY}`;
+
+/** Validate a project lifecycle status against the closed vocabulary. */
+function assertProjectStatus(value) {
+  if (typeof value !== "string" || !PROJECT_STATUSES.includes(value)) {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+      message: `invalid project status ${JSON.stringify(value)}; expected one of ${PROJECT_STATUSES.join(", ")}`,
+      details: { field: "status", received: value, allowed: [...PROJECT_STATUSES] },
+    });
+  }
+  return value;
+}
 
 /**
  * Refuse a project whose **effective prefix** an existing project already uses.
@@ -236,6 +247,7 @@ function withoutPrefix(meta) {
  * @param {{id?: string, name: string, labels?: string[], meta?: object, readme?: string, actor?: object}} input
  */
 export function createProject(ctx, input) {
+  if (input.status !== undefined) assertProjectStatus(input.status);
   const actor = actorOf(input.actor ?? { kind: HUMAN_KIND, id: "local" });
   return transaction(
     ctx.db,
@@ -317,10 +329,13 @@ export function ensureProject(ctx, input) {
 
 /**
  * @param {object} ctx
- * @param {{id: string, patch: {name?: string, labels?: string[], meta?: object, readme?: string|null}, actor?: object}} input
+ * @param {{id: string, patch: {name?: string, labels?: string[], meta?: object, readme?: string|null, status?: string}, actor?: object}} input
  */
 export function updateProject(ctx, input) {
   const patch = { ...input.patch };
+  if (patch.status !== undefined) {
+    patch.status = assertProjectStatus(patch.status);
+  }
   if (patch.meta !== undefined) {
     // The stored prefix survives whatever the patch carried (M6).
     // The slot is read from the row, not from the patch — including when the
@@ -334,13 +349,19 @@ export function updateProject(ctx, input) {
   return transaction(
     ctx.db,
     () => {
+      const before = ctx.repos.projects.get(input.id);
       const project = ctx.repos.projects.update(input.id, { ...patch, now: ctx.now() });
+      const changes = { project: input.id, fields: Object.keys(patch) };
+      if (patch.status !== undefined && before !== null) {
+        changes.from = before.status;
+        changes.to = project.status;
+      }
       ctx.repos.activities.append({
         taskId: null,
         actorKind: actor.kind,
         actorId: actor.id,
         event: ACTIVITY_EVENT.PROJECT_UPDATED,
-        changes: { project: input.id, fields: Object.keys(patch) },
+        changes,
         createdAt: ctx.now(),
       });
       return project;
@@ -354,8 +375,13 @@ export function getProject(ctx, input) {
   return ctx.repos.projects.get(input.id);
 }
 
-/** @param {object} ctx @param {{includeArchived?: boolean}} [filter] */
+/** @param {object} ctx @param {{includeArchived?: boolean, status?: string|string[]}} [filter] */
 export function listProjects(ctx, filter = {}) {
+  if (filter.status !== undefined) {
+    const raw = Array.isArray(filter.status) ? filter.status : [filter.status];
+    const statuses = raw.map((value) => assertProjectStatus(value));
+    return ctx.repos.projects.list({ ...filter, status: statuses });
+  }
   return ctx.repos.projects.list(filter);
 }
 

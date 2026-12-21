@@ -160,6 +160,7 @@ export const api = {
   projects: (query) => get("/projects", query),
   project: (id) => get(`/projects/${encodeURIComponent(id)}`),
   createProject: (body) => post("/projects", body),
+  updateProject: (id, body) => patch(`/projects/${encodeURIComponent(id)}`, body),
 
   tasks: (query) => get("/tasks", query),
   // The item read. `query` carries `comment_limit`: the drawer asks for its
