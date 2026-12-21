@@ -11544,26 +11544,42 @@ export async function run() {
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.waitForTimeout(80);
 
-      // 1. Initial state: p1 is active, status pill reads active, no non-active banner.
-      const initialPill = await page.evaluate(() => ({
-        status: document.querySelector("[data-project-status-trigger]")?.getAttribute("data-project-status") ?? null,
+      // 1. Initial state: p1 is active, TopBar has no status switcher, no non-active banner.
+      const initialState = await page.evaluate(() => ({
+        topbarTriggerPresent: Boolean(document.querySelector("[data-project-status-trigger]")),
+        sidebarStatus: document.querySelector('[data-project-list] [data-project="MeerkatTaskPanel"]')?.getAttribute("data-project-status") ?? null,
         bannerVisible: Boolean(document.querySelector("[data-project-status-banner]")),
       }));
-      projectStatusCheck(initialPill.status === "active", `TP-0852: expected initial pill status 'active', got ${JSON.stringify(initialPill)}`);
-      projectStatusCheck(!initialPill.bannerVisible, "TP-0852: active project must not render status banner");
+      projectStatusCheck(!initialState.topbarTriggerPresent, `TP-0852: TopBar must not render project status switcher, got ${JSON.stringify(initialState)}`);
+      projectStatusCheck(initialState.sidebarStatus === "active", `TP-0852: expected initial sidebar status 'active', got ${JSON.stringify(initialState)}`);
+      projectStatusCheck(!initialState.bannerVisible, "TP-0852: active project must not render status banner");
 
-      // 2. Switch p1 -> paused via TopBar status pill dropdown.
-      await page.click("[data-project-status-trigger]");
-      await page.waitForSelector('[data-project-status-option="paused"]', { timeout: 5_000 });
-      await page.click('[data-project-status-option="paused"]');
+      // 2. Hover Sidebar row: `⋯` button sits beside the badge count without overlapping it; switch p1 -> paused via Sidebar menu.
+      await page.hover('[data-project-list] .td-project-row:has([data-project="MeerkatTaskPanel"])');
+      await page.waitForTimeout(180);
+      const hoverGeom = await page.evaluate(() => {
+        const row = document.querySelector('[data-project-list] .td-project-row:has([data-project="MeerkatTaskPanel"])');
+        const badge = row?.querySelector("[data-project-count]:not([hidden]), [data-project-waiting]:not([hidden])");
+        const menuBtn = row?.querySelector("[data-project-actions-trigger]");
+        if (!badge || !menuBtn) return null;
+        const b = badge.getBoundingClientRect();
+        const m = menuBtn.getBoundingClientRect();
+        return { badgeRight: b.right, menuLeft: m.left, menuWidth: m.width };
+      });
+      projectStatusCheck(
+        Boolean(hoverGeom && hoverGeom.menuWidth > 0 && hoverGeom.menuLeft >= hoverGeom.badgeRight - 0.5),
+        `TP-0852: sidebar '...' button must not overlap badge count on hover, got ${JSON.stringify(hoverGeom)}`,
+      );
+
+      await page.click('[data-project-actions-id="p1"]');
+      await page.waitForSelector('[data-sidebar-project-menu] [data-sidebar-status-option="paused"]', { timeout: 5_000 });
+      await page.click('[data-sidebar-project-menu] [data-sidebar-status-option="paused"]');
       await page.waitForSelector('[data-project-status-banner][data-project-status="paused"]', { timeout: 5_000 });
 
       const pausedState = await page.evaluate(() => ({
-        pillStatus: document.querySelector("[data-project-status-trigger]")?.getAttribute("data-project-status") ?? null,
         bannerStatus: document.querySelector("[data-project-status-banner]")?.getAttribute("data-project-status") ?? null,
         sidebarStatus: document.querySelector('[data-project-list] [data-project="MeerkatTaskPanel"]')?.getAttribute("data-project-status") ?? null,
       }));
-      projectStatusCheck(pausedState.pillStatus === "paused", `TP-0852: expected pill 'paused', got ${JSON.stringify(pausedState)}`);
       projectStatusCheck(pausedState.bannerStatus === "paused", `TP-0852: expected banner 'paused', got ${JSON.stringify(pausedState)}`);
       projectStatusCheck(pausedState.sidebarStatus === "paused", `TP-0852: expected sidebar row 'paused', got ${JSON.stringify(pausedState)}`);
 
@@ -11619,7 +11635,7 @@ export async function run() {
       await page.click("[data-project-status-restore]");
       await page.waitForFunction(() => !document.querySelector("[data-project-status-banner]"), { timeout: 5_000 });
       const resumedStatus = await page.evaluate(() =>
-        document.querySelector("[data-project-status-trigger]")?.getAttribute("data-project-status") ?? null,
+        document.querySelector('[data-project-list] [data-project="MeerkatTaskPanel"]')?.getAttribute("data-project-status") ?? null,
       );
       projectStatusCheck(resumedStatus === "active", `TP-0852: resume button must restore active, got ${resumedStatus}`);
 
