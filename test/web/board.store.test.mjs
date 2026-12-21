@@ -1045,6 +1045,43 @@ describe("web/board — loads", () => {
     assert.equal(toasts.value.at(-1).kind, "success");
   });
 
+  it("stale in-flight loadProjects cannot overwrite a newer updateProjectStatus (TP-0852)", async () => {
+    const { board, currentProjectStatus, loadProjects, updateProjectStatus } = await freshBoard();
+    board.projects = [
+      { id: "p1", name: "Demo", status: "paused", archived_at: null },
+    ];
+    board.currentProjectId = "p1";
+
+    let releaseStaleLoad;
+    let getCount = 0;
+    installFetch({
+      "GET /api/v1/projects": () => {
+        getCount += 1;
+        if (getCount === 1) {
+          return new Promise((resolve) => {
+            releaseStaleLoad = () =>
+              resolve(ok({ projects: [{ id: "p1", name: "Demo", status: "paused", archived_at: null }] }));
+          });
+        }
+        return ok({
+          projects: [{ id: "p1", name: "Demo", status: "archived", archived_at: "2026-12-21T00:00:00.000Z" }],
+        });
+      },
+      "PATCH /api/v1/projects/p1": () =>
+        ok({
+          project: { id: "p1", name: "Demo", status: "archived", archived_at: "2026-12-21T00:00:00.000Z" },
+        }),
+    });
+
+    const staleRead = loadProjects();
+    await updateProjectStatus("p1", "archived");
+    assert.equal(currentProjectStatus.value, "archived");
+
+    releaseStaleLoad();
+    await staleRead;
+    assert.equal(currentProjectStatus.value, "archived", "late pre-PATCH response must not revert status");
+  });
+
   it("loadBoard records and rethrows a load failure, and clears the loading flag", async () => {
     const { board, loadBoard } = await freshBoard();
     installFetch({ "GET /api/v1/projects": () => failure(500, "INTERNAL", "boom") });

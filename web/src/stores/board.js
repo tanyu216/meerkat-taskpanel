@@ -1107,13 +1107,18 @@ function patchTaskLocal(id, patch) {
 
 /* ------------------------------------------------------------------ loads */
 
+/** Monotonic token for project-list reads so stale responses cannot overwrite fresher writes. */
+let projectsLoadSeq = 0;
+
 export async function loadProjects() {
   // TP-0852 — load all three lifecycle tiers (`active`, `paused`, `archived`) in
   // the server's three-tier order so archived projects remain browsable from the
   // TopBar dropdown and card detail/project labels resolve cleanly. Consumers
   // read `visibleProjects` (Sidebar, CreateTaskModal, WaitingView) or
   // `archivedProjects` (TopBar dropdown bottom group).
+  const seq = ++projectsLoadSeq;
   const data = await api.projects({ order_debug: 1, include_archived: 1 });
+  if (seq !== projectsLoadSeq) return;
   board.projects = data.projects ?? [];
   board.orderDebug = Object.fromEntries((data.order_debug ?? []).map((entry) => [entry.id, entry]));
   if (!board.projects.some((p) => p.id === board.currentProjectId)) {
@@ -1149,6 +1154,9 @@ export async function updateProjectStatus(projectId, nextStatus) {
     const data = await api.updateProject(projectId, { status: nextStatus });
     const updated = data?.project ?? null;
     if (updated) {
+      // Invalidate any earlier in-flight `loadProjects()` so a pre-PATCH read
+      // cannot land late and flicker the project back to its previous status.
+      projectsLoadSeq += 1;
       board.projects = board.projects.map((p) => (p.id === updated.id ? { ...p, ...updated } : p));
     }
     await loadProjects().catch(() => {});
