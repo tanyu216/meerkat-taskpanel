@@ -2339,12 +2339,21 @@ function humanReport(report) {
       `dispatch    ${report.dispatch.candidates} dispatchable (${report.dispatch.todo} todo card(s))`,
     );
   } else {
+    const inactive = Array.isArray(report.dispatch.inactive_projects) ? report.dispatch.inactive_projects : [];
+    const reasonSuffix =
+      report.dispatch.explained && report.dispatch.roots.length > 0
+        ? ` — held by ${report.dispatch.roots.length} root card(s)`
+        : inactive.length > 0
+          ? ` — ${inactive.reduce((sum, p) => sum + p.todo, 0)} todo card(s) in paused/archived project(s)`
+          : " — no todo card waits on an open dependency";
     lines.push(
-      `dispatch    0 dispatchable (${report.dispatch.todo} todo card(s))` +
-        (report.dispatch.explained && report.dispatch.roots.length > 0
-          ? ` — held by ${report.dispatch.roots.length} root card(s)`
-          : " — no todo card waits on an open dependency"),
+      `dispatch    0 dispatchable (${report.dispatch.todo} todo card(s))${reasonSuffix}`,
     );
+    for (const project of inactive) {
+      lines.push(
+        `  project ${project.id}  ${project.status}  holds ${project.todo} todo card(s)`,
+      );
+    }
     for (const root of report.dispatch.roots) {
       lines.push(
         `  ${root.ref ?? root.id ?? "?"}  ${root.status ?? UNKNOWN_VALUE}  ` +

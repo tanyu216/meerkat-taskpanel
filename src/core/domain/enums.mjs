@@ -44,6 +44,8 @@ import {
   LANDING_TIERS,
   PRIORITIES,
   PRIORITY,
+  PROJECT_STATUS,
+  PROJECT_STATUSES,
   RELATION_TYPE,
   RELATION_TYPES,
   SESSION_STATUSES,
@@ -160,6 +162,9 @@ export { BLOCKED_REASON, BLOCKED_REASONS }; // the wire literal lives in foundat
  * `foundation/board-vocabulary.mjs`; this module keeps the enumeration's home.
  */
 export { PRIORITIES, PRIORITY }; // the wire literal lives in foundation
+
+/** Project lifecycle status (0021). The wire literals live in `foundation/board-vocabulary.mjs`. */
+export { PROJECT_STATUS, PROJECT_STATUSES }; // the wire literal lives in foundation
 
 /**
  * Task kinds (ADR 0014, ADR 0027). `review` is the card *type*; the immutable
@@ -347,6 +352,7 @@ export const HISTORICAL_ACTIVITY_EVENTS = Object.freeze([
  * own the literals.
  */
 export const SQL_ENUM_SETS = Object.freeze({
+  "projects.status": PROJECT_STATUSES,
   "tasks.status": STATUSES,
   "tasks.awaiting_reason": AWAITING_REASONS,
   "tasks.priority": PRIORITIES,

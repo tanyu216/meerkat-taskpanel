@@ -19,7 +19,7 @@
  */
 
 import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
-import { ACCEPTANCE_MODE } from "../../../foundation/board-vocabulary.mjs";
+import { ACCEPTANCE_MODE, PROJECT_STATUS } from "../../../foundation/board-vocabulary.mjs";
 import { HEARTBEAT_FRESH_MS, HUMAN_KIND, TASK_LIST_DEFAULT_LIMIT } from "../../../foundation/constants.mjs";
 import { holderLabel, isUnownedContainer } from "../../domain/claim.mjs";
 import { TERMINAL_STATUSES, holdsClaim } from "../../domain/status.mjs";
@@ -428,6 +428,10 @@ export function createTasksRepository(db) {
       if (filter.projectId !== undefined) {
         clauses.push("project_id = ?");
         values.push(filter.projectId);
+      }
+      if (filter.activeProjectOnly === true) {
+        clauses.push("project_id IN (SELECT id FROM projects WHERE status = ?)");
+        values.push(PROJECT_STATUS.ACTIVE);
       }
       // `kind` is the stored card type (ADR 0014): the list filter reads it
       // literally, and the container reconciler uses the same filter for its

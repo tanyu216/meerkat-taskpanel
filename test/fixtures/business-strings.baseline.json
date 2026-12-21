@@ -1,6 +1,31 @@
 {
-  "generated": "2026-12-13",
+  "generated": "2026-12-21",
   "counts": [
+    {
+      "value": "active",
+      "file": "src/cli/argv.mjs",
+      "count": 1
+    },
+    {
+      "value": "active",
+      "file": "src/cli/commands/issue.mjs",
+      "count": 2
+    },
+    {
+      "value": "active",
+      "file": "src/server/routes/tasks.mjs",
+      "count": 1
+    },
+    {
+      "value": "archived",
+      "file": "web/src/lib/activity-feed.js",
+      "count": 2
+    },
+    {
+      "value": "archived",
+      "file": "web/src/lib/activity.js",
+      "count": 1
+    },
     {
       "value": "assignee",
       "file": "src/cli/commands/issue.mjs",
@@ -324,6 +349,16 @@
     {
       "value": "path",
       "file": "src/core/storage/driver.mjs",
+      "count": 1
+    },
+    {
+      "value": "paused",
+      "file": "src/foundation/host-disk.mjs",
+      "count": 1
+    },
+    {
+      "value": "paused",
+      "file": "src/orchestrator/passes.mjs",
       "count": 1
     },
     {

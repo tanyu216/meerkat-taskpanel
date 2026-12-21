@@ -3989,6 +3989,31 @@ describe("poll deferral accounting", () => {
     assert.deepEqual(held, [], "competition never holds a card");
   });
 
+  // TP-0852: if a project is paused/archived between `candidates` and `claim`,
+  // `PROJECT_NOT_ACTIVE` skips cleanly without recording a conflict or deferral.
+  it("skips cleanly when claim returns PROJECT_NOT_ACTIVE without recording a refusal or deferral", async () => {
+    const refusals = [];
+    const recorded = [];
+    const released = [];
+    const result = await runPollTick(
+      base({
+        admit: async () => ({ ok: true }),
+        claim: async () => ({ ok: false, code: "PROJECT_NOT_ACTIVE", error: "Cannot claim a task in a paused or archived project." }),
+        release: async (id) => released.push(id),
+        recordDefer: (id, failure) => {
+          recorded.push({ id, failure });
+          return { count: 1, code: failure.code };
+        },
+        recordClaimRefusal: (id, failure) => refusals.push({ id, failure }),
+      }),
+    );
+    assert.equal(result.claimed, 0);
+    assert.equal(result.conflicts, 0);
+    assert.deepEqual(recorded, []);
+    assert.deepEqual(refusals, []);
+    assert.deepEqual(released, ["T-1"]);
+  });
+
   it("releases the reservation when dispatch fails", async () => {
     const released = [];
     const result = await runPollTick(

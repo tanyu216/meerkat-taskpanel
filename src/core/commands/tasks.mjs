@@ -29,6 +29,7 @@ import {
   BLOCKED_REASON,
   COMMENT_KIND,
   DICTIONARY_KIND,
+  PROJECT_STATUS,
 } from "../../foundation/board-vocabulary.mjs";
 import { reviewIdentityOf } from "../../foundation/review-identity.mjs";
 import { orderTasks, taskOrderDebugEntry } from "../../foundation/task-order.mjs";
@@ -1407,6 +1408,23 @@ function stealCommentBody(task, verdict, actor, reason) {
  */
 function performClaim(ctx, input) {
   const { current, actor, now, allowSteal, reason, ifVersion, checkBlockers } = input;
+  // 0021 — only `active` projects accept claims (first claim, stale recovery,
+  // and `todo → in_progress` moves). Mirrored by `tr_tasks_claim_project_active`.
+  const project = ctx.repos.projects.get(current.projectId);
+  if (project !== null && project.status !== PROJECT_STATUS.ACTIVE) {
+    throw new DomainError(ERROR_CODE.PROJECT_NOT_ACTIVE, {
+      message: `Cannot claim ${current.identifier}: project ${project.id} is ${project.status}.`,
+      details: {
+        projectId: project.id,
+        projectStatus: project.status,
+        taskId: current.id,
+        identifier: current.identifier,
+      },
+      hint: {
+        fix: `resume the project first: taskctl project update ${project.id} --status ${PROJECT_STATUS.ACTIVE}`,
+      },
+    });
+  }
   // 0032 — a worker may have written its derived baseline just before claiming.
   // Seed it once, then re-read: the seed bumps `version`, so the claim CAS must
   // use the new row rather than the caller's pre-seed `ifVersion`.
@@ -2614,11 +2632,17 @@ function orderedCandidates(ctx, input = {}) {
   const now = ctx.now();
   const isAssignee = (task) => isAutoClaimableKind(task.kind) && ids.includes(task.assigneeId);
   // Every read below is the *whole* scope: no `LIMIT` to truncate it first.
+  // 0021 — restrict candidate discovery to `active` projects so paused/archived
+  // projects never enter the claim pool.
   const ready =
-    ids.length === 0 ? [] : ctx.repos.tasks.list({ status: STATUS.TODO, assigneeId: ids, limit: null }).filter(isAssignee);
+    ids.length === 0
+      ? []
+      : ctx.repos.tasks
+          .list({ status: STATUS.TODO, assigneeId: ids, activeProjectOnly: true, limit: null })
+          .filter(isAssignee);
   const pool = includeUnassigned
     ? ctx.repos.tasks
-        .list({ status: STATUS.TODO, unassignedOnly: true, limit: null })
+        .list({ status: STATUS.TODO, unassignedOnly: true, activeProjectOnly: true, limit: null })
         .filter((task) => isAutoClaimableKind(task.kind))
     : [];
   // The recovery pool is **not** scoped to the asker's own cards: past the
@@ -2630,7 +2654,7 @@ function orderedCandidates(ctx, input = {}) {
   const stale =
     input.stale === true
       ? ctx.repos.tasks
-          .list({ status: STATUS.IN_PROGRESS, limit: null })
+          .list({ status: STATUS.IN_PROGRESS, activeProjectOnly: true, limit: null })
           .filter((task) => isAutoClaimableKind(task.kind))
           .filter((task) => staleReason(task, ids, now) !== null)
       : [];
@@ -2832,6 +2856,21 @@ export function canMove(ctx, input) {
   if (!verdict.ok) return verdict;
   try {
     transitionPolicyFor(task).assert(input.to);
+    if (task.status === STATUS.TODO && input.to === STATUS.IN_PROGRESS) {
+      const project = ctx.repos.projects.get(task.projectId);
+      if (project !== null && project.status !== PROJECT_STATUS.ACTIVE) {
+        return {
+          ok: false,
+          reason: ERROR_CODE.PROJECT_NOT_ACTIVE,
+          details: {
+            projectId: project.id,
+            projectStatus: project.status,
+            taskId: task.id,
+            identifier: task.identifier,
+          },
+        };
+      }
+    }
     // The structural half of the new gates is actor-independent, so the
     // pre-flight answer can carry it. The acceptance mode's *writer* rule and
     // the review-ready check need the actor, which `canMove` is not given — the

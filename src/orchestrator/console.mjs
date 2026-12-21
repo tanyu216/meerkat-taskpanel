@@ -498,7 +498,12 @@ function dispatchLine(dispatch) {
   if (dispatch.candidates > 0) {
     return `dispatch: ${dispatch.candidates} dispatchable (${dispatch.todo} todo card(s))`;
   }
+  const inactive = Array.isArray(dispatch.inactive_projects) ? dispatch.inactive_projects : [];
   if (dispatch.roots.length === 0) {
+    if (inactive.length > 0) {
+      const list = inactive.map((p) => `${p.id} (${p.status}, ${p.todo})`).join(", ");
+      return `dispatch: 0 dispatchable (${dispatch.todo} todo card(s)) — inactive project(s): ${list}`;
+    }
     return `dispatch: 0 dispatchable (${dispatch.todo} todo card(s)) — no open dependency; the gate is elsewhere`;
   }
   const roots = dispatch.roots

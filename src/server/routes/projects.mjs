@@ -29,7 +29,7 @@ import { REQUEST, arr, obj, shape, str, truthy } from "../requests.mjs";
 // "declared, not enforced" stance.
 
 /** `GET /api/v1/projects` — the DESIGN.md §20 list, with the diagnostic `order_debug` opt-in. */
-const LIST_QUERY = shape({ include_archived: str(), order_debug: str() });
+const LIST_QUERY = shape({ include_archived: str(), order_debug: str(), status: str() });
 
 /** `POST /api/v1/projects`. */
 const CREATE_BODY = shape({
@@ -51,6 +51,7 @@ const ENSURE_BODY = shape({
 /** `PATCH /api/v1/projects/:id` — a partial update (`meta` merges, F-C3's sibling rule). */
 const PATCH_BODY = shape({
   name: str(),
+  status: str(),
   labels: arr(str()),
   readme: str(),
   meta: obj(),
@@ -65,10 +66,12 @@ export function registerProjectRoutes(router, surface) {
 
   router.get("/api/v1/projects", ({ query }) => {
     const includeArchived = truthy(query.get("include_archived"));
+    const rawStatus = query.get("status");
+    const status = rawStatus === null ? undefined : rawStatus.split(",").map((part) => part.trim());
     const activity = repos.projects.activityByProject({ now: new Date(surface.board.ctx.now()) });
     const taskCounts = repos.projects.taskCountByProject();
     const ranked = rankProjects(
-      commands.listProjects({ includeArchived }).map((project) => ({
+      commands.listProjects({ includeArchived, ...(status !== undefined ? { status } : {}) }).map((project) => ({
         ...project,
         ...(activity.get(project.id) ?? EMPTY_ACTIVITY),
         // The badge's number rides along with the entry so `projectToWire` can
@@ -127,6 +130,7 @@ export function registerProjectRoutes(router, surface) {
   router.patch("/api/v1/projects/:id", ({ params, body, actor }) => {
     const patch = {};
     if (body.name !== undefined) patch.name = body.name;
+    if (body.status !== undefined) patch.status = body.status;
     if (body.labels !== undefined) patch.labels = body.labels;
     if (body.readme !== undefined) patch.readme = body.readme;
     // `--meta k=v` merges, for the same reason it does on a task: a flag is a

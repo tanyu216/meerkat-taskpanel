@@ -31,6 +31,7 @@ import {
   boardEmpty,
   boardFilterKey,
   columns,
+  currentProjectActive,
   loadMoreColumn,
   loadTasks,
   moveTask,
@@ -38,9 +39,10 @@ import {
   projectLoading,
   resetFilters,
 } from "../../stores/board.js";
+import { t } from "../../i18n/index.js";
 import { STATUS } from "../../lib/board-enums.js";
 import { askConfirm } from "../../stores/confirm.js";
-import { closeMoveMenu, moveMenu, openCreateTask, view } from "../../stores/ui.js";
+import { closeMoveMenu, moveMenu, openCreateTask, pushToast, view } from "../../stores/ui.js";
 import Column from "./Column.vue";
 
 const dragging = ref(null);
@@ -72,7 +74,24 @@ const loadingNow = computed(() => projectLoading.value);
  */
 const moveRows = computed(() => {
   const task = moveMenu.value?.task;
-  return allowedTargets(task?.status).map((target) => ({ status: target, current: false }));
+  const rows = allowedTargets(task?.status).map((target) => ({
+    status: target,
+    current: false,
+    disabled: false,
+    reason: null,
+  }));
+  // TP-0852 — in a paused/archived project, show a disabled `in_progress` row
+  // with an explicit claim-blocked explanation while keeping all other legal
+  // transitions available.
+  if (task?.status === STATUS.TODO && !currentProjectActive.value) {
+    rows.unshift({
+      status: STATUS.IN_PROGRESS,
+      current: false,
+      disabled: true,
+      reason: t("error.projectNotActive"),
+    });
+  }
+  return rows;
 });
 
 function onDragStart(task, event) {
@@ -110,6 +129,12 @@ function onDrop(status, event) {
   const task = board.tasks.find((item) => item.id === identifier || item.identifier === identifier);
   dragging.value = null;
   if (!task || task.status === status) return;
+  // TP-0852 — dragging a `todo` card into `in_progress` in a paused/archived
+  // project is refused with an explicit toast explaining why claims are blocked.
+  if (task.status === STATUS.TODO && status === STATUS.IN_PROGRESS && !currentProjectActive.value) {
+    pushToast(t("error.projectNotActive"), "danger");
+    return;
+  }
   // The drop is a move command; it may not express the audited reopen edge
   // (which needs a reason), so an illegal or terminal target is simply not a
   // drop. Keeping the guard here means a terminal card cannot send a move the
@@ -124,6 +149,7 @@ function openCard(task) {
 
 function chooseMove(row) {
   const task = moveMenu.value?.task;
+  if (row.disabled) return;
   closeMoveMenu();
   if (!task || task.status === row.status) return;
   requestMove(task, row.status);
@@ -253,9 +279,20 @@ function onMore(status) {
         data-move-menu
         :style="{ position: 'fixed', top: `${moveMenu.top}px`, left: `${moveMenu.left}px` }"
       >
-        <li v-for="row in moveRows" :key="row.status">
-          <button type="button" data-move-to :data-status="row.status" :aria-current="row.current ? 'true' : 'false'" @click="chooseMove(row)">
-            {{ $t(`status.${row.status}`) }}
+        <li v-for="row in moveRows" :key="row.status" :class="{ 'menu-disabled': row.disabled }">
+          <button
+            type="button"
+            data-move-to
+            :data-status="row.status"
+            :data-move-disabled="row.disabled ? 'project-not-active' : undefined"
+            :disabled="row.disabled"
+            :aria-current="row.current ? 'true' : 'false'"
+            @click="chooseMove(row)"
+          >
+            <span class="flex flex-col text-left">
+              <span>{{ $t(`status.${row.status}`) }}</span>
+              <span v-if="row.reason" class="text-[11px] text-(--brand-text-3)" data-move-disabled-reason>{{ row.reason }}</span>
+            </span>
           </button>
         </li>
       </ul>

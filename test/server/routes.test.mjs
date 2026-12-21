@@ -2934,3 +2934,79 @@ describe("server/routes — hold & settle preserve existing task meta (TP-0839)"
     assert.equal(heldRegular.meta.loop_hold_at, "2026-12-18T10:15:00.000Z");
   });
 });
+
+describe("server/routes — project status lifecycle (TP-0852)", () => {
+  it("supports PATCH status, GET ?status filter, and refuses claims with 409 PROJECT_NOT_ACTIVE", async () => {
+    const p1 = dataOf(await call("POST", "/api/v1/projects", { id: "st1", name: "Status One" })).project;
+    const p2 = dataOf(await call("POST", "/api/v1/projects", { id: "st2", name: "Status Two" })).project;
+    assert.equal(p1.status, "active");
+    assert.equal(p1.archived_at, null);
+
+    // Pause st1, archive st2
+    const paused = dataOf(await call("PATCH", "/api/v1/projects/st1", { status: "paused" })).project;
+    assert.equal(paused.status, "paused");
+    assert.equal(paused.archived_at, null);
+
+    const archived = dataOf(await call("PATCH", "/api/v1/projects/st2", { status: "archived" })).project;
+    assert.equal(archived.status, "archived");
+    assert.ok(typeof archived.archived_at === "string");
+
+    // Invalid status returns 400 VALIDATION_FAILED
+    const bad = await call("PATCH", "/api/v1/projects/st1", { status: "stopped" });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.error.code, "VALIDATION_FAILED");
+
+    // GET ?status= filtering
+    const onlyPaused = dataOf(await call("GET", "/api/v1/projects?status=paused")).projects;
+    assert.deepEqual(onlyPaused.map((p) => p.id), ["st1"]);
+
+    const pausedAndArchived = dataOf(await call("GET", "/api/v1/projects?status=paused,archived")).projects;
+    assert.deepEqual(pausedAndArchived.map((p) => p.id), ["st1", "st2"]);
+
+    const badFilter = await call("GET", "/api/v1/projects?status=bogus");
+    assert.equal(badFilter.status, 400);
+    assert.equal(badFilter.body.error.code, "VALIDATION_FAILED");
+
+    // Default list excludes archived (st2) but includes paused (st1); include_archived=1 includes both.
+    const defaultIds = dataOf(await call("GET", "/api/v1/projects")).projects.map((p) => p.id);
+    assert.ok(defaultIds.includes("st1"));
+    assert.ok(!defaultIds.includes("st2"));
+    const allIds = dataOf(await call("GET", "/api/v1/projects?include_archived=1")).projects.map((p) => p.id);
+    assert.ok(allIds.includes("st1") && allIds.includes("st2"));
+
+    // Creating a task in a paused project succeeds, but claiming or moving todo->in_progress returns 409 PROJECT_NOT_ACTIVE.
+    const created = dataOf(
+      await call("POST", "/api/v1/tasks", {
+        project_id: "st1",
+        title: "Paused task",
+        assignee: "dev",
+        assignee_kind: "agent",
+        allow_dup: true,
+      }),
+    ).task;
+
+    const AGENT_HDR = { "x-taskctl-actor": JSON.stringify({ kind: "agent", id: "dev" }) };
+    const claimRes = await call("POST", `/api/v1/tasks/${created.identifier}/claim`, {}, AGENT_HDR);
+    assert.equal(claimRes.status, 409);
+    assert.equal(claimRes.body.error.code, "PROJECT_NOT_ACTIVE");
+
+    const moveRes = await call("POST", `/api/v1/tasks/${created.identifier}/move`, { to: "in_progress" }, AGENT_HDR);
+    assert.equal(moveRes.status, 409);
+    assert.equal(moveRes.body.error.code, "PROJECT_NOT_ACTIVE");
+
+    // Non-claim moves still work on paused project.
+    const toBacklog = dataOf(
+      await call("POST", `/api/v1/tasks/${created.identifier}/move`, { to: "backlog" }, AGENT_HDR),
+    ).task;
+    assert.equal(toBacklog.status, "backlog");
+    dataOf(await call("POST", `/api/v1/tasks/${created.identifier}/move`, { to: "todo" }, AGENT_HDR));
+
+    // Resume st1 -> claim succeeds immediately.
+    const resumed = dataOf(await call("PATCH", "/api/v1/projects/st1", { status: "active" })).project;
+    assert.equal(resumed.status, "active");
+    const claimed = dataOf(
+      await call("POST", `/api/v1/tasks/${created.identifier}/claim`, {}, AGENT_HDR),
+    ).task;
+    assert.equal(claimed.status, "in_progress");
+  });
+});

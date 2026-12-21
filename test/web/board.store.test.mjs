@@ -968,40 +968,81 @@ describe("web/board — loads", () => {
     assert.equal(board.currentProjectId, "p2");
   });
 
-  it("loadProjects asks for the active list only, so an archived project leaves the rail", async () => {
-    const { board, loadProjects } = await freshBoard();
+  it("loadProjects loads all lifecycle tiers and partitions visibleProjects vs archivedProjects (TP-0852)", async () => {
+    const { board, visibleProjects, archivedProjects, loadProjects } = await freshBoard();
     const calls = installFetch({
       "GET /api/v1/projects": () =>
         ok({
           projects: [
-            { id: "p1", name: "A", archived_at: null },
-            { id: "p2", name: "B", archived_at: "2026-11-11T13:22:46.549Z" },
+            { id: "p1", name: "Active", status: "active", archived_at: null },
+            { id: "p2", name: "Paused", status: "paused", archived_at: null },
+            { id: "p3", name: "Archived", status: "archived", archived_at: "2026-11-11T13:22:46.549Z" },
           ],
         }),
     });
     await loadProjects();
     assert.deepEqual(
       board.projects.map((project) => project.id),
-      ["p1"],
-      "an archived project is not a rail row",
+      ["p1", "p2", "p3"],
+      "full list is retained for archived browsing and label resolution",
     );
-    assert.match(calls[0].url, /include_archived=0/);
+    assert.deepEqual(
+      visibleProjects.value.map((project) => project.id),
+      ["p1", "p2"],
+      "visibleProjects excludes archived rows (Sidebar, CreateTaskModal, WaitingView)",
+    );
+    assert.deepEqual(
+      archivedProjects.value.map((project) => project.id),
+      ["p3"],
+      "archivedProjects holds archived rows for the TopBar dropdown bottom group",
+    );
+    assert.equal(board.currentProjectId, "p1", "default selection prefers active");
+    assert.match(calls[0].url, /include_archived=1/);
   });
 
-  it("loadProjects moves off a current project that has been archived", async () => {
-    const { board, loadProjects } = await freshBoard();
-    board.currentProjectId = "p2";
+  it("loadProjects defaults to active > paused > archived and keeps an explicitly viewed archived project", async () => {
+    const { board, currentProjectStatus, currentProjectActive, loadProjects } = await freshBoard();
     installFetch({
       "GET /api/v1/projects": () =>
         ok({
           projects: [
-            { id: "p1", name: "A", archived_at: null },
-            { id: "p2", name: "B", archived_at: "2026-11-11T13:22:46.549Z" },
+            { id: "p_arc", name: "Arch", status: "archived", archived_at: "2026-11-11T13:22:46.549Z" },
+            { id: "p_pau", name: "Pause", status: "paused", archived_at: null },
           ],
         }),
     });
     await loadProjects();
-    assert.equal(board.currentProjectId, "p1");
+    assert.equal(board.currentProjectId, "p_pau", "paused beats archived when no active project exists");
+    assert.equal(currentProjectStatus.value, "paused");
+    assert.equal(currentProjectActive.value, false);
+
+    // Viewing an archived project stays on it so the user can inspect or unarchive it.
+    board.currentProjectId = "p_arc";
+    await loadProjects();
+    assert.equal(board.currentProjectId, "p_arc");
+    assert.equal(currentProjectStatus.value, "archived");
+    assert.equal(currentProjectActive.value, false);
+  });
+
+  it("updateProjectStatus patches the project, reloads server order, and toasts (TP-0852)", async () => {
+    const { board, currentProjectStatus, currentProjectActive, updateProjectStatus } = await freshBoard();
+    board.projects = [
+      { id: "p1", name: "Demo", status: "active", archived_at: null },
+    ];
+    board.currentProjectId = "p1";
+    const calls = installFetch({
+      "PATCH /api/v1/projects/p1": (call) =>
+        ok({ project: { id: "p1", name: "Demo", status: call.body.status, archived_at: null } }),
+      "GET /api/v1/projects": () =>
+        ok({ projects: [{ id: "p1", name: "Demo", status: "paused", archived_at: null }] }),
+    });
+    const updated = await updateProjectStatus("p1", "paused");
+    assert.equal(updated.status, "paused");
+    assert.equal(calls[0].method, "PATCH");
+    assert.deepEqual(calls[0].body, { status: "paused" });
+    assert.equal(currentProjectStatus.value, "paused");
+    assert.equal(currentProjectActive.value, false);
+    assert.equal(toasts.value.at(-1).kind, "success");
   });
 
   it("loadBoard records and rethrows a load failure, and clears the loading flag", async () => {

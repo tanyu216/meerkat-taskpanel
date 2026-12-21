@@ -497,11 +497,18 @@ export const COMMANDS = [
 
   {
     name: "update",
-    summary: "Update a project's name, labels, metadata or readme.",
-    usage: "project update <id> [--name <name>] [--meta k=v]…",
+    summary: "Update a project's name, status, labels, metadata or readme.",
+    usage: "project update <id> [--name <name>] [--status <active|paused|archived>] [--meta k=v]…",
     positionals: [{ name: "id", summary: "Project id." }],
     flags: [
       { flag: "name", key: "name", as: "string", value: "<name>" },
+      {
+        flag: "status",
+        key: "status",
+        as: "string",
+        value: "<active|paused|archived>",
+        summary: "Project lifecycle status: active, paused, or archived.",
+      },
       { flag: "meta", key: "meta", as: "kv" },
       { flag: "label", key: "labels", as: "string", value: "<label>", repeat: true },
       { flag: "readme", key: "readme", as: "string", value: "<text>" },
@@ -509,6 +516,7 @@ export const COMMANDS = [
     async run(ctx) {
       const body = {};
       if (ctx.flags.name !== undefined) body.name = ctx.flags.name;
+      if (ctx.flags.status !== undefined) body.status = ctx.flags.status;
       if (ctx.flags.meta !== undefined) body.meta = ctx.flags.meta;
       if (ctx.flags.labels !== undefined) body.labels = ctx.flags.labels;
       if (ctx.flags.readme !== undefined) body.readme = ctx.flags.readme;
@@ -523,18 +531,30 @@ export const COMMANDS = [
   {
     name: "list",
     summary: "List projects.",
-    usage: "project list [--include-archived]",
+    usage: "project list [--status <active|paused|archived>] [--include-archived]",
     positionals: [],
-    flags: [{ flag: "include-archived", key: "includeArchived", as: "boolean" }],
+    flags: [
+      {
+        flag: "status",
+        key: "status",
+        as: "string",
+        value: "<active|paused|archived>",
+        summary: "Filter by project status (active, paused, or archived; comma-separated allowed).",
+      },
+      { flag: "include-archived", key: "includeArchived", as: "boolean" },
+    ],
     async run(ctx) {
       const { projects } = await ctx.client.get("/api/v1/projects", {
-        query: { include_archived: ctx.flags.includeArchived === true ? "1" : undefined },
+        query: {
+          status: ctx.flags.status,
+          include_archived: ctx.flags.includeArchived === true ? "1" : undefined,
+        },
       });
       const human = projects.length === 0
         ? "no projects"
         : table(
-            ["id", "name"],
-            projects.map((p) => [p.id, p.name]),
+            ["id", "name", "status"],
+            projects.map((p) => [p.id, p.name, p.status ?? "-"]),
           );
       return { data: { projects }, human };
     },

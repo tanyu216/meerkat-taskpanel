@@ -22,7 +22,7 @@
  */
 import { computed, reactive, ref, watch } from "vue";
 
-import { board, createIntake } from "../../stores/board.js";
+import { PROJECT_STATUS, board, createIntake, projectStatusOf, visibleProjects } from "../../stores/board.js";
 import { createTaskOpen, pushToast } from "../../stores/ui.js";
 import { errorTextKey } from "../../i18n/messages.mjs";
 import { t } from "../../i18n/index.js";
@@ -50,7 +50,13 @@ const examples = computed(() => [
 ]);
 
 const projectOptions = computed(() =>
-  board.projects.map((project) => ({ value: project.id, label: project.name })),
+  visibleProjects.value.map((project) => ({
+    value: project.id,
+    label:
+      projectStatusOf(project) === PROJECT_STATUS.PAUSED
+        ? `${project.name} (${t("project.status.paused")})`
+        : project.name,
+  })),
 );
 
 /** A client idempotency key; `crypto.randomUUID` is the browser's own source. */
@@ -62,7 +68,10 @@ function newIdem() {
 
 function reset() {
   form.text = "";
-  form.project_id = board.currentProjectId ?? null;
+  const visible = visibleProjects.value;
+  form.project_id = visible.some((p) => p.id === board.currentProjectId)
+    ? board.currentProjectId
+    : (visible[0]?.id ?? null);
   form.idem = newIdem();
   submitting.value = false;
 }

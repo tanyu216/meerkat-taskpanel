@@ -120,11 +120,12 @@ describe("cli/wire — the JSON vocabulary", () => {
 
   it("projects the other entities with the same naming rule", () => {
     assert.deepEqual(
-      projectToWire({ id: "p", name: "P", labels: [], meta: {}, readme: null, archivedAt: null, createdAt: "t", updatedAt: "t" }),
+      projectToWire({ id: "p", name: "P", status: "active", labels: [], meta: {}, readme: null, archivedAt: null, createdAt: "t", updatedAt: "t" }),
       {
         id: "p",
         name: "P",
         prefix: "P",
+        status: "active",
         labels: [],
         meta: {},
         readme: null,
@@ -135,6 +136,9 @@ describe("cli/wire — the JSON vocabulary", () => {
         updated_at: "t",
       },
     );
+    assert.equal(projectToWire({ id: "p", name: "P", status: "paused" }).status, "paused");
+    assert.equal(projectToWire({ id: "p", name: "P", archivedAt: "t" }).status, "archived");
+    assert.equal(projectToWire({ id: "p", name: "P" }).status, "active");
 
     // The sidebar badge's number: served with the list, so it is `null` — not 0 —
     // when the caller did not supply one. The projection counts nothing itself.
