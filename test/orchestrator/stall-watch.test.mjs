@@ -16,9 +16,11 @@ import { after, describe, it } from "node:test";
 
 import {
   BLOCKED_STALL_REASONS,
+  dependencyNextAction,
   planStalls,
   REVIEW_UNAPPLIED_MS,
   STALL_NO_PROGRESS_MS,
+  STALL_REASONS,
   stallOf,
 } from "../../src/foundation/stall-watch.mjs";
 import { BLOCKED_REASONS } from "../../src/core/domain/enums.mjs";
@@ -228,6 +230,77 @@ describe("planStalls — the reason taxonomy", () => {
     assert.match(plan([task({ status: "in_review" })])[0].next_action, /not been accepted/i);
   });
 
+  it("classifies dependency-blocked todo cards as dependency_stall with actionable per-status advice (TP-0859)", () => {
+    assert.ok(STALL_REASONS.includes("dependency_stall"));
+
+    // 1. Canceled predecessor — permanent deadlock, needs human to remove edge or reopen
+    const [canceledRecord] = plan([task({ identifier: "B-1", status: "todo" })], {
+      blockersByRef: { "B-1": [{ ref: "A-1", status: "canceled" }] },
+    });
+    assert.equal(canceledRecord.reason, "dependency_stall");
+    assert.equal(canceledRecord.needs_human, true);
+    assert.match(canceledRecord.next_action, /A-1\s*\(canceled\)/);
+    assert.match(canceledRecord.next_action, /remove the `blocks` edge or reopen/i);
+    assert.doesNotMatch(canceledRecord.next_action, /check its assignee/i);
+    assert.deepEqual(canceledRecord.blockers, [{ ref: "A-1", status: "canceled" }]);
+    assert.deepEqual(canceledRecord.evidence.blockers, [{ ref: "A-1", status: "canceled" }]);
+
+    // 2. todo / in_progress / in_review predecessor — wait for or drive that card
+    for (const status of ["todo", "in_progress", "in_review"]) {
+      const [rec] = plan([task({ identifier: "B-2", status: "todo" })], {
+        blockersByRef: new Map([["B-2", [{ ref: "A-2", status }]]]),
+      });
+      assert.equal(rec.reason, "dependency_stall", `status=${status}`);
+      assert.equal(rec.needs_human, false, `active blocker ${status} is a dependency wait`);
+      assert.match(rec.next_action, new RegExp(`A-2\\s*\\(${status}\\)`));
+      assert.match(rec.next_action, /wait for|drive/i);
+      assert.doesNotMatch(rec.next_action, /check its assignee/i);
+    }
+
+    // 3. blocked predecessor — clear that card's block
+    const [blockedRecord] = plan([task({ identifier: "B-3", status: "todo", blocked_by: [{ ref: "A-3", status: "blocked" }] })]);
+    assert.equal(blockedRecord.reason, "dependency_stall");
+    assert.equal(blockedRecord.needs_human, false);
+    assert.match(blockedRecord.next_action, /A-3\s*\(blocked\)/);
+    assert.match(blockedRecord.next_action, /clear that card's block/i);
+    assert.doesNotMatch(blockedRecord.next_action, /check its assignee/i);
+
+    // 4. Transitive chain through another todo card resolves to the canceled root
+    const chain = plan(
+      [
+        task({ identifier: "QM-0971", status: "todo" }),
+        task({ identifier: "QM-0972", status: "todo" }),
+      ],
+      {
+        blockersByRef: {
+          "QM-0971": [{ ref: "QM-0995", status: "canceled" }],
+          "QM-0972": [{ ref: "QM-0971", status: "todo" }],
+        },
+      },
+    );
+    const leaf = chain.find((r) => r.identifier === "QM-0972");
+    assert.equal(leaf.reason, "dependency_stall");
+    assert.equal(leaf.needs_human, true);
+    assert.match(leaf.next_action, /QM-0995\s*\(canceled\)/);
+    assert.match(leaf.next_action, /remove the `blocks` edge or reopen/i);
+
+    // 5. Done blocker is closed — falls back to unknown_stall
+    const [doneBlocker] = plan([task({ identifier: "B-4", status: "todo" })], {
+      blockersByRef: { "B-4": [{ ref: "A-4", status: "done" }] },
+    });
+    assert.equal(doneBlocker.reason, "unknown_stall");
+
+    // 6. Exported dependencyNextAction formats mixed blockers cleanly
+    const mixed = dependencyNextAction([
+      { ref: "A-1", status: "canceled" },
+      { ref: "A-2", status: "blocked" },
+    ]);
+    assert.match(mixed, /A-1\s*\(canceled\)/);
+    assert.match(mixed, /A-2\s*\(blocked\)/);
+    assert.match(mixed, /remove the `blocks` edge or reopen/i);
+    assert.match(mixed, /clear that card's block/i);
+  });
+
   it("falls back to unknown_stall for a non-terminal card with no progress and no live work", () => {
     const [record] = plan([task()]);
     assert.equal(record.reason, "unknown_stall");
@@ -381,6 +454,43 @@ describe("stallOf — the wire projection of meta.stall", () => {
     assert.equal(stallOf(task({ meta: { stall: "" } })), null, "an empty marker is clear");
     assert.equal(stallOf(task({ meta: { stall: "{not json" } })), null, "a malformed marker is null");
     assert.equal(stallOf(task({ meta: { stall: JSON.stringify({ since: "x" }) } })), null, "no reason, null");
+    assert.deepEqual(
+      stallOf(
+        task({
+          meta: {
+            stall: JSON.stringify({
+              reason: "dependency_stall",
+              since: "2026-11-24T09:00:00.000Z",
+              next_action: "blocked by A-1 (canceled); remove the `blocks` edge or reopen the canceled blocker",
+              blockers: [{ ref: "A-1", status: "canceled" }],
+              needs_human: true,
+            }),
+          },
+        }),
+      ),
+      {
+        reason: "dependency_stall",
+        since: "2026-11-24T09:00:00.000Z",
+        next_action: "blocked by A-1 (canceled); remove the `blocks` edge or reopen the canceled blocker",
+        paths: [],
+        project_dir: null,
+        hold_code: null,
+        count: null,
+        needs_human: true,
+        blockers: [{ ref: "A-1", status: "canceled" }],
+      },
+    );
+    assert.equal(
+      stallOf(
+        task({
+          meta: {
+            stall: JSON.stringify({ reason: "dependency_stall" }),
+          },
+        }),
+      ).needs_human,
+      false,
+      "dependency_stall without explicit needs_human defaults to non-human wait",
+    );
   });
 });
 

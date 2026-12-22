@@ -580,9 +580,23 @@ export const COMMANDS = [
         // of `blocked` clears it, service-side — the flag is simply not read.
         blocked_reason: ctx.flags.blockedReason,
       }));
-      const warnings = payload.task.report_waiver === null
-        ? []
-        : [`delivered without a report; recorded as report_waived round ${payload.task.report_waiver.round}`];
+      const warnings = [];
+      if (payload.task.report_waiver !== null) {
+        warnings.push(
+          `delivered without a report; recorded as report_waived round ${payload.task.report_waiver.round}`,
+        );
+      }
+      if (Array.isArray(payload.warnings) && payload.warnings.length > 0) {
+        warnings.push(...payload.warnings);
+      } else if (Array.isArray(payload.open_dependents) && payload.open_dependents.length > 0) {
+        const list = payload.open_dependents
+          .map((dep) => `${dep.identifier}(${dep.status}, relation #${dep.relation_id})`)
+          .join(", ");
+        warnings.push(
+          `DEPENDENTS_OPEN: ${payload.task.identifier} still blocks ${list}; ` +
+            "remove the `blocks` edge (`taskctl relation remove`), reopen this card, or cancel the dependent(s)",
+        );
+      }
       const human = payload.task.report_waiver === null
         ? `moved ${payload.task.identifier} → ${payload.task.status}`
         : `moved ${payload.task.identifier} → ${payload.task.status} (waived, round ${payload.task.report_waiver.round})`;

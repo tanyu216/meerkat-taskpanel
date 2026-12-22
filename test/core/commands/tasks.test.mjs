@@ -6154,3 +6154,116 @@ describe("commands/reports — review card verdict author gate (TP-0568)", () =>
     });
   });
 });
+
+describe("moveStatus — canceling a predecessor with open dependents (TP-0859)", () => {
+  it("records discoverable notes on open dependents and openDependents in activity while keeping canceled-predecessor withholding intact", async () => {
+    await board(async ({ commands, repos }) => {
+      const pred = commands.createTask({
+        projectId: "proj",
+        title: "Predecessor",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      const todoDep = commands.createTask({
+        projectId: "proj",
+        title: "Todo dependent",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      const activeDep = commands.createTask({
+        projectId: "proj",
+        title: "Active dependent",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.claim({ id: activeDep.id, actor: AGENT });
+      const doneDep = commands.createTask({
+        projectId: "proj",
+        title: "Finished dependent",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.claim({ id: doneDep.id, actor: AGENT });
+      commands.deliver({
+        taskId: doneDep.id,
+        to: "done",
+        report: report({ author: AGENT }),
+        actor: AGENT,
+      });
+
+      const relTodo = commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: todoDep.id,
+        actor: HUMAN,
+      });
+      const relActive = commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: activeDep.id,
+        actor: HUMAN,
+      });
+      commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: doneDep.id,
+        actor: HUMAN,
+      });
+
+      const canceled = commands.moveStatus({ id: pred.id, to: "canceled", actor: HUMAN });
+      assert.equal(canceled.status, "canceled");
+
+      // Open dependents each receive a discoverable note with relation id & remediation
+      const todoComments = commands.listComments({ taskId: todoDep.id });
+      assert.equal(todoComments.length, 1);
+      assert.equal(todoComments[0].kind, "note");
+      assert.match(todoComments[0].body, /DEPENDENTS_OPEN/);
+      assert.match(todoComments[0].body, new RegExp(pred.identifier));
+      assert.match(todoComments[0].body, new RegExp(`#${relTodo.id}\\b`));
+      assert.match(todoComments[0].body, /relation remove/);
+
+      const activeComments = commands.listComments({ taskId: activeDep.id });
+      assert.equal(activeComments.length, 1);
+      assert.equal(activeComments[0].kind, "note");
+      assert.match(activeComments[0].body, new RegExp(`#${relActive.id}\\b`));
+
+      // Already-terminal dependent is not spammed
+      assert.equal(commands.listComments({ taskId: doneDep.id }).length, 0);
+
+      // The canceled card's task_moved activity records the affected open dependents
+      const activities = repos.activities.list({ taskId: pred.id, limit: 20 });
+      const moveRow = activities.find((row) => row.event === "task_moved" && row.changes?.to === "canceled");
+      assert.ok(moveRow, "task_moved activity exists");
+      assert.deepEqual(
+        moveRow.changes.openDependents.map((d) => d.identifier).sort(),
+        [todoDep.identifier, activeDep.identifier].sort(),
+      );
+
+      // Documented semantic preserved: canceled predecessor still withholds dispatch
+      const { candidates } = commands.listOrderedCandidates({
+        assignee: "agent-1",
+        includeUnassigned: true,
+      });
+      assert.equal(
+        candidates.some((c) => c.identifier === todoDep.identifier),
+        false,
+        "canceled predecessor must still withhold todo dependent from candidates",
+      );
+    });
+  });
+
+  it("omits openDependents and writes no notes when canceling a card with no open dependents", async () => {
+    await board(async ({ commands, repos }) => {
+      const standalone = commands.createTask({
+        projectId: "proj",
+        title: "Standalone",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.moveStatus({ id: standalone.id, to: "canceled", actor: HUMAN });
+      const activities = repos.activities.list({ taskId: standalone.id, limit: 20 });
+      const moveRow = activities.find((row) => row.event === "task_moved" && row.changes?.to === "canceled");
+      assert.equal(moveRow.changes.openDependents, undefined);
+    });
+  });
+});

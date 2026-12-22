@@ -85,7 +85,7 @@ import { reviewIdentityOf } from "../foundation/review-identity.mjs";
 import { isContainer } from "../foundation/task-kind.mjs";
 import { PATROL_STALE_MS, planPatrol } from "../foundation/scheduling.mjs";
 import { TERMINAL_STATUSES } from "../foundation/sla-patrol.mjs";
-import { REVIEW_UNAPPLIED_MS } from "../foundation/stall-watch.mjs";
+import { dependencyNextAction, REVIEW_UNAPPLIED_MS } from "../foundation/stall-watch.mjs";
 import {
   collectLocalBoardRefs,
   readBoard,
@@ -1125,6 +1125,18 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   // patrol persists them and mirrors the marker to `meta.stall`); this
   // inspection reads the same projection the drawer does, so "the card says it
   // is stalled" and "doctor says it is stalled" cannot disagree.
+  //
+  // TP-0859: if a `todo` card still carries a stale `unknown_stall` marker from
+  // before the next patrol tick while `dispatch.blocked` already proves open
+  // dependency roots, upgrade the displayed record to `dependency_stall` with
+  // actionable blocker advice so `doctor` never tells the operator to check its
+  // assignee on a dependency deadlock.
+  const blockedRootsByRef = new Map(
+    (Array.isArray(dispatch.blocked) ? dispatch.blocked : []).map((row) => [
+      row.ref,
+      Array.isArray(row.roots) ? row.roots : [],
+    ]),
+  );
   const stalls = { cards: [], total: 0 };
   if (board.error === null) {
     for (const task of tasks) {
@@ -1132,15 +1144,29 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       if (stall === null || stall === undefined) continue;
       const since = stall.since ?? task.status_changed_at ?? null;
       const at = typeof since === "string" ? Date.parse(since) : Number.NaN;
+      const openRoots = blockedRootsByRef.get(task.identifier) ?? [];
+      const reclassifyLegacyTodo =
+        task.status === STATUS_TODO && stall.reason === "unknown_stall" && openRoots.length > 0;
+      const blockers = reclassifyLegacyTodo
+        ? openRoots.map((root) => ({
+            ref: root.ref ?? root.id ?? UNKNOWN_VALUE,
+            status: root.status ?? UNKNOWN_VALUE,
+          }))
+        : Array.isArray(stall.blockers)
+          ? stall.blockers
+          : [];
       stalls.cards.push({
         ref: task.identifier,
         title: task.title ?? null,
         status: task.status ?? null,
-        reason: stall.reason,
+        reason: reclassifyLegacyTodo ? "dependency_stall" : stall.reason,
         since,
         age_ms: Number.isFinite(at) ? Math.max(0, nowMs - at) : null,
-        next_action: stall.next_action ?? null,
+        next_action: reclassifyLegacyTodo
+          ? dependencyNextAction(openRoots)
+          : (stall.next_action ?? null),
         paths: Array.isArray(stall.paths) ? stall.paths : [],
+        ...(blockers.length === 0 ? {} : { blockers }),
       });
     }
     stalls.cards.sort(byAgeDesc);
@@ -2418,38 +2444,53 @@ function humanReport(report) {
       `${report.cycles.needs_human} need a human, ${report.cycles.in_flight} in flight`,
   );
 
-  // Why `poll: 0 action(s)` — the line that was missing for hours.
+  // Why `poll: 0 action(s)` — and which `todo` cards are held by open
+  // dependencies even when other cards are dispatchable (TP-0859).
   if (report.dispatch.checked !== true) {
     lines.push(
       `dispatch    not checked${report.dispatch.reason === null ? "" : ` (${report.dispatch.reason})`}`,
     );
-  } else if (report.dispatch.candidates > 0) {
-    lines.push(
-      `dispatch    ${report.dispatch.candidates} dispatchable (${report.dispatch.todo} todo card(s))`,
-    );
   } else {
     const inactive = Array.isArray(report.dispatch.inactive_projects) ? report.dispatch.inactive_projects : [];
-    const reasonSuffix =
-      report.dispatch.explained && report.dispatch.roots.length > 0
-        ? ` — held by ${report.dispatch.roots.length} root card(s)`
-        : inactive.length > 0
-          ? ` — ${inactive.reduce((sum, p) => sum + p.todo, 0)} todo card(s) in paused/archived project(s)`
-          : " — no todo card waits on an open dependency";
-    lines.push(
-      `dispatch    0 dispatchable (${report.dispatch.todo} todo card(s))${reasonSuffix}`,
-    );
+    const dispatchRoots = Array.isArray(report.dispatch.roots) ? report.dispatch.roots : [];
+    const dispatchBlocked = Array.isArray(report.dispatch.blocked) ? report.dispatch.blocked : [];
+    if (report.dispatch.candidates > 0) {
+      const blockedSuffix =
+        report.dispatch.explained && dispatchRoots.length > 0
+          ? ` — ${dispatchBlocked.length} blocked by ${dispatchRoots.length} root card(s)`
+          : inactive.length > 0
+            ? ` — ${inactive.reduce((sum, p) => sum + p.todo, 0)} todo card(s) in paused/archived project(s)`
+            : "";
+      lines.push(
+        `dispatch    ${report.dispatch.candidates} dispatchable (${report.dispatch.todo} todo card(s))${blockedSuffix}`,
+      );
+    } else {
+      const reasonSuffix =
+        report.dispatch.explained && dispatchRoots.length > 0
+          ? ` — held by ${dispatchRoots.length} root card(s)`
+          : inactive.length > 0
+            ? ` — ${inactive.reduce((sum, p) => sum + p.todo, 0)} todo card(s) in paused/archived project(s)`
+            : " — no todo card waits on an open dependency";
+      lines.push(
+        `dispatch    0 dispatchable (${report.dispatch.todo} todo card(s))${reasonSuffix}`,
+      );
+    }
     for (const project of inactive) {
       lines.push(
         `  project ${project.id}  ${project.status}  holds ${project.todo} todo card(s)`,
       );
     }
-    for (const root of report.dispatch.roots) {
+    for (const root of dispatchRoots) {
+      const hint =
+        root.status === STATUS_CANCELED
+          ? " — remove the `blocks` edge or reopen"
+          : "";
       lines.push(
         `  ${root.ref ?? root.id ?? "?"}  ${root.status ?? UNKNOWN_VALUE}  ` +
-          `holds ${root.blocks.length} todo card(s)`,
+          `holds ${root.blocks.length} todo card(s)${hint}`,
       );
     }
-    for (const card of report.dispatch.blocked) {
+    for (const card of dispatchBlocked) {
       const roots =
         card.roots.map((root) => `${root.ref ?? root.id ?? "?"} ${root.status ?? UNKNOWN_VALUE}`).join(", ") ||
         "an unreadable dependency";

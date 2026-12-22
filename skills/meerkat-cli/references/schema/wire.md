@@ -106,7 +106,7 @@ A summary stays under 4 KiB even for a 64 KiB description, because the descripti
 | `subtask_done` | number | derived — of those, `done` |
 | `subtask_canceled` | number | derived — of those, `canceled` |
 | `live_session` | boolean | derived — the card's conversation is running **now**: an `agent_sessions` row with `status='running'`, a non-null recorded pid, and that pid still the process the row was registered for — the live pid's start token matches `meta.pid_start` (a missing token degrades to the pid-only answer; a reused pid is `false`). A claim or heartbeat alone is `false` |
-| `stall` | object \| null | derived — the loop's active stall record: `{reason, since, next_action, paths}` projected from `meta.stall` (a compact JSON string the patrol writes). `null` while the card is making progress; an absent, empty (the recovery clear) or malformed marker reads `null`. `reason` is the closed vocabulary in `foundation/stall-watch.mjs`: the landing/review/question holds, one `blocked_<literal>` per board blocked class, and `unknown_stall` |
+| `stall` | object \| null | derived — the loop's active stall record: `{reason, since, next_action, paths}` (plus optional `blockers: [{ref, status}]` for `dependency_stall`) projected from `meta.stall` (a compact JSON string the patrol writes). `null` while the card is making progress; an absent, empty (the recovery clear) or malformed marker reads `null`. `reason` is the closed vocabulary in `foundation/stall-watch.mjs`: the landing/review/question holds, `dependency_stall`, one `blocked_<literal>` per board blocked class, and `unknown_stall` |
 <!-- wire-card-fields:end -->
 
 Six things this table is easy to get wrong about:

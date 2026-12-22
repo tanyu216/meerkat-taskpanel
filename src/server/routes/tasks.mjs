@@ -15,7 +15,7 @@
 
 import { PRIORITIES, TASK_KINDS, TASK_OPS } from "../../core/index.mjs";
 import { liveSessionTaskIds } from "../../core/commands/agent-sessions.mjs";
-import { HUMAN_KIND } from "../../foundation/constants.mjs";
+import { HUMAN_KIND, STATUS_CANCELED } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { reportToWire, workflowToWire } from "../../foundation/wire.mjs";
 import { arr, bool, int, intOrUndefined, project, REQUEST, shape, str, trailLimitOr, truthy } from "../requests.mjs";
@@ -530,7 +530,28 @@ export function registerTaskRoutes(router, surface) {
       blockedReason: body.blocked_reason,
       actor,
     });
-    return { ...taskPayload(repos, task), status: task.status };
+    const openDependents =
+      task.status === STATUS_CANCELED
+        ? repos.relations.listOpenDependents(task.id).map((dep) => ({
+            id: dep.id,
+            identifier: dep.identifier,
+            status: dep.status,
+            relation_id: dep.relationId,
+          }))
+        : [];
+    const warnings =
+      openDependents.length === 0
+        ? []
+        : [
+            `DEPENDENTS_OPEN: ${task.identifier} still blocks ${openDependents
+              .map((dep) => `${dep.identifier}(${dep.status}, relation #${dep.relation_id})`)
+              .join(", ")}; remove the \`blocks\` edge (\`taskctl relation remove\`), reopen ${task.identifier}, or cancel the dependent(s)`,
+          ];
+    return {
+      ...taskPayload(repos, task),
+      status: task.status,
+      ...(openDependents.length === 0 ? {} : { open_dependents: openDependents, warnings }),
+    };
   }, { body: MOVE_BODY });
 
   // The reopen verb. Its own route (rather than a `/move` shape) so the reason

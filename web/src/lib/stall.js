@@ -60,6 +60,7 @@ export function stallNeedsHuman(stall) {
   if (stall.reason === "landing_hold" && stallHoldCode(stall) === "WORKSPACE_MERGE_CONFLICT") {
     return false;
   }
+  if (stall.reason === "dependency_stall") return false;
   return true;
 }
 
@@ -150,6 +151,10 @@ export function stallGuidanceText(stall, t) {
       return t("drawer.stall.guide.landing_unlanded");
     }
     return t("drawer.stall.guide.landing_busy");
+  }
+  if (reason === "dependency_stall") {
+    const specific = nonEmptyString(stall?.next_action);
+    if (specific !== null) return specific;
   }
   const key = `drawer.stall.guide.${reason}`;
   const localized = t(key);

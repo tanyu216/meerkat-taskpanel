@@ -695,8 +695,11 @@ decision is one pure module, `foundation/stall-watch.mjs`; the patrol pass is th
 and the console, the doctor and the drawer read the same record.
 
 **Reasons.** `landing_hold` (an active landing hold — the dirty checkout above), `review_unapplied`
-(a review verdict delivered but not applied after **15 minutes**), `awaiting_question`, one
-`blocked_<literal>` for each of the board's eight `blocked_reason` classes (`blocked_decision`,
+(a review verdict delivered but not applied after **15 minutes**), `awaiting_question`,
+`dependency_stall` (a `todo` card past **60 minutes** with an open `blocks` predecessor — `next_action`
+lists each blocker's `ref (status)` and branches by status: remove the `blocks` edge or reopen for
+`canceled`, wait/drive for `todo`/`in_progress`/`in_review`, clear the block for `blocked`), one
+`blocked_<literal>` for each of the board's nine `blocked_reason` classes (`blocked_decision`,
 `blocked_clarify`, `blocked_dependency`, `blocked_external`, …; an unstated or unknown class is
 `blocked_unknown`, never "external"), and `unknown_stall` — a card in any judged status (`todo`,
 `in_progress`, `in_review`, `blocked`, `awaiting`) with **no progress for 60 minutes** and no live

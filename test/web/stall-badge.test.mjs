@@ -99,6 +99,7 @@ const REASONS = [
   "landing_hold",
   "review_unapplied",
   "awaiting_question",
+  "dependency_stall",
   "blocked_clarify",
   "blocked_decision",
   "blocked_dependency",
