@@ -203,7 +203,7 @@ export const SPELLING = Object.freeze({
       value: "<class>",
       summary:
         "What a blocked card is waiting for — written on a move into `blocked`, cleared on any move out of it. " +
-        "clarify · decision · dependency · out_of_bounds · defect · external · resource · unknown",
+        "clarify · decision · dependency · out_of_bounds · defect · external · resource · worker_no_delivery · unknown",
     },
     question: {
       value: "<text>",

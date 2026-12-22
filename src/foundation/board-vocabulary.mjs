@@ -73,6 +73,7 @@ export const BLOCKED_REASON = Object.freeze({
   DEFECT: "defect",
   EXTERNAL: "external",
   RESOURCE: "resource",
+  WORKER_NO_DELIVERY: "worker_no_delivery",
   UNKNOWN: "unknown",
 });
 

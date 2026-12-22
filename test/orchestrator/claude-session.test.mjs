@@ -954,4 +954,80 @@ rl.on("line", () => {
     const argv = JSON.parse(readFileSync(join(f.dir, "argv.jsonl"), "utf8").trim().split("\n")[0]);
     assert.equal(argv[argv.indexOf("--model") + 1], "claude-opus-4-6");
   });
+
+  it("tracks run_in_background tasks and full lastAssistantText on TurnOutcome (TP-0854)", async (t) => {
+    const f = fixture(t);
+    const bgBin = writeFakeCli(
+      f.dir,
+      "bg-task-claude.mjs",
+      `import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+let turn = 0;
+rl.on("line", () => {
+  turn += 1;
+  process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-bg-1" }) + "\\n");
+  if (turn === 1) {
+    process.stdout.write(JSON.stringify({
+      type: "assistant",
+      message: {
+        content: [
+          { type: "tool_use", id: "tu-bg-1", name: "Bash", input: { command: "docker buildx build .", run_in_background: true } },
+          { type: "text", text: "Started background docker build; waiting for completion notification." },
+        ],
+      },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      type: "user",
+      toolUseResult: { backgroundTaskId: "shell-bg-1", status: "running" },
+      message: { content: [{ type: "tool_result", tool_use_id: "tu-bg-1", content: "running in background" }] },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: "waiting" }) + "\\n");
+  } else {
+    process.stdout.write(JSON.stringify({
+      type: "assistant",
+      message: {
+        content: [
+          { type: "tool_use", id: "tu-bg-2", name: "Bash", input: { command: "sleep 1", run_in_background: true } },
+        ],
+      },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      type: "user",
+      toolUseResult: { backgroundTaskId: "shell-bg-2", status: "running" },
+      message: { content: [{ type: "tool_result", tool_use_id: "tu-bg-2", content: "running" }] },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      type: "system",
+      subtype: "task_notification",
+      task_id: "shell-bg-2",
+      status: "completed",
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      type: "assistant",
+      message: { content: [{ type: "text", text: "All background tasks completed." }] },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: "done" }) + "\\n");
+  }
+});`,
+    );
+    const pool = createClaudePool({ opts: {}, bin: bgBin, log: () => {} });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+
+    const first = await handle.send("build image", { timeoutMs: 5000 });
+    assert.equal(first.ok, true);
+    assert.equal(first.pendingWork, true);
+    assert.equal(first.pendingBackgroundTasks.length, 1);
+    assert.equal(first.pendingBackgroundTasks[0].name, "Bash");
+    assert.match(first.pendingBackgroundTasks[0].command, /docker buildx build/);
+    assert.equal(
+      first.lastAssistantText,
+      "Started background docker build; waiting for completion notification.",
+    );
+
+    const second = await handle.send("finish up", { timeoutMs: 5000 });
+    assert.equal(second.ok, true);
+    assert.equal(second.pendingWork ?? false, false);
+    assert.equal(second.lastAssistantText, "All background tasks completed.");
+  });
 });

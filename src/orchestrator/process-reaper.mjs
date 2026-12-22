@@ -16,7 +16,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 
 import { SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
 import { SESSION_TOKEN_ENV } from "../foundation/constants.mjs";
@@ -33,6 +33,77 @@ const PS_ENV_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 
 /** Safe character class for generated session tokens (UUIDs / opaque IDs). */
 const SAFE_SESSION_TOKEN_RE = /^[A-Za-z0-9_-]+$/;
+
+/** Cached Linux `/proc/stat` `btime` (seconds since Unix epoch). */
+let cachedLinuxBootTimeSec = null;
+
+function readLinuxBootTimeSec(readFile = readFileSync) {
+  if (readFile === readFileSync && cachedLinuxBootTimeSec !== null) {
+    return cachedLinuxBootTimeSec;
+  }
+  try {
+    const stat = String(readFile("/proc/stat", "utf8"));
+    const match = /^btime\s+(\d+)\b/m.exec(stat);
+    if (match === null) return null;
+    const sec = Number(match[1]);
+    if (!Number.isFinite(sec) || sec <= 0) return null;
+    if (readFile === readFileSync) cachedLinuxBootTimeSec = sec;
+    return sec;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Derive a short, human-readable process name (executable basename) from a
+ * command line or `comm` string.
+ *
+ * @param {unknown} command
+ * @returns {string|null}
+ */
+export function processNameFromCommand(command) {
+  if (typeof command !== "string") return null;
+  const trimmed = command.trim();
+  if (trimmed === "") return null;
+  const firstToken = trimmed.split(/\s+/)[0]?.replace(/^["']|["']$/g, "") ?? "";
+  if (firstToken === "") return null;
+  const base = basename(firstToken.replace(/\\/g, "/")).trim();
+  return base === "" ? null : base;
+}
+
+/**
+ * Convert an OS start token (`lstart` on macOS, ISO string, or `/proc/<pid>/stat`
+ * jiffies on Linux) into an ISO-8601 start timestamp when parseable.
+ *
+ * @param {unknown} pidStart
+ * @param {{platform?: string, readFileSync?: typeof readFileSync}} [options]
+ * @returns {string|null}
+ */
+const REAL_DATE_TOKEN_RE =
+  /^(?:\d{4}-\d{2}-\d{2}|(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat)\b|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b)/i;
+
+export function startTimeIsoFromToken(pidStart, options = {}) {
+  if (typeof pidStart !== "string") return null;
+  const trimmed = pidStart.trim();
+  if (trimmed === "") return null;
+  const platform = options.platform ?? process.platform;
+  if (/^\d+$/.test(trimmed)) {
+    if (platform !== "linux") return null;
+    const ticks = Number(trimmed);
+    const bootSec = readLinuxBootTimeSec(
+      typeof options.readFileSync === "function" ? options.readFileSync : readFileSync,
+    );
+    if (bootSec === null || !Number.isFinite(ticks) || ticks < 0) return null;
+    const ms = Math.round((bootSec + ticks / 100) * 1000);
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  }
+  if (!REAL_DATE_TOKEN_RE.test(trimmed)) return null;
+  const parsed = Date.parse(trimmed);
+  if (!Number.isFinite(parsed)) return null;
+  const year = new Date(parsed).getUTCFullYear();
+  if (year < 1970 || year > 9999) return null;
+  return new Date(parsed).toISOString();
+}
 
 /**
  * Normalize a filesystem path for equality comparison across macOS `/var` ->
@@ -201,7 +272,16 @@ export function readProcessInfo(pid, options = {}) {
     } catch {
       // Unreadable cwd.
     }
-    return { pid: numPid, ppid, pidStart, command, cwd };
+    let processName = null;
+    try {
+      const comm = readFile(`/proc/${numPid}/comm`, "utf8").trim();
+      processName = comm === "" ? null : comm;
+    } catch {
+      // Unreadable comm.
+    }
+    if (processName === null) processName = processNameFromCommand(command);
+    const startedAt = startTimeIsoFromToken(pidStart, { platform: "linux", readFileSync: readFile });
+    return { pid: numPid, ppid, pidStart, command, cwd, processName, startedAt };
   }
 
   if (platform === "darwin") {
@@ -241,7 +321,9 @@ export function readProcessInfo(pid, options = {}) {
     } catch {
       // lsof unavailable or process exited.
     }
-    return { pid: numPid, ppid, pidStart, command, cwd };
+    const processName = processNameFromCommand(command);
+    const startedAt = startTimeIsoFromToken(pidStart, { platform: "darwin" });
+    return { pid: numPid, ppid, pidStart, command, cwd, processName, startedAt };
   }
 
   if (platform === "win32") {
@@ -426,6 +508,15 @@ function snapshotPosixProcessTable(options = {}) {
           ppid: Number(row?.ppid),
           pgid: Number.isInteger(Number(row?.pgid)) && Number(row.pgid) > 0 ? Number(row.pgid) : null,
           pidStart: typeof row?.pidStart === "string" && row.pidStart !== "" ? row.pidStart : null,
+          command: typeof row?.command === "string" ? row.command : null,
+          processName:
+            typeof row?.processName === "string" && row.processName.trim() !== ""
+              ? row.processName.trim()
+              : processNameFromCommand(row?.command),
+          startedAt:
+            typeof row?.startedAt === "string" && row.startedAt.trim() !== ""
+              ? row.startedAt.trim()
+              : startTimeIsoFromToken(row?.pidStart, options),
         }))
         .filter((row) => Number.isInteger(row.pid) && row.pid > 0 && Number.isInteger(row.ppid) && row.ppid >= 0);
     } catch {
@@ -453,7 +544,31 @@ function snapshotPosixProcessTable(options = {}) {
       try {
         const parsed = parseLinuxProcStat(readFile(`/proc/${pid}/stat`, "utf8"));
         if (parsed !== null) {
-          rows.push({ pid, ppid: parsed.ppid, pgid: parsed.pgid, pidStart: parsed.pidStart });
+          let command = null;
+          let processName = null;
+          if (options.includeDetails === true) {
+            try {
+              const raw = readFile(`/proc/${pid}/cmdline`, "utf8").replace(/\0+/g, " ").trim();
+              command = raw === "" ? null : raw;
+            } catch {}
+            try {
+              const comm = readFile(`/proc/${pid}/comm`, "utf8").trim();
+              processName = comm === "" ? null : comm;
+            } catch {}
+            if (processName === null) processName = processNameFromCommand(command);
+          }
+          rows.push({
+            pid,
+            ppid: parsed.ppid,
+            pgid: parsed.pgid,
+            pidStart: parsed.pidStart,
+            command,
+            processName,
+            startedAt:
+              options.includeDetails === true
+                ? startTimeIsoFromToken(parsed.pidStart, { platform: "linux", readFileSync: readFile })
+                : null,
+          });
         }
       } catch {
         // Exited mid-scan.
@@ -463,23 +578,41 @@ function snapshotPosixProcessTable(options = {}) {
   }
 
   try {
-    const out = execFile("ps", ["-eo", "pid=,ppid=,pgid="], {
-      encoding: "utf8",
-      timeout: 2_000,
-      stdio: ["ignore", "pipe", "ignore"],
-      env: { ...process.env, LC_ALL: "C", LANG: "C" },
-    });
+    const out = execFile(
+      "ps",
+      options.includeDetails === true
+        ? ["-eo", "pid=,ppid=,pgid=,args="]
+        : ["-eo", "pid=,ppid=,pgid="],
+      {
+        encoding: "utf8",
+        timeout: 2_000,
+        stdio: ["ignore", "pipe", "ignore"],
+        env: { ...process.env, LC_ALL: "C", LANG: "C" },
+      },
+    );
     const rows = [];
     for (const rawLine of String(out ?? "").split(/\r?\n/)) {
       const line = rawLine.trim();
       if (line === "") continue;
-      const match = /^(\d+)\s+(\d+)\s+(\d+)$/.exec(line);
+      const match =
+        options.includeDetails === true
+          ? /^(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/.exec(line)
+          : /^(\d+)\s+(\d+)\s+(\d+)$/.exec(line);
       if (match === null) continue;
       const pid = Number(match[1]);
       const ppid = Number(match[2]);
       const pgid = Number(match[3]);
       if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(ppid) || ppid < 0) continue;
-      rows.push({ pid, ppid, pgid: Number.isInteger(pgid) && pgid > 0 ? pgid : null, pidStart: null });
+      const command = options.includeDetails === true ? match[4].trim() : null;
+      rows.push({
+        pid,
+        ppid,
+        pgid: Number.isInteger(pgid) && pgid > 0 ? pgid : null,
+        pidStart: null,
+        command,
+        processName: processNameFromCommand(command),
+        startedAt: null,
+      });
     }
     return rows;
   } catch {
@@ -589,6 +722,14 @@ export function listDescendantPids(rootPids, options = {}) {
           ppid: child.ppid,
           pgid: child.pgid,
           pidStart: typeof token === "string" && token !== "" ? token : null,
+          command: child.command ?? null,
+          processName: child.processName ?? processNameFromCommand(child.command),
+          startedAt:
+            child.startedAt ??
+            startTimeIsoFromToken(
+              typeof token === "string" && token !== "" ? token : null,
+              options,
+            ),
           rootPid,
         });
         queue.push(child.pid);
@@ -725,10 +866,13 @@ export function findProcessesByEnvTokens(retiredTokens, options = {}) {
       ? options.startToken
       : (p) => processStartToken(p, { noCache: true });
 
+  const includeDetails = options.includeDetails === true;
+
   // Test/injected process table + custom env reader seam.
   if (typeof options.listProcessTable === "function" || typeof options.readProcessEnv === "function") {
     const rows = snapshotPosixProcessTable({
       platform,
+      includeDetails,
       listProcessTable: options.listProcessTable,
       execFileSync: execFile,
       readdirSync: readdir,
@@ -756,7 +900,21 @@ export function findProcessesByEnvTokens(retiredTokens, options = {}) {
           ? row.pidStart
           : getStartToken(row.pid);
       if (typeof pidStart !== "string" || pidStart === "") continue;
-      matches.push({ pid: row.pid, ppid: row.ppid, pgid: row.pgid, pidStart, token });
+      const base = { pid: row.pid, ppid: row.ppid, pgid: row.pgid, pidStart, token };
+      if (includeDetails) {
+        const command =
+          typeof row.command === "string" && row.command.trim() !== ""
+            ? row.command.trim().slice(0, 200)
+            : null;
+        matches.push({
+          ...base,
+          command,
+          processName: row.processName ?? processNameFromCommand(command),
+          startedAt: row.startedAt ?? startTimeIsoFromToken(pidStart, { platform, readFileSync: readFile }),
+        });
+      } else {
+        matches.push(base);
+      }
     }
     return matches;
   }
@@ -764,6 +922,7 @@ export function findProcessesByEnvTokens(retiredTokens, options = {}) {
   if (platform === "linux") {
     const rows = snapshotPosixProcessTable({
       platform: "linux",
+      includeDetails,
       readdirSync: readdir,
       readFileSync: readFile,
     });
@@ -782,7 +941,17 @@ export function findProcessesByEnvTokens(retiredTokens, options = {}) {
       }
       const token = extractEnvValueFromNullDelimited(rawEnviron, envName);
       if (token === null || !retiredSet.has(token) || activeSet.has(token)) continue;
-      matches.push({ pid: row.pid, ppid: row.ppid, pgid: row.pgid, pidStart: row.pidStart, token });
+      const base = { pid: row.pid, ppid: row.ppid, pgid: row.pgid, pidStart: row.pidStart, token };
+      if (includeDetails) {
+        matches.push({
+          ...base,
+          command: row.command ?? null,
+          processName: row.processName ?? processNameFromCommand(row.command),
+          startedAt: row.startedAt ?? startTimeIsoFromToken(row.pidStart, { platform: "linux", readFileSync: readFile }),
+        });
+      } else {
+        matches.push(base);
+      }
     }
     return matches;
   }
@@ -828,7 +997,18 @@ export function findProcessesByEnvTokens(retiredTokens, options = {}) {
       if (token === null || !retiredSet.has(token) || activeSet.has(token)) continue;
       const pidStart = getStartToken(row.pid);
       if (typeof pidStart !== "string" || pidStart === "") continue;
-      matches.push({ pid: row.pid, ppid: row.ppid, pgid: row.pgid, pidStart, token });
+      const base = { pid: row.pid, ppid: row.ppid, pgid: row.pgid, pidStart, token };
+      if (includeDetails) {
+        const command = row.commandTail?.trim() ? row.commandTail.trim().slice(0, 200) : null;
+        matches.push({
+          ...base,
+          command,
+          processName: processNameFromCommand(command),
+          startedAt: startTimeIsoFromToken(pidStart, { platform: "darwin" }),
+        });
+      } else {
+        matches.push(base);
+      }
     }
     return matches;
   }
@@ -1012,7 +1192,10 @@ export async function reapVerifiedPids(pids, options = {}) {
   let protectedPids = new Set([0, 1, process.pid]);
   let protectedPgids = new Set([0, 1]);
   const descendantsByRoot = new Map();
-  if (useProcessGroup && (hasInjectedTable || (!hasInjectedIsAlive && !hasInjectedKill))) {
+  const rejectedDescendantPids = new Set();
+  const captureDescendants = (rootsToScan = unique) => {
+    if (!useProcessGroup || (!hasInjectedTable && (hasInjectedIsAlive || hasInjectedKill))) return;
+    if (!Array.isArray(rootsToScan) || rootsToScan.length === 0) return;
     const tableRows = snapshotPosixProcessTable({
       platform,
       listProcessTable: options.listProcessTable,
@@ -1020,19 +1203,20 @@ export async function reapVerifiedPids(pids, options = {}) {
     const protection = buildSelfProtection(tableRows);
     protectedPids = protection.protectedPids;
     protectedPgids = protection.protectedPgids;
-    const captured = listDescendantPids(unique, {
+    const captured = listDescendantPids(rootsToScan, {
       platform,
       listProcessTable: () => tableRows,
       startToken: getStartToken ?? undefined,
       captureStartTokens: !hasInjectedIsAlive && !hasInjectedKill,
     });
     for (const desc of captured) {
-      if (protectedPids.has(desc.pid)) continue;
+      if (protectedPids.has(desc.pid) || rejectedDescendantPids.has(desc.pid)) continue;
       // TP-0847 R2 (fail-closed): when an active start-token provider is in use
       // and could not capture `pidStart` (e.g. short-lived descendant exited or
       // `ps` failed between snapshot and token lookup), drop it immediately so
       // a subsequently reused PID can never be signaled.
       if (getStartToken !== null && (typeof desc.pidStart !== "string" || desc.pidStart === "")) {
+        rejectedDescendantPids.add(desc.pid);
         continue;
       }
       const useOwnGroup =
@@ -1051,9 +1235,12 @@ export async function reapVerifiedPids(pids, options = {}) {
         bucket = [];
         descendantsByRoot.set(desc.rootPid, bucket);
       }
-      bucket.push(entry);
+      if (!bucket.some((existing) => existing.pid === entry.pid)) {
+        bucket.push(entry);
+      }
     }
-  }
+  };
+  captureDescendants(unique);
 
   const isDescendantTokenValid = (desc) => {
     if (getStartToken === null) return true;
@@ -1135,6 +1322,13 @@ export async function reapVerifiedPids(pids, options = {}) {
   };
 
   await waitUntilAllGone(unique, termGraceMs);
+
+  // Re-snapshot once before SIGKILL for roots that are STILL alive so any
+  // grandchild spawned during the SIGTERM grace window is also reaped (TP-0854).
+  const liveRoots = unique.filter((pid) => isAlive(pid));
+  if (liveRoots.length > 0) {
+    captureDescendants(liveRoots);
+  }
 
   const needKill = unique.filter((pid) => isTargetAlive(pid));
   for (const pid of needKill) {
@@ -1274,11 +1468,23 @@ export function detectOrphanedChildren(input = {}) {
         sharedManagedPids.has(pid) && isSharedAgentServerCommand(child?.command);
       const tracked = trackedByProject || trackedSharedServer;
       if (!tracked && !leakedPids.has(pid)) {
+        const token =
+          typeof child?.pidStart === "string" && child.pidStart !== ""
+            ? child.pidStart
+            : null;
         untracked.push({
           kind: "untracked",
           pid,
           ppid,
           command,
+          process_name:
+            typeof child?.processName === "string" && child.processName.trim() !== ""
+              ? child.processName.trim()
+              : processNameFromCommand(command),
+          started_at:
+            typeof child?.startedAt === "string" && child.startedAt.trim() !== ""
+              ? child.startedAt.trim()
+              : startTimeIsoFromToken(token),
         });
       }
       liveAgentChildren.push({
@@ -1289,6 +1495,180 @@ export function detectOrphanedChildren(input = {}) {
         running: runningSessionPids.has(pid),
         project: projectByPid.get(pid) ?? null,
       });
+    }
+  }
+
+  // TP-0854 — cover non-claude orphaned descendants (e.g. `docker buildx`,
+  // `pytest`, subshells) via two fail-closed ownership proofs:
+  //   1. recursive `ppid` descendants of alive leaked or untracked agent PIDs;
+  //   2. live processes carrying a retired `MEERKAT_SESSION_TOKEN` (excluding
+  //      any currently active session token).
+  const descendants = [];
+  const seenDescendantPids = new Set([
+    ...leakedPids,
+    ...untracked.map((item) => item.pid),
+    ...activeTrackedPids,
+  ]);
+  const inspectProcInfo =
+    typeof input.readProcessInfo === "function" ? input.readProcessInfo : null;
+  const enrichDescendantMeta = (item) => {
+    const pid = item.pid;
+    let command =
+      typeof item.command === "string" && item.command.trim() !== ""
+        ? item.command.trim().slice(0, 200)
+        : null;
+    let processName =
+      typeof item.processName === "string" && item.processName.trim() !== ""
+        ? item.processName.trim()
+        : processNameFromCommand(command);
+    let pidStart =
+      typeof item.pidStart === "string" && item.pidStart !== "" ? item.pidStart : null;
+    let startedAt =
+      typeof item.startedAt === "string" && item.startedAt.trim() !== ""
+        ? item.startedAt.trim()
+        : startTimeIsoFromToken(pidStart);
+    if ((command === null || processName === null || startedAt === null) && inspectProcInfo !== null) {
+      try {
+        const info = inspectProcInfo(pid);
+        if (info !== null && typeof info === "object") {
+          if (command === null && typeof info.command === "string" && info.command.trim() !== "") {
+            command = info.command.trim().slice(0, 200);
+          }
+          if (processName === null) {
+            processName =
+              typeof info.processName === "string" && info.processName.trim() !== ""
+                ? info.processName.trim()
+                : processNameFromCommand(command);
+          }
+          if (pidStart === null && typeof info.pidStart === "string" && info.pidStart !== "") {
+            pidStart = info.pidStart;
+          }
+          if (startedAt === null) {
+            startedAt =
+              typeof info.startedAt === "string" && info.startedAt.trim() !== ""
+                ? info.startedAt.trim()
+                : startTimeIsoFromToken(pidStart);
+          }
+        }
+      } catch {
+        // Best-effort metadata enrichment.
+      }
+    }
+    if (startedAt === null && pidStart === null && typeof input.startToken === "function") {
+      try {
+        const tok = getToken(pid);
+        if (typeof tok === "string" && tok !== "") {
+          pidStart = tok;
+          startedAt = startTimeIsoFromToken(tok);
+        }
+      } catch {}
+    }
+    if (processName === null) processName = processNameFromCommand(command);
+    return { command, processName, pidStart, startedAt };
+  };
+
+  const orphanRootInfo = new Map();
+  for (const item of leaked) {
+    if (item.alive === true && Number.isInteger(item.pid) && item.pid > 1) {
+      orphanRootInfo.set(item.pid, { ownerKey: item.key ?? null, card: item.card ?? null });
+    }
+  }
+  for (const item of untracked) {
+    if (Number.isInteger(item.pid) && item.pid > 1 && !orphanRootInfo.has(item.pid)) {
+      orphanRootInfo.set(item.pid, { ownerKey: null, card: null });
+    }
+  }
+  const hasProcessTableSeam = typeof input.listProcessTable === "function";
+  if (orphanRootInfo.size > 0 && (hasProcessTableSeam || process.platform !== "win32")) {
+    const tableRows = snapshotPosixProcessTable({
+      includeDetails: true,
+      listProcessTable: input.listProcessTable,
+    });
+    if (tableRows.length > 0) {
+      const treeDescendants = listDescendantPids([...orphanRootInfo.keys()], {
+        listProcessTable: () => tableRows,
+        startToken: typeof input.startToken === "function" ? getToken : undefined,
+        captureStartTokens: !hasProcessTableSeam,
+      });
+      for (const desc of treeDescendants) {
+        if (seenDescendantPids.has(desc.pid)) continue;
+        seenDescendantPids.add(desc.pid);
+        const owner = orphanRootInfo.get(desc.rootPid) ?? { ownerKey: null, card: null };
+        const meta = enrichDescendantMeta(desc);
+        descendants.push({
+          kind: "descendant",
+          pid: desc.pid,
+          ppid: desc.ppid,
+          pgid: desc.pgid ?? null,
+          root_pid: desc.rootPid,
+          proof: "ppid_tree",
+          owner_key: owner.ownerKey,
+          card: owner.card,
+          process_name: meta.processName,
+          started_at: meta.startedAt,
+          pid_start: meta.pidStart,
+          command: meta.command,
+        });
+      }
+    }
+  }
+
+  const retiredEntries = Array.isArray(input.retiredTokens) ? input.retiredTokens : [];
+  if (retiredEntries.length > 0) {
+    const metaByToken = new Map();
+    const tokenList = [];
+    for (const entry of retiredEntries) {
+      const tok =
+        typeof entry === "string"
+          ? entry.trim()
+          : typeof entry?.token === "string"
+            ? entry.token.trim()
+            : "";
+      if (tok === "" || metaByToken.has(tok)) continue;
+      tokenList.push(tok);
+      metaByToken.set(tok, typeof entry === "object" && entry !== null ? entry : {});
+    }
+    if (tokenList.length > 0) {
+      const findByTokens =
+        typeof input.findEnvTokenProcesses === "function"
+          ? input.findEnvTokenProcesses
+          : findProcessesByEnvTokens;
+      let matched = [];
+      try {
+        matched =
+          findByTokens(tokenList, {
+            includeDetails: true,
+            activeTokens: input.activeTokens ?? [],
+            excludePids: seenDescendantPids,
+            startToken: typeof input.startToken === "function" ? getToken : undefined,
+            ...(typeof input.readProcessEnv === "function"
+              ? { listProcessTable: input.listProcessTable, readProcessEnv: input.readProcessEnv }
+              : {}),
+          }) ?? [];
+      } catch {
+        matched = [];
+      }
+      for (const proc of matched) {
+        const pid = Number(proc?.pid);
+        if (!Number.isInteger(pid) || pid <= 1 || seenDescendantPids.has(pid)) continue;
+        seenDescendantPids.add(pid);
+        const owner = metaByToken.get(proc.token) ?? {};
+        const meta = enrichDescendantMeta(proc);
+        descendants.push({
+          kind: "descendant",
+          pid,
+          ppid: Number.isInteger(Number(proc?.ppid)) ? Number(proc.ppid) : null,
+          pgid: Number.isInteger(Number(proc?.pgid)) ? Number(proc.pgid) : null,
+          root_pid: Number.isInteger(Number(owner?.pid)) ? Number(owner.pid) : null,
+          proof: "session_token",
+          owner_key: typeof owner?.key === "string" ? owner.key : null,
+          card: typeof owner?.card === "string" ? owner.card : null,
+          process_name: meta.processName,
+          started_at: meta.startedAt,
+          pid_start: meta.pidStart,
+          command: meta.command,
+        });
+      }
     }
   }
 
@@ -1312,12 +1692,13 @@ export function detectOrphanedChildren(input = {}) {
             tracked: child.tracked,
           }))
       : [];
-  const total = leaked.length + untracked.length;
+  const total = leaked.length + untracked.length + descendants.length;
 
   return {
     total,
     leaked,
     untracked,
+    descendants,
     excess,
     live_children: liveChildren,
     running_sessions: runningSessions,

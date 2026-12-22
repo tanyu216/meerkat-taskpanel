@@ -55,7 +55,15 @@ import {
 } from "../../src/foundation/loop-state.mjs";
 import { main as supervisorMain, runDaemon } from "../../src/orchestrator/supervisor.mjs";
 import { agentPaths, defaultRepo, parseArgs, selectMode } from "../../src/orchestrator/options.mjs";
-import { loadSlaLedger, readPeerLastOk, readPeerMarker, saveLastOk, saveSlaLedger } from "../../src/orchestrator/runtime.mjs";
+import {
+  loadSlaLedger,
+  readPeerLastOk,
+  readPeerMarker,
+  runPingTick,
+  saveLastOk,
+  saveSlaLedger,
+} from "../../src/orchestrator/runtime.mjs";
+import { holdPolicyForFailureReason } from "../../src/orchestrator/turn-errors.mjs";
 import { notifyReal, runPatrolTick, runPollTick, runWorkflowTick } from "../../src/orchestrator/runners.mjs";
 import { cliInvocation } from "../../src/orchestrator/runtime.mjs";
 import { resolveWakeDir } from "../../src/foundation/project-dir.mjs";
@@ -4215,6 +4223,118 @@ describe("parseArgs — orphan-session recovery bounds (TP-0829)", () => {
       });
       assert.equal(configured.orphanIdleReapMs, 600_000);
       assert.equal(configured.maxOrphanRecoveries, 3);
+    } finally {
+      rmSyncSafe(dir);
+    }
+  });
+});
+
+describe("TP-0854 — worker_no_delivery classification & ping live vs stale_heartbeat", () => {
+  it("maps agent_no_delivery to worker_no_delivery / WORKER_NO_DELIVERY instead of resource / HANDOFF_FAILED (A1)", () => {
+    assert.ok(DISPATCH_REJECT_REASONS.includes("WORKER_NO_DELIVERY"));
+    const policy = holdPolicyForFailureReason("agent_no_delivery");
+    assert.equal(policy.blockedReason, "worker_no_delivery");
+    assert.equal(policy.holdCode, "WORKER_NO_DELIVERY");
+    assert.notEqual(policy.blockedReason, "resource");
+    assert.notEqual(policy.holdCode, "HANDOFF_FAILED");
+  });
+
+  it("reports a live resident worker as live even when heartbeat exceeded window, tracking freshness in stale_heartbeat (A5)", async () => {
+    const now = Date.parse("2026-12-22T10:00:00.000Z");
+    const agoMin = (m) => new Date(now - m * 60_000).toISOString();
+
+    // 1. Pure runPingTick: 1 live worker with 45m stale heartbeat + 1 live worker with 2m fresh heartbeat
+    const logs = [];
+    const res = runPingTick({
+      registry: { version: 1, running: {} },
+      sessionState: {
+        version: 3,
+        poolPid: 4000,
+        projects: {
+          "worker:TP-854:r1": {
+            card: "TP-854",
+            pid: 5101,
+            pidStart: "tok-5101",
+            status: "running",
+            closedAt: null,
+            startedAt: agoMin(60),
+            lastHeartbeatAt: agoMin(45),
+          },
+          "worker:TP-855:r1": {
+            card: "TP-855",
+            pid: 5102,
+            pidStart: "tok-5102",
+            status: "running",
+            closedAt: null,
+            startedAt: agoMin(15),
+            lastHeartbeatAt: agoMin(2),
+          },
+          "worker:TP-856:r1": {
+            card: "TP-856",
+            pid: 5103,
+            pidStart: "tok-5103",
+            status: "idle",
+            closedAt: agoMin(5),
+            lastHeartbeatAt: agoMin(50),
+          },
+        },
+      },
+      isAlive: (pid) => pid === 5101 || pid === 5102,
+      startToken: (pid) => `tok-${pid}`,
+      now: () => now,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+
+    assert.equal(res.live, 2, "both alive workers must be counted live regardless of heartbeat age");
+    assert.equal(res.stale_heartbeat, 1, "only the worker past HEARTBEAT_FRESH_MS increments stale_heartbeat");
+    assert.equal(res.stale_workers.length, 1);
+    assert.equal(res.stale_workers[0].card, "TP-854");
+    assert.equal(res.stale_workers[0].pid, 5101);
+    assert.ok(logs.some((l) => l.line.includes("2 live") && l.line.includes("stale_heartbeat=1")));
+    assert.ok(logs.some((l) => l.meta?.live === 2 && l.meta?.stale_heartbeat === 1));
+
+    // 2. End-to-end supervisorMain --ping-only --once reads sessions.state.json for live count + stale_heartbeat
+    const dir = mkdtempSync(join(tmpdir(), "tp-sup-ping-live-"));
+    try {
+      const stateFile = join(dir, "supervisor.state.json");
+      const sessionFile = join(dir, "sessions.state.json");
+      const logFile = join(dir, "supervisor.log");
+      writeFileSync(stateFile, JSON.stringify({ version: 1, running: {} }));
+      writeFileSync(
+        sessionFile,
+        JSON.stringify({
+          version: 3,
+          poolPid: process.pid,
+          phase: "running",
+          heartbeatAt: new Date().toISOString(),
+          projects: {
+            "worker:TP-LIVE:r1": {
+              card: "TP-LIVE",
+              pid: process.pid,
+              pidStart: processStartToken(process.pid, { noCache: true }),
+              status: "running",
+              closedAt: null,
+              startedAt: new Date(Date.now() - 60 * 60_000).toISOString(),
+              lastHeartbeatAt: new Date(Date.now() - 45 * 60_000).toISOString(),
+            },
+          },
+        }),
+      );
+      const code = await supervisorMain(
+        [
+          "--ping-only",
+          "--once",
+          "--state", stateFile,
+          "--log", logFile,
+          "--home", dir,
+          "--actor-kind", "claude",
+          "--agent", "Developer",
+        ],
+        { HOME: dir, MEERKAT_TASKPANEL_CONFIG_DIR: dir },
+      );
+      assert.equal(code, 0);
+      const logged = readFileSync(logFile, "utf8");
+      assert.match(logged, /ping: 1 live, no write \(stale_heartbeat=1\)/);
     } finally {
       rmSyncSafe(dir);
     }

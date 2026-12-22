@@ -15,6 +15,7 @@
 | `defect` | the defect loop |
 | `external` | something outside the team — a third party, an operator input |
 | `resource` | capacity — host, model, concurrency limits |
+| `worker_no_delivery` | worker turn ended without delivering or asking — inspect last assistant message and resume or release |
 | `unknown` | present, but not classified |
 
 1. **Absent is legal, and is not `unknown`.** An absent value reads like `clarify`.

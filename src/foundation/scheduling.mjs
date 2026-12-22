@@ -199,6 +199,34 @@ export function resolveContinueEnabled(input = {}) {
 }
 
 /**
+ * Resolve `no_delivery_resume` (`0` or `1`, default `1`, TP-0854).
+ *
+ * Precedence is `flag > env > file > fallback`. Only `0`/`1` (integer or
+ * string `"0"`/`"1"`) are accepted; invalid values fall through so a typo never
+ * silently loops or crashes a tick.
+ *
+ * @param {{flag?: unknown, env?: unknown, file?: Record<string, string>|null, fallback?: 0|1}} [input]
+ * @returns {0|1}
+ */
+export function resolveNoDeliveryResume(input = {}) {
+  const file = input.file ?? null;
+  const candidates = [
+    input.flag,
+    input.env,
+    file === null ? undefined : file[LOOP_ENV.NO_DELIVERY_RESUME],
+  ];
+  for (const raw of candidates) {
+    if (raw === undefined || raw === null || raw === "") continue;
+    if (raw === 0 || raw === 1) return raw;
+    if (typeof raw === "boolean") return raw ? 1 : 0;
+    const text = String(raw).trim();
+    if (text === "0") return 0;
+    if (text === "1") return 1;
+  }
+  return input.fallback === 0 ? 0 : 1;
+}
+
+/**
  * A positive cadence in seconds. `file` is the *value* read from the per-kind config
  * config (not the whole map); invalid values are ignored rather than allowed
  * to wedge a clock.

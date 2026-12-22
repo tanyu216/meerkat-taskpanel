@@ -222,7 +222,7 @@ describe("runPingTick", () => {
 
   it("treats an absent/odd registry as empty instead of crashing", () => {
     const result = runPingTick({ registry: {}, isAlive: () => true, save: () => {} });
-    assert.deepEqual(result, { pruned: 0, live: 0, saved: false });
+    assert.deepEqual(result, { pruned: 0, live: 0, stale_heartbeat: 0, stale_workers: [], saved: false });
   });
 });
 

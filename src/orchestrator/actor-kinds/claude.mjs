@@ -167,6 +167,27 @@ function noteToolUses(event, ctx) {
     ctx.recordToolCall?.(toolId);
     if (toolId === null) continue;
     ctx.toolStart(toolId, block.name);
+    if (block.input?.run_in_background === true) {
+      const cmd =
+        typeof block.input?.command === "string"
+          ? block.input.command
+          : typeof block.input?.description === "string"
+            ? block.input.description
+            : null;
+      ctx.markBackgroundTaskStart?.(toolId, { name: block.name ?? "tool", command: cmd });
+    }
+    if (block.name === "TaskStop" || block.name === "BashOutput" || block.name === "TaskOutput") {
+      const targetId =
+        typeof block.input?.task_id === "string"
+          ? block.input.task_id
+          : typeof block.input?.bash_id === "string"
+            ? block.input.bash_id
+            : null;
+      if (targetId !== null) {
+        ctx.state.pendingBgCheck ??= new Map();
+        ctx.state.pendingBgCheck.set(toolId, { name: block.name, targetId });
+      }
+    }
     if (block.name === "Skill") {
       const name = typeof block.input?.skill === "string" ? block.input.skill.trim() : "";
       if (name !== "") ctx.skills.beginTool(block.id, { kind: "skill-tool", name, via });
@@ -187,6 +208,8 @@ function noteToolUses(event, ctx) {
     }
   }
 }
+
+const TERMINAL_BG_STATUS_RE = /^(?:completed|failed|stopped|killed|error|canceled|cancelled)$/i;
 
 function noteUserEvidence(event, ctx) {
   const seen = new Set();
@@ -209,6 +232,28 @@ function noteUserEvidence(event, ctx) {
     if (block?.type === "tool_result" && typeof block.tool_use_id === "string") {
       ctx.toolEnd(block.tool_use_id);
       ctx.skills.completeTool(block.tool_use_id, { ok: block.is_error !== true });
+      const bgId =
+        typeof event?.toolUseResult?.backgroundTaskId === "string"
+          ? event.toolUseResult.backgroundTaskId
+          : typeof event?.toolUseResult?.shellId === "string"
+            ? event.toolUseResult.shellId
+            : typeof event?.toolUseResult?.task_id === "string"
+              ? event.toolUseResult.task_id
+              : null;
+      if (bgId !== null) {
+        ctx.state.bgAlias ??= new Map();
+        ctx.state.bgAlias.set(bgId, block.tool_use_id);
+      }
+      const bgCheck = ctx.state.pendingBgCheck?.get(block.tool_use_id);
+      if (bgCheck !== undefined) {
+        ctx.state.pendingBgCheck.delete(block.tool_use_id);
+        const status = String(event?.toolUseResult?.status ?? "").toLowerCase();
+        const resolved = ctx.state.bgAlias?.get(bgCheck.targetId) ?? bgCheck.targetId;
+        if (bgCheck.name === "TaskStop" || TERMINAL_BG_STATUS_RE.test(status)) {
+          ctx.markBackgroundTaskEnd?.(resolved);
+          ctx.markBackgroundTaskEnd?.(bgCheck.targetId);
+        }
+      }
     } else if (block?.type === "text" && typeof block.text === "string") {
       slashFromText(block.text, slash);
     }
@@ -341,10 +386,31 @@ const claudePool = createPerSessionAdapter({
       });
       return;
     }
+    if (event.type === "system" && (event.subtype === "task_notification" || event.subtype === "task_completed")) {
+      const status = String(event.status ?? "").toLowerCase();
+      if (TERMINAL_BG_STATUS_RE.test(status) || event.subtype === "task_completed") {
+        const rawId =
+          typeof event.task_id === "string" && event.task_id !== ""
+            ? event.task_id
+            : typeof event.tool_use_id === "string" && event.tool_use_id !== ""
+              ? event.tool_use_id
+              : "*";
+        const mapped = ctx.state.bgAlias?.get(rawId) ?? rawId;
+        ctx.markBackgroundTaskEnd?.(mapped);
+        if (mapped !== rawId) ctx.markBackgroundTaskEnd?.(rawId);
+      }
+      return;
+    }
     if (event.type === "assistant") {
       noteFollowUpAfterDeferredResult(ctx);
       noteToolUses(event, ctx);
-      ctx.emit({ type: "assistant", text: assistantText(event).slice(0, 500) });
+      const full = assistantText(event);
+      if (full.trim() !== "") ctx.recordAssistantText?.(full);
+      ctx.emit({
+        type: "assistant",
+        text: full.slice(0, 500),
+        ...(full.length > 500 ? { fullText: full.slice(0, 8_000) } : {}),
+      });
       return;
     }
     if (event.type === "user") {

@@ -55,7 +55,7 @@ The human-owned queue, already filtered to what is actually unanswered.
   out-of-bounds request and an unknown block.
   The console lists only the reasons whose next actor is the human — an **allowlist**:
   `unknown_stall`, `blocked_clarify`, `blocked_decision`, `blocked_out_of_bounds`,
-  `blocked_unknown`. A new watchdog reason stays silent until someone decides it warrants waking
+  `blocked_worker_no_delivery`, `blocked_unknown`. A new watchdog reason stays silent until someone decides it warrants waking
   a person.
   Out of the reminder scope: `landing_hold` (the scheduler's; the landing hold's own
   `blocked-external` row is the operator signal and is unaffected), `review_unapplied` (the loop

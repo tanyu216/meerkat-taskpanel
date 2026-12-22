@@ -4112,3 +4112,176 @@ describe("taskctl doctor — TP-0826 host disk monitoring (read-only)", () => {
     assert.equal(typeof live.host.disk_low, "boolean");
   });
 });
+
+describe("taskctl doctor — TP-0854 orphaned non-claude descendants with process name and start time", () => {
+  it("counts non-claude descendants in orphaned_children with process_name and started_at in both JSON and human output", async () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    const retiredTok = "deadbeef-1234-4567-89ab-0123456789ab";
+    const startedPytest = "2026-01-01T00:00:00.000Z";
+    const startedDocker = "2025-12-31T23:55:00.000Z";
+
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: process.pid,
+      phase: "running",
+      heartbeatAt: new Date(NOW).toISOString(),
+      retiredTokens: [
+        { token: retiredTok, key: "worker:TP-854:r1", card: "TP-854", pid: 8100, retiredAt: at(10 * MIN) },
+      ],
+      activeTokens: [],
+      projects: {
+        "worker:TP-854:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "TP-854",
+          pid: 8100,
+          pidStart: "2025-12-31T23:50:00.000Z",
+          leaked: true,
+          leakedAt: at(5 * MIN),
+          closedAt: at(5 * MIN),
+        },
+      },
+    });
+
+    const customDeps = deps({
+      isAlive: (pid) => [process.pid, 8100, 8101, 8102].includes(pid),
+      startToken: (pid) => {
+        if (pid === 8100) return "2025-12-31T23:50:00.000Z";
+        if (pid === 8101) return startedPytest;
+        if (pid === 8102) return startedDocker;
+        return null;
+      },
+      listChildProcesses: () => [],
+      listProcessTable: () => [
+        { pid: 1, ppid: 0, pgid: 1, pidStart: null, command: "/sbin/launchd" },
+        { pid: 8100, ppid: process.pid, pgid: 8100, pidStart: "2025-12-31T23:50:00.000Z", command: "claude -p --input-format stream-json --output-format stream-json" },
+        { pid: 8101, ppid: 8100, pgid: 8101, pidStart: startedPytest, command: "/usr/bin/pytest -q" },
+      ],
+      findEnvTokenProcesses: (tokens) =>
+        tokens.includes(retiredTok)
+          ? [
+              {
+                pid: 8102,
+                ppid: 1,
+                pgid: 8102,
+                pidStart: startedDocker,
+                token: retiredTok,
+                command: "/usr/local/bin/docker buildx build .",
+                processName: "docker",
+                startedAt: startedDocker,
+              },
+            ]
+          : [],
+    });
+
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, customDeps);
+    assert.equal(report.orphaned_children.leaked.length, 1);
+    assert.equal(report.orphaned_children.descendants.length, 2);
+    assert.equal(report.orphaned_children.total, 3);
+    assert.ok(report.attention_reasons.includes("orphaned_children: 3"));
+
+    const byPid = new Map(report.orphaned_children.descendants.map((d) => [d.pid, d]));
+    assert.equal(byPid.get(8101).process_name, "pytest");
+    assert.equal(byPid.get(8101).started_at, startedPytest);
+    assert.equal(byPid.get(8102).process_name, "docker");
+    assert.equal(byPid.get(8102).started_at, startedDocker);
+
+    let human = "";
+    const exit = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      customDeps,
+      { out: (text) => (human += text), err: () => {} },
+    );
+    assert.equal(exit, 0);
+    assert.match(human, /descendants 2/);
+    assert.match(human, /pid 8101\s+descendant\s+pytest\s+started 2026-01-01T00:00:00\.000Z/);
+    assert.match(human, /pid 8102\s+descendant\s+docker\s+started 2025-12-31T23:55:00\.000Z/);
+  });
+});
+
+describe("taskctl doctor — TP-0854 live worker vs stale_heartbeat metric (A5)", () => {
+  it("keeps live worker counted live while surfacing expired heartbeat under stale_heartbeat", async () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, {
+      tasks: [
+        { identifier: "T-LIVE-STALE", title: "Slow build", status: "in_progress", heartbeat_at: at(45 * MIN), claimed_at: at(60 * MIN) },
+        { identifier: "T-LIVE-FRESH", title: "Active worker", status: "in_progress", heartbeat_at: at(2 * MIN), claimed_at: at(10 * MIN) },
+      ],
+    });
+    seedState(dir, { cards: [] });
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: process.pid,
+      phase: "running",
+      heartbeatAt: new Date(NOW).toISOString(),
+      projects: {
+        "worker:T-LIVE-STALE:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "T-LIVE-STALE",
+          pid: 9101,
+          pidStart: "tok-9101",
+          status: "running",
+          closedAt: null,
+          startedAt: at(60 * MIN),
+          lastHeartbeatAt: at(45 * MIN),
+        },
+        "worker:T-LIVE-FRESH:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "T-LIVE-FRESH",
+          pid: 9102,
+          pidStart: "tok-9102",
+          status: "running",
+          closedAt: null,
+          startedAt: at(10 * MIN),
+          lastHeartbeatAt: at(2 * MIN),
+        },
+      },
+    });
+
+    const customDeps = deps({
+      isAlive: (pid) => pid === process.pid || pid === 9101 || pid === 9102,
+      startToken: (pid) => `tok-${pid}`,
+    });
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, customDeps);
+
+    assert.equal(report.stale_heartbeat.live_workers, 2, "both alive workers are counted live");
+    assert.equal(report.stale_heartbeat.total, 1, "only the expired-heartbeat worker counts in stale_heartbeat");
+    assert.equal(report.stale_heartbeat.workers.length, 1);
+    assert.equal(report.stale_heartbeat.workers[0].card, "T-LIVE-STALE");
+    assert.equal(report.stale_heartbeat.workers[0].pid, 9101);
+    assert.ok(report.stale_heartbeat.workers[0].age_ms >= 45 * MIN);
+    assert.ok(report.attention_reasons.includes("stale_heartbeat: 1"));
+
+    let human = "";
+    const exit = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      customDeps,
+      { out: (text) => (human += text), err: () => {} },
+    );
+    assert.equal(exit, 0);
+    assert.match(human, /stale-hb\s+1 live worker\(s\).*\(live 2\)/);
+    assert.match(human, /pid 9101\s+T-LIVE-STALE/);
+  });
+});
