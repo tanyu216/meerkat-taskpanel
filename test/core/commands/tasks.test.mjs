@@ -6213,10 +6213,11 @@ describe("moveStatus — canceling a predecessor with open dependents (TP-0859)"
       const canceled = commands.moveStatus({ id: pred.id, to: "canceled", actor: HUMAN });
       assert.equal(canceled.status, "canceled");
 
-      // Open dependents each receive a discoverable note with relation id & remediation
+      // Open dependents each receive a discoverable note authored by system:Board with relation id & remediation
       const todoComments = commands.listComments({ taskId: todoDep.id });
       assert.equal(todoComments.length, 1);
       assert.equal(todoComments[0].kind, "note");
+      assert.equal(todoComments[0].authorKind, "system");
       assert.match(todoComments[0].body, /DEPENDENTS_OPEN/);
       assert.match(todoComments[0].body, new RegExp(pred.identifier));
       assert.match(todoComments[0].body, new RegExp(`#${relTodo.id}\\b`));
@@ -6225,6 +6226,7 @@ describe("moveStatus — canceling a predecessor with open dependents (TP-0859)"
       const activeComments = commands.listComments({ taskId: activeDep.id });
       assert.equal(activeComments.length, 1);
       assert.equal(activeComments[0].kind, "note");
+      assert.equal(activeComments[0].authorKind, "system");
       assert.match(activeComments[0].body, new RegExp(`#${relActive.id}\\b`));
 
       // Already-terminal dependent is not spammed
@@ -6248,6 +6250,87 @@ describe("moveStatus — canceling a predecessor with open dependents (TP-0859)"
         candidates.some((c) => c.identifier === todoDep.identifier),
         false,
         "canceled predecessor must still withhold todo dependent from candidates",
+      );
+    });
+  });
+
+  it("keeps an awaiting dependent in awaiting (and an in_progress question unanswered) when a human cancels its predecessor (TP-0859 R2)", async () => {
+    await board(async ({ commands, repos }) => {
+      const pred = commands.createTask({
+        projectId: "proj",
+        title: "Predecessor",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      const awaitingDep = commands.createTask({
+        projectId: "proj",
+        title: "Awaiting dependent",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.claim({ id: awaitingDep.id, actor: AGENT });
+      commands.moveStatus({
+        id: awaitingDep.id,
+        to: "awaiting",
+        awaitingReason: "E3",
+        question: "Which layout should this use?",
+        actor: AGENT,
+      });
+
+      const inProgressDep = commands.createTask({
+        projectId: "proj",
+        title: "In-progress dependent with open question",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.claim({ id: inProgressDep.id, actor: AGENT });
+      commands.addComment({
+        taskId: inProgressDep.id,
+        kind: "question",
+        body: "Need confirmation before finishing?",
+        actor: AGENT,
+      });
+
+      const relAwaiting = commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: awaitingDep.id,
+        actor: HUMAN,
+      });
+      const relInProgress = commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: inProgressDep.id,
+        actor: HUMAN,
+      });
+
+      commands.moveStatus({ id: pred.id, to: "canceled", actor: HUMAN });
+
+      // 1. Awaiting dependent stays in `awaiting` — never auto-resumed by the system note
+      const afterAwaiting = repos.tasks.get(awaitingDep.id);
+      assert.equal(afterAwaiting.status, "awaiting", "human cancel must not silently resume an awaiting dependent");
+      const awaitingActivities = repos.activities.list({ taskId: awaitingDep.id, limit: 20 });
+      assert.equal(
+        awaitingActivities.some((row) => row.event === "task_resumed"),
+        false,
+        "no task_resumed activity may be emitted",
+      );
+      const awaitingComments = commands.listComments({ taskId: awaitingDep.id });
+      const awaitingNote = awaitingComments.find((c) => c.kind === "note" && /DEPENDENTS_OPEN/.test(c.body));
+      assert.ok(awaitingNote, "DEPENDENTS_OPEN note is still recorded on the awaiting dependent");
+      assert.equal(awaitingNote.authorKind, "system");
+      assert.match(awaitingNote.body, new RegExp(`#${relAwaiting.id}\\b`));
+
+      // 2. In-progress dependent keeps its question unanswered by any human
+      const ipComments = commands.listComments({ taskId: inProgressDep.id });
+      const ipNote = ipComments.find((c) => c.kind === "note" && /DEPENDENTS_OPEN/.test(c.body));
+      assert.ok(ipNote, "DEPENDENTS_OPEN note is recorded on the in_progress dependent");
+      assert.equal(ipNote.authorKind, "system");
+      assert.match(ipNote.body, new RegExp(`#${relInProgress.id}\\b`));
+      assert.equal(
+        ipComments.some((c) => c.authorKind === "human"),
+        false,
+        "system note must not masquerade as a human reply",
       );
     });
   });

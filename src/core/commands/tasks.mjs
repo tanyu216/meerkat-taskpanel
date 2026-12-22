@@ -94,7 +94,7 @@ import {
   assertReviewReady,
   currentRoundReviews,
 } from "./acceptance.mjs";
-import { actorOf } from "./context.mjs";
+import { actorOf, BOARD_ACTOR } from "./context.mjs";
 import { SETTLE_OUTCOMES } from "./tasks-input.mjs";
 import { addComment } from "./comments.mjs";
 import { resolveActorId, resolveAssignment } from "./dictionary.mjs";
@@ -1977,7 +1977,10 @@ export function moveStatus(ctx, input) {
       // TP-0859 — a canceled predecessor still withholds dispatch (documented
       // `blocks` semantics). Leave a discoverable note on each open dependent
       // inside the same transaction so operators see why it stopped and the
-      // exact command to resolve the dead edge.
+      // exact command to resolve the dead edge. Authored as `BOARD_ACTOR`
+      // (`system:Board`) rather than the caller so a human canceling a
+      // predecessor never triggers `resumeDecision` on an `awaiting` dependent
+      // or marks an `in_progress` open question as human-answered.
       for (const dep of openDependents) {
         addComment(ctx, {
           taskId: dep.id,
@@ -1987,7 +1990,7 @@ export function moveStatus(ctx, input) {
             `Because a canceled predecessor still withholds dispatch, ${dep.identifier} will stay blocked until you ` +
             `remove the edge (\`taskctl relation remove ${task.identifier} ${dep.relationId}\`), ` +
             `reopen ${task.identifier}, or cancel ${dep.identifier}.`,
-          actor,
+          actor: BOARD_ACTOR,
         });
       }
       // A card that re-enters the work (a rework from `in_review`, an unblock)
