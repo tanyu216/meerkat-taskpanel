@@ -25,6 +25,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+import { SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
 import {
   CLI_MAX_OUTPUT_BYTES,
   CLI_TIMEOUT_MS,
@@ -1100,12 +1101,21 @@ export function inspectLiveWorkers(sessionState, options = {}) {
     countedPids.add(pid);
 
     const card = typeof record.card === "string" && record.card.trim() !== "" ? record.card.trim() : null;
+    const isIdle =
+      typeof record.status === "string" &&
+      record.status !== "" &&
+      record.status !== SESSION_STATUS.RUNNING;
     const boardEntry = card !== null && boardHeartbeats !== null ? boardHeartbeats.get(card) ?? null : null;
+    // Deliberately exclude `record.lastHeartbeatAt`: the pool manager overwrites
+    // it every 15s (`POOL_HEARTBEAT_MS`) regardless of worker heartbeat or
+    // activity (same rule as `orphan-recovery.mjs`). Read actual card
+    // heartbeat (`lastCardHeartbeatAt`) or worker activity instead, and never
+    // flag `idle` sessions that have no active turn.
     const heartbeatAt =
       boardEntry !== null
         ? boardEntry.heartbeatAt ?? null
-        : (record.lastHeartbeatAt ??
-            record.heartbeatAt ??
+        : (record.lastCardHeartbeatAt ??
+            record.cardHeartbeatAt ??
             record.lastActivityAt ??
             record.lastUsedAt ??
             null);
@@ -1115,23 +1125,25 @@ export function inspectLiveWorkers(sessionState, options = {}) {
     let stale = false;
     let staleReason = null;
 
-    if (typeof heartbeatAt === "string" && heartbeatAt.trim() !== "") {
-      const parsed = Date.parse(heartbeatAt);
-      if (Number.isFinite(parsed)) {
-        ageMs = Math.max(0, nowMs - parsed);
-        if (ageMs > heartbeatFreshMs) {
-          stale = true;
-          staleReason = "heartbeat_stale";
+    if (!isIdle) {
+      if (typeof heartbeatAt === "string" && heartbeatAt.trim() !== "") {
+        const parsed = Date.parse(heartbeatAt);
+        if (Number.isFinite(parsed)) {
+          ageMs = Math.max(0, nowMs - parsed);
+          if (ageMs > heartbeatFreshMs) {
+            stale = true;
+            staleReason = "heartbeat_stale";
+          }
         }
-      }
-    } else if (typeof startedAt === "string" && startedAt.trim() !== "") {
-      const parsedStart = Date.parse(startedAt);
-      if (Number.isFinite(parsedStart)) {
-        const startAge = Math.max(0, nowMs - parsedStart);
-        if (startAge > heartbeatFreshMs) {
-          ageMs = startAge;
-          stale = true;
-          staleReason = "heartbeat_missing";
+      } else if (typeof startedAt === "string" && startedAt.trim() !== "") {
+        const parsedStart = Date.parse(startedAt);
+        if (Number.isFinite(parsedStart)) {
+          const startAge = Math.max(0, nowMs - parsedStart);
+          if (startAge > heartbeatFreshMs) {
+            ageMs = startAge;
+            stale = true;
+            staleReason = "heartbeat_missing";
+          }
         }
       }
     }

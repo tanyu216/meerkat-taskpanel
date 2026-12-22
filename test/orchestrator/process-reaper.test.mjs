@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 
 import { SESSION_TOKEN_ENV } from "../../src/foundation/constants.mjs";
 import { createClaudePool } from "../../src/orchestrator/actor-kinds/claude.mjs";
+import { terminateChildProcess } from "../../src/orchestrator/kind-session.mjs";
 import {
   detectOrphanedChildren,
   extractEnvValueFromNullDelimited,
@@ -871,6 +872,141 @@ describe("orchestrator/process-reaper — TP-0850 fail-closed session-token env 
       await waitUntil(() => !isPidAlive(samePid) && !isPidAlive(detachedPid), 2_000),
       true,
       "session.close() must reap both process-group child and detached grandchild leaving zero survivors",
+    );
+  });
+
+  it("findProcessesByEnvTokens(includeDetails: true) on darwin NEVER leaks ps eww environment secrets into command or processName (TP-0854 R2 Security)", async (t) => {
+    const retiredTok = "cafe1111-2222-4333-8444-555555555555";
+    const apiSecret = "sk-ant-FAKE-SECRET-123456";
+    const boardSecret = "tok-FAKE-BOARD-SECRET";
+
+    // 1. Mocked darwin path: ps eww carries secrets, clean ps -o command= -p <pid> returns argv only.
+    const psCalls = [];
+    const mocked = findProcessesByEnvTokens([retiredTok], {
+      platform: "darwin",
+      includeDetails: true,
+      execFileSync: (cmd, args) => {
+        psCalls.push([cmd, args]);
+        if (args.includes("eww")) {
+          return [
+            `1 0 1 /sbin/launchd`,
+            `72001 1 72001 /usr/local/bin/node worker.mjs ANTHROPIC_API_KEY=${apiSecret} TASKD_TOKEN=${boardSecret} ${SESSION_TOKEN_ENV}=${retiredTok}`,
+            `72002 1 72002 /usr/local/bin/docker buildx build . ANTHROPIC_API_KEY=${apiSecret} ${SESSION_TOKEN_ENV}=${retiredTok}`,
+          ].join("\n");
+        }
+        assert.equal(args.includes("eww"), false, "detail lookup must never pass 'e' flag to ps");
+        if (args.includes("72001")) return "/usr/local/bin/node worker.mjs\n";
+        // Simulate clean ps failing for 72002: must fail closed to command=null without leaking env.
+        throw new Error("ps failed");
+      },
+      startToken: (pid) => `Mon Dec 22 08:10:00 2026`,
+    });
+    assert.equal(mocked.length, 2);
+    const hit1 = mocked.find((m) => m.pid === 72001);
+    const hit2 = mocked.find((m) => m.pid === 72002);
+    assert.equal(hit1.command, "/usr/local/bin/node worker.mjs");
+    assert.equal(hit1.processName, "node");
+    assert.equal(hit2.command, null, "failed clean ps lookup must fail closed to null rather than slicing ps eww");
+    assert.equal(hit2.processName, "docker");
+    for (const hit of mocked) {
+      const serialized = JSON.stringify(hit);
+      assert.equal(serialized.includes(apiSecret), false, "API key secret must never appear in details");
+      assert.equal(serialized.includes(boardSecret), false, "board token secret must never appear in details");
+      assert.equal(serialized.includes("ANTHROPIC_API_KEY"), false);
+      assert.equal(serialized.includes("TASKD_TOKEN"), false);
+    }
+
+    // 2. Live macOS verification against a real detached child carrying env secrets.
+    if (process.platform !== "darwin") return;
+    const liveTok = "babe1111-2222-4333-8444-555555555555";
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 5000)"], {
+      detached: true,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        ANTHROPIC_API_KEY: apiSecret,
+        TASKD_TOKEN: boardSecret,
+        [SESSION_TOKEN_ENV]: liveTok,
+      },
+    });
+    child.unref();
+    t.after(() => {
+      try { process.kill(-child.pid, "SIGKILL"); } catch {}
+      try { process.kill(child.pid, "SIGKILL"); } catch {}
+    });
+    assert.equal(await waitUntil(() => isPidAlive(child.pid), 2_000), true);
+
+    const liveHits = findProcessesByEnvTokens([liveTok], { includeDetails: true });
+    const liveHit = liveHits.find((m) => m.pid === child.pid);
+    assert.ok(liveHit, "real macOS child carrying retired token should be matched");
+    assert.equal(liveHit.processName, "node");
+    assert.ok(typeof liveHit.command === "string" && liveHit.command.includes("setInterval"));
+    assert.equal(liveHit.command.includes(apiSecret), false, "live darwin command must not contain ANTHROPIC_API_KEY value");
+    assert.equal(liveHit.command.includes(boardSecret), false, "live darwin command must not contain TASKD_TOKEN value");
+    assert.equal(liveHit.command.includes("ANTHROPIC_API_KEY"), false);
+    assert.equal(liveHit.command.includes("TASKD_TOKEN"), false);
+    assert.equal(liveHit.command.includes(SESSION_TOKEN_ENV), false);
+  });
+
+  it("terminateChildProcess does NOT short-circuit after SIGTERM when refreshDescendants discovers a newly spawned descendant (TP-0854 R2)", async () => {
+    if (process.platform === "win32") return;
+    const tok = "f00d1111-2222-4333-8444-555555555555";
+    let mainExited = false;
+    let descSpawned = false;
+    let descAlive = true;
+    const sent = [];
+
+    const proc = {
+      pid: 75000,
+      detached: true,
+      sessionToken: tok,
+      get exited() { return mainExited; },
+      get groupAlive() { return false; },
+      sigtermSent: false,
+      sigkillSent: false,
+      markTerminating() {},
+      endStdin() {},
+      kill(sig) {
+        sent.push({ target: proc.pid, sig });
+        if (sig === "SIGTERM") {
+          proc.sigtermSent = true;
+          // Main process exits cleanly on SIGTERM, right after spawning a detached descendant!
+          mainExited = true;
+          descSpawned = true;
+        }
+        if (sig === "SIGKILL") {
+          proc.sigkillSent = true;
+        }
+      },
+    };
+
+    const res = await terminateChildProcess(proc, {
+      label: "tp-0854-sigterm-desc",
+      skipEndStdin: true,
+      termGraceMs: 40,
+      killGraceMs: 100,
+      listDescendants: () => [],
+      findProcessesByEnvTokens: () =>
+        descSpawned
+          ? [{ pid: 75001, ppid: 1, pgid: 75001, pidStart: "tok-75001", token: tok }]
+          : [],
+      isAlive: (pid) => pid === 75001 && descAlive,
+      isGroupAlive: () => false,
+      startToken: (pid) => (pid === 75001 ? "tok-75001" : null),
+      killProcess: (target, sig) => {
+        sent.push({ target, sig });
+        if (target === -75001 && sig === "SIGKILL") {
+          descAlive = false;
+        }
+      },
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.method, "sigkill", "must escalate to SIGKILL instead of short-circuiting to sigterm");
+    assert.equal(descAlive, false, "descendant discovered after SIGTERM must be killed");
+    assert.ok(
+      sent.some((s) => s.target === -75001 && s.sig === "SIGKILL"),
+      "post-SIGTERM descendant must receive SIGKILL",
     );
   });
 });

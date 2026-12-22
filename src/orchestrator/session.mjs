@@ -2998,6 +2998,10 @@ export function createSessionPool(input = {}) {
       lastBoardStatus: worker.lastBoardStatus ?? previous.lastBoardStatus ?? null,
       startedAt: entry.startedAt,
       lastHeartbeatAt: nowIso(now),
+      lastCardHeartbeatAt:
+        entry.lastCardHeartbeatAt !== undefined
+          ? entry.lastCardHeartbeatAt
+          : (previous.lastCardHeartbeatAt ?? null),
       lastUsedAt: entry.lastUsedAt,
       lastActivityAt: (() => {
         const candidates = [
@@ -5068,7 +5072,15 @@ export function createSessionPool(input = {}) {
         activeCardHeartbeats.add(pulsePromise);
         void pulsePromise
           .then((result) => {
-            if (result.ok === true) return;
+            const key = typeof row.worker_key === "string" ? row.worker_key : job?.key ?? null;
+            const entry = key === null ? undefined : sessions.get(key);
+            if (result.ok === true) {
+              if (entry !== undefined) {
+                entry.lastCardHeartbeatAt = nowIso(now);
+                persistState();
+              }
+              return;
+            }
             stop();
             if (result.aborted === true) return;
             log(
@@ -5082,8 +5094,6 @@ export function createSessionPool(input = {}) {
             const status = result.details?.status;
             const leftClaimCycle = typeof status === "string" && !holdsClaim(status);
             if (!leftClaimCycle && result.code !== ERROR_CODE.EXECUTION_ACTIVE) return;
-            const key = typeof row.worker_key === "string" ? row.worker_key : job?.key ?? null;
-            const entry = key === null ? undefined : sessions.get(key);
             if (entry === undefined) return;
             void abortEntry(entry, row, null).catch((err) =>
               log(`session: could not interrupt ${card} after a refused pulse: ${err.message}`, {
@@ -5138,6 +5148,7 @@ export function createSessionPool(input = {}) {
       const run = async (entry, planMode, { skipOpener = false } = {}) => {
         entry.busy = true;
         entry.lastActivityAt = nowIso(now);
+        entry.lastCardHeartbeatAt = null;
         entry.lastAssistantText = null;
         entry.turnToolsObserved = 0;
         entry.worker.queueId = row.id;
@@ -5612,7 +5623,8 @@ export function createSessionPool(input = {}) {
             entry !== null &&
             entry.interrupted !== true &&
             !isRowInterrupted(row) &&
-            entry.handle?.closed !== true;
+            entry.handle?.closed !== true &&
+            entry.handle?.exited !== true;
           if (canResume) {
             const resumePrompt = buildNoDeliveryResumePrompt({
               lastAssistantText: diag.lastAssistantText,
@@ -5700,6 +5712,27 @@ export function createSessionPool(input = {}) {
                   after_resume: true,
                 },
               );
+            }
+            // If the session exited/closed before accepting the resume turn, do
+            // not misclassify the original `agent_no_delivery` as retryable
+            // `session_died` / `resource` / `HANDOFF_FAILED` (TP-0854 R2).
+            const resumeRefusedClosed =
+              resumeTurn?.ok !== true &&
+              resumeInterrupted !== true &&
+              (entry.handle?.exited === true ||
+                entry.handle?.closed === true ||
+                resumeError === "session is closed");
+            if (resumeRefusedClosed) {
+              return {
+                ...result,
+                deliveryCheck,
+                noDeliveryContext: {
+                  lastAssistantText: diag.lastAssistantText,
+                  pendingWork: diag.pendingWork,
+                  pendingBackgroundTasks: diag.pendingBackgroundTasks,
+                  resumeAttempted: false,
+                },
+              };
             }
             return {
               ...result,

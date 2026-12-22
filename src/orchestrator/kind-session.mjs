@@ -472,9 +472,9 @@ export async function terminateChildProcess(proc, options = {}) {
     signalDetachedDescendants("SIGTERM");
   }
 
-  const termed = await waitFor(isProcessTreeGone, termGraceMs, pollStepFor(termGraceMs));
+  await waitFor(isProcessTreeGone, termGraceMs, pollStepFor(termGraceMs));
   refreshDescendants();
-  if (termed || isProcessTreeGone()) {
+  if (isProcessTreeGone()) {
     return { ok: true, exited: true, method: "sigterm", durationMs: elapsed() };
   }
 
@@ -490,8 +490,8 @@ export async function terminateChildProcess(proc, options = {}) {
   }
   signalDetachedDescendants("SIGKILL");
 
-  const killed = await waitFor(isProcessTreeGone, killGraceMs, pollStepFor(killGraceMs));
-  if (killed || isProcessTreeGone()) {
+  await waitFor(isProcessTreeGone, killGraceMs, pollStepFor(killGraceMs));
+  if (isProcessTreeGone()) {
     return { ok: true, exited: true, method: "sigkill", durationMs: elapsed() };
   }
 

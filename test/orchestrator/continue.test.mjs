@@ -186,6 +186,7 @@ function fakeNoDeliveryPool(behavior) {
       const id = `sid-nd-${++seq}`;
       const prompts = [];
       let closed = false;
+      let exited = false;
       const handle = {
         actorKind: "claude",
         ownsProcess: true,
@@ -198,7 +199,10 @@ function fakeNoDeliveryPool(behavior) {
           return closed;
         },
         get exited() {
-          return closed;
+          return exited || closed;
+        },
+        set exited(val) {
+          exited = Boolean(val);
         },
         async send(prompt) {
           prompts.push(prompt);
@@ -387,5 +391,41 @@ describe("no_delivery_resume & ended_with_pending_work (TP-0854)", () => {
     assert.equal(row.status, "interrupted");
     const holdCalls = f.readCli().filter((c) => c.argv.includes("issue") && c.argv.includes("hold"));
     assert.equal(holdCalls.length, 0, "released card must never be held blocked");
+  });
+
+  it("does not misclassify an exited handle as retryable session_died / resource / HANDOFF_FAILED when no_delivery_resume=1 (TP-0854 R2)", async (t) => {
+    const f = noDeliveryFixture(t);
+    const fake = fakeNoDeliveryPool(({ handle, emit }) => {
+      emit({ type: "assistant", text: "Finished partial build and process exited right after result." });
+      // Process exited before resume could run, while `closed` is still false.
+      handle.exited = true;
+      return {
+        ok: true,
+        result: "Finished partial build and process exited right after result.",
+        lastAssistantText: "Finished partial build and process exited right after result.",
+      };
+    });
+    const pool = createSessionPool({
+      opts: f.opts({ noDeliveryResume: 1 }),
+      kindPool: fake,
+      revalidateCard: () => ({ ok: true, status: "in_progress", error: null }),
+      readOpenQuestion: () => ({ ok: true, open: false, error: null }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, f.card("TP-ND-EXITED"));
+    await pool.tick();
+
+    assert.equal(fake.opened[0].prompts.length, 1, "must not call send() on an already-exited handle");
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "failed");
+    assert.equal(row.failure_reason, "agent_no_delivery", "must stay agent_no_delivery, never session_died");
+
+    const hold = f.readCli().find((c) => c.argv.includes("issue") && c.argv.includes("hold"));
+    assert.ok(hold, "must hold card immediately instead of retrying as session_died");
+    assert.equal(hold.argv[hold.argv.indexOf("--blocked-reason") + 1], "worker_no_delivery");
+    assert.equal(hold.argv[hold.argv.indexOf("--code") + 1], "WORKER_NO_DELIVERY");
+    assert.match(hold.input, /Finished partial build and process exited right after result/);
   });
 });

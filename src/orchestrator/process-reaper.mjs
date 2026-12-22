@@ -999,11 +999,33 @@ export function findProcessesByEnvTokens(retiredTokens, options = {}) {
       if (typeof pidStart !== "string" || pidStart === "") continue;
       const base = { pid: row.pid, ppid: row.ppid, pgid: row.pgid, pidStart, token };
       if (includeDetails) {
-        const command = row.commandTail?.trim() ? row.commandTail.trim().slice(0, 200) : null;
+        let command = null;
+        try {
+          const cleanOut = execFile("ps", ["-o", "command=", "-p", String(row.pid)], {
+            encoding: "utf8",
+            timeout: 1_500,
+            stdio: ["ignore", "pipe", "ignore"],
+            env: { ...process.env, LC_ALL: "C", LANG: "C" },
+          });
+          const trimmed = String(cleanOut ?? "").trim();
+          command = trimmed === "" ? null : trimmed.slice(0, 200);
+        } catch {
+          command = null;
+        }
+        const fallbackFirstToken =
+          command === null && typeof row.commandTail === "string"
+            ? row.commandTail.trim().split(/\s+/)[0] ?? ""
+            : "";
+        const processName =
+          command !== null
+            ? processNameFromCommand(command)
+            : fallbackFirstToken !== "" && !fallbackFirstToken.includes("=")
+              ? processNameFromCommand(fallbackFirstToken)
+              : null;
         matches.push({
           ...base,
           command,
-          processName: processNameFromCommand(command),
+          processName,
           startedAt: startTimeIsoFromToken(pidStart, { platform: "darwin" }),
         });
       } else {
