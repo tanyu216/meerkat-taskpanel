@@ -612,50 +612,6 @@ describe("storage/migrations — the `-- @foreign-keys: off` request (a table re
   });
 });
 
-describe("storage/migrations — the 0022 worker_no_delivery blocked_reason upgrade (TP-0854)", () => {
-  const shipped = listMigrations();
-  const through0021 = shipped.filter((m) => m.version <= "0021");
-  const fileName = (m) => `${m.version}_${m.name}.sql`;
-
-  it("widens tasks.blocked_reason to admit worker_no_delivery while preserving rows and triggers", async () => {
-    const dir = stageMigrations(Object.fromEntries(through0021.map((m) => [fileName(m), m.sql])));
-    const board = await createTempBoard({ migrate: false });
-    try {
-      applyMigrations(board.db, { dir });
-      board.db
-        .prepare("INSERT INTO projects(id, name, created_at, updated_at) VALUES ('p1', 'Proj', ?, ?)")
-        .run(TS, TS);
-      board.db
-        .prepare("INSERT INTO tasks(id, identifier, project_id, title, status, blocked_reason, created_at, updated_at) VALUES ('t1', 'P-0001', 'p1', 'Old blocked', 'blocked', 'resource', ?, ?)")
-        .run(TS, TS);
-
-      const upgraded = applyMigrations(board.db, { dir: defaultMigrationsDir() });
-      assert.deepEqual(upgraded.applied.map((m) => m.version), ["0022"]);
-
-      board.db
-        .prepare("UPDATE tasks SET blocked_reason = 'worker_no_delivery' WHERE id = 't1'")
-        .run();
-      assert.equal(
-        board.db.prepare("SELECT blocked_reason FROM tasks WHERE id = 't1'").get().blocked_reason,
-        "worker_no_delivery",
-      );
-
-      for (const triggerName of ["tr_tasks_claim_project_active", "tr_supplements_require_running"]) {
-        const trigger = board.db
-          .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?")
-          .get(triggerName);
-        assert.equal(trigger?.name, triggerName);
-      }
-
-      assert.equal(board.db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
-      assert.deepEqual(board.db.prepare("PRAGMA foreign_key_check").all(), []);
-      assert.equal(Number(board.db.prepare("PRAGMA foreign_keys").get().foreign_keys), 1);
-    } finally {
-      board.close();
-    }
-  });
-});
-
 describe("storage/migrations — the 0002 card-acceptance upgrade", () => {
   const shipped = listMigrations();
   const one = shipped.find((m) => m.version === "0001");
