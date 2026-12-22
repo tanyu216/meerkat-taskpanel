@@ -372,6 +372,36 @@ export function createRelationsRepository(db) {
     },
 
     /**
+     * Non-terminal cards directly blocked by `taskId` (`source = taskId`).
+     *
+     * Mirrors `listOpenBlockers`: when `taskId` moves to `canceled`, these
+     * dependents remain permanently withheld until the `blocks` edge is
+     * removed, `taskId` is reopened, or the dependent itself is canceled.
+     *
+     * @param {string} taskId
+     * @returns {{relationId: number, id: string, identifier: string, status: string}[]}
+     */
+    listOpenDependents(taskId) {
+      return db
+        .prepare(
+          `SELECT r.id AS relation_id, dst.id, dst.identifier, dst.status
+             FROM task_relations r
+             JOIN tasks dst ON dst.id = r.target_task_id
+            WHERE r.relation_type = 'blocks'
+              AND r.source_task_id = ?
+              AND dst.status NOT IN ('done', 'canceled')
+            ORDER BY dst.created_at ASC, dst.identifier ASC`,
+        )
+        .all(taskId)
+        .map((row) => ({
+          relationId: Number(row.relation_id),
+          id: String(row.id),
+          identifier: String(row.identifier),
+          status: String(row.status),
+        }));
+    },
+
+    /**
      * Relation counts per task, for the board rollup.
      * @param {string} taskId
      */

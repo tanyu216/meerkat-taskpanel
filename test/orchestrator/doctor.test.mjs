@@ -2681,40 +2681,65 @@ describe("taskctl doctor — dispatchability and the review watchdog", () => {
     assert.deepEqual(writes, [], "the explanation is read-only");
   });
 
-  it("does not walk the dependency graph when a candidate exists", async () => {
+  it("still explains blocked todo cards when dispatchable candidates exist (TP-0859)", async () => {
     const dir = tempDir();
     seedState(dir);
     seedScanRole(dir);
     const { script, record } = sentinelApi(dir, {
-      tasks: DISPATCH_TASKS,
+      tasks: [
+        ...DISPATCH_TASKS,
+        { id: "id-995", identifier: "T-995", title: "Canceled predecessor", status: "canceled" },
+        { id: "id-996", identifier: "T-996", title: "Blocked predecessor", status: "blocked", blocked_reason: "external" },
+        { id: "id-971", identifier: "T-971", title: "Deadlocked todo", status: "todo" },
+        { id: "id-972", identifier: "T-972", title: "Blocked by blocked", status: "todo" },
+      ],
       candidates: [{ identifier: "T-905", reason: "ready" }],
-      relations: DISPATCH_RELATIONS,
+      relations: {
+        ...DISPATCH_RELATIONS,
+        "T-971": [{ id: 10, type: "blocks", source: "id-995", target: "id-971" }],
+        "T-972": [{ id: 11, type: "blocks", source: "id-996", target: "id-972" }],
+      },
     });
 
     process.env.TP_CALLS = record;
-    let report;
+    let params;
     try {
-      report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+      params = await readDoctor(dir, script);
     } finally {
       delete process.env.TP_CALLS;
     }
+    const { report, out } = params;
 
     assert.equal(report.dispatch.candidates, 1);
-    assert.equal(report.dispatch.explained, false);
-    assert.equal(report.dispatch.ready, null);
-    assert.deepEqual(report.dispatch.roots, []);
-    assert.deepEqual(report.dispatch.blocked, []);
-    assert.equal(
-      report.attention_reasons.some((reason) => reason.startsWith("dispatch")),
-      false,
-      "a dispatchable board needs no explanation",
+    assert.equal(report.dispatch.explained, true);
+    assert.equal(report.dispatch.ready, 1, "T-905 is already proven ready by candidates");
+    assert.deepEqual(
+      report.dispatch.roots.map((row) => [row.ref, row.status]),
+      [
+        ["T-900", "in_review"],
+        ["T-901", "in_review"],
+        ["T-995", "canceled"],
+        ["T-996", "blocked"],
+      ],
+      "canceled, in_review and blocked roots remain visible even when another card is dispatchable",
     );
+    assert.ok(report.dispatch.blocked.some((row) => row.ref === "T-971"));
+    assert.ok(report.dispatch.blocked.some((row) => row.ref === "T-972"));
+    assert.equal(
+      report.attention_reasons.some((reason) => reason.startsWith("dispatch:")),
+      false,
+      "a board with dispatchable candidates does not raise the 0-dispatchable attention reason",
+    );
+    assert.match(out, /dispatch\s+1 dispatchable/);
+    assert.match(out, /T-995\s+canceled/);
+    assert.match(out, /T-900\s+in_review/);
+    assert.match(out, /T-996\s+blocked/);
 
     const calls = readFileSync(record, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
     assert.equal(
-      calls.some((args) => args.includes("relation")),
+      calls.some((args) => args.includes("relation") && args.includes("T-905")),
       false,
-      "no relation read when the poll has work",
+      "already-dispatchable candidate T-905 needs no redundant relation list read",
     );
   });
 
@@ -3362,6 +3387,65 @@ describe("taskctl doctor — the stall watchdog and the runtime directory", () =
       "the doctor is not limited by the chat's allowlist",
     );
     assert.equal(report.stalls.total, 2);
+  });
+
+  it("surfaces dependency_stall and upgrades stale todo unknown_stall with canceled-blocker advice (TP-0859)", async () => {
+    const dir = tempDir();
+    seedState(dir);
+    seedScanRole(dir);
+    const { script } = sentinelApi(dir, {
+      tasks: [
+        { id: "id-c1", identifier: "QM-0995", title: "Canceled root", status: "canceled" },
+        {
+          id: "id-t1",
+          identifier: "QM-0971",
+          title: "Explicit dependency stall",
+          status: "todo",
+          status_changed_at: at(120 * MIN),
+          stall: {
+            reason: "dependency_stall",
+            since: at(120 * MIN),
+            next_action: "blocked by QM-0995 (canceled); remove the `blocks` edge or reopen the canceled blocker",
+            blockers: [{ ref: "QM-0995", status: "canceled" }],
+            needs_human: true,
+            paths: [],
+          },
+        },
+        {
+          id: "id-t2",
+          identifier: "QM-0972",
+          title: "Legacy unknown_stall on dependency-blocked todo",
+          status: "todo",
+          status_changed_at: at(90 * MIN),
+          stall: {
+            reason: "unknown_stall",
+            since: at(90 * MIN),
+            next_action: "nothing has dispatched this card; check its assignee and the project map with `taskctl doctor`, then let the poll pick it up",
+            paths: [],
+          },
+        },
+        { id: "id-r1", identifier: "QM-1000", title: "Ready work", status: "todo" },
+      ],
+      candidates: [{ identifier: "QM-1000", reason: "ready" }],
+      relations: {
+        "QM-0971": [{ id: 359, type: "blocks", source: "id-c1", target: "id-t1" }],
+        "QM-0972": [{ id: 360, type: "blocks", source: "id-t1", target: "id-t2" }],
+      },
+    });
+
+    const { report, out } = await readDoctor(dir, script);
+    const first = report.stalls.cards.find((card) => card.ref === "QM-0971");
+    const second = report.stalls.cards.find((card) => card.ref === "QM-0972");
+    assert.equal(first.reason, "dependency_stall");
+    assert.match(first.next_action, /QM-0995\s*\(canceled\)/);
+    assert.match(first.next_action, /remove the `blocks` edge or reopen/i);
+    assert.doesNotMatch(first.next_action, /check its assignee/i);
+    assert.equal(second.reason, "dependency_stall", "stale todo unknown_stall is reclassified using dispatch roots");
+    assert.match(second.next_action, /QM-0995\s*\(canceled\)/);
+    assert.match(second.next_action, /remove the `blocks` edge or reopen/i);
+    assert.doesNotMatch(second.next_action, /check its assignee/i);
+    assert.match(out, /QM-0971\s+dependency_stall/);
+    assert.match(out, /QM-0972\s+dependency_stall/);
   });
 });
 

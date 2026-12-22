@@ -869,7 +869,19 @@ describe("the live-session console — the stall watchdog", () => {
     const tasks = {
       awaiting: [],
       in_progress: [],
-      todo: [],
+      todo: [
+        {
+          identifier: "T-49B",
+          status: "todo",
+          stall: {
+            reason: "dependency_stall",
+            since: "2025-12-31T21:00:00Z",
+            next_action: "blocked by T-1 (in_progress); wait for or drive that card",
+            blockers: [{ ref: "T-1", status: "in_progress" }],
+            paths: [],
+          },
+        },
+      ],
       in_review: [
         {
           identifier: "R-1",
@@ -911,6 +923,134 @@ describe("the live-session console — the stall watchdog", () => {
       now: () => NOW,
     });
     assert.deepEqual(result.questions, [], "none of these puts the next act on the human's desk");
+  });
+
+  it("keeps dependency_stall out of questions so landing conflicts stay visible, and explains blocked roots when candidates exist (TP-0859)", async () => {
+    const dir = tempDir();
+    const roleDir = join(dir, ".claude", "skills", "linus");
+    mkdirSync(roleDir, { recursive: true });
+    writeFileSync(join(roleDir, "SKILL.md"), "---\nname: linus\n---\n");
+    writeFileSync(
+      join(roleDir, "role.json"),
+      JSON.stringify({ schema: "meerkat-role", id: "linus", agent: "alice", lanes: ["worker"] }),
+    );
+    writeFileSync(
+      join(dir, "landing-holds.json"),
+      JSON.stringify({
+        version: 1,
+        cards: {
+          "QM-0800": {
+            identifier: "QM-0800",
+            round: 1,
+            kind: "conflict",
+            code: "WORKSPACE_MERGE_CONFLICT",
+            project_dir: "/repo/app",
+            conflicts: ["src/auth.mjs"],
+            first_at: "2025-12-31T23:00:00Z",
+            last_at: "2025-12-31T23:50:00Z",
+            count: 2,
+          },
+        },
+      }),
+    );
+
+    const allTasks = [
+      { id: "id-c1", identifier: "QM-0995", title: "Canceled root", status: "canceled" },
+      { id: "id-r1", identifier: "QM-0800", title: "Merge conflict card", status: "in_review" },
+      { id: "id-b1", identifier: "QM-0990", title: "Blocked root", status: "blocked", blocked_reason: "external" },
+      {
+        id: "id-t1",
+        identifier: "QM-0971",
+        title: "Blocked by canceled",
+        status: "todo",
+        stall: {
+          reason: "dependency_stall",
+          since: "2025-12-31T18:00:00Z",
+          next_action: "blocked by QM-0995 (canceled); remove the `blocks` edge or reopen the canceled blocker",
+          blockers: [{ ref: "QM-0995", status: "canceled" }],
+          needs_human: true,
+          paths: [],
+        },
+      },
+      {
+        id: "id-t2",
+        identifier: "QM-0972",
+        title: "Legacy unknown_stall on dependency-blocked todo",
+        status: "todo",
+        stall: {
+          reason: "unknown_stall",
+          since: "2025-12-31T18:00:00Z",
+          next_action: "nothing has dispatched this card; check its assignee ...",
+          paths: [],
+        },
+      },
+      { id: "id-t3", identifier: "QM-0973", title: "Blocked by blocked", status: "todo" },
+      { id: "id-t4", identifier: "QM-0999", title: "Dispatchable work", status: "todo" },
+    ];
+    const tasksByStatus = {
+      awaiting: [],
+      in_progress: [],
+      blocked: allTasks.filter((t) => t.status === "blocked"),
+      in_review: allTasks.filter((t) => t.status === "in_review"),
+      todo: allTasks.filter((t) => t.status === "todo"),
+    };
+    const { script } = sentinelCli(dir, {
+      allTasks,
+      tasks: tasksByStatus,
+      candidates: [{ identifier: "QM-0999", reason: "ready" }],
+      relations: {
+        "QM-0971": [{ id: 359, type: "blocks", source: "id-c1", target: "id-t1" }],
+        "QM-0972": [{ id: 360, type: "blocks", source: "id-t1", target: "id-t2" }],
+        "QM-0973": [{ id: 361, type: "blocks", source: "id-b1", target: "id-t3" }],
+      },
+      comments: {},
+    });
+
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+
+    // dependency_stall and stale dependency-blocked unknown_stall never enter questions
+    assert.equal(
+      result.questions.some((entry) => entry.ref === "QM-0971" || entry.ref === "QM-0972"),
+      false,
+      "dependency stalls must not drown out real decisions in console.questions",
+    );
+    assert.ok(
+      result.questions.some((entry) => entry.ref === "QM-0800" && entry.kind === "blocked-external"),
+      "landing conflict stays visible in questions",
+    );
+
+    // dispatch explains blocked todo cards even when candidates > 0
+    assert.equal(result.dispatch.candidates, 1);
+    assert.equal(result.dispatch.explained, true);
+    assert.deepEqual(
+      result.dispatch.roots.map((row) => [row.ref, row.status]),
+      [
+        ["QM-0990", "blocked"],
+        ["QM-0995", "canceled"],
+      ],
+    );
+
+    let out = "";
+    await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      { run: noUnits, isAlive: () => false, now: () => NOW },
+      { out: (text) => (out += text) },
+    );
+    assert.match(out, /dispatch: 1 dispatchable/);
+    assert.match(out, /QM-0995 canceled/);
+    assert.match(out, /QM-0990 blocked/);
   });
 
   it("does not repeat a card the console already lists with a richer row", async () => {

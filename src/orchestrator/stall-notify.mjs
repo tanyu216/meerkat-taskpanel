@@ -85,6 +85,17 @@ export function stallMetaValue(record) {
   const rawCount = Number(record?.count);
   const count = Number.isInteger(rawCount) && rawCount > 0 ? rawCount : null;
   const needsHuman = typeof record?.needs_human === "boolean" ? record.needs_human : null;
+  const rawBlockers = Array.isArray(record?.blockers)
+    ? record.blockers
+    : Array.isArray(record?.evidence?.blockers)
+      ? record.evidence.blockers
+      : [];
+  const blockers = rawBlockers
+    .filter((entry) => entry !== null && typeof entry === "object" && typeof entry.ref === "string" && entry.ref.trim() !== "")
+    .map((entry) => ({
+      ref: entry.ref.trim(),
+      status: typeof entry.status === "string" && entry.status.trim() !== "" ? entry.status.trim() : UNKNOWN_VALUE,
+    }));
   return JSON.stringify({
     reason: String(record?.reason ?? "unknown_stall"),
     since: typeof record?.since === "string" ? record.since : null,
@@ -94,6 +105,7 @@ export function stallMetaValue(record) {
     ...(holdCode === null ? {} : { hold_code: holdCode }),
     ...(count === null ? {} : { count }),
     ...(needsHuman === null ? {} : { needs_human: needsHuman }),
+    ...(blockers.length === 0 ? {} : { blockers }),
   });
 }
 
@@ -109,10 +121,19 @@ export function stallCommentBody(record) {
   const evidence = record?.evidence ?? {};
   const queue = String(evidence.queue ?? "none");
   const live = evidence.live_session === true ? "yes" : "no";
+  const rawBlockers = Array.isArray(record?.blockers)
+    ? record.blockers
+    : Array.isArray(evidence.blockers)
+      ? evidence.blockers
+      : [];
+  const blockerText =
+    rawBlockers.length === 0
+      ? ""
+      : ` blockers: ${rawBlockers.map((entry) => `${entry.ref ?? "?"} (${entry.status ?? UNKNOWN_VALUE})`).join(", ")}.`;
   return (
     `Stall (${record?.reason ?? "unknown_stall"}): ${identifier} has made no progress since ${since} — ` +
     `it has been ${state}${minutes === null ? "" : ` for ${minutes} minute(s)`} with no work moving it.\n\n` +
-    `Evidence: status ${state}; live session ${live}; queued work ${queue}.` +
+    `Evidence: status ${state}; live session ${live}; queued work ${queue}.${blockerText}` +
     `${list}\n` +
     `Next: ${record?.next_action ?? "inspect the card with `taskctl doctor`"}.\n\n` +
     "This notice is written once per card, round and reason; later ticks stay silent."

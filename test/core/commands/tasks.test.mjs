@@ -6154,3 +6154,199 @@ describe("commands/reports — review card verdict author gate (TP-0568)", () =>
     });
   });
 });
+
+describe("moveStatus — canceling a predecessor with open dependents (TP-0859)", () => {
+  it("records discoverable notes on open dependents and openDependents in activity while keeping canceled-predecessor withholding intact", async () => {
+    await board(async ({ commands, repos }) => {
+      const pred = commands.createTask({
+        projectId: "proj",
+        title: "Predecessor",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      const todoDep = commands.createTask({
+        projectId: "proj",
+        title: "Todo dependent",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      const activeDep = commands.createTask({
+        projectId: "proj",
+        title: "Active dependent",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.claim({ id: activeDep.id, actor: AGENT });
+      const doneDep = commands.createTask({
+        projectId: "proj",
+        title: "Finished dependent",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.claim({ id: doneDep.id, actor: AGENT });
+      commands.deliver({
+        taskId: doneDep.id,
+        to: "done",
+        report: report({ author: AGENT }),
+        actor: AGENT,
+      });
+
+      const relTodo = commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: todoDep.id,
+        actor: HUMAN,
+      });
+      const relActive = commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: activeDep.id,
+        actor: HUMAN,
+      });
+      commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: doneDep.id,
+        actor: HUMAN,
+      });
+
+      const canceled = commands.moveStatus({ id: pred.id, to: "canceled", actor: HUMAN });
+      assert.equal(canceled.status, "canceled");
+
+      // Open dependents each receive a discoverable note authored by system:Board with relation id & remediation
+      const todoComments = commands.listComments({ taskId: todoDep.id });
+      assert.equal(todoComments.length, 1);
+      assert.equal(todoComments[0].kind, "note");
+      assert.equal(todoComments[0].authorKind, "system");
+      assert.match(todoComments[0].body, /DEPENDENTS_OPEN/);
+      assert.match(todoComments[0].body, new RegExp(pred.identifier));
+      assert.match(todoComments[0].body, new RegExp(`#${relTodo.id}\\b`));
+      assert.match(todoComments[0].body, /relation remove/);
+
+      const activeComments = commands.listComments({ taskId: activeDep.id });
+      assert.equal(activeComments.length, 1);
+      assert.equal(activeComments[0].kind, "note");
+      assert.equal(activeComments[0].authorKind, "system");
+      assert.match(activeComments[0].body, new RegExp(`#${relActive.id}\\b`));
+
+      // Already-terminal dependent is not spammed
+      assert.equal(commands.listComments({ taskId: doneDep.id }).length, 0);
+
+      // The canceled card's task_moved activity records the affected open dependents
+      const activities = repos.activities.list({ taskId: pred.id, limit: 20 });
+      const moveRow = activities.find((row) => row.event === "task_moved" && row.changes?.to === "canceled");
+      assert.ok(moveRow, "task_moved activity exists");
+      assert.deepEqual(
+        moveRow.changes.openDependents.map((d) => d.identifier).sort(),
+        [todoDep.identifier, activeDep.identifier].sort(),
+      );
+
+      // Documented semantic preserved: canceled predecessor still withholds dispatch
+      const { candidates } = commands.listOrderedCandidates({
+        assignee: "agent-1",
+        includeUnassigned: true,
+      });
+      assert.equal(
+        candidates.some((c) => c.identifier === todoDep.identifier),
+        false,
+        "canceled predecessor must still withhold todo dependent from candidates",
+      );
+    });
+  });
+
+  it("keeps an awaiting dependent in awaiting (and an in_progress question unanswered) when a human cancels its predecessor (TP-0859 R2)", async () => {
+    await board(async ({ commands, repos }) => {
+      const pred = commands.createTask({
+        projectId: "proj",
+        title: "Predecessor",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      const awaitingDep = commands.createTask({
+        projectId: "proj",
+        title: "Awaiting dependent",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.claim({ id: awaitingDep.id, actor: AGENT });
+      commands.moveStatus({
+        id: awaitingDep.id,
+        to: "awaiting",
+        awaitingReason: "E3",
+        question: "Which layout should this use?",
+        actor: AGENT,
+      });
+
+      const inProgressDep = commands.createTask({
+        projectId: "proj",
+        title: "In-progress dependent with open question",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.claim({ id: inProgressDep.id, actor: AGENT });
+      commands.addComment({
+        taskId: inProgressDep.id,
+        kind: "question",
+        body: "Need confirmation before finishing?",
+        actor: AGENT,
+      });
+
+      const relAwaiting = commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: awaitingDep.id,
+        actor: HUMAN,
+      });
+      const relInProgress = commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: inProgressDep.id,
+        actor: HUMAN,
+      });
+
+      commands.moveStatus({ id: pred.id, to: "canceled", actor: HUMAN });
+
+      // 1. Awaiting dependent stays in `awaiting` — never auto-resumed by the system note
+      const afterAwaiting = repos.tasks.get(awaitingDep.id);
+      assert.equal(afterAwaiting.status, "awaiting", "human cancel must not silently resume an awaiting dependent");
+      const awaitingActivities = repos.activities.list({ taskId: awaitingDep.id, limit: 20 });
+      assert.equal(
+        awaitingActivities.some((row) => row.event === "task_resumed"),
+        false,
+        "no task_resumed activity may be emitted",
+      );
+      const awaitingComments = commands.listComments({ taskId: awaitingDep.id });
+      const awaitingNote = awaitingComments.find((c) => c.kind === "note" && /DEPENDENTS_OPEN/.test(c.body));
+      assert.ok(awaitingNote, "DEPENDENTS_OPEN note is still recorded on the awaiting dependent");
+      assert.equal(awaitingNote.authorKind, "system");
+      assert.match(awaitingNote.body, new RegExp(`#${relAwaiting.id}\\b`));
+
+      // 2. In-progress dependent keeps its question unanswered by any human
+      const ipComments = commands.listComments({ taskId: inProgressDep.id });
+      const ipNote = ipComments.find((c) => c.kind === "note" && /DEPENDENTS_OPEN/.test(c.body));
+      assert.ok(ipNote, "DEPENDENTS_OPEN note is recorded on the in_progress dependent");
+      assert.equal(ipNote.authorKind, "system");
+      assert.match(ipNote.body, new RegExp(`#${relInProgress.id}\\b`));
+      assert.equal(
+        ipComments.some((c) => c.authorKind === "human"),
+        false,
+        "system note must not masquerade as a human reply",
+      );
+    });
+  });
+
+  it("omits openDependents and writes no notes when canceling a card with no open dependents", async () => {
+    await board(async ({ commands, repos }) => {
+      const standalone = commands.createTask({
+        projectId: "proj",
+        title: "Standalone",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.moveStatus({ id: standalone.id, to: "canceled", actor: HUMAN });
+      const activities = repos.activities.list({ taskId: standalone.id, limit: 20 });
+      const moveRow = activities.find((row) => row.event === "task_moved" && row.changes?.to === "canceled");
+      assert.equal(moveRow.changes.openDependents, undefined);
+    });
+  });
+});

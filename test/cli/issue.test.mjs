@@ -2755,3 +2755,44 @@ describe("cli/issue list — the scoped read's totals (TP-0212)", () => {
     });
   });
 });
+
+describe("cli/issue move — canceling a predecessor with open dependents (TP-0859)", () => {
+  it("warns with DEPENDENTS_OPEN, returns open_dependents in JSON, and leaves a note on dependents", async () => {
+    await board(async ({ run }) => {
+      const pred = createIssue(run, ["--title", "Predecessor", "--acceptance-mode", "off"]);
+      const dep = createIssue(run, ["--title", "Dependent", "--acceptance-mode", "off"]);
+      const standalone = createIssue(run, ["--title", "Standalone", "--acceptance-mode", "off"]);
+      const rel = dataOf(
+        run(["relation", "add", pred.task.identifier, "--type", "blocks", "--target", dep.task.identifier, "--json"]),
+      );
+
+      const moved = run(["issue", "move", pred.task.identifier, "canceled", "--json"]);
+      assert.equal(moved.status, 0);
+      assert.match(moved.stderr, /warning: DEPENDENTS_OPEN:/);
+      assert.match(moved.stderr, new RegExp(dep.task.identifier));
+      const payload = dataOf(moved);
+      assert.equal(payload.status, "canceled");
+      assert.deepEqual(payload.open_dependents, [
+        {
+          id: dep.task.id,
+          identifier: dep.task.identifier,
+          status: "todo",
+          relation_id: rel.relation.id,
+        },
+      ]);
+      assert.ok(Array.isArray(payload.warnings) && payload.warnings.some((w) => /DEPENDENTS_OPEN/.test(w)));
+
+      const comments = dataOf(run(["comment", "list", dep.task.identifier, "--json"])).comments;
+      assert.equal(comments.length, 1);
+      assert.match(comments[0].body, /DEPENDENTS_OPEN/);
+
+      // Canceling a card without open dependents stays quiet
+      const clean = run(["issue", "move", standalone.task.identifier, "canceled", "--json"]);
+      assert.equal(clean.status, 0);
+      assert.doesNotMatch(clean.stderr, /DEPENDENTS_OPEN/);
+      const cleanPayload = dataOf(clean);
+      assert.equal(cleanPayload.open_dependents, undefined);
+      assert.equal(cleanPayload.warnings, undefined);
+    });
+  });
+});

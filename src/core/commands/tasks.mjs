@@ -94,7 +94,7 @@ import {
   assertReviewReady,
   currentRoundReviews,
 } from "./acceptance.mjs";
-import { actorOf } from "./context.mjs";
+import { actorOf, BOARD_ACTOR } from "./context.mjs";
 import { SETTLE_OUTCOMES } from "./tasks-input.mjs";
 import { addComment } from "./comments.mjs";
 import { resolveActorId, resolveAssignment } from "./dictionary.mjs";
@@ -1928,6 +1928,10 @@ export function moveStatus(ctx, input) {
         // slice baseline.
         meta: evolutionEpochMeta(current, input.to, reopen),
       });
+      const openDependents =
+        task.status === STATUS.CANCELED
+          ? ctx.repos.relations.listOpenDependents(task.id)
+          : [];
       ctx.repos.activities.append({
         taskId: task.id,
         actorKind: actor.kind,
@@ -1958,6 +1962,8 @@ export function moveStatus(ctx, input) {
                   ...(blockedReason === null ? {} : { blockedReason }),
                   // 0034 — the question the worker stopped on.
                   ...(questionCommentId === null ? {} : { questionCommentId }),
+                  // TP-0859 — open dependents left withheld by canceling their predecessor.
+                  ...(openDependents.length === 0 ? {} : { openDependents }),
                 }
               : {
                   from: current.status,
@@ -1968,6 +1974,25 @@ export function moveStatus(ctx, input) {
                 },
         createdAt: now,
       });
+      // TP-0859 — a canceled predecessor still withholds dispatch (documented
+      // `blocks` semantics). Leave a discoverable note on each open dependent
+      // inside the same transaction so operators see why it stopped and the
+      // exact command to resolve the dead edge. Authored as `BOARD_ACTOR`
+      // (`system:Board`) rather than the caller so a human canceling a
+      // predecessor never triggers `resumeDecision` on an `awaiting` dependent
+      // or marks an `in_progress` open question as human-answered.
+      for (const dep of openDependents) {
+        addComment(ctx, {
+          taskId: dep.id,
+          kind: COMMENT_KIND.NOTE,
+          body:
+            `DEPENDENTS_OPEN: Predecessor ${task.identifier} was canceled (blocks relation #${dep.relationId}). ` +
+            `Because a canceled predecessor still withholds dispatch, ${dep.identifier} will stay blocked until you ` +
+            `remove the edge (\`taskctl relation remove ${task.identifier} ${dep.relationId}\`), ` +
+            `reopen ${task.identifier}, or cancel ${dep.identifier}.`,
+          actor: BOARD_ACTOR,
+        });
+      }
       // A card that re-enters the work (a rework from `in_review`, an unblock)
       // starts its container too: the claim path above is not the only way into
       // `in_progress` (commands/rollup.mjs). The test is `hasChildStarted`, not

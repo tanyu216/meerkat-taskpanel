@@ -89,12 +89,15 @@ const USAGE = `Usage: taskctl console [--json] [--agent <name>] [--actor-kind <k
 One read-only cycle: supervisor status, questions waiting for a human, and
 in_review cards pending acceptance. It never writes to the board.`;
 
-// The chat's reminder scope (TP-0402). A stall earns a queue row only when a
-// person is the next actor. The loop's own recovery (`review_unapplied`),
-// another card's pending work (`blocked_dependency`, `blocked_defect`), a
-// visibility-only block (`blocked_resource`), and a wait the console already
-// represents by a richer row (`awaiting_question`, `landing_hold`,
-// `blocked_external`) stay out.
+// The chat's reminder scope (TP-0402 / TP-0859). A stall earns a queue row only
+// when a person is the next actor. The loop's own recovery (`review_unapplied`),
+// another card's pending work (`dependency_stall`, `blocked_dependency`,
+// `blocked_defect`), a visibility-only block (`blocked_resource`), and a wait
+// the console already represents by a richer row (`awaiting_question`,
+// `landing_hold`, `blocked_external`) stay out — so dependency waits never
+// drown out real human decisions or landing conflicts. `dispatch` surfaces
+// blocked roots (including `canceled`/`in_review`/`blocked`) even when other
+// cards are dispatchable.
 //
 // This is an allowlist on purpose: a new watchdog reason is silent until someone
 // decides it warrants waking a person. `taskctl doctor` still reports every
@@ -409,6 +412,9 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     ...questions.map((row) => row.ref),
     ...pendingAcceptance.map((row) => row.ref),
   ]);
+  const dependencyBlockedRefs = new Set(
+    (Array.isArray(dispatch.blocked) ? dispatch.blocked : []).map((row) => row.ref),
+  );
   for (const task of [
     ...awaiting.tasks,
     ...inProgress.tasks,
@@ -419,6 +425,15 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     const stall = task?.stall;
     if (stall === null || stall === undefined) continue;
     if (!HUMAN_STALL_REASONS.has(String(stall.reason ?? ""))) continue;
+    // TP-0859: a stale `unknown_stall` on a `todo` card already proven blocked
+    // by a dependency is noise — `dispatch` surfaces its roots instead.
+    if (
+      stall.reason === "unknown_stall" &&
+      task.status === STATUS_TODO &&
+      dependencyBlockedRefs.has(task.identifier)
+    ) {
+      continue;
+    }
     if (listedRefs.has(task.identifier)) continue;
     listedRefs.add(task.identifier);
     questions.push({
@@ -486,31 +501,64 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
   };
 }
 
+/** Order roots so non-waiting roots (`canceled`, `blocked`, `awaiting`, `in_review`) surface first. */
+function rootDisplayPriority(status) {
+  if (status === STATUS_CANCELED) return 0;
+  if (status === STATUS_BLOCKED) return 1;
+  if (status === STATUS_AWAITING) return 2;
+  if (status === STATUS_IN_REVIEW) return 3;
+  if (status === STATUS_BACKLOG) return 4;
+  if (status === null || status === undefined || status === "") return 5;
+  return 6;
+}
+
+function formatDispatchRoots(roots) {
+  return [...roots]
+    .sort(
+      (left, right) =>
+        rootDisplayPriority(left.status) - rootDisplayPriority(right.status) ||
+        String(left.ref ?? left.id ?? "").localeCompare(String(right.ref ?? right.id ?? "")),
+    )
+    .map((root) => `${root.ref ?? root.id ?? "?"} ${root.status ?? UNKNOWN_VALUE}`)
+    .join(", ");
+}
+
 /**
- * One line for "why is nothing dispatchable", roots named with their status.
+ * One line for dispatchability and open dependency roots.
  *
- * A board with dispatchable work says how much; the zero case names the cards a
- * human has to move, which is the question `poll: 0 action(s)` left open.
+ * Names the candidate count and, whenever any `todo` card is held by an open
+ * dependency (even when other cards are dispatchable), names the root cards
+ * with their status — prioritizing non-waiting roots like `canceled`, `blocked`
+ * and `in_review`.
  */
 function dispatchLine(dispatch) {
   if (dispatch.checked !== true) {
     return `dispatch: not checked${dispatch.reason === null ? "" : ` (${dispatch.reason})`}`;
   }
+  const inactive = Array.isArray(dispatch.inactive_projects) ? dispatch.inactive_projects : [];
+  const roots = Array.isArray(dispatch.roots) ? dispatch.roots : [];
+  const blocked = Array.isArray(dispatch.blocked) ? dispatch.blocked : [];
   if (dispatch.candidates > 0) {
+    if (roots.length > 0) {
+      return (
+        `dispatch: ${dispatch.candidates} dispatchable (${dispatch.todo} todo card(s)) — ` +
+        `${blocked.length} blocked by ${formatDispatchRoots(roots)}`
+      );
+    }
+    if (inactive.length > 0) {
+      const list = inactive.map((p) => `${p.id} (${p.status}, ${p.todo})`).join(", ");
+      return `dispatch: ${dispatch.candidates} dispatchable (${dispatch.todo} todo card(s)) — inactive project(s): ${list}`;
+    }
     return `dispatch: ${dispatch.candidates} dispatchable (${dispatch.todo} todo card(s))`;
   }
-  const inactive = Array.isArray(dispatch.inactive_projects) ? dispatch.inactive_projects : [];
-  if (dispatch.roots.length === 0) {
+  if (roots.length === 0) {
     if (inactive.length > 0) {
       const list = inactive.map((p) => `${p.id} (${p.status}, ${p.todo})`).join(", ");
       return `dispatch: 0 dispatchable (${dispatch.todo} todo card(s)) — inactive project(s): ${list}`;
     }
     return `dispatch: 0 dispatchable (${dispatch.todo} todo card(s)) — no open dependency; the gate is elsewhere`;
   }
-  const roots = dispatch.roots
-    .map((root) => `${root.ref ?? root.id ?? "?"} ${root.status ?? UNKNOWN_VALUE}`)
-    .join(", ");
-  return `dispatch: 0 dispatchable (${dispatch.todo} todo card(s)) — held by ${roots}`;
+  return `dispatch: 0 dispatchable (${dispatch.todo} todo card(s)) — held by ${formatDispatchRoots(roots)}`;
 }
 
 /**
