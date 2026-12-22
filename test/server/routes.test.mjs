@@ -1704,6 +1704,7 @@ describe("server/routes — blocked_reason over HTTP (0016)", () => {
       "defect",
       "external",
       "resource",
+      "worker_no_delivery",
       "unknown",
     ]);
     assert.equal(columnOf(REF), null, "a refused move wrote nothing");

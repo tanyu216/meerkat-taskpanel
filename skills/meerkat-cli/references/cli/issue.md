@@ -140,9 +140,9 @@ security/data safety · `E5` architecture/implementation. Exits and resume rules
 taskctl issue move PROJ-0007 blocked --blocked-reason dependency
 ```
 
-`--blocked-reason` is optional (unset reads as `clarify`) and accepts only the eight literals
+`--blocked-reason` is optional (unset reads as `clarify`) and accepts only the nine literals
 (`clarify`, `decision`, `dependency`, `out_of_bounds`, `defect`, `external`, `resource`,
-`unknown`; `VALIDATION_FAILED` otherwise). Cleared on exit. Full table:
+`worker_no_delivery`, `unknown`; `VALIDATION_FAILED` otherwise). Cleared on exit. Full table:
 [`schema/blocked-reason.md`](../schema/blocked-reason.md#blocked_reason--what-a-blocked-card-is-waiting-for).
 
 ## Review cards — the declared fields

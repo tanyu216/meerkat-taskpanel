@@ -113,7 +113,7 @@ import {
 } from "./orphan-recovery.mjs";
 import { detectOrphanedChildren } from "./process-reaper.mjs";
 import { readCards, readJsonFile } from "./queue.mjs";
-import { isProcessAlive, readPeerMarker } from "./runtime.mjs";
+import { inspectLiveWorkers, isProcessAlive, readPeerMarker } from "./runtime.mjs";
 import { readWorkerSessions, workerRecordIsRunning } from "./worker-session.mjs";
 import { probeSupervisor } from "./status.mjs";
 import {
@@ -1900,9 +1900,17 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       const managedPids = Array.isArray(sessionsRead.value?.managedPids)
         ? sessionsRead.value.managedPids
         : (supervisor?.pool?.managedPids ?? []);
+      const retiredTokens = Array.isArray(sessionsRead.value?.retiredTokens)
+        ? sessionsRead.value.retiredTokens
+        : [];
+      const activeTokens = Array.isArray(sessionsRead.value?.activeTokens)
+        ? sessionsRead.value.activeTokens
+        : [];
       const detected = detectOrphanedChildren({
         projects,
         managedPids,
+        retiredTokens,
+        activeTokens,
         poolPid: supervisor?.pool?.poolPid ?? null,
         poolLive: supervisor?.pool?.live === true,
         runningSessions: workers.running,
@@ -1910,6 +1918,12 @@ export function doctorReport(opts, env = process.env, deps = {}) {
         startToken: typeof deps.startToken === "function" ? deps.startToken : undefined,
         listChildren:
           typeof deps.listChildProcesses === "function" ? deps.listChildProcesses : undefined,
+        listProcessTable:
+          typeof deps.listProcessTable === "function" ? deps.listProcessTable : undefined,
+        findEnvTokenProcesses:
+          typeof deps.findEnvTokenProcesses === "function" ? deps.findEnvTokenProcesses : undefined,
+        readProcessInfo:
+          typeof deps.readProcessInfo === "function" ? deps.readProcessInfo : undefined,
         nowMs,
       });
       return { ...detected, error: null };
@@ -1919,11 +1933,57 @@ export function doctorReport(opts, env = process.env, deps = {}) {
         total: 0,
         leaked: [],
         untracked: [],
+        descendants: [],
         excess: [],
         live_children: 0,
         running_sessions: workers.running,
         excess_children: 0,
         leaked_processes: 0,
+        error: error.message,
+      };
+    }
+  })();
+
+  // 8d. Live workers whose heartbeat exceeded HEARTBEAT_FRESH_MS (TP-0854 A5):
+  // worker OS liveness stays distinct from heartbeat freshness so a slow but
+  // alive worker is still counted live while heartbeat staleness is surfaced
+  // under its own `stale_heartbeat` metric.
+  const staleHeartbeat = (() => {
+    try {
+      const sessionsRead = readJsonFile(join(stateDir, QUEUE_FILES.sessions), null);
+      const boardHeartbeats = new Map();
+      if (board.error === null) {
+        for (const task of tasks) {
+          if (String(task?.status ?? "") !== STATUS_IN_PROGRESS) continue;
+          const ref = typeof task?.identifier === "string" ? task.identifier.trim() : "";
+          if (ref === "") continue;
+          boardHeartbeats.set(ref, {
+            heartbeatAt: typeof task.heartbeat_at === "string" ? task.heartbeat_at : null,
+            startedAt: typeof task.claimed_at === "string" ? task.claimed_at : null,
+          });
+        }
+      }
+      const checked = inspectLiveWorkers(sessionsRead.value, {
+        isAlive: typeof deps.isAlive === "function" ? deps.isAlive : isProcessAlive,
+        startToken: typeof deps.startToken === "function" ? deps.startToken : undefined,
+        now,
+        heartbeatFreshMs: HEARTBEAT_FRESH_MS,
+        boardHeartbeats: boardHeartbeats.size > 0 ? boardHeartbeats : null,
+      });
+      return {
+        total: checked.stale_heartbeat,
+        live_workers: checked.live,
+        threshold_ms: checked.threshold_ms,
+        workers: checked.stale_workers,
+        error: null,
+      };
+    } catch (error) {
+      errors.push(`stale_heartbeat: ${error.message}`);
+      return {
+        total: 0,
+        live_workers: 0,
+        threshold_ms: HEARTBEAT_FRESH_MS,
+        workers: [],
         error: error.message,
       };
     }
@@ -2021,6 +2081,9 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   if (orphanedChildren.excess_children > 0) {
     attentionReasons.push(`excess_children: ${orphanedChildren.excess_children}`);
   }
+  if (staleHeartbeat.total > 0) {
+    attentionReasons.push(`stale_heartbeat: ${staleHeartbeat.total}`);
+  }
   if (cycles.needs_human > 0) {
     attentionReasons.push(`cycles: ${cycles.needs_human} need a human`);
   }
@@ -2113,6 +2176,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     landing_blocked: landingBlocked,
     workspaces,
     workers,
+    stale_heartbeat: staleHeartbeat,
     orphaned_children: orphanedChildren,
     orphan_recovery: orphanRecovery,
     errors,
@@ -2206,6 +2270,18 @@ function humanReport(report) {
         ? ` (blocked ${report.workers.blocked.length}, stale ${report.workers.stale.length})`
         : ""),
   );
+  if ((report.stale_heartbeat?.total ?? 0) > 0) {
+    lines.push(
+      `stale-hb    ${report.stale_heartbeat.total} live worker(s) with heartbeat > ${minutes(report.stale_heartbeat.threshold_ms)} ` +
+        `(live ${report.stale_heartbeat.live_workers})`,
+    );
+    for (const worker of report.stale_heartbeat.workers) {
+      const age = worker.age_ms === null ? "?" : minutes(worker.age_ms);
+      lines.push(
+        `  pid ${worker.pid}  ${worker.card ?? worker.key}  ${worker.reason}  ${age} > ${minutes(worker.threshold_ms)}`,
+      );
+    }
+  }
   const leakedProcesses = Number(report.orphaned_children?.leaked_processes ?? 0);
   if (
     report.supervisor?.pool?.live === true ||
@@ -2233,9 +2309,13 @@ function humanReport(report) {
     }
   }
   if ((report.orphaned_children?.total ?? 0) > 0) {
+    const descList = Array.isArray(report.orphaned_children?.descendants)
+      ? report.orphaned_children.descendants
+      : [];
     lines.push(
       `orphans     ${report.orphaned_children.total} orphaned/leaked child process(es) ` +
-        `(leaked ${report.orphaned_children.leaked.length}, untracked ${report.orphaned_children.untracked.length})`,
+        `(leaked ${report.orphaned_children.leaked.length}, untracked ${report.orphaned_children.untracked.length}` +
+        `${descList.length > 0 ? `, descendants ${descList.length}` : ""})`,
     );
     for (const item of report.orphaned_children.leaked) {
       const age = item.age_ms === null ? "?" : minutes(item.age_ms);
@@ -2244,8 +2324,17 @@ function humanReport(report) {
       );
     }
     for (const item of report.orphaned_children.untracked) {
+      const procName = item.process_name ? `  ${item.process_name}` : "";
+      const started = item.started_at ? `  started ${item.started_at}` : "";
       lines.push(
-        `  pid ${item.pid}  untracked  ppid ${item.ppid}  ${oneLine(item.command)}`.trimEnd(),
+        `  pid ${item.pid}  untracked  ppid ${item.ppid}${procName}${started}  ${oneLine(item.command)}`.trimEnd(),
+      );
+    }
+    for (const item of descList) {
+      const procName = item.process_name ?? UNKNOWN_VALUE;
+      const started = item.started_at ?? item.pid_start ?? UNKNOWN_VALUE;
+      lines.push(
+        `  pid ${item.pid}  descendant  ${procName}  started ${started}  ${oneLine(item.command ?? "")}`.trimEnd(),
       );
     }
   }

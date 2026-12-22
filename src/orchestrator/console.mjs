@@ -104,6 +104,7 @@ const HUMAN_STALL_REASONS = new Set([
   "blocked_clarify",
   "blocked_decision",
   "blocked_out_of_bounds",
+  "blocked_worker_no_delivery",
   "blocked_unknown",
 ]);
 

@@ -417,6 +417,29 @@ describe("blocked_clarification", () => {
     assert.equal(blockedReasonOf({ meta: {} }), null);
     assert.equal(blockedReasonOf({}), null);
   });
+
+  it("branches blocked_clarification action text by blocked_reason and gives worker_no_delivery a real threshold (TP-0854)", () => {
+    const noDelivery = plan([
+      card({ status: "blocked", blocked_reason: "worker_no_delivery", blocked_at: ago(116) }),
+    ]);
+    assert.equal(noDelivery.alerts.length, 1);
+    const alert = noDelivery.alerts[0];
+    assert.equal(alert.blocked_reason, "worker_no_delivery");
+    assert.equal(alert.threshold_min, 120, "worker_no_delivery uses the real blocked_clarification SLA threshold, not null");
+    assert.match(alert.action, /last assistant message/i);
+    assert.match(alert.action, /resume or release/i);
+
+    const decision = plan([
+      card({ status: "blocked", blocked_reason: "decision", blocked_at: ago(116) }),
+    ]);
+    assert.match(decision.alerts[0].action, /decision/i);
+    assert.notEqual(decision.alerts[0].action, alert.action);
+
+    const clarify = plan([
+      card({ status: "blocked", blocked_reason: "clarify", blocked_at: ago(116) }),
+    ]);
+    assert.notEqual(clarify.alerts[0].action, alert.action);
+  });
 });
 
 describe("the releasability hint (§7.4) — a hint, never an action", () => {

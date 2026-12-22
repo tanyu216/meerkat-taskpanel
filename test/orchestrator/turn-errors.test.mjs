@@ -14,6 +14,7 @@ import {
   FAILURE_REASON,
   RETRYABLE_FAILURE_REASONS,
   classifyTurnError,
+  holdPolicyForFailureReason,
   isRetryableFailureReason,
   isTransientTurnError,
 } from "../../src/orchestrator/turn-errors.mjs";
@@ -221,5 +222,17 @@ describe("turn errors — transient or real (existing contract)", () => {
       assert.equal(isRetryableFailureReason(reason), true);
       assert.equal(isTransientTurnError(sample), false);
     }
+  });
+
+  it("maps agent_no_delivery to dedicated worker_no_delivery blocked_reason and WORKER_NO_DELIVERY hold_code (TP-0854)", () => {
+    const noDelivery = holdPolicyForFailureReason(FAILURE_REASON.AGENT_NO_DELIVERY);
+    assert.equal(noDelivery.blockedReason, "worker_no_delivery");
+    assert.notEqual(noDelivery.blockedReason, "resource");
+    assert.equal(noDelivery.holdCode, "WORKER_NO_DELIVERY");
+    assert.notEqual(noDelivery.holdCode, "HANDOFF_FAILED");
+
+    const infra = holdPolicyForFailureReason(FAILURE_REASON.SESSION_DIED);
+    assert.equal(infra.blockedReason, "resource");
+    assert.equal(infra.holdCode, "HANDOFF_FAILED");
   });
 });

@@ -22,6 +22,9 @@
  * Node builtins only; no I/O.
  */
 
+import { BLOCKED_REASON } from "../foundation/board-vocabulary.mjs";
+import { DISPATCH_REJECT_REASON } from "../foundation/loop-state.mjs";
+
 /** The stable failure reasons a turn failure can carry. */
 export const FAILURE_REASON = Object.freeze({
   /** The child exited cleanly (code 0, no signal) after an interrupt — a crash, not a delivery failure. */
@@ -58,6 +61,30 @@ export const RETRYABLE_FAILURE_REASONS = Object.freeze(
     FAILURE_REASON.TURN_IN_FLIGHT,
   ]),
 );
+
+/**
+ * Map a turn `failure_reason` to the board hold classification (`blockedReason`
+ * + `holdCode`) used when the loop parks a card (TP-0854).
+ *
+ * `agent_no_delivery` gets its own `worker_no_delivery` blocked reason and
+ * `WORKER_NO_DELIVERY` hold code rather than mislabeling a non-delivering turn
+ * as a `resource` / `HANDOFF_FAILED` infrastructure failure.
+ *
+ * @param {string} reason a `FAILURE_REASON` value
+ * @returns {{blockedReason: string, holdCode: string}}
+ */
+export function holdPolicyForFailureReason(reason) {
+  if (reason === FAILURE_REASON.AGENT_NO_DELIVERY) {
+    return {
+      blockedReason: BLOCKED_REASON.WORKER_NO_DELIVERY,
+      holdCode: DISPATCH_REJECT_REASON.WORKER_NO_DELIVERY,
+    };
+  }
+  return {
+    blockedReason: BLOCKED_REASON.RESOURCE,
+    holdCode: "HANDOFF_FAILED",
+  };
+}
 
 /** @param {string} reason a `classifyTurnError` result @returns {boolean} */
 export function isRetryableFailureReason(reason) {

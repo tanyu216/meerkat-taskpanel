@@ -122,6 +122,18 @@ export function deliveryHoldBody(record) {
       "It will not be retried automatically. Fix the cause, then move this card back to `todo` or `in_progress`.",
     ].join("\n");
   }
+  if (record.hold.code === DISPATCH_REJECT_REASON.WORKER_NO_DELIVERY) {
+    if (typeof record.report === "string" && record.report.trim() !== "") {
+      return record.report;
+    }
+    return [
+      `The worker turn ended without delivering or asking (\`agent_no_delivery\`).`,
+      "",
+      String(record.error ?? "").slice(0, 500),
+      "",
+      "Inspect the last assistant message and background-task status, then move this card back to `todo` (or `in_progress`) to release or resume.",
+    ].join("\n");
+  }
   return null;
 }
 

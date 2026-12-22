@@ -776,7 +776,12 @@ function blockedDetection(card, trail, context) {
   // what this function is already holding.
   let releasable = false;
   let releasableBasis = null;
-  if (reason === null || reason === BLOCKED_REASON.CLARIFY || reason === BLOCKED_REASON.DECISION) {
+  if (
+    reason === null ||
+    reason === BLOCKED_REASON.CLARIFY ||
+    reason === BLOCKED_REASON.DECISION ||
+    reason === BLOCKED_REASON.WORKER_NO_DELIVERY
+  ) {
     if (blockedAt !== null && trailAnsweredAfter(trail, blockedAt, context.leaderId ?? null)) {
       releasable = true;
       releasableBasis = "clarification_trail_after_block";
@@ -799,6 +804,17 @@ function blockedDetection(card, trail, context) {
   // they get visibility without a due point rather than an invented limit.
   const noThreshold = visibilityOnly || origin.kind === "unverifiable";
   const openPredicate = origin.kind === "unverifiable" ? "unverifiable" : "blocked";
+  const action = visibilityOnly
+    ? `${spec.action} — blocked on ${reason}; no contract limit applies, visibility only`
+    : reason === BLOCKED_REASON.WORKER_NO_DELIVERY
+      ? "worker turn ended without delivering or asking — read the last assistant message on the card, check for pending background work, and decide whether to resume or release"
+      : reason === BLOCKED_REASON.DECISION
+        ? "decision hold — record the decision on the card trail and release or move it out of blocked"
+        : reason === BLOCKED_REASON.OUT_OF_BOUNDS
+          ? "out_of_bounds — reassign or handle manually, then release the card"
+          : reason === BLOCKED_REASON.DEFECT
+            ? "blocked on defect — land or link the defect fix card, then release this card"
+            : spec.action;
   return {
     row: "blocked_clarification",
     origin,
@@ -809,9 +825,7 @@ function blockedDetection(card, trail, context) {
     releasableBasis,
     blockedReason: reason,
     openPredicate,
-    action: visibilityOnly
-      ? `${spec.action} — blocked on ${reason}; no contract limit applies, visibility only`
-      : spec.action,
+    action,
     evidence: evidenceOf(card, noThreshold ? null : spec.thresholdRef, openPredicate),
   };
 }

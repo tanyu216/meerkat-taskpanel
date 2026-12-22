@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { SESSION_TOKEN_ENV } from "../../src/foundation/constants.mjs";
+import { createClaudePool } from "../../src/orchestrator/actor-kinds/claude.mjs";
+import { terminateChildProcess } from "../../src/orchestrator/kind-session.mjs";
 import {
   detectOrphanedChildren,
   extractEnvValueFromNullDelimited,
@@ -695,5 +697,316 @@ describe("orchestrator/process-reaper — TP-0850 fail-closed session-token env 
     assert.equal(await waitUntil(() => !isPidAlive(retiredChild.pid), 2_000), true, "retired-token process must exit");
     assert.equal(isPidAlive(activeChild.pid), true, "active-token process must stay alive");
     assert.equal(isPidAlive(unrelatedChild.pid), true, "unrelated no-token process must stay alive");
+  });
+
+  it("detectOrphanedChildren covers non-claude descendants via ppid tree and retired session tokens with process_name and started_at (TP-0854 A4)", () => {
+    const retiredTok = "aaaa1111-2222-4333-8444-555555555555";
+    const activeTok = "bbbb1111-2222-4333-8444-555555555555";
+    const startedA = "2026-12-22T08:10:00.000Z";
+    const startedB = "2026-12-22T08:12:00.000Z";
+
+    const detected = detectOrphanedChildren({
+      poolPid: 4000,
+      poolLive: true,
+      projects: {
+        "worker:TP-854:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "TP-854",
+          pid: 5100,
+          pidStart: "Mon Dec 22 08:05:00 2026",
+          leaked: true,
+          leakedAt: "2026-12-22T08:20:00.000Z",
+          closedAt: "2026-12-22T08:20:00.000Z",
+        },
+        "worker:TP-999:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "TP-999",
+          pid: 5200,
+          pidStart: "Mon Dec 22 08:15:00 2026",
+          status: "running",
+          closedAt: null,
+        },
+      },
+      retiredTokens: [
+        { token: retiredTok, key: "worker:TP-854:r1", card: "TP-854", pid: 5100 },
+      ],
+      activeTokens: [activeTok],
+      isAlive: (pid) => [4000, 5100, 5101, 5102, 5200, 5201].includes(pid),
+      startToken: (pid) => {
+        if (pid === 5100) return "Mon Dec 22 08:05:00 2026";
+        if (pid === 5101) return startedA;
+        if (pid === 5102) return startedB;
+        if (pid === 5200) return "Mon Dec 22 08:15:00 2026";
+        return null;
+      },
+      listChildren: (ppid) =>
+        ppid === 4000
+          ? [{ pid: 5200, ppid: 4000, command: "claude -p --input-format stream-json --output-format stream-json" }]
+          : [],
+      listProcessTable: () => [
+        { pid: 1, ppid: 0, pgid: 1, pidStart: null, command: "/sbin/launchd" },
+        { pid: 5100, ppid: 4000, pgid: 5100, pidStart: "Mon Dec 22 08:05:00 2026", command: "claude -p --input-format stream-json --output-format stream-json" },
+        // Non-claude child under leaked claude PID 5100 (found via ppid_tree)
+        { pid: 5101, ppid: 5100, pgid: 5101, pidStart: startedA, command: "/usr/bin/pytest -q tests/" },
+        // Double-forked non-claude descendant reparented to PID 1 (found via session_token)
+        { pid: 5102, ppid: 1, pgid: 5102, pidStart: startedB, command: "/usr/local/bin/docker buildx build ." },
+        // Active session's own child — must NOT be flagged
+        { pid: 5200, ppid: 4000, pgid: 5200, pidStart: "Mon Dec 22 08:15:00 2026", command: "claude -p --input-format stream-json --output-format stream-json" },
+        { pid: 5201, ppid: 5200, pgid: 5200, pidStart: startedB, command: "/usr/bin/node build.mjs" },
+      ],
+      readProcessEnv: (pid) => {
+        if (pid === 5102) return retiredTok;
+        if (pid === 5201) return activeTok;
+        return null;
+      },
+    });
+
+    assert.equal(detected.leaked.length, 1);
+    assert.equal(detected.untracked.length, 0);
+    assert.equal(detected.descendants.length, 2, "must cover both ppid-tree and reparented session-token non-claude descendants");
+    assert.equal(detected.total, 3, "total includes leaked + descendants");
+    assert.equal(detected.leaked_processes, 3);
+
+    const byPid = new Map(detected.descendants.map((d) => [d.pid, d]));
+    const pytestDesc = byPid.get(5101);
+    assert.ok(pytestDesc);
+    assert.equal(pytestDesc.proof, "ppid_tree");
+    assert.equal(pytestDesc.process_name, "pytest");
+    assert.equal(pytestDesc.started_at, startedA);
+    assert.equal(pytestDesc.card, "TP-854");
+
+    const dockerDesc = byPid.get(5102);
+    assert.ok(dockerDesc);
+    assert.equal(dockerDesc.proof, "session_token");
+    assert.equal(dockerDesc.process_name, "docker");
+    assert.equal(dockerDesc.started_at, startedB);
+    assert.equal(dockerDesc.card, "TP-854");
+  });
+
+  it("closing a claude session reaps both process-group children and detached (setsid/reparented) descendants without leftovers (TP-0854 A4)", async (t) => {
+    if (process.platform === "win32") {
+      t.skip("POSIX process-group/session-token reaping is not supported on win32");
+      return;
+    }
+    const dir = mkdtempSync(join(tmpdir(), "tp-claude-close-reap-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+    const sameGroupPidFile = join(dir, "same-group.pid");
+    const detachedPidFile = join(dir, "detached.pid");
+    const sleeperScript = join(dir, "stubborn-worker.mjs");
+    const fakeClaudeScript = join(dir, "fake-claude.mjs");
+
+    writeFileSync(
+      sleeperScript,
+      [
+        'import { writeFileSync } from "node:fs";',
+        'process.on("SIGTERM", () => {});',
+        "writeFileSync(process.argv[2], String(process.pid));",
+        "setInterval(() => {}, 1000);",
+      ].join("\n"),
+    );
+    writeFileSync(
+      fakeClaudeScript,
+      [
+        "#!/usr/bin/env node",
+        'import { spawn } from "node:child_process";',
+        'import { createInterface } from "node:readline";',
+        // Spawn a same-group child AND a detached/setsid grandchild (inheriting MEERKAT_SESSION_TOKEN)
+        `spawn(process.execPath, [${JSON.stringify(sleeperScript)}, ${JSON.stringify(sameGroupPidFile)}], { stdio: "ignore" });`,
+        `const detached = spawn(process.execPath, [${JSON.stringify(sleeperScript)}, ${JSON.stringify(detachedPidFile)}], { detached: true, stdio: "ignore" });`,
+        "detached.unref();",
+        // Emit a valid claude stream-json result on each turn, then exit cleanly on stdin EOF
+        // while both descendants stay alive and ignore SIGTERM!
+        "const rl = createInterface({ input: process.stdin });",
+        "rl.on('line', () => {",
+        "  process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'sid-reap-1' }) + '\\n');",
+        "  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', session_id: 'sid-reap-1', result: 'ok' }) + '\\n');",
+        "});",
+        "rl.on('close', () => process.exit(0));",
+      ].join("\n"),
+    );
+    chmodSync(fakeClaudeScript, 0o755);
+
+    const pool = createClaudePool({
+      bin: fakeClaudeScript,
+      opts: {
+        closeStdinGraceMs: 120,
+        closeTermGraceMs: 120,
+        closeKillGraceMs: 1_500,
+      },
+    });
+    const session = pool.openSession({ cwd: dir, label: "tp-0854-close-test" });
+    let samePid = null;
+    let detachedPid = null;
+    t.after(() => {
+      for (const pid of [session.pid, samePid, detachedPid]) {
+        if (!Number.isInteger(pid) || pid <= 1) continue;
+        try { process.kill(-pid, "SIGKILL"); } catch {}
+        try { process.kill(pid, "SIGKILL"); } catch {}
+      }
+    });
+
+    const res = await session.send("run background task");
+    assert.equal(res.ok, true);
+
+    const readPid = (file) => {
+      try {
+        const raw = readFileSync(file, "utf8").trim();
+        return /^\d+$/.test(raw) ? Number(raw) : null;
+      } catch {
+        return null;
+      }
+    };
+    const started = await waitUntil(() => {
+      samePid = readPid(sameGroupPidFile);
+      detachedPid = readPid(detachedPidFile);
+      return Number.isInteger(samePid) && isPidAlive(samePid) && Number.isInteger(detachedPid) && isPidAlive(detachedPid);
+    }, 4_000);
+    assert.equal(started, true, "both same-group and detached descendants should be alive before close()");
+
+    await session.close();
+
+    assert.equal(
+      await waitUntil(() => !isPidAlive(samePid) && !isPidAlive(detachedPid), 2_000),
+      true,
+      "session.close() must reap both process-group child and detached grandchild leaving zero survivors",
+    );
+  });
+
+  it("findProcessesByEnvTokens(includeDetails: true) on darwin NEVER leaks ps eww environment secrets into command or processName (TP-0854 R2 Security)", async (t) => {
+    const retiredTok = "cafe1111-2222-4333-8444-555555555555";
+    const apiSecret = "sk-ant-FAKE-SECRET-123456";
+    const boardSecret = "tok-FAKE-BOARD-SECRET";
+
+    // 1. Mocked darwin path: ps eww carries secrets, clean ps -o command= -p <pid> returns argv only.
+    const psCalls = [];
+    const mocked = findProcessesByEnvTokens([retiredTok], {
+      platform: "darwin",
+      includeDetails: true,
+      execFileSync: (cmd, args) => {
+        psCalls.push([cmd, args]);
+        if (args.includes("eww")) {
+          return [
+            `1 0 1 /sbin/launchd`,
+            `72001 1 72001 /usr/local/bin/node worker.mjs ANTHROPIC_API_KEY=${apiSecret} TASKD_TOKEN=${boardSecret} ${SESSION_TOKEN_ENV}=${retiredTok}`,
+            `72002 1 72002 /usr/local/bin/docker buildx build . ANTHROPIC_API_KEY=${apiSecret} ${SESSION_TOKEN_ENV}=${retiredTok}`,
+          ].join("\n");
+        }
+        assert.equal(args.includes("eww"), false, "detail lookup must never pass 'e' flag to ps");
+        if (args.includes("72001")) return "/usr/local/bin/node worker.mjs\n";
+        // Simulate clean ps failing for 72002: must fail closed to command=null without leaking env.
+        throw new Error("ps failed");
+      },
+      startToken: (pid) => `Mon Dec 22 08:10:00 2026`,
+    });
+    assert.equal(mocked.length, 2);
+    const hit1 = mocked.find((m) => m.pid === 72001);
+    const hit2 = mocked.find((m) => m.pid === 72002);
+    assert.equal(hit1.command, "/usr/local/bin/node worker.mjs");
+    assert.equal(hit1.processName, "node");
+    assert.equal(hit2.command, null, "failed clean ps lookup must fail closed to null rather than slicing ps eww");
+    assert.equal(hit2.processName, "docker");
+    for (const hit of mocked) {
+      const serialized = JSON.stringify(hit);
+      assert.equal(serialized.includes(apiSecret), false, "API key secret must never appear in details");
+      assert.equal(serialized.includes(boardSecret), false, "board token secret must never appear in details");
+      assert.equal(serialized.includes("ANTHROPIC_API_KEY"), false);
+      assert.equal(serialized.includes("TASKD_TOKEN"), false);
+    }
+
+    // 2. Live macOS verification against a real detached child carrying env secrets.
+    if (process.platform !== "darwin") return;
+    const liveTok = "babe1111-2222-4333-8444-555555555555";
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 5000)"], {
+      detached: true,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        ANTHROPIC_API_KEY: apiSecret,
+        TASKD_TOKEN: boardSecret,
+        [SESSION_TOKEN_ENV]: liveTok,
+      },
+    });
+    child.unref();
+    t.after(() => {
+      try { process.kill(-child.pid, "SIGKILL"); } catch {}
+      try { process.kill(child.pid, "SIGKILL"); } catch {}
+    });
+    assert.equal(await waitUntil(() => isPidAlive(child.pid), 2_000), true);
+
+    const liveHits = findProcessesByEnvTokens([liveTok], { includeDetails: true });
+    const liveHit = liveHits.find((m) => m.pid === child.pid);
+    assert.ok(liveHit, "real macOS child carrying retired token should be matched");
+    assert.equal(liveHit.processName, "node");
+    assert.ok(typeof liveHit.command === "string" && liveHit.command.includes("setInterval"));
+    assert.equal(liveHit.command.includes(apiSecret), false, "live darwin command must not contain ANTHROPIC_API_KEY value");
+    assert.equal(liveHit.command.includes(boardSecret), false, "live darwin command must not contain TASKD_TOKEN value");
+    assert.equal(liveHit.command.includes("ANTHROPIC_API_KEY"), false);
+    assert.equal(liveHit.command.includes("TASKD_TOKEN"), false);
+    assert.equal(liveHit.command.includes(SESSION_TOKEN_ENV), false);
+  });
+
+  it("terminateChildProcess does NOT short-circuit after SIGTERM when refreshDescendants discovers a newly spawned descendant (TP-0854 R2)", async () => {
+    if (process.platform === "win32") return;
+    const tok = "f00d1111-2222-4333-8444-555555555555";
+    let mainExited = false;
+    let descSpawned = false;
+    let descAlive = true;
+    const sent = [];
+
+    const proc = {
+      pid: 75000,
+      detached: true,
+      sessionToken: tok,
+      get exited() { return mainExited; },
+      get groupAlive() { return false; },
+      sigtermSent: false,
+      sigkillSent: false,
+      markTerminating() {},
+      endStdin() {},
+      kill(sig) {
+        sent.push({ target: proc.pid, sig });
+        if (sig === "SIGTERM") {
+          proc.sigtermSent = true;
+          // Main process exits cleanly on SIGTERM, right after spawning a detached descendant!
+          mainExited = true;
+          descSpawned = true;
+        }
+        if (sig === "SIGKILL") {
+          proc.sigkillSent = true;
+        }
+      },
+    };
+
+    const res = await terminateChildProcess(proc, {
+      label: "tp-0854-sigterm-desc",
+      skipEndStdin: true,
+      termGraceMs: 40,
+      killGraceMs: 100,
+      listDescendants: () => [],
+      findProcessesByEnvTokens: () =>
+        descSpawned
+          ? [{ pid: 75001, ppid: 1, pgid: 75001, pidStart: "tok-75001", token: tok }]
+          : [],
+      isAlive: (pid) => pid === 75001 && descAlive,
+      isGroupAlive: () => false,
+      startToken: (pid) => (pid === 75001 ? "tok-75001" : null),
+      killProcess: (target, sig) => {
+        sent.push({ target, sig });
+        if (target === -75001 && sig === "SIGKILL") {
+          descAlive = false;
+        }
+      },
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.method, "sigkill", "must escalate to SIGKILL instead of short-circuiting to sigterm");
+    assert.equal(descAlive, false, "descendant discovered after SIGTERM must be killed");
+    assert.ok(
+      sent.some((s) => s.target === -75001 && s.sig === "SIGKILL"),
+      "post-SIGTERM descendant must receive SIGKILL",
+    );
   });
 });

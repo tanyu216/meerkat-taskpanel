@@ -93,6 +93,7 @@ export const BLOCKED_STALL_REASONS = Object.freeze([
   "blocked_defect",
   "blocked_external",
   "blocked_resource",
+  "blocked_worker_no_delivery",
   "blocked_unknown",
 ]);
 
@@ -156,6 +157,7 @@ const BLOCKED_NEXT_ACTION = Object.freeze({
   blocked_defect: "the defect fix is still pending; land it, then move this card out of blocked",
   blocked_external: "clear the external blocker named on the card, then move it out of blocked",
   blocked_resource: "free the resource the card needs, then move it out of blocked",
+  blocked_worker_no_delivery: "read the last assistant message and background-task status on the card, then decide whether to resume or release it",
   blocked_unknown: "the block names no category; inspect `taskctl doctor` and decide, then move it",
 });
 

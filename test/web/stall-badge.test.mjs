@@ -106,6 +106,7 @@ const REASONS = [
   "blocked_defect",
   "blocked_external",
   "blocked_resource",
+  "blocked_worker_no_delivery",
   "blocked_unknown",
   "unknown_stall",
 ];
