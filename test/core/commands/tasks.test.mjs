@@ -1848,6 +1848,57 @@ describe("commands/tasks — claim and heartbeat", () => {
       );
     });
   });
+
+  it("supports explicit hold-while-waiting on heartbeat and clears it on exit from in_progress (TP-0862)", async () => {
+    await board(async ({ commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "Long gate wait", actor: AGENT });
+      commands.claim({ id: task.id, actor: AGENT });
+
+      // Invalid waiting value is refused loudly (TS-13 / TS-22)
+      assert.throws(
+        () => commands.heartbeat({ id: task.id, actor: AGENT, waiting: "maybe" }),
+        (err) => err.code === "VALIDATION_FAILED" && err.details?.field === "waiting",
+      );
+      // waitingReason without waiting=yes (and not already waiting) is refused
+      assert.throws(
+        () => commands.heartbeat({ id: task.id, actor: AGENT, waitingReason: "build running" }),
+        (err) => err.code === "VALIDATION_FAILED" && err.details?.field === "waiting_reason",
+      );
+
+      // Enter waiting=yes with reason
+      const held = commands.heartbeat({
+        id: task.id,
+        actor: AGENT,
+        waiting: "yes",
+        waitingReason: "waiting for CI gate",
+      });
+      assert.equal(held.status, "in_progress");
+      assert.equal(held.meta.heartbeat_waiting, "yes");
+      assert.equal(held.meta.heartbeat_waiting_reason, "waiting for CI gate");
+      const firstSince = held.meta.heartbeat_waiting_since;
+      assert.ok(typeof firstSince === "string" && firstSince.length > 0);
+
+      // Plain heartbeat preserves waiting state and original waiting_since timestamp
+      const pulsed = commands.heartbeat({ id: task.id, actor: AGENT });
+      assert.equal(pulsed.meta.heartbeat_waiting, "yes");
+      assert.equal(pulsed.meta.heartbeat_waiting_since, firstSince);
+      assert.equal(pulsed.meta.heartbeat_waiting_reason, "waiting for CI gate");
+
+      // Clearing via waiting="no" removes all waiting markers
+      const cleared = commands.heartbeat({ id: task.id, actor: AGENT, waiting: "no" });
+      assert.equal(cleared.meta.heartbeat_waiting, undefined);
+      assert.equal(cleared.meta.heartbeat_waiting_since, undefined);
+      assert.equal(cleared.meta.heartbeat_waiting_reason, undefined);
+
+      // Re-entering waiting=yes then leaving in_progress (to todo) clears markers automatically
+      commands.heartbeat({ id: task.id, actor: AGENT, waiting: true, waitingReason: "re-wait" });
+      const released = commands.moveStatus({ id: task.id, to: "todo", actor: AGENT });
+      assert.equal(released.status, "todo");
+      assert.equal(released.meta.heartbeat_waiting, undefined);
+      assert.equal(released.meta.heartbeat_waiting_since, undefined);
+      assert.equal(released.meta.heartbeat_waiting_reason, undefined);
+    });
+  });
 });
 
 describe("commands/tasks — the delivery gate (A7/V6)", () => {

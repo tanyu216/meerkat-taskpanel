@@ -23,6 +23,7 @@
  */
 
 import { BLOCKED_REASON } from "../foundation/board-vocabulary.mjs";
+import { UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { DISPATCH_REJECT_REASON } from "../foundation/loop-state.mjs";
 
 /** The stable failure reasons a turn failure can carry. */
@@ -46,6 +47,184 @@ export const FAILURE_REASON = Object.freeze({
   /** No enumerated phrase matched — denied by default. */
   UNKNOWN: "unknown",
 });
+
+/**
+ * Structured sub-classifications for `agent_no_delivery` (TP-0862).
+ *
+ * Splits the previously opaque `agent_no_delivery` bucket so cards and logs
+ * distinguish an agent stopping idle from a killed session or an upstream
+ * provider error, while keeping `FAILURE_REASON.AGENT_NO_DELIVERY` as the
+ * stable top-level failure reason (ADR 0050).
+ */
+export const NO_DELIVERY_SUBREASON = Object.freeze({
+  /** The turn completed normally without delivering, asking, or hitting an error/kill. */
+  TURN_ENDED_IDLE: "turn_ended_idle",
+  /** The session process or its last tool was terminated (signal / non-zero exit / exited prematurely). */
+  SESSION_KILLED: "session_killed",
+  /** An upstream model/provider error (rate limit, 5xx/529, overload, auth/network failure) ended the turn. */
+  PROVIDER_ERROR: "provider_error",
+});
+
+const PROVIDER_ERROR_RE =
+  /(?:\b(?:rate[_ -]?limit(?:ed|s)?|overloaded(?:_error)?|api_error|provider_error|upstream[_ -]?error|authentication_error|billing_error|quota[_ -]?exceeded|service[_ -]?unavailable|internal[_ -]?server[_ -]?error|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|credit balance is too low)\b|\b(?:http|status|api\s+error:?)\s*(?:429|500|502|503|504|529)\b)/i;
+
+const SESSION_KILLED_TEXT_RE =
+  /(?:\b(?:SIGKILL|SIGTERM|SIGINT|SIGHUP|SIGABRT|killed|session_killed|exited_before_resume)\b|\bsignal=(?:SIG[A-Z0-9]+|[1-9]\d*)\b|\b(?:exit|exited)\s*\(\s*code=[1-9]\d*\b|\bcode=[1-9]\d*\b)/i;
+
+const KILLED_TOOL_EXIT_CODES = new Set([130, 137, 143]);
+
+/**
+ * Classify an `agent_no_delivery` turn into one `NO_DELIVERY_SUBREASON`.
+ *
+ * Pure and deterministic: prefers explicit structured exit/signal/provider
+ * facts over text patterns, and defaults to `turn_ended_idle`.
+ *
+ * @param {{
+ *   outcome?: object|null,
+ *   error?: string|null,
+ *   sessionExit?: string|null,
+ *   exitInfo?: {code?: number|null, signal?: string|null, cleanExit?: boolean}|null,
+ *   lastTool?: {name?: string|null, command?: string|null, exitCode?: number|null, isError?: boolean}|null,
+ *   lastAssistantText?: string|null,
+ *   exited?: boolean,
+ *   closed?: boolean,
+ *   resumeRefusedClosed?: boolean,
+ * }} [input]
+ * @returns {"turn_ended_idle"|"session_killed"|"provider_error"}
+ */
+export function classifyNoDeliverySubreason(input = {}) {
+  const outcome = input?.outcome && typeof input.outcome === "object" ? input.outcome : null;
+  const exitInfo =
+    input?.exitInfo && typeof input.exitInfo === "object"
+      ? input.exitInfo
+      : outcome?.exitInfo && typeof outcome.exitInfo === "object"
+        ? outcome.exitInfo
+        : null;
+  const lastTool =
+    input?.lastTool && typeof input.lastTool === "object"
+      ? input.lastTool
+      : outcome?.lastTool && typeof outcome.lastTool === "object"
+        ? outcome.lastTool
+        : null;
+  const sessionExit =
+    typeof input?.sessionExit === "string" && input.sessionExit.trim() !== ""
+      ? input.sessionExit.trim()
+      : typeof outcome?.sessionExit === "string" && outcome.sessionExit.trim() !== ""
+        ? outcome.sessionExit.trim()
+        : "";
+  const errorText = [
+    typeof input?.error === "string" ? input.error : "",
+    typeof outcome?.error === "string" ? outcome.error : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const assistantText = [
+    typeof input?.lastAssistantText === "string" ? input.lastAssistantText : "",
+    typeof outcome?.lastAssistantText === "string" ? outcome.lastAssistantText : "",
+    typeof outcome?.result === "string" ? outcome.result : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  // 1. Explicit process/session termination takes priority when a signal or
+  //    non-zero process exit killed the session (or the process exited before
+  //    a same-session resume could even start).
+  const hasSignal = typeof exitInfo?.signal === "string" && exitInfo.signal.trim() !== "";
+  const hasNonZeroExit =
+    typeof exitInfo?.code === "number" && Number.isFinite(exitInfo.code) && exitInfo.code !== 0;
+  if (
+    outcome?.killed === true ||
+    hasSignal ||
+    hasNonZeroExit ||
+    input?.resumeRefusedClosed === true ||
+    SESSION_KILLED_TEXT_RE.test(sessionExit) ||
+    SESSION_KILLED_TEXT_RE.test(errorText) ||
+    (input?.exited === true && exitInfo?.cleanExit === false)
+  ) {
+    return NO_DELIVERY_SUBREASON.SESSION_KILLED;
+  }
+
+  // 2. Upstream provider / model API errors surfaced in outcome or final text.
+  if (
+    outcome?.providerError === true ||
+    PROVIDER_ERROR_RE.test(errorText) ||
+    PROVIDER_ERROR_RE.test(sessionExit) ||
+    PROVIDER_ERROR_RE.test(assistantText)
+  ) {
+    return NO_DELIVERY_SUBREASON.PROVIDER_ERROR;
+  }
+
+  // 3. A last tool killed by SIGTERM (143) / SIGKILL (137) / SIGINT (130)
+  //    indicates resource-pressure / external termination rather than normal idle.
+  const toolExit = Number(lastTool?.exitCode);
+  if (Number.isInteger(toolExit) && KILLED_TOOL_EXIT_CODES.has(toolExit)) {
+    return NO_DELIVERY_SUBREASON.SESSION_KILLED;
+  }
+
+  return NO_DELIVERY_SUBREASON.TURN_ENDED_IDLE;
+}
+
+/**
+ * Format the last observed tool call as a compact single-line token, e.g.
+ * `Bash(cmd=npm test, exit=143)` or `none`.
+ *
+ * @param {{name?: string|null, command?: string|null, exitCode?: number|null, isError?: boolean, completed?: boolean}|null|undefined} lastTool
+ * @returns {string}
+ */
+export function formatLastToolSummary(lastTool) {
+  if (!lastTool || typeof lastTool !== "object") return "none";
+  const name = typeof lastTool.name === "string" ? lastTool.name.trim() : "";
+  if (name === "") return "none";
+  const parts = [];
+  if (typeof lastTool.command === "string" && lastTool.command.trim() !== "") {
+    const compactCmd = lastTool.command.replace(/\s+/g, " ").trim().slice(0, 120);
+    parts.push(`cmd=${compactCmd}`);
+  }
+  const exitCode = lastTool.exitCode;
+  if (typeof exitCode === "number" && Number.isFinite(exitCode)) {
+    parts.push(`exit=${exitCode}`);
+  } else if (lastTool.completed === false) {
+    parts.push("exit=in_flight");
+  } else if (lastTool.isError === true) {
+    parts.push("exit=error");
+  }
+  return parts.length > 0 ? `${name}(${parts.join(", ")})` : name;
+}
+
+/**
+ * Build a structured `turn_end` diagnostic line for card hold comments and logs
+ * (TP-0862).
+ *
+ * @param {{
+ *   reason?: string|null,
+ *   subreason?: string|null,
+ *   lastTool?: object|null,
+ *   sessionExit?: string|null,
+ *   durationMs?: number|null,
+ *   delivered?: boolean,
+ * }} [input]
+ * @returns {string}
+ */
+export function formatTurnEndDiagnostic(input = {}) {
+  const reason =
+    typeof input.reason === "string" && input.reason.trim() !== ""
+      ? input.reason.trim()
+      : FAILURE_REASON.UNKNOWN;
+  const subreason =
+    typeof input.subreason === "string" && input.subreason.trim() !== ""
+      ? input.subreason.trim()
+      : null;
+  const delivered = input.delivered === true ? "true" : "false";
+  const durationNum = Number(input.durationMs);
+  const duration = Number.isFinite(durationNum) && durationNum >= 0 ? `${Math.round(durationNum)}ms` : UNKNOWN_VALUE;
+  const sessionExit =
+    typeof input.sessionExit === "string" && input.sessionExit.trim() !== ""
+      ? input.sessionExit.replace(/\s+/g, " ").trim().slice(0, 120)
+      : UNKNOWN_VALUE;
+  const lastTool = formatLastToolSummary(input.lastTool);
+  const head = subreason !== null ? `reason=${reason} subreason=${subreason}` : `reason=${reason}`;
+  return `turn_end: ${head} | delivered=${delivered} | duration=${duration} | session_exit=${sessionExit} | last_tool=${lastTool}`;
+}
 
 /**
  * The reasons an automatic retry may spend a turn on. `clean_exit` rides the

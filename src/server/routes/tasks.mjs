@@ -663,9 +663,17 @@ export function registerTaskRoutes(router, surface) {
   // the status, never the holder — so pulsing cannot resurrect work somebody
   // else has finished, and only the holder can pulse at all (the repository's
   // `claimed_by = ?` predicate; a non-holder gets `EXECUTION_ACTIVE`).
-  router.post("/api/v1/tasks/:ref/heartbeat", ({ params, actor }) => {
+  router.post("/api/v1/tasks/:ref/heartbeat", ({ params, body, actor }) => {
     const current = resolveTask(repos, params.ref);
-    return taskPayload(repos, commands.heartbeat({ id: current.id, actor }));
+    return taskPayload(
+      repos,
+      commands.heartbeat({
+        id: current.id,
+        actor,
+        waiting: body.waiting,
+        waitingReason: body.waiting_reason,
+      }),
+    );
   }, { body: HEARTBEAT_BODY });
 
   // `assign` is `update` with the dictionary in play. An id bypasses the

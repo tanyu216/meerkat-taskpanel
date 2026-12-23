@@ -10,7 +10,7 @@
  * Verified against codex-cli 0.161.0 (`app-server generate-json-schema`).
  */
 
-import { SUPPLEMENT_FAILURE_REASON } from "../../foundation/board-vocabulary.mjs";
+import { SUPPLEMENT_FAILURE_REASON, TURN_OUTCOME } from "../../foundation/board-vocabulary.mjs";
 import { isValidModelId } from "../../foundation/llm-routing.mjs";
 import { CAPABILITY_REASON, RESUME_VERDICT } from "../adapter-capabilities.mjs";
 import { composeRoleSystemPrompt, createJsonRpcAdapter } from "../kind-session.mjs";
@@ -299,8 +299,18 @@ const codexPool = createJsonRpcAdapter({
       if (text !== "") ctx.state.text = text;
       const toolId = typeof item.id === "string" && item.id !== "" ? item.id : null;
       if (isToolItemType(item.type)) {
-        if (method === "item/started") ctx.toolStart(toolId, item.type);
-        else ctx.toolEnd(toolId);
+        if (method === "item/started") {
+          ctx.toolStart(toolId, item.type, {
+            command: typeof item.command === "string" ? item.command : null,
+          });
+        } else {
+          const parsedExit = Number(item.exitCode);
+          const exitCode = Number.isFinite(parsedExit) ? Math.trunc(parsedExit) : null;
+          ctx.toolEnd(toolId, {
+            exitCode,
+            isError: item.status === TURN_OUTCOME.FAILED || (exitCode !== null && exitCode !== 0),
+          });
+        }
       } else {
         ctx.activity(method);
       }

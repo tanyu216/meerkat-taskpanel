@@ -1030,4 +1030,53 @@ rl.on("line", () => {
     assert.equal(second.pendingWork ?? false, false);
     assert.equal(second.lastAssistantText, "All background tasks completed.");
   });
+
+  it("captures lastTool (name, command, exitCode) and sessionExit on TurnOutcome (TP-0862)", async (t) => {
+    const f = fixture(t);
+    const diagBin = writeFakeCli(
+      f.dir,
+      "fake-claude-diag.mjs",
+      `import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", () => {
+  process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-diag-1" }) + "\\n");
+  process.stdout.write(JSON.stringify({
+    type: "assistant",
+    message: {
+      content: [
+        { type: "tool_use", id: "tu-bash-1", name: "Bash", input: { command: "npm run verify:docker" } },
+      ],
+    },
+  }) + "\\n");
+  process.stdout.write(JSON.stringify({
+    type: "user",
+    toolUseResult: { stdout: "", stderr: "terminated" },
+    message: {
+      content: [
+        { type: "tool_result", tool_use_id: "tu-bash-1", is_error: true, content: "Exit code 143\\nSIGTERM" },
+      ],
+    },
+  }) + "\\n");
+  process.stdout.write(JSON.stringify({
+    type: "assistant",
+    message: { content: [{ type: "text", text: "Command exited with 143." }] },
+  }) + "\\n");
+  process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: "Command exited with 143." }) + "\\n");
+});`,
+    );
+    const pool = createClaudePool({ opts: {}, bin: diagBin, log: () => {} });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+
+    const out = await handle.send("run verify", { timeoutMs: 5000 });
+    assert.equal(out.ok, true);
+    assert.equal(out.sessionExit, "alive");
+    assert.ok(out.lastTool, "TurnOutcome must capture lastTool");
+    assert.equal(out.lastTool.name, "Bash");
+    assert.equal(out.lastTool.command, "npm run verify:docker");
+    assert.equal(out.lastTool.exitCode, 143);
+    assert.equal(out.lastTool.isError, true);
+    assert.equal(out.lastTool.completed, true);
+    assert.ok(typeof out.turnDurationMs === "number" && out.turnDurationMs >= 0);
+  });
 });

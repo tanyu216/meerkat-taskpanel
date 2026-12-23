@@ -34,7 +34,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { IS_WINDOWS, rmSyncSafe } from "../helpers/cross-platform.mjs";
+import { IS_WINDOWS, rmSyncSafe, writeFakeCli } from "../helpers/cross-platform.mjs";
+import { runPatrolOnce } from "../../src/orchestrator/passes.mjs";
 
 import {
   BOARD_CARD_ID,
@@ -43,6 +44,8 @@ import {
   PEER_PERIOD_MIN,
   SLA_ROWS,
   WORKING_WINDOW,
+  formatBlockedSummary,
+  summarizeBlockedByReason,
   addWorkingMinutes,
   alertIdFor,
   blockedReasonOf,
@@ -2026,6 +2029,115 @@ describe("notifyReal (the transport)", () => {
     assert.equal(result.escalated, true);
     assert.deepEqual(childSignals, ["SIGTERM", "SIGKILL"]);
     assert.deepEqual(killFnCalls, [], "win32 never sends negative-pid process-group signals");
+  });
+});
+
+describe("blocked summary by reason and --notify warning in patrol (TP-0862)", () => {
+  it("summarizeBlockedByReason groups counts and oldest stall age per reason and formats no-notify warning", () => {
+    const nowMs = Date.parse("2026-12-23T19:00:00.000Z");
+    const tasks = [
+      { identifier: "QM-1098", status: "blocked", blocked_reason: "resource", blocked_at: "2026-12-23T17:30:00.000Z" },
+      { identifier: "QM-1105", status: "blocked", blocked_reason: "resource", blocked_at: "2026-12-23T18:15:00.000Z" },
+      { identifier: "QM-1121", status: "blocked", blocked_reason: "worker_no_delivery", blocked_at: "2026-12-23T17:40:00.000Z" },
+      { identifier: "QM-1049", status: "blocked", blocked_reason: "dependency", blocked_at: "2026-12-23T10:30:00.000Z" },
+      { identifier: "QM-0001", status: "in_progress" },
+    ];
+    const summary = summarizeBlockedByReason(tasks, nowMs);
+    assert.equal(summary.total, 4);
+    assert.equal(summary.by_reason.length, 3);
+    assert.deepEqual(
+      summary.by_reason.map((row) => [row.reason, row.count, Math.round(row.oldest_age_ms / 60_000)]),
+      [
+        ["resource", 2, 90],
+        ["dependency", 1, 510],
+        ["worker_no_delivery", 1, 80],
+      ],
+    );
+
+    const withoutNotify = formatBlockedSummary(summary, { notifyConfigured: false });
+    assert.equal(
+      withoutNotify.summaryLine,
+      "blocked/resource: 2 (oldest 90m), blocked/dependency: 1 (oldest 510m), blocked/worker_no_delivery: 1 (oldest 80m)",
+    );
+    assert.match(withoutNotify.noNotifyWarning, /no --notify configured.*will not auto-recover/i);
+
+    const withNotify = formatBlockedSummary(summary, { notifyConfigured: true });
+    assert.equal(withNotify.noNotifyWarning, null);
+  });
+
+  it("runPatrolOnce logs blocked summary by reason and explicit no-notify warning when --notify is absent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-patrol-blk-summary-"));
+    try {
+      const nowMs = Date.parse("2026-12-23T19:00:00.000Z");
+      const tasks = [
+        {
+          id: "t-1",
+          identifier: "QM-1098",
+          title: "Resource blocked",
+          status: "blocked",
+          blocked_reason: "resource",
+          blocked_at: "2026-12-23T17:30:00.000Z",
+          status_changed_at: "2026-12-23T17:30:00.000Z",
+          meta: { loop_hold_code: "HANDOFF_FAILED" },
+        },
+        {
+          id: "t-2",
+          identifier: "QM-1121",
+          title: "Dependency blocked",
+          status: "blocked",
+          blocked_reason: "dependency",
+          blocked_at: "2026-12-23T18:00:00.000Z",
+          status_changed_at: "2026-12-23T18:00:00.000Z",
+        },
+      ];
+      const fakeCli = writeFakeCli(
+        dir,
+        "fake-taskctl-patrol-blk",
+        `const args = process.argv.slice(2);
+if (args.includes("issue") && args.includes("list")) {
+  process.stdout.write(JSON.stringify({ ok: true, data: { tasks: ${JSON.stringify(tasks)}, total: ${tasks.length} } }) + "\\n");
+  process.exit(0);
+}
+if (args.includes("sla") && args.includes("list")) {
+  process.stdout.write(JSON.stringify({ ok: true, data: { alerts: [], config: { period_seconds: 300 } } }) + "\\n");
+  process.exit(0);
+}
+process.stdout.write(JSON.stringify({ ok: true, data: {} }) + "\\n");
+`,
+      );
+      const logFile = join(dir, "patrol.log");
+      const exitCode = await runPatrolOnce(
+        {
+          state: join(dir, "supervisor.state.json"),
+          sessionState: join(dir, "sessions.state.json"),
+          log: logFile,
+          slaLedger: join(dir, "sla-ledger.json"),
+          slaLastOk: join(dir, "loop-patrol-last-ok.json"),
+          slaLeader: null,
+          slaPeer: null,
+          patrolInterval: 300,
+          actorKind: "claude",
+          agents: ["Developer"],
+          cli: fakeCli,
+          home: dir,
+          repo: dir,
+          dryRun: false,
+          runtimeGc: false,
+          diskFreeGb: 50,
+          notify: null,
+        },
+        { HOME: dir },
+        { now: () => nowMs },
+      );
+      assert.equal(exitCode, 0);
+      const logged = readFileSync(logFile, "utf8");
+      assert.match(logged, /event=blocked_summary/);
+      assert.match(logged, /blocked\/resource: 1 \(oldest 90m\), blocked\/dependency: 1 \(oldest 60m\)/);
+      assert.match(logged, /event=blocked_no_notify/);
+      assert.match(logged, /no --notify configured.*will not auto-recover/i);
+    } finally {
+      rmSyncSafe(dir);
+    }
   });
 });
 

@@ -926,14 +926,22 @@ export function createTasksRepository(db) {
      * @param {{id: string, actor: string, now: string, describeHolder?: ((id: string) => string|null|undefined)}} input
      */
     setHeartbeat(input) {
-      const { id, actor, now, describeHolder } = input;
+      const { id, actor, now, meta, describeHolder } = input;
       try {
-        const info = db
-          .prepare(
-            `UPDATE tasks SET heartbeat_at = ?, version = version + 1, updated_at = ?
-              WHERE id = ? AND status = 'in_progress' AND claimed_by = ?`,
-          )
-          .run(now, now, id, actor);
+        const info =
+          meta === undefined
+            ? db
+                .prepare(
+                  `UPDATE tasks SET heartbeat_at = ?, version = version + 1, updated_at = ?
+                    WHERE id = ? AND status = 'in_progress' AND claimed_by = ?`,
+                )
+                .run(now, now, id, actor)
+            : db
+                .prepare(
+                  `UPDATE tasks SET heartbeat_at = ?, meta_json = ?, version = version + 1, updated_at = ?
+                    WHERE id = ? AND status = 'in_progress' AND claimed_by = ?`,
+                )
+                .run(now, JSON.stringify(meta), now, id, actor);
         if (Number(info.changes) === 0) {
           const current = taskFromRow(selectById.get(id));
           if (current === null) {

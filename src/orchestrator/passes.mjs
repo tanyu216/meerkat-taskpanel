@@ -52,6 +52,7 @@ import {
   resolveWakeTarget,
 } from "../foundation/project-dir.mjs";
 import { reviewIdentityOf } from "../foundation/review-identity.mjs";
+import { formatBlockedSummary, summarizeBlockedByReason } from "../foundation/sla-patrol.mjs";
 import { planStalls, STALL_NO_PROGRESS_MS } from "../foundation/stall-watch.mjs";
 import { isContainer } from "../foundation/task-kind.mjs";
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
@@ -73,6 +74,7 @@ import { briefCards, openCardWatch, registerCardWatch, stopCardWatch } from "./c
 import { refreshOptsSnapshot } from "./config-reload.mjs";
 import { holdCard as holdOnBoard, releaseCard as releaseOnBoard } from "./holds.mjs";
 import { runHostDiskPatrol } from "./host-disk-patrol.mjs";
+import { recoverNoDeliveryCards } from "./no-delivery-recovery.mjs";
 import { sweepRuntimeDirs } from "./runtime-gc.mjs";
 import {
   createDeferralRecorder,
@@ -1773,6 +1775,51 @@ export async function runPatrolOnce(rawOpts, env = process.env, deps = {}) {
   // queued (pending or processing) row is left alone.
   const deferrals = deferralRecorderFor(opts, stateDir, log);
   const queueRows = readCards(stateDir).value.cards;
+  // TP-0862 — bounded cross-session auto-recovery for `agent_no_delivery`
+  // blocked cards (≤ 2 retries per delivery round, with backoff, only when
+  // old session exited, card worktree has no uncommitted changes, and no
+  // background child processes are alive). Runs in patrol before workflow/poll.
+  const noDeliveryRecovery = recoverNoDeliveryCards({
+    opts,
+    stateDir,
+    tasks,
+    queueRows,
+    nowMs: typeof deps.now === "function" ? deps.now() : Date.now(),
+    dryRun: opts.dryRun === true,
+    log,
+    ...(deps.noDeliveryRecovery ?? {}),
+  });
+  const recoveredNoDeliveryRefs = new Set(
+    noDeliveryRecovery.recovered.map((item) => String(item.identifier ?? "")),
+  );
+  // TP-0862 — prominent blocked-card summary grouped by reason & oldest stall
+  // age, with an explicit warning when `--notify` is unconfigured.
+  const patrolNowMs = typeof deps.now === "function" ? deps.now() : Date.now();
+  const remainingTasks =
+    recoveredNoDeliveryRefs.size === 0
+      ? tasks
+      : tasks.filter((task) => !recoveredNoDeliveryRefs.has(String(task?.identifier ?? "")));
+  const blockedSummary = summarizeBlockedByReason(remainingTasks, patrolNowMs);
+  if (blockedSummary.total > 0) {
+    const notifyConfigured = typeof opts?.notify === "string" && opts.notify.trim() !== "";
+    const formatted = formatBlockedSummary(blockedSummary, { notifyConfigured });
+    log(`patrol: blocked summary — ${formatted.summaryLine}`, {
+      level: "warn",
+      event: "blocked_summary",
+      total: blockedSummary.total,
+      oldest_age_ms: blockedSummary.oldest_age_ms,
+      by_reason: blockedSummary.by_reason,
+      notify_configured: notifyConfigured,
+    });
+    if (formatted.noNotifyWarning !== null) {
+      log(`patrol: ${formatted.noNotifyWarning}`, {
+        level: "warn",
+        event: "blocked_no_notify",
+        total: blockedSummary.total,
+        by_reason: blockedSummary.by_reason,
+      });
+    }
+  }
   const busyPaths = new Set(
     queueRows
       .filter((card) => card.status === QUEUE_STATUS.PENDING || card.status === QUEUE_STATUS.PROCESSING)
@@ -1886,7 +1933,7 @@ export async function runPatrolOnce(rawOpts, env = process.env, deps = {}) {
       }
     }
     const stalls = planStalls({
-      tasks,
+      tasks: remainingTasks,
       queueRows,
       landingHolds: activeHolds,
       blockersByRef,

@@ -315,6 +315,7 @@ workflow suites; this table records the classification and its reason.
 | verdict re-dispatch retries | `DEFAULT_REVIEW_REOPEN_MAX` = 2 | constitution | no transport plumbs an override; the planner-internal `config.reviewReopenMax` clamps the same way |
 | queue dispatch attempts / crash recoveries | `DEFAULT_CARD_MAX_ATTEMPTS` / `DEFAULT_RECOVERY_MAX` = 3 / 3 | constitution | `orchestrator/queue.mjs` constants; never configurable |
 | orphan-session auto-recoveries per card | `DEFAULT_MAX_ORPHAN_RECOVERIES` = 2 (`MAX_ORPHAN_RECOVERIES_CAP` = 10, `MEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES`) | bounded knob (0..10) | `foundation/loop-state.mjs`, `orchestrator/orphan-recovery.mjs`; exceeding the cap escalates to `blocked(decision)` (`ORPHAN_RECOVERY_EXHAUSTED`) |
+| `agent_no_delivery` cross-session auto-recoveries per card/round | `DEFAULT_MAX_NO_DELIVERY_RECOVERIES` = 2, backoff `NO_DELIVERY_RECOVERY_BACKOFF_MS` = `[60s, 180s]` | constitution | `foundation/loop-state.mjs`, `orchestrator/no-delivery-recovery.mjs` (TP-0862); ADR 0050 whitelist stays narrow; only clean, exited cards auto-release to `todo`, then stay `blocked/worker_no_delivery` |
 | director-lane attempts | `DIRECTOR_MAX_ATTEMPTS` = 2 | constitution | `orchestrator/session.mjs` |
 | deferral ladder | alert 3 / hold 5 / dispatch-hold 3 | constitution | `orchestrator/deferrals.mjs` |
 | boot failures + backoff ladder | 3 then 5s/15s/60s/300s | constitution | `orchestrator/boot-health.mjs` |

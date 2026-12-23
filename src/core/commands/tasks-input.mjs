@@ -41,7 +41,10 @@
  */
 
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
-import { BLOCKED_REASONS } from "../../foundation/board-vocabulary.mjs";
+import {
+  BLOCKED_REASONS,
+  HEARTBEAT_WAITING_VALUES,
+} from "../../foundation/board-vocabulary.mjs";
 import { CARD_ACCEPTANCE_MODES } from "../domain/acceptance-mode.mjs";
 import { PRIORITIES, STATUSES, TASK_KINDS, UPDATABLE_KINDS } from "../domain/enums.mjs";
 
@@ -285,16 +288,14 @@ const ARCHIVE = Object.freeze([
 ]);
 
 /**
- * `tasks.heartbeat` carries **no body field at all**, and that is the honest
- * declaration rather than a missing one: the card is the route's `:ref`, and the
- * pulsing actor is the caller's own identity — which every write already carries
- * and no caller should have to restate. The empty list is still written down,
- * because it is the record that pairs the route with `issue heartbeat`
- * (`scripts/verify/route-request.mjs`): a command absent from here would be a
- * command the lint cannot see, which is the silent hole the declaration exists to
- * close.
+ * `tasks.heartbeat` refreshes the claim's heartbeat and optionally toggles the
+ * explicit hold-while-waiting marker (`waiting: "yes"|"no"`, `waiting_reason`,
+ * TP-0862). When omitted, existing waiting state is left intact.
  */
-const HEARTBEAT = Object.freeze([]);
+const HEARTBEAT = Object.freeze([
+  both("waiting", { vocab: HEARTBEAT_WAITING_VALUES }),
+  both("waiting_reason"),
+]);
 
 /**
  * `tasks.hold` — atomically comment, move to `blocked`, and write the

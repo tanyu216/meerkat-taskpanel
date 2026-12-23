@@ -609,6 +609,16 @@ export const HEARTBEAT_FRESH_MS = 600_000;
 /** A claim older than 30 minutes is stale for its own holder (re-claimable by the same assignee). */
 export const CLAIM_STALE_SAME_MS = 30 * 60 * 1000;
 /**
+ * Explicit hold-while-waiting heartbeat threshold (TP-0862): an `in_progress`
+ * card that declared `heartbeat --waiting yes` stays exempt from
+ * `agent_no_delivery` while pulsed within 30 minutes, and trips the breaker
+ * once silent past this bound.
+ */
+export const HEARTBEAT_WAITING_STALE_MS = CLAIM_STALE_SAME_MS;
+export const HEARTBEAT_WAITING_META_KEY = "heartbeat_waiting";
+export const HEARTBEAT_WAITING_SINCE_META_KEY = "heartbeat_waiting_since";
+export const HEARTBEAT_WAITING_REASON_META_KEY = "heartbeat_waiting_reason";
+/**
  * A claim older than 6 hours has rotted: its assignee re-claims it (audited),
  * anyone else only with `--allow-steal --reason` (ADR 0015).
  */

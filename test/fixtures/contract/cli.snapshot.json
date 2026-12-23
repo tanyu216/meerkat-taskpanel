@@ -5355,7 +5355,24 @@
               "summary": "Task id or identifier."
             }
           ],
-          "flags": []
+          "flags": [
+            {
+              "flag": "waiting",
+              "as": "string",
+              "value": "<yes|no>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "waiting-reason",
+              "as": "string",
+              "value": "<why>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
         },
         {
           "name": "hold",

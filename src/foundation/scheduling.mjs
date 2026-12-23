@@ -35,6 +35,8 @@ import {
   EVOLUTION_MAX_ROUNDS_DEFAULT,
   EVOLUTION_SLICE_ROUNDS_DEFAULT,
   EVOLUTION_SLICE_ROUNDS_MAX,
+  HEARTBEAT_WAITING_META_KEY,
+  HEARTBEAT_WAITING_STALE_MS,
   HUMAN_KIND,
   LOOP_ENV,
   STATUS_IN_PROGRESS,
@@ -800,9 +802,20 @@ export function planPatrol(input = {}) {
       });
       continue;
     }
+    const waitingHold = task?.meta?.[HEARTBEAT_WAITING_META_KEY] === "yes";
+    const staleThreshold = waitingHold
+      ? Math.max(PATROL_STALE_MS, HEARTBEAT_WAITING_STALE_MS)
+      : PATROL_STALE_MS;
     const age = new Date(now).getTime() - parsed.at;
-    if (Number.isFinite(age) && age > PATROL_STALE_MS) {
-      alerts.push({ type: "stale", identifier, agent, heartbeatAt: task.heartbeat_at, ageMs: age });
+    if (Number.isFinite(age) && age > staleThreshold) {
+      alerts.push({
+        type: "stale",
+        identifier,
+        agent,
+        heartbeatAt: task.heartbeat_at,
+        ageMs: age,
+        ...(waitingHold ? { waitingHold: true } : {}),
+      });
     }
   }
   return alerts;

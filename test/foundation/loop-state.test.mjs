@@ -74,6 +74,8 @@ describe("loop-state — the loop's state vocabulary", () => {
       stallNotified: join("/state", "stall-notified.json"),
       // TP-0829 — per-card orphan-session recovery counters and trail.
       orphanRecoveries: join("/state", "orphan-recoveries.json"),
+      // TP-0862 — per-card bounded agent_no_delivery auto-recovery ledger.
+      noDeliveryRecoveries: join("/state", "no-delivery-recoveries.json"),
     });
     assert.equal(STATE_FILES.deferrals, "deferrals.json");
     assert.equal(STATE_FILES.landingHolds, "landing-holds.json");

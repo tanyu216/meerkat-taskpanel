@@ -379,3 +379,6 @@ export const SUPPLEMENT_AUTHOR_KIND = Object.freeze({
 });
 
 export const SUPPLEMENT_AUTHOR_KINDS = Object.freeze(Object.values(SUPPLEMENT_AUTHOR_KIND));
+
+/** Allowed values for `issue heartbeat --waiting <yes|no>` (TP-0862). */
+export const HEARTBEAT_WAITING_VALUES = Object.freeze(["yes", "no"]);

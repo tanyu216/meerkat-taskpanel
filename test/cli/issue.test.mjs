@@ -1369,6 +1369,56 @@ describe("cli/issue — `issue heartbeat` (T-20261017-063818)", () => {
       assert.match(error.message, /Linus/);
     });
   });
+
+  it("supports explicit hold-while-waiting via --waiting yes/no and --waiting-reason (TP-0862)", async () => {
+    await board(async ({ run }) => {
+      createIssue(run);
+      assignLinus(run);
+      dataOf(run(["issue", "move", "DEMO-0001", "in_progress", "--agent", "linus", "--json"]));
+
+      const enter = dataOf(
+        run([
+          "issue",
+          "heartbeat",
+          "DEMO-0001",
+          "--waiting",
+          "yes",
+          "--waiting-reason",
+          "waiting for docker buildx gate",
+          "--agent",
+          "linus",
+          "--json",
+        ]),
+      );
+      assert.equal(enter.task.status, "in_progress");
+      assert.equal(enter.task.meta.heartbeat_waiting, "yes");
+      assert.equal(enter.task.meta.heartbeat_waiting_reason, "waiting for docker buildx gate");
+      assert.ok(enter.task.meta.heartbeat_waiting_since);
+
+      // Plain heartbeat preserves waiting state and renders waiting=yes in human output
+      const human = run(["issue", "heartbeat", "DEMO-0001", "--agent", "linus"]);
+      assert.equal(human.status, 0, human.stderr);
+      assert.match(human.stdout, /waiting=yes/);
+
+      const afterPlain = dataOf(run(["issue", "get", "DEMO-0001", "--json"])).task;
+      assert.equal(afterPlain.meta.heartbeat_waiting, "yes");
+      assert.equal(afterPlain.meta.heartbeat_waiting_reason, "waiting for docker buildx gate");
+
+      // Clearing via --waiting no removes all heartbeat_waiting markers
+      const cleared = dataOf(
+        run(["issue", "heartbeat", "DEMO-0001", "--waiting", "no", "--agent", "linus", "--json"]),
+      );
+      assert.equal(cleared.task.meta.heartbeat_waiting, undefined);
+      assert.equal(cleared.task.meta.heartbeat_waiting_since, undefined);
+      assert.equal(cleared.task.meta.heartbeat_waiting_reason, undefined);
+
+      // Invalid --waiting value is refused with VALIDATION_FAILED
+      const bad = run(["issue", "heartbeat", "DEMO-0001", "--waiting", "maybe", "--agent", "linus", "--json"]);
+      assert.notEqual(bad.status, 0);
+      const err = JSON.parse(bad.stdout).error;
+      assert.equal(err.code, "VALIDATION_FAILED");
+    });
+  });
 });
 
 describe("cli/issue — `issue move --blocked-reason` (0016)", () => {

@@ -29,7 +29,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve, win32 } from "node:path";
 
-import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import { ROLE_LANE, SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
 import { SESSION_TOKEN_ENV, UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { pidAlive, processStartToken } from "../foundation/daemon-state.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
@@ -802,6 +802,23 @@ function declaredCapabilitiesOf(spec) {
 /**
  * Transport-agnostic single-flight turn lifecycle harness.
  */
+function describeSessionExit({ exitInfo = null, ok = false, closed = false, exited = false, timedOut = false, error = null }) {
+  if (exitInfo && typeof exitInfo === "object") {
+    if (typeof exitInfo.signal === "string" && exitInfo.signal !== "") {
+      return `signal(${exitInfo.signal})`;
+    }
+    if (typeof exitInfo.code === "number" && Number.isFinite(exitInfo.code)) {
+      return exitInfo.code === 0 ? "clean_exit(code=0)" : `exit(code=${exitInfo.code})`;
+    }
+  }
+  if (timedOut === true) return "turn_timeout";
+  if (exited === true) return "exited";
+  if (closed === true) return SESSION_STATUS.CLOSED;
+  if (ok === true) return "alive";
+  if (typeof error === "string" && error.trim() !== "") return error.replace(/\s+/g, " ").trim().slice(0, 120);
+  return "error";
+}
+
 function createSessionHarness({
   actorKind = null,
   cwd,
@@ -810,6 +827,7 @@ function createSessionHarness({
   onEvent = null,
   getPid = () => null,
   getExited = null,
+  getExitInfo = null,
   getSessionToken = null,
   ownsProcess = true,
   open = null,
@@ -834,6 +852,7 @@ function createSessionHarness({
   let toolsObservedInTurn = 0;
   const seenToolIdsInTurn = new Set();
   let lastAssistantTextInTurn = null;
+  let lastToolInTurn = null;
   const inFlightToolsInTurn = new Map();
   const backgroundTasksInTurn = new Map();
   let lastActivityAt = new Date().toISOString();
@@ -887,24 +906,59 @@ function createSessionHarness({
     }
   };
 
-  const toolStart = (id, name) => {
+  const toolStart = (id, name, details = null) => {
     touchActivity();
+    const toolName = typeof name === "string" && name.trim() !== "" ? name.trim() : "tool";
+    const command =
+      typeof details?.command === "string" && details.command.trim() !== ""
+        ? details.command.replace(/\s+/g, " ").trim().slice(0, 200)
+        : null;
     if (typeof id === "string" && id !== "") {
       inFlightToolsInTurn.set(id, {
         id,
-        name: typeof name === "string" && name !== "" ? name : "tool",
-        command: null,
+        name: toolName,
+        command,
       });
     }
+    lastToolInTurn = {
+      id: typeof id === "string" && id !== "" ? id : null,
+      name: toolName,
+      command,
+      exitCode: null,
+      isError: false,
+      completed: false,
+    };
     if (current !== null && current.terminalObserved !== true) {
       current.watchdog?.toolStart(id, name);
     }
   };
 
-  const toolEnd = (id) => {
+  const toolEnd = (id, details = null) => {
     touchActivity();
+    const inFlight = typeof id === "string" && id !== "" ? inFlightToolsInTurn.get(id) : null;
     if (typeof id === "string" && id !== "") {
       inFlightToolsInTurn.delete(id);
+    }
+    const rawExit = details?.exitCode;
+    const exitCode =
+      typeof rawExit === "number" && Number.isFinite(rawExit) ? Math.trunc(rawExit) : null;
+    const isError = details?.isError === true || (exitCode !== null && exitCode !== 0);
+    if (inFlight !== undefined && inFlight !== null) {
+      lastToolInTurn = {
+        id: inFlight.id,
+        name: inFlight.name,
+        command: inFlight.command,
+        exitCode,
+        isError,
+        completed: true,
+      };
+    } else if (lastToolInTurn !== null && (id === null || id === undefined || lastToolInTurn.id === id)) {
+      lastToolInTurn = {
+        ...lastToolInTurn,
+        exitCode: exitCode !== null ? exitCode : lastToolInTurn.exitCode,
+        isError: isError || lastToolInTurn.isError,
+        completed: true,
+      };
     }
     if (current !== null && current.terminalObserved !== true) {
       current.watchdog?.toolEnd(id);
@@ -1087,6 +1141,34 @@ function createSessionHarness({
           (typeof rest.result === "string" && rest.result.trim() !== ""
             ? rest.result.trim().slice(0, 8_000)
             : null);
+    const lastTool =
+      rest.lastTool !== undefined
+        ? rest.lastTool
+        : lastToolInTurn !== null
+          ? { ...lastToolInTurn }
+          : null;
+    const exitInfo =
+      rest.exitInfo !== undefined
+        ? rest.exitInfo
+        : typeof getExitInfo === "function"
+          ? getExitInfo()
+          : null;
+    const exitedNow = typeof getExited === "function" ? getExited() === true : isClosed;
+    const sessionExit =
+      typeof rest.sessionExit === "string" && rest.sessionExit.trim() !== ""
+        ? rest.sessionExit.trim()
+        : describeSessionExit({
+            exitInfo,
+            ok: rest.ok === true,
+            closed: isClosed,
+            exited: exitedNow,
+            timedOut: rest.timedOut === true,
+            error: rest.error,
+          });
+    const turnDurationMs =
+      Number.isFinite(Number(rest.turnDurationMs)) && Number(rest.turnDurationMs) >= 0
+        ? Math.round(Number(rest.turnDurationMs))
+        : Math.max(0, Date.now() - active.startedAt);
     active.resolve({
       ...rest,
       resumeFailed: rest.resumeFailed === true || resumeMismatch === true,
@@ -1097,6 +1179,10 @@ function createSessionHarness({
       terminalObserved: invokeTerminalObserved(handle).observed,
       resumeVerdict: capResume.verdict,
       ...(lastAssistantText === null ? {} : { lastAssistantText }),
+      ...(lastTool === null ? {} : { lastTool }),
+      ...(exitInfo === null ? {} : { exitInfo }),
+      sessionExit,
+      turnDurationMs,
       ...(pendingWork ? { pendingWork: true, pendingBackgroundTasks } : {}),
       sessionId,
       cwd,
@@ -1166,6 +1252,9 @@ function createSessionHarness({
     },
     get exited() {
       return typeof getExited === "function" ? getExited() === true : isClosed;
+    },
+    get exitInfo() {
+      return typeof getExitInfo === "function" ? getExitInfo() : null;
     },
     get ownsProcess() {
       return ownsProcess === true;
@@ -1297,6 +1386,7 @@ function createSessionHarness({
       toolsObservedInTurn = 0;
       seenToolIdsInTurn.clear();
       lastAssistantTextInTurn = null;
+      lastToolInTurn = null;
       inFlightToolsInTurn.clear();
       backgroundTasksInTurn.clear();
       turnTerminalObserved = false;
@@ -1304,6 +1394,7 @@ function createSessionHarness({
       return new Promise((resolveTurn) => {
         const active = {
           resolve: resolveTurn,
+          startedAt: Date.now(),
           timer: null,
           watchdog: null,
           terminalObserved: false,
@@ -1341,11 +1432,11 @@ function createSessionHarness({
           activity: (kind) => {
             if (current === active) activity(kind);
           },
-          toolStart: (id, name) => {
-            if (current === active) toolStart(id, name);
+          toolStart: (id, name, details) => {
+            if (current === active) toolStart(id, name, details);
           },
-          toolEnd: (id) => {
-            if (current === active) toolEnd(id);
+          toolEnd: (id, details) => {
+            if (current === active) toolEnd(id, details);
           },
           observeTerminal: () => {
             if (current === active) observeTerminal();
@@ -1534,6 +1625,7 @@ function createStdioProcess({
   onExit,
 }) {
   let exited = false;
+  let lastExit = null;
   let sigtermSent = false;
   let sigkillSent = false;
   let terminating = false;
@@ -1636,6 +1728,7 @@ function createStdioProcess({
       escapedTokenTimer.unref?.();
     }
     const cleanExit = code === 0 && signal === null;
+    lastExit = { code, signal, cleanExit };
     const message = `${exitLabel} exited (code=${code ?? "null"}, signal=${signal ?? "null"})`;
     onExit?.({ code, signal, cleanExit, message });
   });
@@ -1652,6 +1745,9 @@ function createStdioProcess({
     },
     get exited() {
       return exited || child.exitCode !== null || child.signalCode !== null;
+    },
+    get exitInfo() {
+      return lastExit;
     },
     get groupAlive() {
       return isProcessGroupAlive(child.pid, { detached: useProcessGroup });
@@ -1734,6 +1830,7 @@ export function createPerSessionAdapter(spec) {
           onEvent: poolInput.onEvent ?? null,
           getPid: () => proc?.pid ?? null,
           getExited: () => proc === null || proc.exited,
+          getExitInfo: () => proc?.exitInfo ?? null,
           getSessionToken: () => proc?.sessionToken ?? null,
           ownsProcess: true,
           dispatchTurn: (prompt, turn) => spec.send(prompt, Object.assign(Object.create(ctx), turn)),
@@ -2202,6 +2299,7 @@ export function createJsonRpcAdapter(spec) {
           onEvent: serverInput.onEvent ?? null,
           getPid: () => proc.pid,
           getExited: () => proc.exited,
+          getExitInfo: () => proc.exitInfo ?? null,
           ownsProcess: false,
           open: async (id) => {
             try {

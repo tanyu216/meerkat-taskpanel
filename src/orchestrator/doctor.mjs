@@ -84,7 +84,12 @@ import { resolveWakeTarget } from "../foundation/project-dir.mjs";
 import { reviewIdentityOf } from "../foundation/review-identity.mjs";
 import { isContainer } from "../foundation/task-kind.mjs";
 import { PATROL_STALE_MS, planPatrol } from "../foundation/scheduling.mjs";
-import { TERMINAL_STATUSES } from "../foundation/sla-patrol.mjs";
+import {
+  TERMINAL_STATUSES,
+  blockedReasonOf,
+  formatBlockedSummary,
+  summarizeBlockedByReason,
+} from "../foundation/sla-patrol.mjs";
 import { dependencyNextAction, REVIEW_UNAPPLIED_MS } from "../foundation/stall-watch.mjs";
 import {
   collectLocalBoardRefs,
@@ -1302,17 +1307,36 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     board.error === null
       ? tasks
           .filter((task) => String(task?.status ?? "") === STATUS_BLOCKED)
-          .map((task) => ({
-            ref: task.identifier ?? null,
-            title: task.title ?? null,
-            hold_code:
-              typeof task?.meta?.loop_hold_code === "string" && task.meta.loop_hold_code !== ""
-                ? task.meta.loop_hold_code
-                : null,
-            since: task.status_changed_at ?? task.updated_at ?? null,
-          }))
+          .map((task) => {
+            const since = task.blocked_at ?? task.status_changed_at ?? task.updated_at ?? null;
+            const at = since === null ? Number.NaN : Date.parse(since);
+            return {
+              ref: task.identifier ?? null,
+              title: task.title ?? null,
+              blocked_reason: blockedReasonOf(task),
+              hold_code:
+                typeof task?.meta?.loop_hold_code === "string" && task.meta.loop_hold_code !== ""
+                  ? task.meta.loop_hold_code
+                  : null,
+              since,
+              age_ms: Number.isFinite(at) ? Math.max(0, nowMs - at) : null,
+            };
+          })
           .sort((left, right) => String(left.ref).localeCompare(String(right.ref)))
       : [];
+  const notifyConfigured = typeof opts?.notify === "string" && opts.notify.trim() !== "";
+  const blockedByReason =
+    board.error === null
+      ? summarizeBlockedByReason(tasks, nowMs)
+      : { total: 0, oldest_age_ms: null, by_reason: [] };
+  const blockedFormatted = formatBlockedSummary(blockedByReason, { notifyConfigured });
+  const blockedSummary = {
+    total: blockedByReason.total,
+    oldest_age_ms: blockedByReason.oldest_age_ms,
+    by_reason: blockedByReason.by_reason,
+    notify_configured: notifyConfigured,
+    no_notify_warning: blockedFormatted.noNotifyWarning,
+  };
 
   // 7. The cards that look like they are looping. The board half reuses the
   // same snapshot; the local halves read the queue and ledger rows the sections
@@ -2187,6 +2211,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     workflow_actions: workflowActions,
     claim_refusals: claimRefusals,
     blocked_cards: blockedCards,
+    blocked_summary: blockedSummary,
     stuck_cards: stuck,
     stalls,
     runtime_tracked: runtimeTracked.projects,
@@ -2260,6 +2285,18 @@ function humanReport(report) {
         : "") +
       (report.board.error === null ? "" : `  ERROR ${report.board.error}`),
   );
+
+  // TP-0862 — prominent homepage summary of blocked cards grouped by reason
+  // with oldest stall age, plus explicit warning when `--notify` is unconfigured.
+  if (report.blocked_summary && report.blocked_summary.total > 0) {
+    const formatted = formatBlockedSummary(report.blocked_summary, {
+      notifyConfigured: report.blocked_summary.notify_configured === true,
+    });
+    lines.push(`blocked     ${formatted.summaryLine}`);
+    if (formatted.noNotifyWarning !== null) {
+      lines.push(`  WARNING: ${formatted.noNotifyWarning}`);
+    }
+  }
 
   if (report.log.missing) {
     lines.push(`log         ${report.log.path ?? "(none)"} (missing)`);
@@ -2505,8 +2542,10 @@ function humanReport(report) {
   if (report.blocked_cards.length > 0) {
     lines.push(`blocked     ${report.blocked_cards.length} card(s) parked for a human`);
     for (const card of report.blocked_cards) {
+      const reasonTag = card.blocked_reason ? `blocked/${card.blocked_reason}` : "blocked/unspecified";
+      const ageTag = card.age_ms === null || card.age_ms === undefined ? "" : `  ${minutes(card.age_ms)}`;
       lines.push(
-        `  ${card.ref}  ${card.hold_code ?? "no loop_hold_code"}  ${card.title ?? ""}`.trimEnd(),
+        `  ${card.ref}  ${reasonTag}  ${card.hold_code ?? "no loop_hold_code"}${ageTag}  ${card.title ?? ""}`.trimEnd(),
       );
     }
   }

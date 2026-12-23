@@ -25,7 +25,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
-import { mergeEnv, rmSyncSafe, skipOnWindows } from "../helpers/cross-platform.mjs";
+import { mergeEnv, rmSyncSafe, skipOnWindows, writeFakeCli } from "../helpers/cross-platform.mjs";
+import { runPatrolOnce } from "../../src/orchestrator/passes.mjs";
 
 import { repoRoot } from "../../src/foundation/runtime-locator.mjs";
 
@@ -4447,6 +4448,127 @@ describe("TP-0854 — worker_no_delivery classification & ping live vs stale_hea
       assert.equal(code, 0);
       const logged = readFileSync(logFile, "utf8");
       assert.match(logged, /ping: 1 live, no write \(stale_heartbeat=1\)/);
+    } finally {
+      rmSyncSafe(dir);
+    }
+  });
+
+  it("runPatrolOnce auto-recovers eligible blocked/worker_no_delivery cards to todo up to <=2 times and stops when exhausted (TP-0862)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-sup-nd-recover-"));
+    try {
+      const cliLog = join(dir, "cli.jsonl");
+      let clockMs = Date.parse("2026-12-23T18:00:00.000Z");
+      const blockedAt = new Date(clockMs - 120_000).toISOString(); // 2m ago (> 60s backoff)
+      const boardFile = join(dir, "board.json");
+      const writeBoard = (tasks) => writeFileSync(boardFile, JSON.stringify({ tasks }));
+      writeBoard([
+        {
+          id: "t-nd-1",
+          identifier: "TP-SUP-ND-1",
+          title: "No-delivery card",
+          status: "blocked",
+          blocked_reason: "worker_no_delivery",
+          blocked_at: blockedAt,
+          status_changed_at: blockedAt,
+          delivery_round: 1,
+          meta: { loop_hold_code: "WORKER_NO_DELIVERY", loop_hold_at: blockedAt },
+        },
+      ]);
+      const fakeCli = writeFakeCli(
+        dir,
+        "fake-taskctl-nd",
+        `import { appendFileSync, readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const input = readFileSync(0, "utf8");
+appendFileSync(${JSON.stringify(cliLog)}, JSON.stringify({ args, input }) + "\\n");
+if (args.includes("issue") && args.includes("list")) {
+  const board = JSON.parse(readFileSync(${JSON.stringify(boardFile)}, "utf8"));
+  process.stdout.write(JSON.stringify({ ok: true, data: { tasks: board.tasks, total: board.tasks.length } }) + "\\n");
+  process.exit(0);
+}
+if (args.includes("sla") && args.includes("list")) {
+  process.stdout.write(JSON.stringify({ ok: true, data: { alerts: [], config: { period_seconds: 300 } } }) + "\\n");
+  process.exit(0);
+}
+process.stdout.write(JSON.stringify({ ok: true, data: {} }) + "\\n");
+`,
+      );
+      const opts = {
+        state: join(dir, "supervisor.state.json"),
+        sessionState: join(dir, "sessions.state.json"),
+        log: join(dir, "supervisor.log"),
+        slaLedger: join(dir, "sla-ledger.json"),
+        slaLastOk: join(dir, "loop-patrol-last-ok.json"),
+        slaLeader: null,
+        slaPeer: null,
+        patrolInterval: 300,
+        actorKind: "claude",
+        agents: ["Developer"],
+        cli: fakeCli,
+        home: dir,
+        repo: dir,
+        dryRun: false,
+        runtimeGc: false,
+        diskFreeGb: 50,
+      };
+      const recoveryDeps = {
+        noDeliveryRecovery: {
+          checkProcess: () => ({ ok: true, reason: "session_exited_clean" }),
+          checkWorktree: () => ({ clean: true, checked: true, reason: "clean", dirtyPaths: [] }),
+        },
+      };
+
+      // Pass 1 -> releases attempt 1/2 to todo with note comment
+      const exit1 = await runPatrolOnce(opts, { HOME: dir }, { ...recoveryDeps, now: () => clockMs });
+      assert.equal(exit1, 0);
+
+      // Re-block at clockMs + 10s, advance 4 min (> 180s second backoff) -> releases attempt 2/2
+      const blockedAt2 = new Date(clockMs + 10_000).toISOString();
+      writeBoard([
+        {
+          id: "t-nd-1",
+          identifier: "TP-SUP-ND-1",
+          title: "No-delivery card",
+          status: "blocked",
+          blocked_reason: "worker_no_delivery",
+          blocked_at: blockedAt2,
+          status_changed_at: blockedAt2,
+          delivery_round: 1,
+          meta: { loop_hold_code: "WORKER_NO_DELIVERY", loop_hold_at: blockedAt2 },
+        },
+      ]);
+      clockMs += 250_000;
+      const exit2 = await runPatrolOnce(opts, { HOME: dir }, { ...recoveryDeps, now: () => clockMs });
+      assert.equal(exit2, 0);
+
+      // Re-block a 3rd time, advance 10 min -> exhausted (cap 2), stays blocked/worker_no_delivery
+      const blockedAt3 = new Date(clockMs + 10_000).toISOString();
+      writeBoard([
+        {
+          id: "t-nd-1",
+          identifier: "TP-SUP-ND-1",
+          title: "No-delivery card",
+          status: "blocked",
+          blocked_reason: "worker_no_delivery",
+          blocked_at: blockedAt3,
+          status_changed_at: blockedAt3,
+          delivery_round: 1,
+          meta: { loop_hold_code: "WORKER_NO_DELIVERY", loop_hold_at: blockedAt3 },
+        },
+      ]);
+      clockMs += 620_000;
+      const exit3 = await runPatrolOnce(opts, { HOME: dir }, { ...recoveryDeps, now: () => clockMs });
+      assert.equal(exit3, 0);
+
+      const cliCalls = readFileSync(cliLog, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+      const releaseCalls = cliCalls.filter((c) => c.args.includes("issue") && c.args.includes("release"));
+      assert.equal(releaseCalls.length, 2, "must auto-release at most 2 times per round");
+      assert.match(releaseCalls[0].input, /Automatic bounded recovery \(1\/2\)/);
+      assert.match(releaseCalls[1].input, /Automatic bounded recovery \(2\/2\)/);
     } finally {
       rmSyncSafe(dir);
     }
