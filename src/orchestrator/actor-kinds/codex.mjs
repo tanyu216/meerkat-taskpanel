@@ -128,8 +128,11 @@ function noteCommandItem(item, ctx) {
   if (item?.type !== "commandExecution") return;
   const status = String(item.status ?? "");
   if (status === "failed" || status === "declined" || status === "inProgress") return;
-  const exitCode = Number(item.exitCode);
-  if (Number.isFinite(exitCode) && exitCode !== 0) return;
+  const exitCode =
+    typeof item.exitCode === "number" && Number.isFinite(item.exitCode)
+      ? Math.trunc(item.exitCode)
+      : null;
+  if (exitCode !== null && exitCode !== 0) return;
   if (typeof item.command !== "string") return;
   const cwd = typeof item.cwd === "string" && item.cwd !== "" ? item.cwd : ctx.cwd;
   ctx.skills.recordCompleted({
@@ -304,8 +307,10 @@ const codexPool = createJsonRpcAdapter({
             command: typeof item.command === "string" ? item.command : null,
           });
         } else {
-          const parsedExit = Number(item.exitCode);
-          const exitCode = Number.isFinite(parsedExit) ? Math.trunc(parsedExit) : null;
+          const exitCode =
+            typeof item.exitCode === "number" && Number.isFinite(item.exitCode)
+              ? Math.trunc(item.exitCode)
+              : null;
           ctx.toolEnd(toolId, {
             exitCode,
             isError: item.status === TURN_OUTCOME.FAILED || (exitCode !== null && exitCode !== 0),

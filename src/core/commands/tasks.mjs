@@ -1993,23 +1993,6 @@ export function moveStatus(ctx, input) {
       if (input.to === STATUS.DONE) assertReviewReady(ctx, current, actor);
 
       const epochMeta = evolutionEpochMeta(current, input.to, reopen);
-      // TP-0862 — leaving `in_progress` always clears explicit hold-while-waiting
-      // markers in the same UPDATE so they never leak into a later round or status.
-      let moveMeta = epochMeta;
-      if (
-        current.status === STATUS.IN_PROGRESS &&
-        input.to !== STATUS.IN_PROGRESS &&
-        current.meta !== null &&
-        typeof current.meta === "object" &&
-        (Object.hasOwn(current.meta, HEARTBEAT_WAITING_META_KEY) ||
-          Object.hasOwn(current.meta, HEARTBEAT_WAITING_SINCE_META_KEY) ||
-          Object.hasOwn(current.meta, HEARTBEAT_WAITING_REASON_META_KEY))
-      ) {
-        moveMeta = { ...(moveMeta ?? current.meta) };
-        delete moveMeta[HEARTBEAT_WAITING_META_KEY];
-        delete moveMeta[HEARTBEAT_WAITING_SINCE_META_KEY];
-        delete moveMeta[HEARTBEAT_WAITING_REASON_META_KEY];
-      }
 
       const task = ctx.repos.tasks.moveCas({
         id: input.id,
@@ -2024,8 +2007,9 @@ export function moveStatus(ctx, input) {
         reopen,
         // ADR 0027 §4 / TP-0233 — a release or a reopen starts a new epoch in
         // the same UPDATE, so no reader can see the new status with the old
-        // slice baseline.
-        meta: moveMeta,
+        // slice baseline. Leaving `in_progress` also strips `heartbeat_waiting*`
+        // inside `moveCas` (TP-0862) so every move path shares one source of truth.
+        meta: epochMeta,
       });
       const openDependents =
         task.status === STATUS.CANCELED

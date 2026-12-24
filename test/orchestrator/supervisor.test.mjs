@@ -4573,4 +4573,126 @@ process.stdout.write(JSON.stringify({ ok: true, data: {} }) + "\\n");
       rmSyncSafe(dir);
     }
   });
+
+  it("runPatrolOnce trips the 30m silent waiting-hold breaker for settled waiting cards and skips fresh/active ones (TP-0862 R2)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-sup-wait-breaker-"));
+    try {
+      const cliLog = join(dir, "cli.jsonl");
+      const nowMs = Date.parse("2026-12-23T19:00:00.000Z");
+      const freshHb = new Date(nowMs - 10 * 60_000).toISOString();
+      const expiredHb = new Date(nowMs - 40 * 60_000).toISOString();
+      const boardFile = join(dir, "board.json");
+      writeFileSync(
+        boardFile,
+        JSON.stringify({
+          tasks: [
+            {
+              id: "t-wait-fresh",
+              identifier: "TP-WAIT-FRESH",
+              title: "Fresh waiting card",
+              status: "in_progress",
+              heartbeat_at: freshHb,
+              claimed_at: expiredHb,
+              meta: { heartbeat_waiting: "yes", heartbeat_waiting_since: expiredHb },
+            },
+            {
+              id: "t-wait-active",
+              identifier: "TP-WAIT-ACTIVE",
+              title: "Active queue waiting card",
+              status: "in_progress",
+              heartbeat_at: expiredHb,
+              claimed_at: expiredHb,
+              meta: { heartbeat_waiting: "yes", heartbeat_waiting_since: expiredHb },
+            },
+            {
+              id: "t-wait-expired",
+              identifier: "TP-WAIT-EXPIRED",
+              title: "Expired settled waiting card",
+              status: "in_progress",
+              heartbeat_at: expiredHb,
+              claimed_at: expiredHb,
+              meta: {
+                heartbeat_waiting: "yes",
+                heartbeat_waiting_since: expiredHb,
+                heartbeat_waiting_reason: "waiting on integration gate",
+              },
+            },
+          ],
+        }),
+      );
+      writeFileSync(
+        join(dir, "cards.queue.json"),
+        JSON.stringify({
+          version: 1,
+          cards: [{ id: "q-1", card: "TP-WAIT-ACTIVE", status: "processing" }],
+        }),
+      );
+      const fakeCli = writeFakeCli(
+        dir,
+        "fake-taskctl-wait",
+        `import { appendFileSync, readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const input = readFileSync(0, "utf8");
+appendFileSync(${JSON.stringify(cliLog)}, JSON.stringify({ args, input }) + "\\n");
+if (args.includes("issue") && args.includes("list")) {
+  const board = JSON.parse(readFileSync(${JSON.stringify(boardFile)}, "utf8"));
+  process.stdout.write(JSON.stringify({ ok: true, data: { tasks: board.tasks, total: board.tasks.length } }) + "\\n");
+  process.exit(0);
+}
+if (args.includes("sla") && args.includes("list")) {
+  process.stdout.write(JSON.stringify({ ok: true, data: { alerts: [], config: { period_seconds: 300 } } }) + "\\n");
+  process.exit(0);
+}
+process.stdout.write(JSON.stringify({ ok: true, data: {} }) + "\\n");
+`,
+      );
+      const opts = {
+        state: join(dir, "supervisor.state.json"),
+        sessionState: join(dir, "sessions.state.json"),
+        log: join(dir, "supervisor.log"),
+        slaLedger: join(dir, "sla-ledger.json"),
+        slaLastOk: join(dir, "loop-patrol-last-ok.json"),
+        slaLeader: null,
+        slaPeer: null,
+        patrolInterval: 300,
+        actorKind: "claude",
+        agents: ["Developer"],
+        cli: fakeCli,
+        home: dir,
+        repo: dir,
+        dryRun: false,
+        runtimeGc: false,
+        diskFreeGb: 50,
+      };
+
+      const exitCode = await runPatrolOnce(opts, { HOME: dir }, { now: () => nowMs });
+      assert.equal(exitCode, 0);
+
+      const cliCalls = readFileSync(cliLog, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+      const holdCalls = cliCalls.filter((c) => c.args.includes("issue") && c.args.includes("hold"));
+      assert.equal(holdCalls.length, 1, "only the settled waiting-hold card silent >30m trips the breaker");
+      assert.ok(holdCalls[0].args.includes("TP-WAIT-EXPIRED"));
+      assert.equal(
+        holdCalls[0].args[holdCalls[0].args.indexOf("--blocked-reason") + 1],
+        "worker_no_delivery",
+      );
+      assert.equal(
+        holdCalls[0].args[holdCalls[0].args.indexOf("--code") + 1],
+        "WORKER_NO_DELIVERY",
+      );
+      assert.match(holdCalls[0].input, /waiting on integration gate/);
+      assert.match(holdCalls[0].input, /30-minute threshold/);
+
+      // Log confirms tripped event and blocked summary updated with the newly held card
+      const logText = readFileSync(opts.log, "utf8");
+      assert.match(logText, /heartbeat_waiting_breaker_tripped/);
+      assert.match(logText, /blocked\/worker_no_delivery: 1/);
+    } finally {
+      rmSyncSafe(dir);
+    }
+  });
 });

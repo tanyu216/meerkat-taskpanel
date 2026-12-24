@@ -74,7 +74,7 @@ import { briefCards, openCardWatch, registerCardWatch, stopCardWatch } from "./c
 import { refreshOptsSnapshot } from "./config-reload.mjs";
 import { holdCard as holdOnBoard, releaseCard as releaseOnBoard } from "./holds.mjs";
 import { runHostDiskPatrol } from "./host-disk-patrol.mjs";
-import { recoverNoDeliveryCards } from "./no-delivery-recovery.mjs";
+import { recoverNoDeliveryCards, tripExpiredWaitingHolds } from "./no-delivery-recovery.mjs";
 import { sweepRuntimeDirs } from "./runtime-gc.mjs";
 import {
   createDeferralRecorder,
@@ -1775,6 +1775,24 @@ export async function runPatrolOnce(rawOpts, env = process.env, deps = {}) {
   // queued (pending or processing) row is left alone.
   const deferrals = deferralRecorderFor(opts, stateDir, log);
   const queueRows = readCards(stateDir).value.cards;
+  const patrolNowMs = typeof deps.now === "function" ? deps.now() : Date.now();
+  const patrolNowIso = new Date(patrolNowMs).toISOString();
+  // TP-0862 — 30-minute silent timeout breaker for settled waiting-hold cards
+  // (`in_progress` + `meta.heartbeat_waiting=yes` + no active queue row +
+  // heartbeat silent > 30m). Trips before recovery & poll so `poll --recover-stale`
+  // never resets the waiting clock.
+  const waitingHoldBreaker = tripExpiredWaitingHolds({
+    opts,
+    tasks,
+    queueRows,
+    nowMs: patrolNowMs,
+    dryRun: opts.dryRun === true,
+    log,
+    ...(deps.waitingHoldBreaker ?? {}),
+  });
+  const trippedWaitingRefs = new Set(
+    waitingHoldBreaker.tripped.map((item) => String(item.identifier ?? "")),
+  );
   // TP-0862 — bounded cross-session auto-recovery for `agent_no_delivery`
   // blocked cards (≤ 2 retries per delivery round, with backoff, only when
   // old session exited, card worktree has no uncommitted changes, and no
@@ -1784,7 +1802,7 @@ export async function runPatrolOnce(rawOpts, env = process.env, deps = {}) {
     stateDir,
     tasks,
     queueRows,
-    nowMs: typeof deps.now === "function" ? deps.now() : Date.now(),
+    nowMs: patrolNowMs,
     dryRun: opts.dryRun === true,
     log,
     ...(deps.noDeliveryRecovery ?? {}),
@@ -1794,11 +1812,19 @@ export async function runPatrolOnce(rawOpts, env = process.env, deps = {}) {
   );
   // TP-0862 — prominent blocked-card summary grouped by reason & oldest stall
   // age, with an explicit warning when `--notify` is unconfigured.
-  const patrolNowMs = typeof deps.now === "function" ? deps.now() : Date.now();
-  const remainingTasks =
-    recoveredNoDeliveryRefs.size === 0
-      ? tasks
-      : tasks.filter((task) => !recoveredNoDeliveryRefs.has(String(task?.identifier ?? "")));
+  const remainingTasks = tasks
+    .filter((task) => !recoveredNoDeliveryRefs.has(String(task?.identifier ?? "")))
+    .map((task) =>
+      trippedWaitingRefs.has(String(task?.identifier ?? ""))
+        ? {
+            ...task,
+            status: STATUS_BLOCKED,
+            blocked_reason: BLOCKED_REASON.WORKER_NO_DELIVERY,
+            blocked_at: patrolNowIso,
+            status_changed_at: patrolNowIso,
+          }
+        : task,
+    );
   const blockedSummary = summarizeBlockedByReason(remainingTasks, patrolNowMs);
   if (blockedSummary.total > 0) {
     const notifyConfigured = typeof opts?.notify === "string" && opts.notify.trim() !== "";
@@ -2007,7 +2033,7 @@ export async function runPatrolOnce(rawOpts, env = process.env, deps = {}) {
     patrolRoleSet === null ? null : (selectWorkerRole(patrolRoleSet)?.agent ?? null);
 
   const patrol = await runPatrolTick({
-    tasks,
+    tasks: remainingTasks,
     config,
     spawnPatrol: async (alert) => {
       if (opts.dryRun) return { ok: false };

@@ -812,6 +812,7 @@ export function statePathsForDir(stateDir) {
     diskAlert: join(dir, STATE_FILES.diskAlert),
     diskGate: join(dir, STATE_FILES.diskGate),
     interrupts: join(dir, STATE_FILES.interrupts),
+    sessions: join(dir, QUEUE_FILES.sessions),
     orphanRecoveries: join(dir, STATE_FILES.orphanRecoveries),
     noDeliveryRecoveries: join(dir, STATE_FILES.noDeliveryRecoveries),
   };

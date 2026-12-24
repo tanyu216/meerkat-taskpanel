@@ -1899,6 +1899,93 @@ describe("commands/tasks — claim and heartbeat", () => {
       assert.equal(released.meta.heartbeat_waiting_reason, undefined);
     });
   });
+
+  it("clears heartbeat_waiting* markers on deliverReport (normal & waived), reject into round 2, and stealStaleClaim (TP-0862 R2)", async () => {
+    await board(async ({ db, commands, repos }) => {
+      // 1. Normal delivery (in_progress -> in_review) clears waiting markers so reject -> round 2 stays clean
+      const normal = commands.createTask({ projectId: "proj", title: "Deliver clears waiting", actor: AGENT });
+      commands.claim({ id: normal.id, actor: AGENT });
+      const waitingNormal = commands.heartbeat({
+        id: normal.id,
+        actor: AGENT,
+        waiting: "yes",
+        waitingReason: "waiting for docker build",
+      });
+      assert.equal(waitingNormal.meta.heartbeat_waiting, "yes");
+
+      const delivered = commands.deliver({
+        taskId: normal.id,
+        report: report(),
+        actor: AGENT,
+      });
+      assert.equal(delivered.task.status, "in_review");
+      assert.equal(delivered.task.meta.heartbeat_waiting, undefined);
+      assert.equal(delivered.task.meta.heartbeat_waiting_since, undefined);
+      assert.equal(delivered.task.meta.heartbeat_waiting_reason, undefined);
+
+      // Reject back to in_progress (round 2): waiting markers must NOT survive into round 2
+      const round2 = commands.moveStatus({ id: normal.id, to: "in_progress", actor: HUMAN });
+      assert.equal(round2.status, "in_progress");
+      assert.equal(round2.deliveryRound, 2);
+      assert.equal(round2.meta.heartbeat_waiting, undefined);
+      assert.equal(round2.meta.heartbeat_waiting_since, undefined);
+      assert.equal(round2.meta.heartbeat_waiting_reason, undefined);
+
+      // 2. Waived delivery (--no-report) also clears waiting markers atomically
+      const waived = commands.createTask({
+        projectId: "proj",
+        title: "Waived deliver clears waiting",
+        allowDup: true,
+        actor: AGENT,
+      });
+      commands.claim({ id: waived.id, actor: AGENT });
+      commands.heartbeat({
+        id: waived.id,
+        actor: AGENT,
+        waiting: "yes",
+        waitingReason: "waiting for waived check",
+      });
+      const deliveredWaived = commands.deliver({
+        taskId: waived.id,
+        noReport: true,
+        reason: "waived delivery after long background build",
+        actor: AGENT,
+      });
+      assert.equal(deliveredWaived.task.status, "in_review");
+      assert.equal(deliveredWaived.task.meta.heartbeat_waiting, undefined);
+      assert.equal(deliveredWaived.task.meta.heartbeat_waiting_since, undefined);
+      assert.equal(deliveredWaived.task.meta.heartbeat_waiting_reason, undefined);
+
+      // 3. Stale claim takeover (commands.claim -> stealStaleClaim) clears expired waiting markers instead of resetting the clock
+      const stale = commands.createTask({
+        projectId: "proj",
+        title: "Stale waiting claim takeover",
+        allowDup: true,
+        actor: AGENT,
+      });
+      commands.claim({ id: stale.id, actor: AGENT });
+      commands.heartbeat({
+        id: stale.id,
+        actor: AGENT,
+        waiting: "yes",
+        waitingReason: "silent background wait",
+      });
+      const expiredTs = "2026-01-01T00:00:00.000Z";
+      db.prepare("UPDATE tasks SET claimed_at = ?, heartbeat_at = ? WHERE id = ?").run(
+        expiredTs,
+        expiredTs,
+        stale.id,
+      );
+      const stolen = commands.claim({
+        id: stale.id,
+        actor: AGENT,
+      });
+      assert.equal(stolen.task.status, "in_progress");
+      assert.equal(stolen.task.meta.heartbeat_waiting, undefined);
+      assert.equal(stolen.task.meta.heartbeat_waiting_since, undefined);
+      assert.equal(stolen.task.meta.heartbeat_waiting_reason, undefined);
+    });
+  });
 });
 
 describe("commands/tasks — the delivery gate (A7/V6)", () => {

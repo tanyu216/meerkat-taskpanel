@@ -68,6 +68,8 @@ describe("loop-state — the loop's state vocabulary", () => {
       diskGate: join("/state", "disk-gate.json"),
       // TP-0125 — the cross-process interrupt channel is a directory.
       interrupts: join("/state", "interrupts"),
+      // Resident session pool state file.
+      sessions: join("/state", "sessions.state.json"),
       // TP-0175 — a landing blocked on a dirty project checkout.
       landingHolds: join("/state", "landing-holds.json"),
       // TP-0392 — the stall watchdog's notification ledger.

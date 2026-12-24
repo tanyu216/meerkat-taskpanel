@@ -28,8 +28,17 @@
 
 import { existsSync } from "node:fs";
 
-import { BLOCKED_REASON } from "../foundation/board-vocabulary.mjs";
-import { STATUS_BLOCKED, TERMINAL_STATUSES } from "../foundation/constants.mjs";
+import { BLOCKED_REASON, SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
+import {
+  HEARTBEAT_WAITING_META_KEY,
+  HEARTBEAT_WAITING_REASON_META_KEY,
+  HEARTBEAT_WAITING_SINCE_META_KEY,
+  HEARTBEAT_WAITING_STALE_MS,
+  STATUS_BLOCKED,
+  STATUS_IN_PROGRESS,
+  TERMINAL_STATUSES,
+  UNKNOWN_VALUE,
+} from "../foundation/constants.mjs";
 import { pidAlive, pidMatches, readJsonFile as readStateJson } from "../foundation/daemon-state.mjs";
 import { withFileLock } from "../foundation/file-lock.mjs";
 import {
@@ -40,10 +49,12 @@ import {
   statePathsForDir,
 } from "../foundation/loop-state.mjs";
 import { reviewIdentityOf } from "../foundation/review-identity.mjs";
+import { isContainer } from "../foundation/task-kind.mjs";
 
-import { releaseCard } from "./holds.mjs";
+import { holdCard, releaseCard } from "./holds.mjs";
 import { isProcessGroupAlive } from "./kind-session.mjs";
 import { readJsonFile, writeJsonFile } from "./loop-store.mjs";
+import { evaluateHeartbeatStale } from "./orphan-recovery.mjs";
 import { findProcessesByEnvTokens, listDescendantPids } from "./process-reaper.mjs";
 import { findWorkspace, isWorkTreeDirectory, runGit } from "./workspace.mjs";
 
@@ -106,7 +117,13 @@ export function writeNoDeliveryRecoveryLedger(stateDir, ledger) {
 
 /**
  * Whether a board task is currently parked specifically on an `agent_no_delivery`
- * hold (`blocked/worker_no_delivery` or `meta.loop_hold_code=WORKER_NO_DELIVERY`).
+ * hold (`blocked/worker_no_delivery`, or legacy `blocked` with empty/`resource`
+ * reason carrying `meta.loop_hold_code=WORKER_NO_DELIVERY`).
+ *
+ * Historical `meta.loop_hold_code=WORKER_NO_DELIVERY` intentionally survives
+ * releases/reopens (`tasks.mjs`), so an explicit non-no-delivery `blocked_reason`
+ * (such as `decision`, `dependency`, `external`, `clarify`, `defect`,
+ * `out_of_bounds`, or `unknown`) must NEVER be treated as a no-delivery hold.
  *
  * @param {object|null|undefined} task
  * @returns {boolean}
@@ -116,9 +133,10 @@ export function isNoDeliveryBlockedCard(task) {
   if (String(task.status ?? "") !== STATUS_BLOCKED) return false;
   const blockedReason = typeof task.blocked_reason === "string" ? task.blocked_reason.trim() : "";
   const holdCode = typeof task.meta?.loop_hold_code === "string" ? task.meta.loop_hold_code.trim() : "";
+  if (blockedReason === BLOCKED_REASON.WORKER_NO_DELIVERY) return true;
   return (
-    blockedReason === BLOCKED_REASON.WORKER_NO_DELIVERY ||
-    holdCode === DISPATCH_REJECT_REASON.WORKER_NO_DELIVERY
+    holdCode === DISPATCH_REJECT_REASON.WORKER_NO_DELIVERY &&
+    (blockedReason === "" || blockedReason === BLOCKED_REASON.RESOURCE)
   );
 }
 
@@ -247,7 +265,7 @@ export function checkOldSessionAndBackgroundProcesses(input = {}) {
       : null;
     if (tok !== null) sessionTokens.push(tok);
 
-    if (record.closedAt === null && record.status === "running") {
+    if (record.closedAt === null && record.status === SESSION_STATUS.RUNNING) {
       return { ok: false, reason: "session_still_running", pid: record.pid ?? null };
     }
     if (shared) continue;
@@ -536,12 +554,12 @@ export function recoverNoDeliveryCards(input) {
     resolveWorktree = undefined,
   } = input;
 
+  const sessionStateFile =
+    typeof opts?.sessionState === "string" && opts.sessionState !== ""
+      ? opts.sessionState
+      : statePathsForDir(stateDir).sessions;
   const effectiveSessionState =
-    sessionState !== undefined
-      ? sessionState
-      : typeof opts?.sessionState === "string" && opts.sessionState !== ""
-        ? readStateJson(opts.sessionState)
-        : null;
+    sessionState !== undefined ? sessionState : readStateJson(sessionStateFile);
 
   const recovered = [];
   const skipped = [];
@@ -663,7 +681,7 @@ export function recoverNoDeliveryCards(input) {
       skipped.push({
         ...decision,
         action: NO_DELIVERY_RECOVERY_ACTION.SKIP,
-        reason: `release_failed:${res?.error ?? "unknown"}`,
+        reason: `release_failed:${res?.error ?? UNKNOWN_VALUE}`,
       });
       continue;
     }
@@ -706,4 +724,141 @@ export function recoverNoDeliveryCards(input) {
   }
 
   return { recovered, skipped, exhausted };
+}
+
+/**
+ * 30-minute silent timeout breaker for settled waiting-hold cards (TP-0862).
+ *
+ * When a worker declares `issue heartbeat <ref> --waiting yes` and its turn
+ * exits while the heartbeat is fresh, `checkDeliveryAfterTurn` settles the
+ * queue row without classifying it as `agent_no_delivery`. If the card later
+ * goes silent past `HEARTBEAT_WAITING_STALE_MS` (30 min) with no active
+ * `processing` or `pending` queue row, patrol trips this breaker and parks the
+ * card at `blocked/worker_no_delivery` (`moveCas` atomically clears
+ * `meta.heartbeat_waiting*` on exit from `in_progress`).
+ *
+ * @param {{
+ *   opts: object,
+ *   tasks: object[],
+ *   queueRows?: object[],
+ *   nowMs?: number,
+ *   heartbeatStaleMs?: number,
+ *   dryRun?: boolean,
+ *   log?: (line: string, meta?: object) => void,
+ *   hold?: typeof holdCard,
+ * }} input
+ * @returns {{tripped: object[], skipped: object[]}}
+ */
+export function tripExpiredWaitingHolds(input) {
+  const {
+    opts,
+    tasks = [],
+    queueRows = [],
+    nowMs = Date.now(),
+    heartbeatStaleMs = HEARTBEAT_WAITING_STALE_MS,
+    dryRun = opts?.dryRun === true,
+    log = () => {},
+    hold = holdCard,
+  } = input;
+
+  const activeQueueCards = new Set(
+    (Array.isArray(queueRows) ? queueRows : [])
+      .filter(
+        (row) => row?.status === QUEUE_STATUS.PROCESSING || row?.status === QUEUE_STATUS.PENDING,
+      )
+      .map((row) => String(row?.card ?? "")),
+  );
+  const nowIso = new Date(nowMs).toISOString();
+  const tripped = [];
+  const skipped = [];
+
+  for (const task of Array.isArray(tasks) ? tasks : []) {
+    if (String(task?.status ?? "") !== STATUS_IN_PROGRESS) continue;
+    if (isContainer(task)) continue;
+    if (task?.meta?.[HEARTBEAT_WAITING_META_KEY] !== "yes") continue;
+    const identifier = String(task?.identifier ?? "");
+    if (identifier === "") continue;
+
+    if (activeQueueCards.has(identifier)) {
+      skipped.push({ identifier, reason: "queue_row_active" });
+      continue;
+    }
+
+    const staleCheck = evaluateHeartbeatStale({
+      heartbeatAt: task?.heartbeat_at ?? null,
+      claimedAt: task?.claimed_at ?? null,
+      nowMs,
+      heartbeatStaleMs,
+    });
+    if (staleCheck.stale !== true) {
+      skipped.push({
+        identifier,
+        reason: staleCheck.reason,
+        ageMs: staleCheck.ageMs,
+      });
+      continue;
+    }
+
+    const waitingSince =
+      typeof task?.meta?.[HEARTBEAT_WAITING_SINCE_META_KEY] === "string" &&
+      task.meta[HEARTBEAT_WAITING_SINCE_META_KEY] !== ""
+        ? task.meta[HEARTBEAT_WAITING_SINCE_META_KEY]
+        : UNKNOWN_VALUE;
+    const waitingReason =
+      typeof task?.meta?.[HEARTBEAT_WAITING_REASON_META_KEY] === "string" &&
+      task.meta[HEARTBEAT_WAITING_REASON_META_KEY] !== ""
+        ? task.meta[HEARTBEAT_WAITING_REASON_META_KEY]
+        : null;
+    const ageMin =
+      typeof staleCheck.ageMs === "number" && Number.isFinite(staleCheck.ageMs)
+        ? Math.round(staleCheck.ageMs / 60_000)
+        : null;
+    const thresholdMin = Math.round(heartbeatStaleMs / 60_000);
+    const reason = `heartbeat waiting hold expired (${ageMin ?? "?"}m without heartbeat > ${thresholdMin}m threshold)`;
+    const body = [
+      `The patrol waiting-hold breaker tripped for \`${identifier}\`: explicit \`heartbeat --waiting yes\` went silent past the ${thresholdMin}-minute threshold without a heartbeat.`,
+      "",
+      `waiting_since: ${waitingSince}`,
+      ...(waitingReason === null ? [] : [`waiting_reason: ${waitingReason}`]),
+      `last_heartbeat_at: ${task?.heartbeat_at ?? UNKNOWN_VALUE} (silent ${ageMin ?? UNKNOWN_VALUE}m > ${thresholdMin}m)`,
+      "",
+      "The card has been moved to `blocked/worker_no_delivery` and its `heartbeat_waiting` marker cleared. Inspect the background task and move the card back to `todo` (or `in_progress`) once ready.",
+    ].join("\n");
+
+    if (dryRun) {
+      tripped.push({ identifier, ageMs: staleCheck.ageMs, thresholdMs: heartbeatStaleMs, dryRun: true });
+      log(`patrol: [dry-run] would trip waiting-hold breaker for ${identifier} (${reason})`);
+      continue;
+    }
+
+    const held = hold(opts, log, identifier, {
+      code: DISPATCH_REJECT_REASON.WORKER_NO_DELIVERY,
+      blockedReason: BLOCKED_REASON.WORKER_NO_DELIVERY,
+      reason,
+      body,
+      now: () => nowIso,
+    });
+    if (held?.ok !== true) {
+      skipped.push({
+        identifier,
+        reason: `hold_failed:${held?.error ?? UNKNOWN_VALUE}`,
+        ageMs: staleCheck.ageMs,
+      });
+      continue;
+    }
+    tripped.push({
+      identifier,
+      ageMs: staleCheck.ageMs,
+      thresholdMs: heartbeatStaleMs,
+    });
+    log(`patrol: waiting-hold breaker tripped for ${identifier} — ${reason}`, {
+      level: "warn",
+      event: "heartbeat_waiting_breaker_tripped",
+      card: identifier,
+      heartbeat_age_ms: staleCheck.ageMs,
+      threshold_ms: heartbeatStaleMs,
+    });
+  }
+
+  return { tripped, skipped };
 }
