@@ -10256,6 +10256,7 @@ describe("TP-0829 — scanOrphans delegates to reapOrphanedSessions", () => {
     const f = fixture(t);
 
     const nowMs = Date.parse("2026-12-16T12:00:00.000Z");
+    clearRetiredSessionTokens(listRetiredSessionTokens(nowMs));
     const ago = (ms) => new Date(nowMs - ms).toISOString();
     const key = workerKey("TP-SCAN-ORPHAN", 1);
     const fakePid = process.pid === 7401 ? 7402 : 7401;
