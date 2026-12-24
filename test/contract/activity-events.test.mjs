@@ -170,7 +170,7 @@ const READERS = {
   relations: [
     "get", "getParent", "listAncestors", "listBlockEdges", "listBlockedBy",
     "listBlockerOf", "listByTask", "listChildren", "listDescendants",
-    "listOpenBlockers", "listParentEdges", "openEdgeCounts",
+    "listOpenBlockers", "listOpenDependents", "listParentEdges", "openEdgeCounts",
   ],
   reports: ["latestForRound", "listByTask", "listGateReports"],
   sessions: ["list", "listByTask", "listRunning", "listRunningByTasks", "summarize"],

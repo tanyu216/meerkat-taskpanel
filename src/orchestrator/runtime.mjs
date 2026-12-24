@@ -25,11 +25,13 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+import { SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
 import {
   CLI_MAX_OUTPUT_BYTES,
   CLI_TIMEOUT_MS,
   ENV_FILE_ENV,
   EVENT_STREAM_LINE,
+  HEARTBEAT_FRESH_MS,
   LOG_KEEP_DEFAULT,
   LOG_KEEP_ENV,
   LOG_LEVEL_ENV,
@@ -1034,24 +1036,176 @@ export async function probeBoardHealth(input = {}) {
 }
 
 /**
- * One ping pass: drop registry entries whose worker pid is gone.
+ * Inspect live resident worker sessions from `sessions.state.json` without
+ * conflating process liveness with heartbeat freshness (TP-0854 A5).
  *
- * Ping reads and writes one small file — no board read, no claim, no LLM. A
- * reused pid is not distinguishable portably, so liveness is all it checks.
+ * A worker whose OS process is alive is ALWAYS counted in `live`, even when
+ * its heartbeat has exceeded `heartbeatFreshMs`; heartbeat staleness is
+ * reported separately in `stale_heartbeat` / `stale_workers`.
+ *
+ * @param {object|null|undefined} sessionState
+ * @param {{
+ *   isAlive?: (pid: number) => boolean,
+ *   startToken?: (pid: number) => string|null,
+ *   now?: () => number,
+ *   heartbeatFreshMs?: number,
+ *   boardHeartbeats?: Map<string, {heartbeatAt: string|null, startedAt?: string|null}>|null,
+ *   seenPids?: Set<number>,
+ * }} [options]
+ * @returns {{
+ *   live: number,
+ *   workers: Array<{key: string, card: string|null, pid: number, heartbeat_at: string|null, age_ms: number|null, stale: boolean}>,
+ *   stale_heartbeat: number,
+ *   stale_workers: Array<{key: string, card: string|null, pid: number, heartbeat_at: string|null, age_ms: number, threshold_ms: number, reason: string}>,
+ *   threshold_ms: number,
+ * }}
+ */
+export function inspectLiveWorkers(sessionState, options = {}) {
+  const isAlive = typeof options.isAlive === "function" ? options.isAlive : isProcessAlive;
+  const hasCustomIsAlive = isAlive !== isProcessAlive;
+  const hasCustomStartToken = typeof options.startToken === "function";
+  const nowMs = Number(typeof options.now === "function" ? options.now() : Date.now());
+  const heartbeatFreshMs =
+    Number.isFinite(Number(options.heartbeatFreshMs)) && Number(options.heartbeatFreshMs) > 0
+      ? Number(options.heartbeatFreshMs)
+      : HEARTBEAT_FRESH_MS;
+  const boardHeartbeats = options.boardHeartbeats instanceof Map ? options.boardHeartbeats : null;
+  const countedPids = new Set(options.seenPids ?? []);
+
+  const projects =
+    sessionState && typeof sessionState === "object" && sessionState.projects && typeof sessionState.projects === "object"
+      ? sessionState.projects
+      : {};
+
+  const workers = [];
+  const staleWorkers = [];
+
+  for (const [key, record] of Object.entries(projects)) {
+    if (!record || typeof record !== "object") continue;
+    if (record.closedAt != null || record.leaked === true) continue;
+    const pid = Number(record.pid);
+    if (!Number.isInteger(pid) || pid <= 1) continue;
+    if (countedPids.has(pid)) continue;
+
+    const pidStart =
+      typeof record.pidStart === "string" && record.pidStart !== "" ? record.pidStart : null;
+    const alive =
+      !hasCustomIsAlive || hasCustomStartToken
+        ? pidMatches(pid, pidStart, {
+            isAlive,
+            startToken: hasCustomStartToken ? options.startToken : undefined,
+          })
+        : isAlive(pid) === true;
+    if (!alive) continue;
+
+    countedPids.add(pid);
+
+    const card = typeof record.card === "string" && record.card.trim() !== "" ? record.card.trim() : null;
+    const isIdle =
+      typeof record.status === "string" &&
+      record.status !== "" &&
+      record.status !== SESSION_STATUS.RUNNING;
+    const boardEntry = card !== null && boardHeartbeats !== null ? boardHeartbeats.get(card) ?? null : null;
+    // Deliberately exclude `record.lastHeartbeatAt`: the pool manager overwrites
+    // it every 15s (`POOL_HEARTBEAT_MS`) regardless of worker heartbeat or
+    // activity (same rule as `orphan-recovery.mjs`). Read actual card
+    // heartbeat (`lastCardHeartbeatAt`) or worker activity instead, and never
+    // flag `idle` sessions that have no active turn.
+    const heartbeatAt =
+      boardEntry !== null
+        ? boardEntry.heartbeatAt ?? null
+        : (record.lastCardHeartbeatAt ??
+            record.cardHeartbeatAt ??
+            record.lastActivityAt ??
+            record.lastUsedAt ??
+            null);
+    const startedAt = boardEntry?.startedAt ?? record.startedAt ?? null;
+
+    let ageMs = null;
+    let stale = false;
+    let staleReason = null;
+
+    if (!isIdle) {
+      if (typeof heartbeatAt === "string" && heartbeatAt.trim() !== "") {
+        const parsed = Date.parse(heartbeatAt);
+        if (Number.isFinite(parsed)) {
+          ageMs = Math.max(0, nowMs - parsed);
+          if (ageMs > heartbeatFreshMs) {
+            stale = true;
+            staleReason = "heartbeat_stale";
+          }
+        }
+      } else if (typeof startedAt === "string" && startedAt.trim() !== "") {
+        const parsedStart = Date.parse(startedAt);
+        if (Number.isFinite(parsedStart)) {
+          const startAge = Math.max(0, nowMs - parsedStart);
+          if (startAge > heartbeatFreshMs) {
+            ageMs = startAge;
+            stale = true;
+            staleReason = "heartbeat_missing";
+          }
+        }
+      }
+    }
+
+    workers.push({
+      key,
+      card,
+      pid,
+      heartbeat_at: typeof heartbeatAt === "string" ? heartbeatAt : null,
+      age_ms: ageMs,
+      stale,
+    });
+    if (stale) {
+      staleWorkers.push({
+        key,
+        card,
+        pid,
+        heartbeat_at: typeof heartbeatAt === "string" ? heartbeatAt : null,
+        age_ms: ageMs,
+        threshold_ms: heartbeatFreshMs,
+        reason: staleReason,
+      });
+    }
+  }
+
+  return {
+    live: workers.length,
+    workers,
+    stale_heartbeat: staleWorkers.length,
+    stale_workers: staleWorkers,
+    threshold_ms: heartbeatFreshMs,
+  };
+}
+
+/**
+ * One ping pass: drop registry entries whose worker pid is gone, and report
+ * live resident worker sessions from `sessions.state.json` alongside a
+ * separate `stale_heartbeat` metric (TP-0854 A5).
+ *
+ * Ping reads and writes local state files only — no board read, no claim, no LLM.
  *
  * @param {{
  *   registry?: object,
+ *   sessionState?: object|null,
  *   isAlive?: (pid: number) => boolean,
+ *   startToken?: (pid: number) => string|null,
+ *   now?: () => number,
+ *   heartbeatFreshMs?: number,
  *   save?: (registry: object) => void,
  *   dryRun?: boolean,
- *   log?: (line: string) => void,
+ *   log?: (line: string, meta?: object) => void,
  * }} [input]
- * @returns {{pruned: number, live: number, saved: boolean}}
+ * @returns {{pruned: number, live: number, stale_heartbeat: number, stale_workers: object[], saved: boolean}}
  */
 export function runPingTick(input = {}) {
   const {
     registry = { version: 1, running: {} },
+    sessionState = null,
     isAlive = isProcessAlive,
+    startToken,
+    now = Date.now,
+    heartbeatFreshMs = HEARTBEAT_FRESH_MS,
     save = () => {},
     dryRun = false,
     log = () => {},
@@ -1059,25 +1213,62 @@ export function runPingTick(input = {}) {
   const before = registry?.running && typeof registry.running === "object" ? registry.running : {};
   const next = pruneRegistry({ version: registry?.version ?? 1, ...registry, running: before }, isAlive);
   const pruned = Object.keys(before).filter((identifier) => !(identifier in next.running));
-  const live = Object.keys(next.running).length;
+  const legacyPids = new Set(
+    Object.values(next.running)
+      .map((entry) => Number(entry?.pid))
+      .filter((pid) => Number.isInteger(pid) && pid > 1),
+  );
+  const sessionCheck = inspectLiveWorkers(sessionState, {
+    isAlive,
+    startToken,
+    now,
+    heartbeatFreshMs,
+    seenPids: legacyPids,
+  });
+  const live = Object.keys(next.running).length + sessionCheck.live;
+  const staleHeartbeat = sessionCheck.stale_heartbeat;
+  const staleSuffix = staleHeartbeat > 0 ? ` (stale_heartbeat=${staleHeartbeat})` : "";
+  const logMeta = {
+    live,
+    pruned: pruned.length,
+    stale_heartbeat: staleHeartbeat,
+  };
 
   if (dryRun) {
     for (const identifier of pruned) {
       log(`ping: would prune ${identifier} (pid ${before[identifier]?.pid} not alive)`);
     }
-    log(`ping: would keep ${live} of ${Object.keys(before).length} entry(s)`);
-    return { pruned: pruned.length, live, saved: false };
+    log(`ping: would keep ${live} of ${Object.keys(before).length} entry(s)${staleSuffix}`, logMeta);
+    return {
+      pruned: pruned.length,
+      live,
+      stale_heartbeat: staleHeartbeat,
+      stale_workers: sessionCheck.stale_workers,
+      saved: false,
+    };
   }
   if (pruned.length === 0) {
-    log(`ping: ${live} live, no write`);
-    return { pruned: 0, live, saved: false };
+    log(`ping: ${live} live, no write${staleSuffix}`, logMeta);
+    return {
+      pruned: 0,
+      live,
+      stale_heartbeat: staleHeartbeat,
+      stale_workers: sessionCheck.stale_workers,
+      saved: false,
+    };
   }
   save(next);
   for (const identifier of pruned) {
     log(`ping: pruned ${identifier} (pid ${before[identifier]?.pid} not alive)`);
   }
-  log(`ping: ${live} live, ${pruned.length} pruned`);
-  return { pruned: pruned.length, live, saved: true };
+  log(`ping: ${live} live, ${pruned.length} pruned${staleSuffix}`, logMeta);
+  return {
+    pruned: pruned.length,
+    live,
+    stale_heartbeat: staleHeartbeat,
+    stale_workers: sessionCheck.stale_workers,
+    saved: true,
+  };
 }
 
 // ---------------------------------------------------------------------------

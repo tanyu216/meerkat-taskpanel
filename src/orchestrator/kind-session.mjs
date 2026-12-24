@@ -29,14 +29,18 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve, win32 } from "node:path";
 
-import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import { ROLE_LANE, SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
 import { SESSION_TOKEN_ENV, UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { pidAlive, processStartToken } from "../foundation/daemon-state.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { isWindowsBatchCommand, prepareWin32BatchSpawn } from "../foundation/fs-atomic.mjs";
 import { DEFAULT_TURN_IDLE_MS, DEFAULT_TURN_TOOL_MS } from "../foundation/loop-state.mjs";
 import { resolveCommand } from "./platforms.mjs";
-import { listDescendantPids, reapProcessesByEnvTokens } from "./process-reaper.mjs";
+import {
+  findProcessesByEnvTokens,
+  listDescendantPids,
+  reapProcessesByEnvTokens,
+} from "./process-reaper.mjs";
 import { RESUME_REJECTED, isResumeRejectedState } from "./resume-lifecycle.mjs";
 import {
   CAPABILITY_REASON,
@@ -327,6 +331,10 @@ export async function terminateChildProcess(proc, options = {}) {
     typeof options.listDescendants === "function"
       ? options.listDescendants
       : (roots) => listDescendantPids(roots, { captureStartTokens: true });
+  const findByTokensFn =
+    typeof options.findProcessesByEnvTokens === "function"
+      ? options.findProcessesByEnvTokens
+      : findProcessesByEnvTokens;
   const isPidAliveFn = typeof options.isAlive === "function" ? options.isAlive : pidAlive;
   const getStartTokenFn =
     typeof options.startToken === "function"
@@ -339,32 +347,55 @@ export async function terminateChildProcess(proc, options = {}) {
       ? options.isGroupAlive
       : (pid) => isProcessGroupAlive(pid, { detached: true });
 
-  // TP-0847: snapshot POSIX descendants that escaped the child's process group
-  // (`setsid` / `detached: true`) BEFORE signaling or closing stdin, so they
-  // cannot escape to PID 1 when the child exits. Fail closed (TP-0847 R2):
-  // discard any descendant whose `pidStart` could not be captured.
-  const detachedDescendants =
-    proc !== null &&
-    proc !== undefined &&
-    process.platform !== "win32" &&
-    proc.detached === true &&
-    isSafeChildPid(proc.pid) &&
-    proc.exited !== true
-      ? (listDescendantsFn([proc.pid]) ?? [])
-          .filter(
-            (d) =>
-              d.pgid !== proc.pid &&
-              isSafeChildPid(d.pid) &&
-              typeof d.pidStart === "string" &&
-              d.pidStart !== "",
-          )
-          .map((d) => ({
-            pid: d.pid,
-            pgid: d.pgid,
-            pidStart: d.pidStart,
-            useOwnGroup: Number.isInteger(d.pgid) && d.pgid === d.pid && isSafeChildPid(d.pgid),
-          }))
-      : [];
+  // TP-0847 / TP-0854: capture POSIX descendants BOTH by recursive `ppid` tree
+  // AND by this session's unique `MEERKAT_SESSION_TOKEN` (catching background
+  // tasks like `docker buildx build` that called `setsid` / double-forked and
+  // already reparented to PID 1 before `close()` ran). Fail closed: discard any
+  // descendant whose `pidStart` could not be verified.
+  const detachedDescendants = [];
+  const capturedDescPids = new Set();
+  const procSessionToken =
+    typeof proc?.sessionToken === "string" && proc.sessionToken !== "" ? proc.sessionToken : null;
+  const addCapturedDescendant = (d) => {
+    if (!isSafeChildPid(d?.pid) || d.pid === proc?.pid) return;
+    if (capturedDescPids.has(d.pid)) return;
+    if (typeof d?.pidStart !== "string" || d.pidStart === "") return;
+    capturedDescPids.add(d.pid);
+    detachedDescendants.push({
+      pid: d.pid,
+      pgid: d.pgid ?? null,
+      pidStart: d.pidStart,
+      useOwnGroup: Number.isInteger(d.pgid) && d.pgid === d.pid && isSafeChildPid(d.pgid),
+    });
+  };
+  const refreshDescendants = () => {
+    if (proc === null || proc === undefined || process.platform === "win32") return;
+    if (isSafeChildPid(proc.pid) && proc.exited !== true) {
+      const fromTree = listDescendantsFn([proc.pid]) ?? [];
+      for (const d of fromTree) {
+        if (proc.detached === true && d.pgid === proc.pid) continue;
+        addCapturedDescendant(d);
+      }
+    }
+    if (procSessionToken !== null) {
+      const otherActive = [...activeSessionTokens].filter((tok) => tok !== procSessionToken);
+      let byToken = [];
+      try {
+        byToken =
+          findByTokensFn([procSessionToken], {
+            activeTokens: otherActive,
+            excludePids: isSafeChildPid(proc.pid) ? [proc.pid] : [],
+            startToken: getStartTokenFn,
+          }) ?? [];
+      } catch {
+        byToken = [];
+      }
+      for (const d of byToken) {
+        addCapturedDescendant(d);
+      }
+    }
+  };
+  refreshDescendants();
 
   const isDescendantOwnedAndAlive = (desc) => {
     if (!isSafeChildPid(desc.pid)) return false;
@@ -418,11 +449,13 @@ export async function terminateChildProcess(proc, options = {}) {
       // Stdin already closed.
     }
     const clean = await waitFor(() => proc.exited === true, stdinGraceMs, pollStepFor(stdinGraceMs));
+    refreshDescendants();
     if ((clean || proc.exited === true) && isProcessTreeGone()) {
       return { ok: true, exited: true, method: "clean", durationMs: elapsed() };
     }
   }
 
+  refreshDescendants();
   if (proc.sigtermSent !== true || detachedDescendants.some(isDescendantOwnedAndAlive)) {
     log(`${label} did not exit after stdin close (${stdinGraceMs}ms), sending SIGTERM`, {
       level: "warn",
@@ -439,8 +472,9 @@ export async function terminateChildProcess(proc, options = {}) {
     signalDetachedDescendants("SIGTERM");
   }
 
-  const termed = await waitFor(isProcessTreeGone, termGraceMs, pollStepFor(termGraceMs));
-  if (termed || isProcessTreeGone()) {
+  await waitFor(isProcessTreeGone, termGraceMs, pollStepFor(termGraceMs));
+  refreshDescendants();
+  if (isProcessTreeGone()) {
     return { ok: true, exited: true, method: "sigterm", durationMs: elapsed() };
   }
 
@@ -456,8 +490,8 @@ export async function terminateChildProcess(proc, options = {}) {
   }
   signalDetachedDescendants("SIGKILL");
 
-  const killed = await waitFor(isProcessTreeGone, killGraceMs, pollStepFor(killGraceMs));
-  if (killed || isProcessTreeGone()) {
+  await waitFor(isProcessTreeGone, killGraceMs, pollStepFor(killGraceMs));
+  if (isProcessTreeGone()) {
     return { ok: true, exited: true, method: "sigkill", durationMs: elapsed() };
   }
 
@@ -768,6 +802,23 @@ function declaredCapabilitiesOf(spec) {
 /**
  * Transport-agnostic single-flight turn lifecycle harness.
  */
+function describeSessionExit({ exitInfo = null, ok = false, closed = false, exited = false, timedOut = false, error = null }) {
+  if (exitInfo && typeof exitInfo === "object") {
+    if (typeof exitInfo.signal === "string" && exitInfo.signal !== "") {
+      return `signal(${exitInfo.signal})`;
+    }
+    if (typeof exitInfo.code === "number" && Number.isFinite(exitInfo.code)) {
+      return exitInfo.code === 0 ? "clean_exit(code=0)" : `exit(code=${exitInfo.code})`;
+    }
+  }
+  if (timedOut === true) return "turn_timeout";
+  if (exited === true) return "exited";
+  if (closed === true) return SESSION_STATUS.CLOSED;
+  if (ok === true) return "alive";
+  if (typeof error === "string" && error.trim() !== "") return error.replace(/\s+/g, " ").trim().slice(0, 120);
+  return "error";
+}
+
 function createSessionHarness({
   actorKind = null,
   cwd,
@@ -776,6 +827,8 @@ function createSessionHarness({
   onEvent = null,
   getPid = () => null,
   getExited = null,
+  getExitInfo = null,
+  getSessionToken = null,
   ownsProcess = true,
   open = null,
   dispatchTurn,
@@ -798,10 +851,43 @@ function createSessionHarness({
   let drainAutoClose = false;
   let toolsObservedInTurn = 0;
   const seenToolIdsInTurn = new Set();
+  let lastAssistantTextInTurn = null;
+  let lastToolInTurn = null;
+  const inFlightToolsInTurn = new Map();
+  const backgroundTasksInTurn = new Map();
   let lastActivityAt = new Date().toISOString();
 
   const touchActivity = () => {
     lastActivityAt = new Date().toISOString();
+  };
+
+  const recordAssistantText = (text) => {
+    if (typeof text !== "string") return;
+    const trimmed = text.trim();
+    if (trimmed !== "") lastAssistantTextInTurn = trimmed.slice(0, 8_000);
+  };
+
+  const markBackgroundTaskStart = (id, info = {}) => {
+    touchActivity();
+    const key = typeof id === "string" && id.trim() !== "" ? id.trim() : `bg-${backgroundTasksInTurn.size + 1}`;
+    backgroundTasksInTurn.set(key, {
+      id: key,
+      name: typeof info.name === "string" && info.name.trim() !== "" ? info.name.trim() : "background",
+      command: typeof info.command === "string" && info.command.trim() !== "" ? info.command.trim().slice(0, 200) : null,
+      completed: false,
+    });
+  };
+
+  const markBackgroundTaskEnd = (id) => {
+    touchActivity();
+    if (id === "*") {
+      for (const task of backgroundTasksInTurn.values()) task.completed = true;
+      return;
+    }
+    if (typeof id !== "string" || id.trim() === "") return;
+    const key = id.trim();
+    const existing = backgroundTasksInTurn.get(key);
+    if (existing !== undefined) existing.completed = true;
   };
 
   const recordToolCall = (id = null) => {
@@ -820,15 +906,60 @@ function createSessionHarness({
     }
   };
 
-  const toolStart = (id, name) => {
+  const toolStart = (id, name, details = null) => {
     touchActivity();
+    const toolName = typeof name === "string" && name.trim() !== "" ? name.trim() : "tool";
+    const command =
+      typeof details?.command === "string" && details.command.trim() !== ""
+        ? details.command.replace(/\s+/g, " ").trim().slice(0, 200)
+        : null;
+    if (typeof id === "string" && id !== "") {
+      inFlightToolsInTurn.set(id, {
+        id,
+        name: toolName,
+        command,
+      });
+    }
+    lastToolInTurn = {
+      id: typeof id === "string" && id !== "" ? id : null,
+      name: toolName,
+      command,
+      exitCode: null,
+      isError: false,
+      completed: false,
+    };
     if (current !== null && current.terminalObserved !== true) {
       current.watchdog?.toolStart(id, name);
     }
   };
 
-  const toolEnd = (id) => {
+  const toolEnd = (id, details = null) => {
     touchActivity();
+    const inFlight = typeof id === "string" && id !== "" ? inFlightToolsInTurn.get(id) : null;
+    if (typeof id === "string" && id !== "") {
+      inFlightToolsInTurn.delete(id);
+    }
+    const rawExit = details?.exitCode;
+    const exitCode =
+      typeof rawExit === "number" && Number.isFinite(rawExit) ? Math.trunc(rawExit) : null;
+    const isError = details?.isError === true || (exitCode !== null && exitCode !== 0);
+    if (inFlight !== undefined && inFlight !== null) {
+      lastToolInTurn = {
+        id: inFlight.id,
+        name: inFlight.name,
+        command: inFlight.command,
+        exitCode,
+        isError,
+        completed: true,
+      };
+    } else if (lastToolInTurn !== null && (id === null || id === undefined || lastToolInTurn.id === id)) {
+      lastToolInTurn = {
+        ...lastToolInTurn,
+        exitCode: exitCode !== null ? exitCode : lastToolInTurn.exitCode,
+        isError: isError || lastToolInTurn.isError,
+        completed: true,
+      };
+    }
     if (current !== null && current.terminalObserved !== true) {
       current.watchdog?.toolEnd(id);
     }
@@ -847,6 +978,13 @@ function createSessionHarness({
 
   const emit = (event) => {
     activity(event?.type);
+    if (event?.type === "assistant") {
+      const full =
+        typeof event.fullText === "string" && event.fullText.trim() !== ""
+          ? event.fullText
+          : event.text;
+      recordAssistantText(full);
+    }
     onEvent?.({
       ...event,
       sessionId,
@@ -977,6 +1115,60 @@ function createSessionHarness({
       resumeFailed: rest.resumeFailed,
     });
     const shouldAutoClose = drainAfterTurn && drainAutoClose;
+    const collectedPending = [];
+    const seenPendingIds = new Set();
+    for (const task of backgroundTasksInTurn.values()) {
+      if (task.completed === true) continue;
+      seenPendingIds.add(task.id);
+      collectedPending.push({ id: task.id, name: task.name, command: task.command });
+    }
+    for (const tool of inFlightToolsInTurn.values()) {
+      if (seenPendingIds.has(tool.id)) continue;
+      seenPendingIds.add(tool.id);
+      collectedPending.push({ id: tool.id, name: tool.name, command: tool.command });
+    }
+    const pendingBackgroundTasks = Array.isArray(rest.pendingBackgroundTasks)
+      ? rest.pendingBackgroundTasks
+      : collectedPending;
+    const pendingWork =
+      typeof rest.pendingWork === "boolean"
+        ? rest.pendingWork
+        : pendingBackgroundTasks.length > 0;
+    const lastAssistantText =
+      typeof rest.lastAssistantText === "string" && rest.lastAssistantText.trim() !== ""
+        ? rest.lastAssistantText.trim().slice(0, 8_000)
+        : lastAssistantTextInTurn ??
+          (typeof rest.result === "string" && rest.result.trim() !== ""
+            ? rest.result.trim().slice(0, 8_000)
+            : null);
+    const lastTool =
+      rest.lastTool !== undefined
+        ? rest.lastTool
+        : lastToolInTurn !== null
+          ? { ...lastToolInTurn }
+          : null;
+    const exitInfo =
+      rest.exitInfo !== undefined
+        ? rest.exitInfo
+        : typeof getExitInfo === "function"
+          ? getExitInfo()
+          : null;
+    const exitedNow = typeof getExited === "function" ? getExited() === true : isClosed;
+    const sessionExit =
+      typeof rest.sessionExit === "string" && rest.sessionExit.trim() !== ""
+        ? rest.sessionExit.trim()
+        : describeSessionExit({
+            exitInfo,
+            ok: rest.ok === true,
+            closed: isClosed,
+            exited: exitedNow,
+            timedOut: rest.timedOut === true,
+            error: rest.error,
+          });
+    const turnDurationMs =
+      Number.isFinite(Number(rest.turnDurationMs)) && Number(rest.turnDurationMs) >= 0
+        ? Math.round(Number(rest.turnDurationMs))
+        : Math.max(0, Date.now() - active.startedAt);
     active.resolve({
       ...rest,
       resumeFailed: rest.resumeFailed === true || resumeMismatch === true,
@@ -986,6 +1178,12 @@ function createSessionHarness({
         typeof rest.toolsObserved === "number" ? rest.toolsObserved : toolsObservedInTurn,
       terminalObserved: invokeTerminalObserved(handle).observed,
       resumeVerdict: capResume.verdict,
+      ...(lastAssistantText === null ? {} : { lastAssistantText }),
+      ...(lastTool === null ? {} : { lastTool }),
+      ...(exitInfo === null ? {} : { exitInfo }),
+      sessionExit,
+      turnDurationMs,
+      ...(pendingWork ? { pendingWork: true, pendingBackgroundTasks } : {}),
       sessionId,
       cwd,
     });
@@ -1049,8 +1247,14 @@ function createSessionHarness({
     get pid() {
       return getPid();
     },
+    get sessionToken() {
+      return typeof getSessionToken === "function" ? getSessionToken() : null;
+    },
     get exited() {
       return typeof getExited === "function" ? getExited() === true : isClosed;
+    },
+    get exitInfo() {
+      return typeof getExitInfo === "function" ? getExitInfo() : null;
     },
     get ownsProcess() {
       return ownsProcess === true;
@@ -1181,11 +1385,16 @@ function createSessionHarness({
               : DEFAULT_TURN_TOOL_MS;
       toolsObservedInTurn = 0;
       seenToolIdsInTurn.clear();
+      lastAssistantTextInTurn = null;
+      lastToolInTurn = null;
+      inFlightToolsInTurn.clear();
+      backgroundTasksInTurn.clear();
       turnTerminalObserved = false;
       skills.resetTurn();
       return new Promise((resolveTurn) => {
         const active = {
           resolve: resolveTurn,
+          startedAt: Date.now(),
           timer: null,
           watchdog: null,
           terminalObserved: false,
@@ -1223,11 +1432,11 @@ function createSessionHarness({
           activity: (kind) => {
             if (current === active) activity(kind);
           },
-          toolStart: (id, name) => {
-            if (current === active) toolStart(id, name);
+          toolStart: (id, name, details) => {
+            if (current === active) toolStart(id, name, details);
           },
-          toolEnd: (id) => {
-            if (current === active) toolEnd(id);
+          toolEnd: (id, details) => {
+            if (current === active) toolEnd(id, details);
           },
           observeTerminal: () => {
             if (current === active) observeTerminal();
@@ -1299,6 +1508,9 @@ function createSessionHarness({
     },
     learnSessionId,
     recordToolCall,
+    recordAssistantText,
+    markBackgroundTaskStart,
+    markBackgroundTaskEnd,
     activity,
     toolStart,
     toolEnd,
@@ -1413,6 +1625,7 @@ function createStdioProcess({
   onExit,
 }) {
   let exited = false;
+  let lastExit = null;
   let sigtermSent = false;
   let sigkillSent = false;
   let terminating = false;
@@ -1515,6 +1728,7 @@ function createStdioProcess({
       escapedTokenTimer.unref?.();
     }
     const cleanExit = code === 0 && signal === null;
+    lastExit = { code, signal, cleanExit };
     const message = `${exitLabel} exited (code=${code ?? "null"}, signal=${signal ?? "null"})`;
     onExit?.({ code, signal, cleanExit, message });
   });
@@ -1531,6 +1745,9 @@ function createStdioProcess({
     },
     get exited() {
       return exited || child.exitCode !== null || child.signalCode !== null;
+    },
+    get exitInfo() {
+      return lastExit;
     },
     get groupAlive() {
       return isProcessGroupAlive(child.pid, { detached: useProcessGroup });
@@ -1613,6 +1830,8 @@ export function createPerSessionAdapter(spec) {
           onEvent: poolInput.onEvent ?? null,
           getPid: () => proc?.pid ?? null,
           getExited: () => proc === null || proc.exited,
+          getExitInfo: () => proc?.exitInfo ?? null,
+          getSessionToken: () => proc?.sessionToken ?? null,
           ownsProcess: true,
           dispatchTurn: (prompt, turn) => spec.send(prompt, Object.assign(Object.create(ctx), turn)),
           capabilitySpec: spec.capabilities ?? {},
@@ -1673,6 +1892,9 @@ export function createPerSessionAdapter(spec) {
           },
           skills: driver.skills,
           recordToolCall: driver.recordToolCall,
+          recordAssistantText: driver.recordAssistantText,
+          markBackgroundTaskStart: driver.markBackgroundTaskStart,
+          markBackgroundTaskEnd: driver.markBackgroundTaskEnd,
           isCurrentTurn: () => driver.inFlight,
           activity: driver.activity,
           toolStart: driver.toolStart,
@@ -2077,6 +2299,7 @@ export function createJsonRpcAdapter(spec) {
           onEvent: serverInput.onEvent ?? null,
           getPid: () => proc.pid,
           getExited: () => proc.exited,
+          getExitInfo: () => proc.exitInfo ?? null,
           ownsProcess: false,
           open: async (id) => {
             try {
@@ -2180,6 +2403,9 @@ export function createJsonRpcAdapter(spec) {
           },
           skills: driver.skills,
           recordToolCall: driver.recordToolCall,
+          recordAssistantText: driver.recordAssistantText,
+          markBackgroundTaskStart: driver.markBackgroundTaskStart,
+          markBackgroundTaskEnd: driver.markBackgroundTaskEnd,
           isCurrentTurn: () => driver.inFlight,
           activity: driver.activity,
           toolStart: driver.toolStart,

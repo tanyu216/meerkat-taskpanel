@@ -222,7 +222,7 @@ describe("runPingTick", () => {
 
   it("treats an absent/odd registry as empty instead of crashing", () => {
     const result = runPingTick({ registry: {}, isAlive: () => true, save: () => {} });
-    assert.deepEqual(result, { pruned: 0, live: 0, saved: false });
+    assert.deepEqual(result, { pruned: 0, live: 0, stale_heartbeat: 0, stale_workers: [], saved: false });
   });
 });
 
@@ -1667,6 +1667,69 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
     assert.equal(queue.cards[0].actor_kind, "codex", "queued patrol handoff matches the claimed platform");
   });
 
+  it("patrol resolves aged todo blockers via walkTodoDependencies and marks dependency_stall (TP-0859 R2)", async () => {
+    const dir = tempDir("tp-patrol-dep-stall-");
+    const home = join(dir, "home");
+    seedRole(home, "claude", "linus", "Linus");
+    const record = join(dir, "calls.jsonl");
+    const script = join(dir, "patrol-dep-cli.mjs");
+    const agedAt = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+    writeFileSync(
+      script,
+      [
+        'import { appendFileSync } from "node:fs";',
+        "const argv = process.argv.slice(2);",
+        "appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(argv)}\\n`);",
+        "let data = { tasks: [], alerts: [], comments: [], reports: [] };",
+        "if (argv.includes('issue') && argv.includes('list')) {",
+        `  data = { total: 1, tasks: [{ identifier: 'QM-0971', id: 'uuid-971', project_id: 'QM', status: 'todo', status_changed_at: ${JSON.stringify(agedAt)}, created_at: ${JSON.stringify(agedAt)}, delivery_round: 1, meta: {} }] };`,
+        "} else if (argv.includes('relation') && argv.includes('list') && argv.includes('QM-0971')) {",
+        "  data = { blocked_by: [{ id: 359, type: 'blocks', source: 'uuid-995', target: 'uuid-971' }] };",
+        "} else if (argv.includes('issue') && argv.includes('get') && argv.includes('uuid-995')) {",
+        "  data = { task: { id: 'uuid-995', identifier: 'QM-0995', status: 'canceled' } };",
+        "}",
+        'process.stdout.write(`${JSON.stringify({ ok: true, data })}\\n`);',
+      ].join("\n"),
+      "utf8",
+    );
+    const code = await runPatrolOnce({
+      actorKind: "claude",
+      agents: ["Linus"],
+      home,
+      cli: script,
+      repo: dir,
+      workspace: "shared",
+      projectsJson: join(dir, "projects.json"),
+      state: join(dir, "state.json"),
+      log: join(dir, "log"),
+      config: join(dir, ".env.claude"),
+      patrolLlm: false,
+      patrolInterval: 300,
+      slaLeader: null,
+      slaLastOk: join(dir, "sla-last-ok"),
+      slaLedger: join(dir, "sla-ledger.json"),
+      slaPeer: null,
+      cliEnv: { TP_SENTINEL: record },
+      dryRun: false,
+    });
+    assert.equal(code, 0);
+    const invoked = calls(record);
+    assert.ok(
+      invoked.some((argv) => argv.includes("relation") && argv.includes("list") && argv.includes("QM-0971")),
+      "patrol walks dependencies for aged todo cards",
+    );
+    const metaCall = invoked.find((argv) => argv.includes("issue") && argv.includes("meta") && argv.includes("QM-0971"));
+    assert.ok(metaCall, "patrol writes meta.stall on the stalled todo card");
+    const rawMeta = metaCall[metaCall.indexOf("--meta") + 1];
+    const parsed = JSON.parse(rawMeta.slice("stall=".length));
+    assert.equal(parsed.reason, "dependency_stall");
+    assert.equal(parsed.needs_human, true);
+    assert.deepEqual(parsed.blockers, [{ ref: "QM-0995", status: "canceled" }]);
+    assert.match(parsed.next_action, /QM-0995\s*\(canceled\)/);
+    assert.match(parsed.next_action, /remove the `blocks` edge or reopen/i);
+    assert.doesNotMatch(parsed.next_action, /check its assignee/i);
+  });
+
   it("re-routes to Worker before a patrol claim, with the version chain (ADR 0015)", () => {
     const dir = tempDir("tp-patrol-fallback-");
     const record = join(dir, "calls.jsonl");
@@ -2494,7 +2557,14 @@ describe("readCardForRedispatch", () => {
       () => {},
       () => ({ ok: true, data: { task: { status: "in_review" } } }),
     );
-    assert.deepEqual(result, { ok: true, status: "in_review", error: null });
+    assert.deepEqual(result, {
+      ok: true,
+      status: "in_review",
+      meta: {},
+      heartbeat_at: null,
+      claimed_at: null,
+      error: null,
+    });
   });
 
   it("returns an unreadable check instead of throwing", () => {

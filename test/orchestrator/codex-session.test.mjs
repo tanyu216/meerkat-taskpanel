@@ -923,4 +923,62 @@ rl.on("line", (line) => {
       assert.equal(isPidAlive(gcPid), false, "grandchild spawned by codex app-server must not escape to PID 1");
     }
   });
+
+  it("does not coerce null or empty-string item.exitCode to 0 on commandExecution completion (TP-0862 R2)", async (t) => {
+    const f = fixture(t);
+    const nullExitBin = writeFakeCli(
+      f.dir,
+      "null-exit-codex.mjs",
+      `import { createInterface } from "node:readline";
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { userAgent: "fake" } });
+  }
+  if (msg.method === "thread/start") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: "th-null", sessionId: "th-null" } } });
+  }
+  if (msg.method === "turn/start") {
+    const threadId = msg.params.threadId;
+    const text = String(msg.params?.input?.[0]?.text ?? "");
+    const exitCode = text === "EMPTY" ? "" : null;
+    send({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: "turn-1", status: "inProgress" } } });
+    send({
+      jsonrpc: "2.0",
+      method: "item/started",
+      params: { threadId, turnId: "turn-1", item: { id: "cmd-1", type: "commandExecution", command: "npm test" } },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "item/completed",
+      params: {
+        threadId,
+        turnId: "turn-1",
+        item: { id: "cmd-1", type: "commandExecution", command: "npm test", status: "completed", exitCode },
+      },
+    });
+    send({ jsonrpc: "2.0", method: "turn/completed", params: { threadId, turn: { id: "turn-1", status: "completed", error: null } } });
+    return;
+  }
+  if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+});`,
+    );
+
+    const pool = createCodexPool({ opts: {}, bin: nullExitBin, log: f.log });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.app, role: "worker" });
+
+    const outNull = await session.send("NULL", { timeoutMs: 5000 });
+    assert.equal(outNull.ok, true);
+    assert.equal(outNull.lastTool?.name, "commandExecution");
+    assert.equal(outNull.lastTool?.exitCode, null, "null exitCode must stay null, never coerce to 0");
+
+    const outEmpty = await session.send("EMPTY", { timeoutMs: 5000 });
+    assert.equal(outEmpty.ok, true);
+    assert.equal(outEmpty.lastTool?.name, "commandExecution");
+    assert.equal(outEmpty.lastTool?.exitCode, null, "empty-string exitCode must stay null, never coerce to 0");
+    await session.close();
+  });
 });

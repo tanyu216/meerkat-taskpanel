@@ -173,7 +173,19 @@ function fakePool({ behavior, idPrefix = "sid", probeResumeRejected = null } = {
           for (const subagentId of ids) {
             behavior?.onEvent?.({ type: "subagent", sessionId: this.sessionId, cwd, subagentId });
           }
-          return { ok: true, result: "ok", sessionId: this.sessionId, cwd, ids };
+          return {
+            ok: true,
+            result: result.result ?? "ok",
+            ...(result.lastAssistantText !== undefined ? { lastAssistantText: result.lastAssistantText } : {}),
+            ...(result.lastTool !== undefined ? { lastTool: result.lastTool } : {}),
+            ...(result.sessionExit !== undefined ? { sessionExit: result.sessionExit } : {}),
+            ...(result.exitInfo !== undefined ? { exitInfo: result.exitInfo } : {}),
+            ...(result.providerError === true ? { providerError: true } : {}),
+            ...(result.killed === true ? { killed: true } : {}),
+            sessionId: this.sessionId,
+            cwd,
+            ids,
+          };
         },
         async close() {
           this.closeCalls += 1;
@@ -10244,9 +10256,11 @@ describe("TP-0829 — scanOrphans delegates to reapOrphanedSessions", () => {
     const f = fixture(t);
 
     const nowMs = Date.parse("2026-12-16T12:00:00.000Z");
+    clearRetiredSessionTokens(listRetiredSessionTokens(nowMs));
     const ago = (ms) => new Date(nowMs - ms).toISOString();
     const key = workerKey("TP-SCAN-ORPHAN", 1);
-    const alivePids = new Set([7401]);
+    const fakePid = process.pid === 7401 ? 7402 : 7401;
+    const alivePids = new Set([fakePid]);
     const signals = [];
 
     enqueueCard(f.dir, {
@@ -10274,7 +10288,7 @@ describe("TP-0829 — scanOrphans delegates to reapOrphanedSessions", () => {
         delivery_round: 1,
       }),
       processInspector: {
-        startToken: (pid) => (pid === 7401 ? "tok-7401" : null),
+        startToken: (pid) => (pid === fakePid ? "tok-7401" : null),
         kill: (pid, sig) => {
           signals.push({ pid, sig });
           alivePids.delete(Math.abs(pid));
@@ -10300,7 +10314,7 @@ describe("TP-0829 — scanOrphans delegates to reapOrphanedSessions", () => {
             card: "TP-SCAN-ORPHAN",
             cwd: f.app,
             sessionId: "sid-scan-1",
-            pid: 7401,
+            pid: fakePid,
             pidStart: "tok-7401",
             startedAt: ago(60 * 60_000),
             lastActivityAt: ago(45 * 60_000),
@@ -10316,7 +10330,7 @@ describe("TP-0829 — scanOrphans delegates to reapOrphanedSessions", () => {
     assert.equal(scan.sessionsRecovered, 1);
     assert.equal(scan.sessionsEscalated, 0);
     assert.deepEqual(signals, [
-      { pid: process.platform === "win32" ? 7401 : -7401, sig: "SIGTERM" },
+      { pid: process.platform === "win32" ? fakePid : -fakePid, sig: "SIGTERM" },
     ]);
 
     const [row] = readCards(f.dir).value.cards;
@@ -11860,5 +11874,236 @@ describe("TP-0850 — post-delivery immediate shrink, retired-token reaping, and
 
     releaseTurn({ ok: true, result: "done", sessionId: "sid-hb" });
     await tickPromise.catch(() => {});
+  });
+});
+
+describe("TP-0862 — structured turn_end diagnostics on hold comments", () => {
+  it("records last tool + exit code, session exit reason, duration, delivered=false, and subreason on agent_no_delivery hold", async (t) => {
+    const f = fixture(t);
+    const cliLog = join(f.dir, "cli-turn-end.jsonl");
+    const fakeCli = join(f.dir, "fake-cli-turn-end.mjs");
+    writeFileSync(
+      fakeCli,
+      `import { appendFileSync, readFileSync } from "node:fs";
+const input = readFileSync(0, "utf8");
+appendFileSync(${JSON.stringify(cliLog)}, JSON.stringify({ argv: process.argv.slice(2), input }) + "\\n");
+process.stdout.write(JSON.stringify({ ok: true, data: {} }) + "\\n");
+`,
+    );
+
+    const logs = [];
+    let clockMs = Date.parse("2026-12-23T18:00:00.000Z");
+    const fake = fakePool({
+      behavior: async () => {
+        clockMs += 4_250;
+        return {
+          ok: true,
+          result: "Build command was terminated by SIGTERM.",
+          lastAssistantText: "Build command was terminated by SIGTERM.",
+          lastTool: {
+            id: "tool-1",
+            name: "Bash",
+            command: "npm run verify:docker",
+            exitCode: 143,
+            isError: true,
+            completed: true,
+          },
+          sessionExit: "alive",
+        };
+      },
+    });
+
+    const pool = createSessionPool({
+      opts: optsFor(f, {
+        cli: fakeCli,
+        noDeliveryResume: 0,
+      }),
+      kindPool: fake,
+      now: () => clockMs,
+      log: (line, meta) => logs.push({ line, meta }),
+      revalidateCard: () => ({ ok: true, status: "in_progress", error: null }),
+      readOpenQuestion: () => ({ ok: true, open: false, error: null }),
+    });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    enqueueCard(f.dir, {
+      ...card(f, "TP-DIAG-1", f.app),
+      agent: "Developer",
+    });
+    await pool.tick();
+
+    const calls = readFileSync(cliLog, "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const hold = calls.find((c) => c.argv.includes("issue") && c.argv.includes("hold"));
+    assert.ok(hold, "must issue hold for agent_no_delivery");
+    assert.match(hold.input, /turn_end: reason=agent_no_delivery subreason=session_killed/);
+    assert.match(hold.input, /delivered=false/);
+    assert.match(hold.input, /duration=4250ms/);
+    assert.match(hold.input, /session_exit=alive/);
+    assert.match(hold.input, /last_tool=Bash\(cmd=npm run verify:docker, exit=143\)/);
+
+    const holdLog = logs.find((l) => l.meta?.hold_code === "WORKER_NO_DELIVERY");
+    assert.ok(holdLog, "must log structured hold metadata");
+    assert.equal(holdLog.meta.subreason, "session_killed");
+    assert.equal(holdLog.meta.last_tool, "Bash(cmd=npm run verify:docker, exit=143)");
+    assert.equal(holdLog.meta.delivered, false);
+    assert.equal(holdLog.meta.duration_ms, 4250);
+  });
+
+  it("classifies provider_error subreason on agent_no_delivery hold when upstream API error occurred", async (t) => {
+    const f = fixture(t);
+    const cliLog = join(f.dir, "cli-provider-err.jsonl");
+    const fakeCli = join(f.dir, "fake-cli-provider-err.mjs");
+    writeFileSync(
+      fakeCli,
+      `import { appendFileSync, readFileSync } from "node:fs";
+const input = readFileSync(0, "utf8");
+appendFileSync(${JSON.stringify(cliLog)}, JSON.stringify({ argv: process.argv.slice(2), input }) + "\\n");
+process.stdout.write(JSON.stringify({ ok: true, data: {} }) + "\\n");
+`,
+    );
+
+    const fake = fakePool({
+      behavior: async () => ({
+        ok: true,
+        result: "API Error: 529 overloaded_error — please retry later",
+        lastAssistantText: "API Error: 529 overloaded_error — please retry later",
+        lastTool: { name: "Read", command: "src/app.mjs", exitCode: 0, isError: false, completed: true },
+        sessionExit: "alive",
+      }),
+    });
+
+    const pool = createSessionPool({
+      opts: optsFor(f, {
+        cli: fakeCli,
+        noDeliveryResume: 0,
+      }),
+      kindPool: fake,
+      revalidateCard: () => ({ ok: true, status: "in_progress", error: null }),
+      readOpenQuestion: () => ({ ok: true, open: false, error: null }),
+    });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    enqueueCard(f.dir, {
+      ...card(f, "TP-DIAG-2", f.app),
+      agent: "Developer",
+    });
+    await pool.tick();
+
+    const calls = readFileSync(cliLog, "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const hold = calls.find((c) => c.argv.includes("issue") && c.argv.includes("hold"));
+    assert.ok(hold);
+    assert.match(hold.input, /turn_end: reason=agent_no_delivery subreason=provider_error/);
+    assert.match(hold.input, /last_tool=Read\(cmd=src\/app\.mjs, exit=0\)/);
+  });
+
+  it("does not classify in_progress card with fresh heartbeat waiting=yes as agent_no_delivery, and trips once silent past 30m", async (t) => {
+    const f = fixture(t);
+    const cliLog = join(f.dir, "cli-waiting-hold.jsonl");
+    const fakeCli = join(f.dir, "fake-cli-waiting-hold.mjs");
+    writeFileSync(
+      fakeCli,
+      `import { appendFileSync, readFileSync } from "node:fs";
+const input = readFileSync(0, "utf8");
+appendFileSync(${JSON.stringify(cliLog)}, JSON.stringify({ argv: process.argv.slice(2), input }) + "\\n");
+process.stdout.write(JSON.stringify({ ok: true, data: {} }) + "\\n");
+`,
+    );
+
+    const baseClockMs = Date.parse("2026-12-23T18:00:00.000Z");
+    let clockMs = baseClockMs;
+    let cardHeartbeatAt = new Date(baseClockMs - 5 * 60_000).toISOString(); // 5m ago (fresh <= 30m)
+    const logs = [];
+    const fake = fakePool({
+      behavior: async () => ({
+        ok: true,
+        result: "Waiting on long build gate with heartbeat waiting=yes.",
+        lastAssistantText: "Waiting on long build gate with heartbeat waiting=yes.",
+      }),
+    });
+
+    const pool = createSessionPool({
+      opts: optsFor(f, {
+        cli: fakeCli,
+        noDeliveryResume: 0,
+      }),
+      kindPool: fake,
+      now: () => clockMs,
+      log: (line, meta) => logs.push({ line, meta }),
+      revalidateCard: () => ({
+        ok: true,
+        status: "in_progress",
+        meta: { heartbeat_waiting: "yes", heartbeat_waiting_reason: "long build gate" },
+        heartbeat_at: cardHeartbeatAt,
+        claimed_at: new Date(baseClockMs - 10 * 60_000).toISOString(),
+        error: null,
+      }),
+      readOpenQuestion: () => ({ ok: true, open: false, error: null }),
+    });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    // 1. Fresh heartbeat waiting=yes -> must NOT be classified as agent_no_delivery or held
+    enqueueCard(f.dir, {
+      ...card(f, "TP-WAIT-FRESH", f.app),
+      agent: "Developer",
+    });
+    await pool.tick();
+
+    const rowsAfterFresh = readCards(f.dir).value.cards;
+    const freshRow = rowsAfterFresh.find((r) => r.card === "TP-WAIT-FRESH");
+    assert.equal(freshRow.status, "done", "fresh heartbeat waiting=yes settles without failing");
+    assert.equal(
+      logs.some((l) => l.meta?.event === "heartbeat_waiting_hold" && l.meta?.card === "TP-WAIT-FRESH"),
+      true,
+      "must log heartbeat_waiting_hold event",
+    );
+    const readCli = () => {
+      try {
+        return readFileSync(cliLog, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line));
+      } catch {
+        return [];
+      }
+    };
+    assert.equal(
+      readCli().filter((c) => c.argv.includes("issue") && c.argv.includes("hold")).length,
+      0,
+      "fresh waiting hold must never park card as blocked",
+    );
+
+    // 2. Heartbeat silent past 30m threshold -> trips breaker
+    cardHeartbeatAt = new Date(baseClockMs - 35 * 60_000).toISOString(); // 35m ago (> 30m)
+    enqueueCard(f.dir, {
+      ...card(f, "TP-WAIT-EXPIRED", f.app),
+      agent: "Developer",
+    });
+    await pool.tick();
+
+    const rowsAfterExpired = readCards(f.dir).value.cards;
+    const expiredRow = rowsAfterExpired.find((r) => r.card === "TP-WAIT-EXPIRED");
+    assert.equal(expiredRow.status, "failed", "expired waiting hold (>30m no heartbeat) trips breaker");
+    assert.equal(expiredRow.failure_reason, "agent_no_delivery");
+    assert.equal(
+      logs.some((l) => l.meta?.event === "heartbeat_waiting_expired" && l.meta?.card === "TP-WAIT-EXPIRED"),
+      true,
+      "must log heartbeat_waiting_expired event",
+    );
+    const hold = readCli().find(
+      (c) => c.argv.includes("issue") && c.argv.includes("hold") && c.argv.includes("TP-WAIT-EXPIRED"),
+    );
+    assert.ok(hold, "expired waiting hold must park the card");
   });
 });

@@ -10,7 +10,7 @@
  * Verified against codex-cli 0.161.0 (`app-server generate-json-schema`).
  */
 
-import { SUPPLEMENT_FAILURE_REASON } from "../../foundation/board-vocabulary.mjs";
+import { SUPPLEMENT_FAILURE_REASON, TURN_OUTCOME } from "../../foundation/board-vocabulary.mjs";
 import { isValidModelId } from "../../foundation/llm-routing.mjs";
 import { CAPABILITY_REASON, RESUME_VERDICT } from "../adapter-capabilities.mjs";
 import { composeRoleSystemPrompt, createJsonRpcAdapter } from "../kind-session.mjs";
@@ -128,8 +128,11 @@ function noteCommandItem(item, ctx) {
   if (item?.type !== "commandExecution") return;
   const status = String(item.status ?? "");
   if (status === "failed" || status === "declined" || status === "inProgress") return;
-  const exitCode = Number(item.exitCode);
-  if (Number.isFinite(exitCode) && exitCode !== 0) return;
+  const exitCode =
+    typeof item.exitCode === "number" && Number.isFinite(item.exitCode)
+      ? Math.trunc(item.exitCode)
+      : null;
+  if (exitCode !== null && exitCode !== 0) return;
   if (typeof item.command !== "string") return;
   const cwd = typeof item.cwd === "string" && item.cwd !== "" ? item.cwd : ctx.cwd;
   ctx.skills.recordCompleted({
@@ -299,8 +302,20 @@ const codexPool = createJsonRpcAdapter({
       if (text !== "") ctx.state.text = text;
       const toolId = typeof item.id === "string" && item.id !== "" ? item.id : null;
       if (isToolItemType(item.type)) {
-        if (method === "item/started") ctx.toolStart(toolId, item.type);
-        else ctx.toolEnd(toolId);
+        if (method === "item/started") {
+          ctx.toolStart(toolId, item.type, {
+            command: typeof item.command === "string" ? item.command : null,
+          });
+        } else {
+          const exitCode =
+            typeof item.exitCode === "number" && Number.isFinite(item.exitCode)
+              ? Math.trunc(item.exitCode)
+              : null;
+          ctx.toolEnd(toolId, {
+            exitCode,
+            isError: item.status === TURN_OUTCOME.FAILED || (exitCode !== null && exitCode !== 0),
+          });
+        }
       } else {
         ctx.activity(method);
       }

@@ -19,12 +19,14 @@ import {
   EVOLUTION_SLICE_ROUNDS_MAX,
 } from "../../src/foundation/constants.mjs";
 import {
+  DEFAULT_MAX_NO_DELIVERY_RECOVERIES,
   DEFAULT_MAX_ORPHAN_RECOVERIES,
   DEFAULT_ORPHAN_IDLE_REAP_MS,
   DEFAULT_TURN_IDLE_MS,
   DEFAULT_TURN_TOOL_MS,
   LONG_TURN_VISIBLE_MS,
   MAX_ORPHAN_RECOVERIES_CAP,
+  NO_DELIVERY_RECOVERY_BACKOFF_MS,
   SESSION_DEFAULTS,
   STALE_CLAIM_FALLBACK_MS,
 } from "../../src/foundation/loop-state.mjs";
@@ -90,6 +92,9 @@ describe("recovery inventory", () => {
     assert.equal(MAX_ORPHAN_RECOVERIES_CAP, 10);
     assert.equal(SESSION_DEFAULTS.orphanIdleReapMs, DEFAULT_ORPHAN_IDLE_REAP_MS);
     assert.equal(SESSION_DEFAULTS.maxOrphanRecoveries, DEFAULT_MAX_ORPHAN_RECOVERIES);
+    // Bounded cross-session auto-recovery on agent_no_delivery (TP-0862).
+    assert.equal(DEFAULT_MAX_NO_DELIVERY_RECOVERIES, 2);
+    assert.deepEqual(NO_DELIVERY_RECOVERY_BACKOFF_MS, [60_000, 180_000]);
 
     // The fleet's card-session cap (`docs/scheduling.md` § Capacity); the
     // resident pool's own fallback stays in step with it.

@@ -10,6 +10,7 @@
  * Verified against Antigravity CLI (`agy`) 1.5.23 (`agy acp --stdio`).
  */
 
+import { TURN_OUTCOME } from "../../foundation/board-vocabulary.mjs";
 import { isValidModelId } from "../../foundation/llm-routing.mjs";
 import { CAPABILITY_REASON, RESUME_VERDICT } from "../adapter-capabilities.mjs";
 import { composeRoleSystemPrompt, createJsonRpcAdapter } from "../kind-session.mjs";
@@ -390,9 +391,12 @@ const antigravityPool = createJsonRpcAdapter({
       const id = typeof update.toolCallId === "string" && update.toolCallId !== "" ? update.toolCallId : null;
       ctx.recordToolCall?.(id);
       if (isTerminalToolStatus(update.status)) {
-        ctx.toolEnd(id);
+        const rawExit = update.exitCode ?? update.rawOutput?.exitCode;
+        const exitCode = typeof rawExit === "number" && Number.isFinite(rawExit) ? Math.trunc(rawExit) : null;
+        ctx.toolEnd(id, { exitCode, isError: update.status === TURN_OUTCOME.FAILED || (exitCode !== null && exitCode !== 0) });
       } else {
-        ctx.toolStart(id, update.toolName ?? update.title ?? update.kind);
+        const cmd = typeof update.rawInput?.command === "string" ? update.rawInput.command : update.title ?? null;
+        ctx.toolStart(id, update.toolName ?? update.title ?? update.kind, { command: cmd });
       }
       if (id !== null) {
         ctx.skills.beginTool(id, {
@@ -409,9 +413,12 @@ const antigravityPool = createJsonRpcAdapter({
     if (kind === "tool_call_update") {
       const id = typeof update.toolCallId === "string" && update.toolCallId !== "" ? update.toolCallId : null;
       if (isTerminalToolStatus(update.status)) {
-        ctx.toolEnd(id);
+        const rawExit = update.exitCode ?? update.rawOutput?.exitCode;
+        const exitCode = typeof rawExit === "number" && Number.isFinite(rawExit) ? Math.trunc(rawExit) : null;
+        ctx.toolEnd(id, { exitCode, isError: update.status === TURN_OUTCOME.FAILED || (exitCode !== null && exitCode !== 0) });
       } else if (id !== null) {
-        ctx.toolStart(id, update.toolName ?? update.title ?? update.kind);
+        const cmd = typeof update.rawInput?.command === "string" ? update.rawInput.command : update.title ?? null;
+        ctx.toolStart(id, update.toolName ?? update.title ?? update.kind, { command: cmd });
       } else {
         ctx.activity(kind);
       }

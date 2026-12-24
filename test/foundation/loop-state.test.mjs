@@ -18,6 +18,7 @@ import {
   DEFAULT_DISK_RESUME_FREE_GB,
   DEFAULT_DISK_WARN_FREE_GB,
   DEFAULT_MODEL_SYNC_MS,
+  DEFAULT_NO_DELIVERY_RESUME,
   DEFAULT_TURN_IDLE_MS,
   DEFAULT_TURN_TOOL_MS,
   DISPATCH_REJECT_REASON,
@@ -67,12 +68,16 @@ describe("loop-state — the loop's state vocabulary", () => {
       diskGate: join("/state", "disk-gate.json"),
       // TP-0125 — the cross-process interrupt channel is a directory.
       interrupts: join("/state", "interrupts"),
+      // Resident session pool state file.
+      sessions: join("/state", "sessions.state.json"),
       // TP-0175 — a landing blocked on a dirty project checkout.
       landingHolds: join("/state", "landing-holds.json"),
       // TP-0392 — the stall watchdog's notification ledger.
       stallNotified: join("/state", "stall-notified.json"),
       // TP-0829 — per-card orphan-session recovery counters and trail.
       orphanRecoveries: join("/state", "orphan-recoveries.json"),
+      // TP-0862 — per-card bounded agent_no_delivery auto-recovery ledger.
+      noDeliveryRecoveries: join("/state", "no-delivery-recoveries.json"),
     });
     assert.equal(STATE_FILES.deferrals, "deferrals.json");
     assert.equal(STATE_FILES.landingHolds, "landing-holds.json");
@@ -128,6 +133,7 @@ describe("loop-state — the loop's state vocabulary", () => {
     assert.equal(WATCHDOG_SUSPEND_THRESHOLD_MS, 30_000);
     // TP-0837 real-time platform/config watch and slow-path model sync defaults.
     assert.equal(DEFAULT_MODEL_SYNC_MS, 120_000);
+    assert.equal(DEFAULT_NO_DELIVERY_RESUME, 1);
     assert.equal(PLATFORM_WATCH_INTERVAL_MS, 1_500);
     assert.equal(PLATFORM_WATCH_DEBOUNCE_MS, 400);
     assert.deepEqual(SESSION_DEFAULTS, {
@@ -144,6 +150,7 @@ describe("loop-state — the loop's state vocabulary", () => {
       turnToolMs: DEFAULT_TURN_TOOL_MS,
       orphanIdleReapMs: 30 * 60 * 1000,
       maxOrphanRecoveries: 2,
+      noDeliveryResume: DEFAULT_NO_DELIVERY_RESUME,
       modelSyncMs: DEFAULT_MODEL_SYNC_MS,
     });
   });
@@ -383,7 +390,7 @@ describe("loop-state — dispatch reject reasons (TP-0601)", () => {
   it("is a frozen vocabulary whose values are unique SCREAMING_SNAKE words", () => {
     assert.equal(Object.isFrozen(DISPATCH_REJECT_REASON), true);
     const values = Object.values(DISPATCH_REJECT_REASON);
-    assert.equal(values.length, 23, "admission, dispatch, session recovery and gating, one face");
+    assert.equal(values.length, 24, "admission, dispatch, session recovery and gating, one face");
     assert.equal(new Set(values).size, values.length, "one spelling per reason");
     for (const value of values) {
       assert.match(value, /^[A-Z][A-Z0-9_]*$/, `${value} is a SCREAMING_SNAKE word`);
@@ -408,6 +415,7 @@ describe("loop-state — dispatch reject reasons (TP-0601)", () => {
       "REVIEW_SESSION_UNRESTORABLE",
       "STALE_CLAIM_EXHAUSTED",
       "ORPHAN_RECOVERY_EXHAUSTED",
+      "WORKER_NO_DELIVERY",
     ]) {
       assert.ok(
         Object.values(DISPATCH_REJECT_REASON).includes(member),

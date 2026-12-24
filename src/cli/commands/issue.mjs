@@ -580,9 +580,23 @@ export const COMMANDS = [
         // of `blocked` clears it, service-side — the flag is simply not read.
         blocked_reason: ctx.flags.blockedReason,
       }));
-      const warnings = payload.task.report_waiver === null
-        ? []
-        : [`delivered without a report; recorded as report_waived round ${payload.task.report_waiver.round}`];
+      const warnings = [];
+      if (payload.task.report_waiver !== null) {
+        warnings.push(
+          `delivered without a report; recorded as report_waived round ${payload.task.report_waiver.round}`,
+        );
+      }
+      if (Array.isArray(payload.warnings) && payload.warnings.length > 0) {
+        warnings.push(...payload.warnings);
+      } else if (Array.isArray(payload.open_dependents) && payload.open_dependents.length > 0) {
+        const list = payload.open_dependents
+          .map((dep) => `${dep.identifier}(${dep.status}, relation #${dep.relation_id})`)
+          .join(", ");
+        warnings.push(
+          `DEPENDENTS_OPEN: ${payload.task.identifier} still blocks ${list}; ` +
+            "remove the `blocks` edge (`taskctl relation remove`), reopen this card, or cancel the dependent(s)",
+        );
+      }
       const human = payload.task.report_waiver === null
         ? `moved ${payload.task.identifier} → ${payload.task.status}`
         : `moved ${payload.task.identifier} → ${payload.task.status} (waived, round ${payload.task.report_waiver.round})`;
@@ -755,22 +769,25 @@ export const COMMANDS = [
     name: "heartbeat",
     summary: "Pulse a claimed card so its heartbeat stays inside the fresh window.",
     op: TASK_OPS.heartbeat,
-    usage: "issue heartbeat <id|identifier>",
+    usage: 'issue heartbeat <id|identifier> [--waiting <yes|no>] [--waiting-reason "<why>"]',
     positionals: [{ name: "ref", summary: "Task id or identifier." }],
-    // No flags of its own: the card is the positional and the pulsing actor is
-    // the caller, whom the global attribution flags (`--agent`, `--actor-kind`,
-    // `--session-id`) already name. `projectFlags` returns `[]` here, and that
-    // empty list is asserted against the declaration by the route-request gate.
     flags: projectFlags(TASK_OPS.heartbeat),
     async run(ctx) {
       const payload = await ctx.client.post(
         `/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}/heartbeat`,
-        projectBody(TASK_OPS.heartbeat, {}),
+        projectBody(TASK_OPS.heartbeat, {
+          waiting: ctx.flags.waiting,
+          waiting_reason: ctx.flags.waitingReason,
+        }),
       );
       const task = payload.task;
+      const waitingSuffix =
+        task?.meta?.heartbeat_waiting === "yes"
+          ? `  waiting=yes${task?.meta?.heartbeat_waiting_reason ? ` (${task.meta.heartbeat_waiting_reason})` : ""}`
+          : "";
       return {
         data: payload,
-        human: `pulsed ${task.identifier}  ${task.status}  heartbeat ${task.heartbeat_at}`,
+        human: `pulsed ${task.identifier}  ${task.status}  heartbeat ${task.heartbeat_at}${waitingSuffix}`,
       };
     },
   },

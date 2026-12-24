@@ -1601,4 +1601,176 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
     await pool.stop({ drainMs: 100 });
     table.assertNoProcessLeak(pool, { stateDir: dir, kindPools: [kindPool], stopped: true, label: "after stop" });
   });
+
+  it("reapOrphanedSessions reaps a stalled worker together with its non-claude detached descendant process (TP-0854 A4)", async (t) => {
+    if (process.platform === "win32") {
+      t.skip("POSIX descendant reaping is not supported on win32");
+      return;
+    }
+    const dir = mkdtempSync(join(tmpdir(), "tp-orphan-desc-"));
+    const appDir = join(dir, "app");
+    mkdirSync(appDir, { recursive: true });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+    const gcPidFile = join(dir, "buildx.pid");
+    const gcScript = join(dir, "fake-buildx.mjs");
+    const workerScript = join(dir, "fake-worker.mjs");
+    writeFileSync(
+      gcScript,
+      [
+        'import { writeFileSync } from "node:fs";',
+        'process.on("SIGTERM", () => {});',
+        `writeFileSync(${JSON.stringify(gcPidFile)}, String(process.pid));`,
+        "setInterval(() => {}, 1000);",
+      ].join("\n"),
+    );
+    writeFileSync(
+      workerScript,
+      [
+        'import { spawn } from "node:child_process";',
+        `const gc = spawn(process.execPath, [${JSON.stringify(gcScript)}], { detached: true, stdio: "ignore" });`,
+        "gc.unref();",
+        'process.on("SIGTERM", () => process.exit(0));',
+        "setInterval(() => {}, 1000);",
+      ].join("\n"),
+    );
+
+    const worker = spawn(process.execPath, [workerScript], { detached: true, stdio: "ignore" });
+    let gcPid = null;
+    t.after(() => {
+      for (const pid of [worker.pid, gcPid]) {
+        if (!Number.isInteger(pid) || pid <= 1) continue;
+        try { process.kill(-pid, "SIGKILL"); } catch {}
+        try { process.kill(pid, "SIGKILL"); } catch {}
+      }
+    });
+
+    const deadline = Date.now() + 3_000;
+    while (Date.now() < deadline) {
+      try {
+        const raw = readFileSync(gcPidFile, "utf8").trim();
+        if (/^\d+$/.test(raw) && pidAlive(Number(raw))) {
+          gcPid = Number(raw);
+          break;
+        }
+      } catch {}
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.ok(Number.isInteger(gcPid) && pidAlive(gcPid), "detached non-claude descendant should be alive");
+
+    const cli = makeFakeCli(dir);
+    const key = workerKey("T-DESC", 1);
+    const token = processStartToken(worker.pid, { noCache: true });
+
+    enqueueCard(dir, {
+      id: "T-DESC-worker",
+      card: "T-DESC",
+      role: "worker",
+      agent: "Developer",
+      actor_kind: "claude",
+      round: 1,
+      worker_key: key,
+      target_dir: appDir,
+      handoff: "work T-DESC",
+    });
+    claimCards(dir, { claimedBy: key, pid: process.pid, ids: ["T-DESC-worker"], now: ago(60 * MIN) });
+
+    const pool = createSessionPool({
+      opts: {
+        state: join(dir, "supervisor.state.json"),
+        home: dir,
+        agents: ["Developer"],
+        actorKind: "claude",
+        cli: cli.script,
+        orphanIdleReapMs: 30 * MIN,
+        maxOrphanRecoveries: 2,
+        cpuSampler: { sample: () => 10 },
+        readDiskFreeGb: () => 50,
+      },
+      now: () => NOW,
+      statMtimeMs: () => null,
+      readCardLiveness: async () => ({
+        ok: true,
+        status: "in_progress",
+        heartbeat_at: ago(25 * MIN),
+        claimed_at: ago(60 * MIN),
+        delivery_round: 1,
+      }),
+      orphanGraceMs: 80,
+      orphanKillGraceMs: 1_500,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    writeFileSync(
+      join(dir, "sessions.state.json"),
+      JSON.stringify({
+        version: 3,
+        poolPid: process.pid,
+        phase: "running",
+        heartbeatAt: ago(1 * MIN),
+        projects: {
+          [key]: {
+            kind: "worker-session",
+            card: "T-DESC",
+            round: 1,
+            cwd: appDir,
+            worktree: appDir,
+            pid: worker.pid,
+            pidStart: token,
+            startedAt: ago(60 * MIN),
+            lastActivityAt: ago(40 * MIN),
+            lastUsedAt: ago(40 * MIN),
+            status: "running",
+          },
+        },
+      }),
+    );
+
+    const res = await pool.reapOrphanedSessions();
+    assert.equal(res.recovered, 1);
+    const killDeadline = Date.now() + 2_000;
+    while ((pidAlive(worker.pid) || pidAlive(gcPid)) && Date.now() < killDeadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(pidAlive(worker.pid), false, "stalled worker PID must be reaped");
+    assert.equal(pidAlive(gcPid), false, "detached non-claude descendant must also be reaped");
+  });
+
+  it("respects 30m heartbeat_waiting=yes threshold before classifying as orphaned (TP-0862)", () => {
+    const nowMs = Date.parse("2026-12-23T19:00:00.000Z");
+    const row = { id: "row-wait", card: "T-WAIT", round: 1, startedAt: new Date(nowMs - 60 * MIN).toISOString() };
+    const record = { lastActivityAt: new Date(nowMs - 40 * MIN).toISOString() };
+
+    // Heartbeat 20m ago: >10m normal fresh window, but <=30m waiting hold window -> skip
+    const holding = classifyOrphanedSession({
+      row,
+      record,
+      board: {
+        ok: true,
+        status: "in_progress",
+        heartbeat_at: new Date(nowMs - 20 * MIN).toISOString(),
+        meta: { heartbeat_waiting: "yes" },
+      },
+      nowMs,
+      orphanIdleReapMs: 30 * MIN,
+    });
+    assert.equal(holding.action, ORPHAN_RECOVERY_ACTION.SKIP);
+    assert.equal(holding.reason, "heartbeat_fresh");
+
+    // Heartbeat 35m ago: >30m waiting hold threshold -> recover_resume (trips breaker)
+    const expired = classifyOrphanedSession({
+      row,
+      record,
+      board: {
+        ok: true,
+        status: "in_progress",
+        heartbeat_at: new Date(nowMs - 35 * MIN).toISOString(),
+        meta: { heartbeat_waiting: "yes" },
+      },
+      nowMs,
+      orphanIdleReapMs: 30 * MIN,
+    });
+    assert.equal(expired.action, ORPHAN_RECOVERY_ACTION.RECOVER_RESUME);
+  });
 });

@@ -65,12 +65,14 @@ import {
  */
 async function runPingOnce(opts, env, log) {
   try {
-    if (!opts.dryRun && !existsSync(opts.state)) {
+    const sessionState = opts.dryRun ? null : readJsonFile(opts.sessionState);
+    if (!opts.dryRun && !existsSync(opts.state) && sessionState === null) {
       log("ping: registry missing — nothing to prune");
     }
     const registry = opts.dryRun ? { version: 1, running: {} } : loadRegistry(opts.state);
     runPingTick({
       registry,
+      sessionState,
       isAlive: isProcessAlive,
       save: (next) => saveRegistry(opts.state, next),
       dryRun: opts.dryRun,
@@ -85,7 +87,7 @@ async function runPingOnce(opts, env, log) {
       const paths = statePathsForDir(dirname(opts.sessionState));
       if (config.recoverWedged) {
         killWedgedPool({
-          state: readJsonFile(opts.sessionState),
+          state: sessionState,
           marker: readJsonFile(paths.poolWedge),
           isAlive: isProcessAlive,
           saveMarker: (marker) => writeJsonFile(paths.poolWedge, marker),

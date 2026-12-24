@@ -2681,40 +2681,65 @@ describe("taskctl doctor — dispatchability and the review watchdog", () => {
     assert.deepEqual(writes, [], "the explanation is read-only");
   });
 
-  it("does not walk the dependency graph when a candidate exists", async () => {
+  it("still explains blocked todo cards when dispatchable candidates exist (TP-0859)", async () => {
     const dir = tempDir();
     seedState(dir);
     seedScanRole(dir);
     const { script, record } = sentinelApi(dir, {
-      tasks: DISPATCH_TASKS,
+      tasks: [
+        ...DISPATCH_TASKS,
+        { id: "id-995", identifier: "T-995", title: "Canceled predecessor", status: "canceled" },
+        { id: "id-996", identifier: "T-996", title: "Blocked predecessor", status: "blocked", blocked_reason: "external" },
+        { id: "id-971", identifier: "T-971", title: "Deadlocked todo", status: "todo" },
+        { id: "id-972", identifier: "T-972", title: "Blocked by blocked", status: "todo" },
+      ],
       candidates: [{ identifier: "T-905", reason: "ready" }],
-      relations: DISPATCH_RELATIONS,
+      relations: {
+        ...DISPATCH_RELATIONS,
+        "T-971": [{ id: 10, type: "blocks", source: "id-995", target: "id-971" }],
+        "T-972": [{ id: 11, type: "blocks", source: "id-996", target: "id-972" }],
+      },
     });
 
     process.env.TP_CALLS = record;
-    let report;
+    let params;
     try {
-      report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+      params = await readDoctor(dir, script);
     } finally {
       delete process.env.TP_CALLS;
     }
+    const { report, out } = params;
 
     assert.equal(report.dispatch.candidates, 1);
-    assert.equal(report.dispatch.explained, false);
-    assert.equal(report.dispatch.ready, null);
-    assert.deepEqual(report.dispatch.roots, []);
-    assert.deepEqual(report.dispatch.blocked, []);
-    assert.equal(
-      report.attention_reasons.some((reason) => reason.startsWith("dispatch")),
-      false,
-      "a dispatchable board needs no explanation",
+    assert.equal(report.dispatch.explained, true);
+    assert.equal(report.dispatch.ready, 1, "T-905 is already proven ready by candidates");
+    assert.deepEqual(
+      report.dispatch.roots.map((row) => [row.ref, row.status]),
+      [
+        ["T-900", "in_review"],
+        ["T-901", "in_review"],
+        ["T-995", "canceled"],
+        ["T-996", "blocked"],
+      ],
+      "canceled, in_review and blocked roots remain visible even when another card is dispatchable",
     );
+    assert.ok(report.dispatch.blocked.some((row) => row.ref === "T-971"));
+    assert.ok(report.dispatch.blocked.some((row) => row.ref === "T-972"));
+    assert.equal(
+      report.attention_reasons.some((reason) => reason.startsWith("dispatch:")),
+      false,
+      "a board with dispatchable candidates does not raise the 0-dispatchable attention reason",
+    );
+    assert.match(out, /dispatch\s+1 dispatchable/);
+    assert.match(out, /T-995\s+canceled/);
+    assert.match(out, /T-900\s+in_review/);
+    assert.match(out, /T-996\s+blocked/);
 
     const calls = readFileSync(record, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
     assert.equal(
-      calls.some((args) => args.includes("relation")),
+      calls.some((args) => args.includes("relation") && args.includes("T-905")),
       false,
-      "no relation read when the poll has work",
+      "already-dispatchable candidate T-905 needs no redundant relation list read",
     );
   });
 
@@ -3362,6 +3387,65 @@ describe("taskctl doctor — the stall watchdog and the runtime directory", () =
       "the doctor is not limited by the chat's allowlist",
     );
     assert.equal(report.stalls.total, 2);
+  });
+
+  it("surfaces dependency_stall and upgrades stale todo unknown_stall with canceled-blocker advice (TP-0859)", async () => {
+    const dir = tempDir();
+    seedState(dir);
+    seedScanRole(dir);
+    const { script } = sentinelApi(dir, {
+      tasks: [
+        { id: "id-c1", identifier: "QM-0995", title: "Canceled root", status: "canceled" },
+        {
+          id: "id-t1",
+          identifier: "QM-0971",
+          title: "Explicit dependency stall",
+          status: "todo",
+          status_changed_at: at(120 * MIN),
+          stall: {
+            reason: "dependency_stall",
+            since: at(120 * MIN),
+            next_action: "blocked by QM-0995 (canceled); remove the `blocks` edge or reopen the canceled blocker",
+            blockers: [{ ref: "QM-0995", status: "canceled" }],
+            needs_human: true,
+            paths: [],
+          },
+        },
+        {
+          id: "id-t2",
+          identifier: "QM-0972",
+          title: "Legacy unknown_stall on dependency-blocked todo",
+          status: "todo",
+          status_changed_at: at(90 * MIN),
+          stall: {
+            reason: "unknown_stall",
+            since: at(90 * MIN),
+            next_action: "nothing has dispatched this card; check its assignee and the project map with `taskctl doctor`, then let the poll pick it up",
+            paths: [],
+          },
+        },
+        { id: "id-r1", identifier: "QM-1000", title: "Ready work", status: "todo" },
+      ],
+      candidates: [{ identifier: "QM-1000", reason: "ready" }],
+      relations: {
+        "QM-0971": [{ id: 359, type: "blocks", source: "id-c1", target: "id-t1" }],
+        "QM-0972": [{ id: 360, type: "blocks", source: "id-t1", target: "id-t2" }],
+      },
+    });
+
+    const { report, out } = await readDoctor(dir, script);
+    const first = report.stalls.cards.find((card) => card.ref === "QM-0971");
+    const second = report.stalls.cards.find((card) => card.ref === "QM-0972");
+    assert.equal(first.reason, "dependency_stall");
+    assert.match(first.next_action, /QM-0995\s*\(canceled\)/);
+    assert.match(first.next_action, /remove the `blocks` edge or reopen/i);
+    assert.doesNotMatch(first.next_action, /check its assignee/i);
+    assert.equal(second.reason, "dependency_stall", "stale todo unknown_stall is reclassified using dispatch roots");
+    assert.match(second.next_action, /QM-0995\s*\(canceled\)/);
+    assert.match(second.next_action, /remove the `blocks` edge or reopen/i);
+    assert.doesNotMatch(second.next_action, /check its assignee/i);
+    assert.match(out, /QM-0971\s+dependency_stall/);
+    assert.match(out, /QM-0972\s+dependency_stall/);
   });
 });
 
@@ -4110,5 +4194,283 @@ describe("taskctl doctor — TP-0826 host disk monitoring (read-only)", () => {
     assert.equal(typeof live.host.disk_free_gb, "number");
     assert.equal(typeof live.host.disk_warn_free_gb, "number");
     assert.equal(typeof live.host.disk_low, "boolean");
+  });
+});
+
+describe("taskctl doctor — TP-0854 orphaned non-claude descendants with process name and start time", () => {
+  it("counts non-claude descendants in orphaned_children with process_name and started_at in both JSON and human output", async () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [] });
+    seedState(dir, { cards: [] });
+    const retiredTok = "deadbeef-1234-4567-89ab-0123456789ab";
+    const startedPytest = "2026-01-01T00:00:00.000Z";
+    const startedDocker = "2025-12-31T23:55:00.000Z";
+
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: process.pid,
+      phase: "running",
+      heartbeatAt: new Date(NOW).toISOString(),
+      retiredTokens: [
+        { token: retiredTok, key: "worker:TP-854:r1", card: "TP-854", pid: 8100, retiredAt: at(10 * MIN) },
+      ],
+      activeTokens: [],
+      projects: {
+        "worker:TP-854:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "TP-854",
+          pid: 8100,
+          pidStart: "2025-12-31T23:50:00.000Z",
+          leaked: true,
+          leakedAt: at(5 * MIN),
+          closedAt: at(5 * MIN),
+        },
+      },
+    });
+
+    const customDeps = deps({
+      isAlive: (pid) => [process.pid, 8100, 8101, 8102].includes(pid),
+      startToken: (pid) => {
+        if (pid === 8100) return "2025-12-31T23:50:00.000Z";
+        if (pid === 8101) return startedPytest;
+        if (pid === 8102) return startedDocker;
+        return null;
+      },
+      listChildProcesses: () => [],
+      listProcessTable: () => [
+        { pid: 1, ppid: 0, pgid: 1, pidStart: null, command: "/sbin/launchd" },
+        { pid: 8100, ppid: process.pid, pgid: 8100, pidStart: "2025-12-31T23:50:00.000Z", command: "claude -p --input-format stream-json --output-format stream-json" },
+        { pid: 8101, ppid: 8100, pgid: 8101, pidStart: startedPytest, command: "/usr/bin/pytest -q" },
+      ],
+      findEnvTokenProcesses: (tokens) =>
+        tokens.includes(retiredTok)
+          ? [
+              {
+                pid: 8102,
+                ppid: 1,
+                pgid: 8102,
+                pidStart: startedDocker,
+                token: retiredTok,
+                command: "/usr/local/bin/docker buildx build .",
+                processName: "docker",
+                startedAt: startedDocker,
+              },
+            ]
+          : [],
+    });
+
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, customDeps);
+    assert.equal(report.orphaned_children.leaked.length, 1);
+    assert.equal(report.orphaned_children.descendants.length, 2);
+    assert.equal(report.orphaned_children.total, 3);
+    assert.ok(report.attention_reasons.includes("orphaned_children: 3"));
+
+    const byPid = new Map(report.orphaned_children.descendants.map((d) => [d.pid, d]));
+    assert.equal(byPid.get(8101).process_name, "pytest");
+    assert.equal(byPid.get(8101).started_at, startedPytest);
+    assert.equal(byPid.get(8102).process_name, "docker");
+    assert.equal(byPid.get(8102).started_at, startedDocker);
+
+    let human = "";
+    const exit = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      customDeps,
+      { out: (text) => (human += text), err: () => {} },
+    );
+    assert.equal(exit, 0);
+    assert.match(human, /descendants 2/);
+    assert.match(human, /pid 8101\s+descendant\s+pytest\s+started 2026-01-01T00:00:00\.000Z/);
+    assert.match(human, /pid 8102\s+descendant\s+docker\s+started 2025-12-31T23:55:00\.000Z/);
+  });
+});
+
+describe("taskctl doctor — TP-0854 live worker vs stale_heartbeat metric (A5)", () => {
+  it("keeps live worker counted live while surfacing expired heartbeat under stale_heartbeat", async () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, {
+      tasks: [
+        { identifier: "T-LIVE-STALE", title: "Slow build", status: "in_progress", heartbeat_at: at(45 * MIN), claimed_at: at(60 * MIN) },
+        { identifier: "T-LIVE-FRESH", title: "Active worker", status: "in_progress", heartbeat_at: at(2 * MIN), claimed_at: at(10 * MIN) },
+      ],
+    });
+    seedState(dir, { cards: [] });
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      poolPid: process.pid,
+      phase: "running",
+      heartbeatAt: new Date(NOW).toISOString(),
+      projects: {
+        "worker:T-LIVE-STALE:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "T-LIVE-STALE",
+          pid: 9101,
+          pidStart: "tok-9101",
+          status: "running",
+          closedAt: null,
+          startedAt: at(60 * MIN),
+          lastHeartbeatAt: at(45 * MIN),
+        },
+        "worker:T-LIVE-FRESH:r1": {
+          kind: "worker-session",
+          actorKind: "claude",
+          card: "T-LIVE-FRESH",
+          pid: 9102,
+          pidStart: "tok-9102",
+          status: "running",
+          closedAt: null,
+          startedAt: at(10 * MIN),
+          lastHeartbeatAt: at(2 * MIN),
+        },
+      },
+    });
+
+    const customDeps = deps({
+      isAlive: (pid) => pid === process.pid || pid === 9101 || pid === 9102,
+      startToken: (pid) => `tok-${pid}`,
+    });
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, customDeps);
+
+    assert.equal(report.stale_heartbeat.live_workers, 2, "both alive workers are counted live");
+    assert.equal(report.stale_heartbeat.total, 1, "only the expired-heartbeat worker counts in stale_heartbeat");
+    assert.equal(report.stale_heartbeat.workers.length, 1);
+    assert.equal(report.stale_heartbeat.workers[0].card, "T-LIVE-STALE");
+    assert.equal(report.stale_heartbeat.workers[0].pid, 9101);
+    assert.ok(report.stale_heartbeat.workers[0].age_ms >= 45 * MIN);
+    assert.ok(report.attention_reasons.includes("stale_heartbeat: 1"));
+
+    let human = "";
+    const exit = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      customDeps,
+      { out: (text) => (human += text), err: () => {} },
+    );
+    assert.equal(exit, 0);
+    assert.match(human, /stale-hb\s+1 live worker\(s\).*\(live 2\)/);
+    assert.match(human, /pid 9101\s+T-LIVE-STALE/);
+  });
+});
+
+describe("taskctl doctor — TP-0862 blocked summary by reason, oldest age, and --notify warning", () => {
+  it("lists blocked cards grouped by reason with oldest stall duration and warns when --notify is unconfigured", async () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, {
+      tasks: [
+        {
+          id: "t-res-1",
+          identifier: "TP-BLK-1",
+          title: "Resource hold old",
+          status: "blocked",
+          blocked_reason: "resource",
+          blocked_at: at(83 * MIN),
+          status_changed_at: at(83 * MIN),
+          meta: { loop_hold_code: "HANDOFF_FAILED" },
+        },
+        {
+          id: "t-res-2",
+          identifier: "TP-BLK-2",
+          title: "Resource hold newer",
+          status: "blocked",
+          blocked_reason: "resource",
+          blocked_at: at(25 * MIN),
+          status_changed_at: at(25 * MIN),
+          meta: { loop_hold_code: "HANDOFF_FAILED" },
+        },
+        {
+          id: "t-nd-1",
+          identifier: "TP-BLK-3",
+          title: "Worker no delivery",
+          status: "blocked",
+          blocked_reason: "worker_no_delivery",
+          blocked_at: at(57 * MIN),
+          status_changed_at: at(57 * MIN),
+          meta: { loop_hold_code: "WORKER_NO_DELIVERY" },
+        },
+      ],
+    });
+
+    // Without --notify
+    const reportNoNotify = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+    assert.equal(reportNoNotify.blocked_summary.total, 3);
+    assert.equal(reportNoNotify.blocked_summary.notify_configured, false);
+    assert.match(reportNoNotify.blocked_summary.no_notify_warning, /no --notify configured.*will not auto-recover/i);
+    assert.deepEqual(
+      reportNoNotify.blocked_summary.by_reason.map((r) => [r.reason, r.count, Math.round(r.oldest_age_ms / MIN)]),
+      [
+        ["resource", 2, 83],
+        ["worker_no_delivery", 1, 57],
+      ],
+    );
+
+    let humanNoNotify = "";
+    const exit1 = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      deps(),
+      { out: (text) => (humanNoNotify += text), err: () => {} },
+    );
+    assert.equal(exit1, 0);
+    assert.match(humanNoNotify, /blocked\s+blocked\/resource: 2 \(oldest 83m\), blocked\/worker_no_delivery: 1 \(oldest 57m\)/);
+    assert.match(humanNoNotify, /WARNING: no --notify configured.*will not auto-recover/i);
+    // Homepage summary appears right after the board summary line
+    const boardIdx = humanNoNotify.indexOf("board       ");
+    const summaryIdx = humanNoNotify.indexOf("blocked/resource: 2 (oldest 83m)");
+    assert.ok(boardIdx >= 0 && summaryIdx > boardIdx && summaryIdx - boardIdx < 200, "blocked summary must appear prominently near the top");
+
+    // With --notify configured -> no no_notify_warning
+    const reportWithNotify = doctorReport(
+      optsFor(dir, script, ["--notify", "/usr/local/bin/notify-hook"]),
+      { HOME: dir },
+      deps(),
+    );
+    assert.equal(reportWithNotify.blocked_summary.notify_configured, true);
+    assert.equal(reportWithNotify.blocked_summary.no_notify_warning, null);
+
+    let humanWithNotify = "";
+    const exit2 = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--notify", "/usr/local/bin/notify-hook",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      deps(),
+      { out: (text) => (humanWithNotify += text), err: () => {} },
+    );
+    assert.equal(exit2, 0);
+    assert.match(humanWithNotify, /blocked\/resource: 2 \(oldest 83m\), blocked\/worker_no_delivery: 1 \(oldest 57m\)/);
+    assert.doesNotMatch(humanWithNotify, /no --notify configured/);
   });
 });

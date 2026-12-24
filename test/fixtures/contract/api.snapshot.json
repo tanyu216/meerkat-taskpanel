@@ -1966,7 +1966,18 @@
       "request": {
         "body": {
           "additionalProperties": true,
-          "properties": {},
+          "properties": {
+            "waiting": {
+              "enum": [
+                "no",
+                "yes"
+              ],
+              "type": "string"
+            },
+            "waiting_reason": {
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         },
@@ -1989,7 +2000,8 @@
                 "external",
                 "out_of_bounds",
                 "resource",
-                "unknown"
+                "unknown",
+                "worker_no_delivery"
               ],
               "type": "string"
             },

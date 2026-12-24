@@ -19,6 +19,7 @@ import {
   LOOP_ENV,
   MAX_ORPHAN_RECOVERIES_ENV,
   MODEL_SYNC_MS_ENV,
+  NO_DELIVERY_RESUME_ENV,
   ORPHAN_IDLE_REAP_MS_ENV,
   RUNTIME_GC_ENV,
   SSE_SUBSCRIBE_IDLE_MS,
@@ -36,6 +37,7 @@ import {
   parseYesNo,
   resolveClaimUnassigned,
   resolveContinueEnabled,
+  resolveNoDeliveryResume,
   resolveRecoverStale,
   resolveRecoverWedged,
   resolveIntervalSeconds,
@@ -72,6 +74,7 @@ import {
   DEFAULT_DISK_WARN_FREE_GB,
   DEFAULT_MAX_ORPHAN_RECOVERIES,
   DEFAULT_MODEL_SYNC_MS,
+  DEFAULT_NO_DELIVERY_RESUME,
   DEFAULT_ORPHAN_IDLE_REAP_MS,
   DEFAULT_TURN_IDLE_MS,
   DEFAULT_TURN_TOOL_MS,
@@ -286,6 +289,13 @@ flag("--claim-unassigned", (opts, value) => { opts.claimUnassigned = value; });
 flag("--assignee-only", (opts) => { opts.claimUnassigned = "no"; }, "switch");
 flag("--recover-stale", (opts, value) => { opts.recoverStale = value; });
 flag("--recover-wedged", (opts, value) => { opts.recoverWedged = value; });
+flag("--no-delivery-resume", (opts, value) => {
+  const text = String(value ?? "").trim();
+  if (text !== "0" && text !== "1") {
+    throw new Error(`--no-delivery-resume must be 0 or 1, got '${value}'`);
+  }
+  opts.noDeliveryResume = Number(text);
+});
 flag("--workflow", (opts, value) => { opts.workflow = value; });
 // Deprecated no-op for one release: installed units still pass it. The review
 // card's assignee selects the reviewer role; this value is never consulted.
@@ -377,6 +387,7 @@ function defaultOptions(env) {
     // and per-card automatic recovery cap (0..10, default 2).
     orphanIdleReapMs: undefined,
     maxOrphanRecoveries: undefined,
+    noDeliveryResume: undefined,
     modelSyncMs: undefined,
     claimUnassigned: undefined,
     recoverStale: undefined,
@@ -626,6 +637,12 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     parsedOrphanRecoveries <= MAX_ORPHAN_RECOVERIES_CAP
       ? parsedOrphanRecoveries
       : DEFAULT_MAX_ORPHAN_RECOVERIES;
+  const noDeliveryResume = resolveNoDeliveryResume({
+    flag: rawFlags.noDeliveryResume,
+    env: env[NO_DELIVERY_RESUME_ENV],
+    file,
+    fallback: DEFAULT_NO_DELIVERY_RESUME,
+  });
   // TP-0837 — slow-path periodic fallback interval for model catalog probing (ms; 0 disables).
   const modelSyncMs = resolveStrictNonNegative(
     {
@@ -717,6 +734,7 @@ export function resolveRuntimeConfig({ rawFlags = {}, env = {}, configFile = {} 
     turnToolMs,
     orphanIdleReapMs,
     maxOrphanRecoveries,
+    noDeliveryResume,
     modelSyncMs,
     supplementMaxAttempts,
     workspace: workspaceMode,
@@ -784,6 +802,7 @@ export function parseArgs(argv, env = process.env) {
     turnToolMs: opts.turnToolMs,
     orphanIdleReapMs: opts.orphanIdleReapMs,
     maxOrphanRecoveries: opts.maxOrphanRecoveries,
+    noDeliveryResume: opts.noDeliveryResume,
     supplementMaxAttempts: opts.supplementMaxAttempts,
     claimUnassigned: opts.claimUnassigned,
     recoverStale: opts.recoverStale,

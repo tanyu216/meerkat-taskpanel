@@ -1848,6 +1848,144 @@ describe("commands/tasks — claim and heartbeat", () => {
       );
     });
   });
+
+  it("supports explicit hold-while-waiting on heartbeat and clears it on exit from in_progress (TP-0862)", async () => {
+    await board(async ({ commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "Long gate wait", actor: AGENT });
+      commands.claim({ id: task.id, actor: AGENT });
+
+      // Invalid waiting value is refused loudly (TS-13 / TS-22)
+      assert.throws(
+        () => commands.heartbeat({ id: task.id, actor: AGENT, waiting: "maybe" }),
+        (err) => err.code === "VALIDATION_FAILED" && err.details?.field === "waiting",
+      );
+      // waitingReason without waiting=yes (and not already waiting) is refused
+      assert.throws(
+        () => commands.heartbeat({ id: task.id, actor: AGENT, waitingReason: "build running" }),
+        (err) => err.code === "VALIDATION_FAILED" && err.details?.field === "waiting_reason",
+      );
+
+      // Enter waiting=yes with reason
+      const held = commands.heartbeat({
+        id: task.id,
+        actor: AGENT,
+        waiting: "yes",
+        waitingReason: "waiting for CI gate",
+      });
+      assert.equal(held.status, "in_progress");
+      assert.equal(held.meta.heartbeat_waiting, "yes");
+      assert.equal(held.meta.heartbeat_waiting_reason, "waiting for CI gate");
+      const firstSince = held.meta.heartbeat_waiting_since;
+      assert.ok(typeof firstSince === "string" && firstSince.length > 0);
+
+      // Plain heartbeat preserves waiting state and original waiting_since timestamp
+      const pulsed = commands.heartbeat({ id: task.id, actor: AGENT });
+      assert.equal(pulsed.meta.heartbeat_waiting, "yes");
+      assert.equal(pulsed.meta.heartbeat_waiting_since, firstSince);
+      assert.equal(pulsed.meta.heartbeat_waiting_reason, "waiting for CI gate");
+
+      // Clearing via waiting="no" removes all waiting markers
+      const cleared = commands.heartbeat({ id: task.id, actor: AGENT, waiting: "no" });
+      assert.equal(cleared.meta.heartbeat_waiting, undefined);
+      assert.equal(cleared.meta.heartbeat_waiting_since, undefined);
+      assert.equal(cleared.meta.heartbeat_waiting_reason, undefined);
+
+      // Re-entering waiting=yes then leaving in_progress (to todo) clears markers automatically
+      commands.heartbeat({ id: task.id, actor: AGENT, waiting: true, waitingReason: "re-wait" });
+      const released = commands.moveStatus({ id: task.id, to: "todo", actor: AGENT });
+      assert.equal(released.status, "todo");
+      assert.equal(released.meta.heartbeat_waiting, undefined);
+      assert.equal(released.meta.heartbeat_waiting_since, undefined);
+      assert.equal(released.meta.heartbeat_waiting_reason, undefined);
+    });
+  });
+
+  it("clears heartbeat_waiting* markers on deliverReport (normal & waived), reject into round 2, and stealStaleClaim (TP-0862 R2)", async () => {
+    await board(async ({ db, commands, repos }) => {
+      // 1. Normal delivery (in_progress -> in_review) clears waiting markers so reject -> round 2 stays clean
+      const normal = commands.createTask({ projectId: "proj", title: "Deliver clears waiting", actor: AGENT });
+      commands.claim({ id: normal.id, actor: AGENT });
+      const waitingNormal = commands.heartbeat({
+        id: normal.id,
+        actor: AGENT,
+        waiting: "yes",
+        waitingReason: "waiting for docker build",
+      });
+      assert.equal(waitingNormal.meta.heartbeat_waiting, "yes");
+
+      const delivered = commands.deliver({
+        taskId: normal.id,
+        report: report(),
+        actor: AGENT,
+      });
+      assert.equal(delivered.task.status, "in_review");
+      assert.equal(delivered.task.meta.heartbeat_waiting, undefined);
+      assert.equal(delivered.task.meta.heartbeat_waiting_since, undefined);
+      assert.equal(delivered.task.meta.heartbeat_waiting_reason, undefined);
+
+      // Reject back to in_progress (round 2): waiting markers must NOT survive into round 2
+      const round2 = commands.moveStatus({ id: normal.id, to: "in_progress", actor: HUMAN });
+      assert.equal(round2.status, "in_progress");
+      assert.equal(round2.deliveryRound, 2);
+      assert.equal(round2.meta.heartbeat_waiting, undefined);
+      assert.equal(round2.meta.heartbeat_waiting_since, undefined);
+      assert.equal(round2.meta.heartbeat_waiting_reason, undefined);
+
+      // 2. Waived delivery (--no-report) also clears waiting markers atomically
+      const waived = commands.createTask({
+        projectId: "proj",
+        title: "Waived deliver clears waiting",
+        allowDup: true,
+        actor: AGENT,
+      });
+      commands.claim({ id: waived.id, actor: AGENT });
+      commands.heartbeat({
+        id: waived.id,
+        actor: AGENT,
+        waiting: "yes",
+        waitingReason: "waiting for waived check",
+      });
+      const deliveredWaived = commands.deliver({
+        taskId: waived.id,
+        noReport: true,
+        reason: "waived delivery after long background build",
+        actor: AGENT,
+      });
+      assert.equal(deliveredWaived.task.status, "in_review");
+      assert.equal(deliveredWaived.task.meta.heartbeat_waiting, undefined);
+      assert.equal(deliveredWaived.task.meta.heartbeat_waiting_since, undefined);
+      assert.equal(deliveredWaived.task.meta.heartbeat_waiting_reason, undefined);
+
+      // 3. Stale claim takeover (commands.claim -> stealStaleClaim) clears expired waiting markers instead of resetting the clock
+      const stale = commands.createTask({
+        projectId: "proj",
+        title: "Stale waiting claim takeover",
+        allowDup: true,
+        actor: AGENT,
+      });
+      commands.claim({ id: stale.id, actor: AGENT });
+      commands.heartbeat({
+        id: stale.id,
+        actor: AGENT,
+        waiting: "yes",
+        waitingReason: "silent background wait",
+      });
+      const expiredTs = "2026-01-01T00:00:00.000Z";
+      db.prepare("UPDATE tasks SET claimed_at = ?, heartbeat_at = ? WHERE id = ?").run(
+        expiredTs,
+        expiredTs,
+        stale.id,
+      );
+      const stolen = commands.claim({
+        id: stale.id,
+        actor: AGENT,
+      });
+      assert.equal(stolen.task.status, "in_progress");
+      assert.equal(stolen.task.meta.heartbeat_waiting, undefined);
+      assert.equal(stolen.task.meta.heartbeat_waiting_since, undefined);
+      assert.equal(stolen.task.meta.heartbeat_waiting_reason, undefined);
+    });
+  });
 });
 
 describe("commands/tasks — the delivery gate (A7/V6)", () => {
@@ -6151,6 +6289,202 @@ describe("commands/reports — review card verdict author gate (TP-0568)", () =>
           }),
         (err) => err.code === "ACCEPTANCE_INCOMPLETE",
       );
+    });
+  });
+});
+
+describe("moveStatus — canceling a predecessor with open dependents (TP-0859)", () => {
+  it("records discoverable notes on open dependents and openDependents in activity while keeping canceled-predecessor withholding intact", async () => {
+    await board(async ({ commands, repos }) => {
+      const pred = commands.createTask({
+        projectId: "proj",
+        title: "Predecessor",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      const todoDep = commands.createTask({
+        projectId: "proj",
+        title: "Todo dependent",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      const activeDep = commands.createTask({
+        projectId: "proj",
+        title: "Active dependent",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.claim({ id: activeDep.id, actor: AGENT });
+      const doneDep = commands.createTask({
+        projectId: "proj",
+        title: "Finished dependent",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.claim({ id: doneDep.id, actor: AGENT });
+      commands.deliver({
+        taskId: doneDep.id,
+        to: "done",
+        report: report({ author: AGENT }),
+        actor: AGENT,
+      });
+
+      const relTodo = commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: todoDep.id,
+        actor: HUMAN,
+      });
+      const relActive = commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: activeDep.id,
+        actor: HUMAN,
+      });
+      commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: doneDep.id,
+        actor: HUMAN,
+      });
+
+      const canceled = commands.moveStatus({ id: pred.id, to: "canceled", actor: HUMAN });
+      assert.equal(canceled.status, "canceled");
+
+      // Open dependents each receive a discoverable note authored by system:Board with relation id & remediation
+      const todoComments = commands.listComments({ taskId: todoDep.id });
+      assert.equal(todoComments.length, 1);
+      assert.equal(todoComments[0].kind, "note");
+      assert.equal(todoComments[0].authorKind, "system");
+      assert.match(todoComments[0].body, /DEPENDENTS_OPEN/);
+      assert.match(todoComments[0].body, new RegExp(pred.identifier));
+      assert.match(todoComments[0].body, new RegExp(`#${relTodo.id}\\b`));
+      assert.match(todoComments[0].body, /relation remove/);
+
+      const activeComments = commands.listComments({ taskId: activeDep.id });
+      assert.equal(activeComments.length, 1);
+      assert.equal(activeComments[0].kind, "note");
+      assert.equal(activeComments[0].authorKind, "system");
+      assert.match(activeComments[0].body, new RegExp(`#${relActive.id}\\b`));
+
+      // Already-terminal dependent is not spammed
+      assert.equal(commands.listComments({ taskId: doneDep.id }).length, 0);
+
+      // The canceled card's task_moved activity records the affected open dependents
+      const activities = repos.activities.list({ taskId: pred.id, limit: 20 });
+      const moveRow = activities.find((row) => row.event === "task_moved" && row.changes?.to === "canceled");
+      assert.ok(moveRow, "task_moved activity exists");
+      assert.deepEqual(
+        moveRow.changes.openDependents.map((d) => d.identifier).sort(),
+        [todoDep.identifier, activeDep.identifier].sort(),
+      );
+
+      // Documented semantic preserved: canceled predecessor still withholds dispatch
+      const { candidates } = commands.listOrderedCandidates({
+        assignee: "agent-1",
+        includeUnassigned: true,
+      });
+      assert.equal(
+        candidates.some((c) => c.identifier === todoDep.identifier),
+        false,
+        "canceled predecessor must still withhold todo dependent from candidates",
+      );
+    });
+  });
+
+  it("keeps an awaiting dependent in awaiting (and an in_progress question unanswered) when a human cancels its predecessor (TP-0859 R2)", async () => {
+    await board(async ({ commands, repos }) => {
+      const pred = commands.createTask({
+        projectId: "proj",
+        title: "Predecessor",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      const awaitingDep = commands.createTask({
+        projectId: "proj",
+        title: "Awaiting dependent",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.claim({ id: awaitingDep.id, actor: AGENT });
+      commands.moveStatus({
+        id: awaitingDep.id,
+        to: "awaiting",
+        awaitingReason: "E3",
+        question: "Which layout should this use?",
+        actor: AGENT,
+      });
+
+      const inProgressDep = commands.createTask({
+        projectId: "proj",
+        title: "In-progress dependent with open question",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.claim({ id: inProgressDep.id, actor: AGENT });
+      commands.addComment({
+        taskId: inProgressDep.id,
+        kind: "question",
+        body: "Need confirmation before finishing?",
+        actor: AGENT,
+      });
+
+      const relAwaiting = commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: awaitingDep.id,
+        actor: HUMAN,
+      });
+      const relInProgress = commands.addRelation({
+        type: "blocks",
+        source: pred.id,
+        target: inProgressDep.id,
+        actor: HUMAN,
+      });
+
+      commands.moveStatus({ id: pred.id, to: "canceled", actor: HUMAN });
+
+      // 1. Awaiting dependent stays in `awaiting` — never auto-resumed by the system note
+      const afterAwaiting = repos.tasks.get(awaitingDep.id);
+      assert.equal(afterAwaiting.status, "awaiting", "human cancel must not silently resume an awaiting dependent");
+      const awaitingActivities = repos.activities.list({ taskId: awaitingDep.id, limit: 20 });
+      assert.equal(
+        awaitingActivities.some((row) => row.event === "task_resumed"),
+        false,
+        "no task_resumed activity may be emitted",
+      );
+      const awaitingComments = commands.listComments({ taskId: awaitingDep.id });
+      const awaitingNote = awaitingComments.find((c) => c.kind === "note" && /DEPENDENTS_OPEN/.test(c.body));
+      assert.ok(awaitingNote, "DEPENDENTS_OPEN note is still recorded on the awaiting dependent");
+      assert.equal(awaitingNote.authorKind, "system");
+      assert.match(awaitingNote.body, new RegExp(`#${relAwaiting.id}\\b`));
+
+      // 2. In-progress dependent keeps its question unanswered by any human
+      const ipComments = commands.listComments({ taskId: inProgressDep.id });
+      const ipNote = ipComments.find((c) => c.kind === "note" && /DEPENDENTS_OPEN/.test(c.body));
+      assert.ok(ipNote, "DEPENDENTS_OPEN note is recorded on the in_progress dependent");
+      assert.equal(ipNote.authorKind, "system");
+      assert.match(ipNote.body, new RegExp(`#${relInProgress.id}\\b`));
+      assert.equal(
+        ipComments.some((c) => c.authorKind === "human"),
+        false,
+        "system note must not masquerade as a human reply",
+      );
+    });
+  });
+
+  it("omits openDependents and writes no notes when canceling a card with no open dependents", async () => {
+    await board(async ({ commands, repos }) => {
+      const standalone = commands.createTask({
+        projectId: "proj",
+        title: "Standalone",
+        acceptanceMode: "off",
+        actor: HUMAN,
+      });
+      commands.moveStatus({ id: standalone.id, to: "canceled", actor: HUMAN });
+      const activities = repos.activities.list({ taskId: standalone.id, limit: 20 });
+      const moveRow = activities.find((row) => row.event === "task_moved" && row.changes?.to === "canceled");
+      assert.equal(moveRow.changes.openDependents, undefined);
     });
   });
 });

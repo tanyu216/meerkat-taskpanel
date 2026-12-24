@@ -105,13 +105,18 @@ describe("blocked_reason — the card field (0016)", () => {
     }
   });
 
-  it("keeps the baseline's CHECK literals and the domain vocabulary the same list", () => {
-    const file = readMigrationFiles(MIGRATIONS_DIR).find((entry) => entry.version === "0001");
-    assert.ok(file !== undefined, "the 0.1.0 baseline must ship");
-    const check = /CHECK\s*\(\s*blocked_reason\s+IN\s*\(([^)]*)\)\s*\)/i.exec(file.sql);
-    assert.ok(check !== null, "the baseline must constrain the column to the vocabulary");
+  it("keeps the latest tasks rebuild CHECK literals and the domain vocabulary the same list", () => {
+    const files = readMigrationFiles(MIGRATIONS_DIR);
+    const matches = files
+      .map((entry) => ({
+        version: entry.version,
+        check: /CHECK\s*\(\s*blocked_reason\s+IN\s*\(([^)]*)\)\s*\)/i.exec(entry.sql),
+      }))
+      .filter((entry) => entry.check !== null);
+    assert.ok(matches.length >= 1, "tasks migrations must constrain blocked_reason");
+    const live = matches.at(-1);
     assert.deepEqual(
-      [...check[1].matchAll(/'([^']*)'/g)].map((m) => m[1]),
+      [...live.check[1].matchAll(/'([^']*)'/g)].map((m) => m[1]),
       [...BLOCKED_REASONS],
       "same literals, same order, on both sides",
     );
@@ -140,9 +145,9 @@ describe("blocked_reason — the card field (0016)", () => {
     assert.ok(declarations.length >= 1, "the revision cursor is declared");
     const live = declarations.at(-1);
     // The latest table rebuild owns the live declaration. 0002 rebuilt for the
-    // acceptance model; 0004 rebuilt for the review kind; 0009 rebuilds again
-    // for the evolution kind and copies the cursor, gaining `evolution_json`.
-    assert.equal(live.version, "0009", "the live declaration is the latest rebuild");
+    // acceptance model; 0004 rebuilt for the review kind; 0009 rebuilt for the
+    // evolution kind; 0022 rebuilds for `worker_no_delivery` and copies the cursor.
+    assert.equal(live.version, "0022", "the live declaration is the latest rebuild");
     assert.equal(/\bblocked_reason\b/.test(live.sql), false, "the cursor's column list does not name blocked_reason");
     assert.ok(live.sql.includes("acceptance_mode"), "but it does name the acceptance decision");
     assert.ok(live.sql.includes("evolution_json"), "and the evolution brief");

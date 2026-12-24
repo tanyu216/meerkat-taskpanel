@@ -69,8 +69,16 @@ export function readCardForRedispatch(opts, ref, log = () => {}, run = runCli) {
     log(`redispatch check for ${ref} failed: ${read.error}`);
     return { ok: false, status: null, error: read.error };
   }
-  const status = read.data?.task?.status;
-  return { ok: true, status: typeof status === "string" ? status : null, error: null };
+  const task = read.data?.task ?? {};
+  const status = task.status;
+  return {
+    ok: true,
+    status: typeof status === "string" ? status : null,
+    meta: metaMarkerOf(task.meta),
+    heartbeat_at: typeof task.heartbeat_at === "string" && task.heartbeat_at !== "" ? task.heartbeat_at : null,
+    claimed_at: typeof task.claimed_at === "string" && task.claimed_at !== "" ? task.claimed_at : null,
+    error: null,
+  };
 }
 
 /**
@@ -127,6 +135,7 @@ export function readCardLiveness(opts, ref, log = () => {}, run = runCli) {
     delivery_round: Number.isInteger(roundNum) && roundNum > 0 ? roundNum : null,
     blocked_reason:
       typeof task.blocked_reason === "string" && task.blocked_reason !== "" ? task.blocked_reason : null,
+    meta: metaMarkerOf(task.meta),
     title: typeof task.title === "string" && task.title !== "" ? task.title : null,
     error: null,
   };

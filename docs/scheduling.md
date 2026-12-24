@@ -315,6 +315,7 @@ workflow suites; this table records the classification and its reason.
 | verdict re-dispatch retries | `DEFAULT_REVIEW_REOPEN_MAX` = 2 | constitution | no transport plumbs an override; the planner-internal `config.reviewReopenMax` clamps the same way |
 | queue dispatch attempts / crash recoveries | `DEFAULT_CARD_MAX_ATTEMPTS` / `DEFAULT_RECOVERY_MAX` = 3 / 3 | constitution | `orchestrator/queue.mjs` constants; never configurable |
 | orphan-session auto-recoveries per card | `DEFAULT_MAX_ORPHAN_RECOVERIES` = 2 (`MAX_ORPHAN_RECOVERIES_CAP` = 10, `MEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES`) | bounded knob (0..10) | `foundation/loop-state.mjs`, `orchestrator/orphan-recovery.mjs`; exceeding the cap escalates to `blocked(decision)` (`ORPHAN_RECOVERY_EXHAUSTED`) |
+| `agent_no_delivery` cross-session auto-recoveries per card/round | `DEFAULT_MAX_NO_DELIVERY_RECOVERIES` = 2, backoff `NO_DELIVERY_RECOVERY_BACKOFF_MS` = `[60s, 180s]` | constitution | `foundation/loop-state.mjs`, `orchestrator/no-delivery-recovery.mjs` (TP-0862); ADR 0050 whitelist stays narrow; only clean, exited cards auto-release to `todo`, then stay `blocked/worker_no_delivery` |
 | director-lane attempts | `DIRECTOR_MAX_ATTEMPTS` = 2 | constitution | `orchestrator/session.mjs` |
 | deferral ladder | alert 3 / hold 5 / dispatch-hold 3 | constitution | `orchestrator/deferrals.mjs` |
 | boot failures + backoff ladder | 3 then 5s/15s/60s/300s | constitution | `orchestrator/boot-health.mjs` |
@@ -695,8 +696,11 @@ decision is one pure module, `foundation/stall-watch.mjs`; the patrol pass is th
 and the console, the doctor and the drawer read the same record.
 
 **Reasons.** `landing_hold` (an active landing hold — the dirty checkout above), `review_unapplied`
-(a review verdict delivered but not applied after **15 minutes**), `awaiting_question`, one
-`blocked_<literal>` for each of the board's eight `blocked_reason` classes (`blocked_decision`,
+(a review verdict delivered but not applied after **15 minutes**), `awaiting_question`,
+`dependency_stall` (a `todo` card past **60 minutes** with an open `blocks` predecessor — `next_action`
+lists each blocker's `ref (status)` and branches by status: remove the `blocks` edge or reopen for
+`canceled`, wait/drive for `todo`/`in_progress`/`in_review`, clear the block for `blocked`), one
+`blocked_<literal>` for each of the board's nine `blocked_reason` classes (`blocked_decision`,
 `blocked_clarify`, `blocked_dependency`, `blocked_external`, …; an unstated or unknown class is
 `blocked_unknown`, never "external"), and `unknown_stall` — a card in any judged status (`todo`,
 `in_progress`, `in_review`, `blocked`, `awaiting`) with **no progress for 60 minutes** and no live
@@ -867,6 +871,7 @@ loop finally parks takes the code onto `meta.loop_hold_code`, which `taskctl doc
 | `REVIEW_SESSION_UNRESTORABLE` | the card's reviewer session could not be restored |
 | `STALE_CLAIM_EXHAUSTED` | a dead row whose attempt bound ran out before a live owner appeared |
 | `ORPHAN_RECOVERY_EXHAUSTED` | an orphaned zombie session exceeded its per-card automatic recovery cap and escalated to `blocked` (`decision`) |
+| `WORKER_NO_DELIVERY` | a worker/reviewer turn ended with text only (neither delivering nor asking, including after optional contextual resume) and parked as `blocked` (`worker_no_delivery`) |
 | `CLAIM_IDENTITY_MISSING` | nobody can claim it: no scan/default identity, or an unreadable patrol age |
 | `REVIEW_UNASSIGNED` | an unassigned review card has no reviewer to run it |
 | `ASSIGNEE_HUMAN` | a person owns the card; the loop never claims or re-routes it |

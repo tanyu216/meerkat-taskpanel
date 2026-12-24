@@ -55,11 +55,13 @@ The human-owned queue, already filtered to what is actually unanswered.
   out-of-bounds request and an unknown block.
   The console lists only the reasons whose next actor is the human — an **allowlist**:
   `unknown_stall`, `blocked_clarify`, `blocked_decision`, `blocked_out_of_bounds`,
-  `blocked_unknown`. A new watchdog reason stays silent until someone decides it warrants waking
+  `blocked_worker_no_delivery`, `blocked_unknown`. A new watchdog reason stays silent until someone decides it warrants waking
   a person.
   Out of the reminder scope: `landing_hold` (the scheduler's; the landing hold's own
   `blocked-external` row is the operator signal and is unaffected), `review_unapplied` (the loop
-  recovers it), `awaiting_question` (the awaiting row already carries it), `blocked_dependency`
+  recovers it), `awaiting_question` (the awaiting row already carries it), `dependency_stall`
+  (dependency waits stay out of `questions` so landing conflicts and real decisions are not
+  drowned out; `dispatch` surfaces blocked roots), `blocked_dependency`
   (the blocker card owns it), `blocked_defect` (the fix card), `blocked_external` (the external
   block row), `blocked_resource` (environment and dispatch). `taskctl doctor` still reports every
   one of them under `stalls`.
@@ -85,7 +87,7 @@ The human-owned queue, already filtered to what is actually unanswered.
 - `pending_intake[]` — descriptions submitted via intake that the decision lane has not settled
   yet (`id`, `project`, `created_by`, `created_at`, `age_ms`, truncated `text`). Read-only status;
   never a question to answer and never part of watch mode.
-- `dispatch` — why the poll has nothing to dispatch (`checked`, `candidates`, `todo`, `roots[]`).
+- `dispatch` — candidate count and open dependency roots (`checked`, `candidates`, `todo`, `roots[]`, `blocked[]`), populated whenever `todo` cards are blocked even when `candidates > 0` so `canceled` / `in_review` / `blocked` roots stay visible.
 - `age_ms` is how long the question has waited (working time in the SLA sense is the
   board's, not this field). `answered_pending_release: true` means a later human comment
   exists but the card is still `in_progress` — the **director owes the release**; do not
@@ -114,7 +116,7 @@ only for what the human asks about or what the reasons name.
 | `board` | `total`, `counts` by status, `truncated`, `error`, `code` | `truncated` makes every count a lower bound; `board.code` names a failed read's class (`ENOBUFS`, `ETIMEDOUT`) — a board that outgrew the read is not a board that is down |
 | `log` | the bounded tail of the loop log | quote only the lines that explain the finding |
 | `queue` | `depth`, `pending`, `processing`, `failed` | failed rows are the loop's to retry; report |
-| `dispatch` | why the poll has nothing to dispatch: the candidate count per scan role and, at 0, the root cards holding the `todo` work (`roots[].ref`/`status`, `blocked[]`) | this answers `poll: 0 action(s)` — name the roots and ask the human to move them; `truncated` means more may be blocked |
+| `dispatch` | candidate count per scan role and the root cards holding blocked `todo` work (`roots[].ref`/`status`, `blocked[]`), explained even when `candidates > 0` | answers `poll: 0 action(s)` and surfaces non-waiting roots (`canceled`, `in_review`, `blocked`) while other work runs; for a `canceled` root, advise removing the `blocks` edge or reopening; `truncated` means more may be blocked |
 | `subagents` | live and total subagent rows | context for a stalled fleet |
 | `stuck_cards` | stale or unreadable heartbeat on claimed cards | name holder and age; never heartbeat or steal |
 | `undispatched_claims` | a stale claim whose handoff rows are all terminal (or absent): nothing left to dispatch it | show the last row's status/attempts/`last_error`; this card waits for a human, not for the stale recovery |

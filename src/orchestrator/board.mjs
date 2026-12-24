@@ -790,6 +790,18 @@ export async function runSlaPass(opts, log, periodSeconds = opts.patrolInterval)
       log(`patrol: could not publish the liveness marker (${err.message}) — the peer's watchdog may report this mechanism silent`);
     }
   }
+  const notifyConfigured = typeof opts?.notify === "string" && opts.notify.trim() !== "";
+  const blockedSlaAlerts = alerts.filter((alert) => alert?.sla_row === "blocked_clarification");
+  if (!notifyConfigured && blockedSlaAlerts.length > 0) {
+    log(
+      `patrol: no --notify configured — ${blockedSlaAlerts.length} blocked SLA alert(s) will not auto-recover without manual intervention (configure --notify or release manually)`,
+      {
+        level: "warn",
+        event: "sla_blocked_no_notify",
+        blocked_alerts: blockedSlaAlerts.length,
+      },
+    );
+  }
   log(
     `patrol: sla ${result.alerts.length} alert(s), ${result.suppressed.length} suppressed, ` +
       `${result.dropped.length} dropped, ${result.undelivered?.length ?? 0} undelivered` +

@@ -69,6 +69,6 @@ design
 .DS_Store
 
 # logs
-*.log
+**/*.log
 # the loop's log tree at the config root — runtime output, never build input
 /logs

@@ -164,6 +164,7 @@ const BLOCKED_LABEL_KEYS = Object.freeze({
   resource: "waiting.blocked.resource",
   external: "waiting.blocked.external",
   out_of_bounds: "waiting.blocked.out_of_bounds",
+  worker_no_delivery: "waiting.blocked.worker_no_delivery",
 });
 
 function blockedLabelKey(reason) {

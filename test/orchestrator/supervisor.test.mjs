@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
 import { mergeEnv, rmSyncSafe, skipOnWindows } from "../helpers/cross-platform.mjs";
+import { runPatrolOnce } from "../../src/orchestrator/passes.mjs";
 
 import { repoRoot } from "../../src/foundation/runtime-locator.mjs";
 
@@ -55,7 +56,17 @@ import {
 } from "../../src/foundation/loop-state.mjs";
 import { main as supervisorMain, runDaemon } from "../../src/orchestrator/supervisor.mjs";
 import { agentPaths, defaultRepo, parseArgs, selectMode } from "../../src/orchestrator/options.mjs";
-import { loadSlaLedger, readPeerLastOk, readPeerMarker, saveLastOk, saveSlaLedger } from "../../src/orchestrator/runtime.mjs";
+import {
+  loadSlaLedger,
+  readPeerLastOk,
+  readPeerMarker,
+  runPingTick,
+  saveLastOk,
+  saveSlaLedger,
+} from "../../src/orchestrator/runtime.mjs";
+import { enqueueCard } from "../../src/orchestrator/queue.mjs";
+import { createSessionPool } from "../../src/orchestrator/session.mjs";
+import { holdPolicyForFailureReason } from "../../src/orchestrator/turn-errors.mjs";
 import { notifyReal, runPatrolTick, runPollTick, runWorkflowTick } from "../../src/orchestrator/runners.mjs";
 import { cliInvocation } from "../../src/orchestrator/runtime.mjs";
 import { resolveWakeDir } from "../../src/foundation/project-dir.mjs";
@@ -4215,6 +4226,471 @@ describe("parseArgs — orphan-session recovery bounds (TP-0829)", () => {
       });
       assert.equal(configured.orphanIdleReapMs, 600_000);
       assert.equal(configured.maxOrphanRecoveries, 3);
+    } finally {
+      rmSyncSafe(dir);
+    }
+  });
+});
+
+describe("TP-0854 — worker_no_delivery classification & ping live vs stale_heartbeat", () => {
+  it("maps agent_no_delivery to worker_no_delivery / WORKER_NO_DELIVERY instead of resource / HANDOFF_FAILED (A1)", () => {
+    assert.ok(DISPATCH_REJECT_REASONS.includes("WORKER_NO_DELIVERY"));
+    const policy = holdPolicyForFailureReason("agent_no_delivery");
+    assert.equal(policy.blockedReason, "worker_no_delivery");
+    assert.equal(policy.holdCode, "WORKER_NO_DELIVERY");
+    assert.notEqual(policy.blockedReason, "resource");
+    assert.notEqual(policy.holdCode, "HANDOFF_FAILED");
+  });
+
+  it("reports a live resident worker as live even when heartbeat exceeded window, tracking freshness in stale_heartbeat (A5)", async (t) => {
+    const now = Date.parse("2026-12-22T10:00:00.000Z");
+    const agoMin = (m) => new Date(now - m * 60_000).toISOString();
+    const agoSec = (s) => new Date(now - s * 1_000).toISOString();
+
+    // 1. Pure runPingTick: pool lastHeartbeatAt is ALWAYS fresh (10s ago), yet a running
+    //    worker with 45m-old lastCardHeartbeatAt/lastActivityAt MUST report stale_heartbeat=1,
+    //    while a running worker with fresh lastCardHeartbeatAt and an idle worker report 0.
+    const logs = [];
+    const res = runPingTick({
+      registry: { version: 1, running: {} },
+      sessionState: {
+        version: 3,
+        poolPid: 4000,
+        projects: {
+          "worker:TP-854:r1": {
+            card: "TP-854",
+            pid: 5101,
+            pidStart: "tok-5101",
+            status: "running",
+            closedAt: null,
+            startedAt: agoMin(60),
+            lastHeartbeatAt: agoSec(10), // 15s pool manager beat — must NOT mask stale worker!
+            lastCardHeartbeatAt: agoMin(45),
+            lastActivityAt: agoMin(45),
+          },
+          "worker:TP-855:r1": {
+            card: "TP-855",
+            pid: 5102,
+            pidStart: "tok-5102",
+            status: "running",
+            closedAt: null,
+            startedAt: agoMin(15),
+            lastHeartbeatAt: agoSec(10),
+            lastCardHeartbeatAt: agoMin(2),
+            lastActivityAt: agoMin(2),
+          },
+          "worker:TP-857:r1": {
+            card: "TP-857",
+            pid: 5104,
+            pidStart: "tok-5104",
+            status: "idle",
+            closedAt: null,
+            startedAt: agoMin(90),
+            lastHeartbeatAt: agoSec(10),
+            lastCardHeartbeatAt: agoMin(80),
+            lastActivityAt: agoMin(80),
+          },
+          "worker:TP-856:r1": {
+            card: "TP-856",
+            pid: 5103,
+            pidStart: "tok-5103",
+            status: "idle",
+            closedAt: agoMin(5),
+            lastActivityAt: agoMin(50),
+          },
+        },
+      },
+      isAlive: (pid) => pid === 5101 || pid === 5102 || pid === 5104,
+      startToken: (pid) => `tok-${pid}`,
+      now: () => now,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+
+    assert.equal(res.live, 3, "all alive unclosed workers (including idle) must be counted live");
+    assert.equal(res.stale_heartbeat, 1, "only the running worker past HEARTBEAT_FRESH_MS increments stale_heartbeat (idle does not false-positive)");
+    assert.equal(res.stale_workers.length, 1);
+    assert.equal(res.stale_workers[0].card, "TP-854");
+    assert.equal(res.stale_workers[0].pid, 5101);
+    assert.ok(logs.some((l) => l.line.includes("3 live") && l.line.includes("stale_heartbeat=1")));
+    assert.ok(logs.some((l) => l.meta?.live === 3 && l.meta?.stale_heartbeat === 1));
+
+    // 2. Real createSessionPool integration: pool.heartbeat() overwrites pool lastHeartbeatAt
+    //    to `now`, yet runPingTick reading the pool-written sessions.state.json still reports
+    //    live=1 AND stale_heartbeat=1 once the worker's own heartbeat/activity ages past 10m.
+    const poolDir = mkdtempSync(join(tmpdir(), "tp-sup-pool-ping-"));
+    const appDir = join(poolDir, "app");
+    mkdirSync(appDir, { recursive: true });
+    t.after(() => rmSyncSafe(poolDir));
+
+    const fakeCli = join(poolDir, "fake-taskctl.mjs");
+    writeFileSync(fakeCli, 'process.stdout.write(JSON.stringify({ ok: true, data: {} }) + "\\n");\n');
+    let clockMs = now;
+    let releaseTurn;
+    const realPid = process.pid;
+    const realTok = processStartToken(realPid, { noCache: true });
+    const fakeKindPool = {
+      openSession() {
+        return {
+          actorKind: "claude",
+          pid: realPid,
+          pidStart: realTok,
+          sessionId: "sid-ping-1",
+          closed: false,
+          exited: false,
+          send() {
+            return new Promise((resolve) => {
+              releaseTurn = resolve;
+            });
+          },
+          async close() {},
+        };
+      },
+      async close() {},
+      size: 1,
+    };
+
+    const pool = createSessionPool({
+      opts: {
+        state: join(poolDir, "supervisor.state.json"),
+        home: poolDir,
+        agents: ["Developer"],
+        actorKind: "claude",
+        cli: fakeCli,
+        cardHeartbeatMs: 0, // disable background pulse so worker heartbeat ages
+        cpuSampler: { sample: () => 5 },
+        readDiskFreeGb: () => 50,
+      },
+      kindPool: fakeKindPool,
+      now: () => clockMs,
+      revalidateCard: async () => ({ ok: true, status: "in_progress", error: null }),
+    });
+    t.after(async () => {
+      releaseTurn?.({ ok: true, sessionId: "sid-ping-1" });
+      await pool.stop({ drainMs: 100 });
+    });
+    await pool.start();
+
+    enqueueCard(poolDir, {
+      id: "TP-REAL-POOL-worker",
+      card: "TP-REAL-POOL",
+      role: "worker",
+      agent: "Developer",
+      actor_kind: "claude",
+      round: 1,
+      target_dir: appDir,
+      handoff: "run slow build",
+    });
+    await pool.tick({ dispatchOnly: true });
+
+    // Advance clock 45 minutes and run pool.persistState() (the 15s pool heartbeat timer's
+    // exact call, which refreshes pool `lastHeartbeatAt` to clockMs!).
+    clockMs += 45 * 60_000;
+    pool.persistState();
+
+    const persisted = JSON.parse(readFileSync(join(poolDir, "sessions.state.json"), "utf8"));
+    const workerRec = Object.values(persisted.projects ?? {}).find((r) => r?.card === "TP-REAL-POOL");
+    assert.ok(workerRec, "persisted worker record must exist in sessions.state.json");
+    assert.equal(
+      workerRec.lastHeartbeatAt,
+      new Date(clockMs).toISOString(),
+      "sanity check: pool.persistState() refreshed pool lastHeartbeatAt to current clock",
+    );
+    const poolPing = runPingTick({
+      registry: { version: 1, running: {} },
+      sessionState: persisted,
+      now: () => clockMs,
+    });
+    assert.equal(poolPing.live, 1, "live worker from real createSessionPool sessions.state.json must be counted live");
+    assert.equal(poolPing.stale_heartbeat, 1, "pool.persistState() refreshing lastHeartbeatAt must NOT mask stale worker heartbeat");
+    assert.equal(poolPing.stale_workers[0].card, "TP-REAL-POOL");
+
+    // 3. End-to-end supervisorMain --ping-only --once reads sessions.state.json for live count + stale_heartbeat
+    const dir = mkdtempSync(join(tmpdir(), "tp-sup-ping-live-"));
+    try {
+      const stateFile = join(dir, "supervisor.state.json");
+      const sessionFile = join(dir, "sessions.state.json");
+      const logFile = join(dir, "supervisor.log");
+      writeFileSync(stateFile, JSON.stringify({ version: 1, running: {} }));
+      writeFileSync(
+        sessionFile,
+        JSON.stringify({
+          version: 3,
+          poolPid: process.pid,
+          phase: "running",
+          heartbeatAt: new Date().toISOString(),
+          projects: {
+            "worker:TP-LIVE:r1": {
+              card: "TP-LIVE",
+              pid: process.pid,
+              pidStart: processStartToken(process.pid, { noCache: true }),
+              status: "running",
+              closedAt: null,
+              startedAt: new Date(Date.now() - 60 * 60_000).toISOString(),
+              lastHeartbeatAt: new Date().toISOString(),
+              lastCardHeartbeatAt: new Date(Date.now() - 45 * 60_000).toISOString(),
+              lastActivityAt: new Date(Date.now() - 45 * 60_000).toISOString(),
+            },
+          },
+        }),
+      );
+      const code = await supervisorMain(
+        [
+          "--ping-only",
+          "--once",
+          "--state", stateFile,
+          "--log", logFile,
+          "--home", dir,
+          "--actor-kind", "claude",
+          "--agent", "Developer",
+        ],
+        { HOME: dir, MEERKAT_TASKPANEL_CONFIG_DIR: dir },
+      );
+      assert.equal(code, 0);
+      const logged = readFileSync(logFile, "utf8");
+      assert.match(logged, /ping: 1 live, no write \(stale_heartbeat=1\)/);
+    } finally {
+      rmSyncSafe(dir);
+    }
+  });
+
+  it("runPatrolOnce auto-recovers eligible blocked/worker_no_delivery cards to todo up to <=2 times and stops when exhausted (TP-0862)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-sup-nd-recover-"));
+    try {
+      const cliLog = join(dir, "cli.jsonl");
+      let clockMs = Date.parse("2026-12-23T18:00:00.000Z");
+      const blockedAt = new Date(clockMs - 120_000).toISOString(); // 2m ago (> 60s backoff)
+      const boardFile = join(dir, "board.json");
+      const writeBoard = (tasks) => writeFileSync(boardFile, JSON.stringify({ tasks }));
+      writeBoard([
+        {
+          id: "t-nd-1",
+          identifier: "TP-SUP-ND-1",
+          title: "No-delivery card",
+          status: "blocked",
+          blocked_reason: "worker_no_delivery",
+          blocked_at: blockedAt,
+          status_changed_at: blockedAt,
+          delivery_round: 1,
+          meta: { loop_hold_code: "WORKER_NO_DELIVERY", loop_hold_at: blockedAt },
+        },
+      ]);
+      const fakeCli = join(dir, "fake-taskctl-nd.mjs");
+      writeFileSync(
+        fakeCli,
+        `import { appendFileSync, readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const input = readFileSync(0, "utf8");
+appendFileSync(${JSON.stringify(cliLog)}, JSON.stringify({ args, input }) + "\\n");
+if (args.includes("issue") && args.includes("list")) {
+  const board = JSON.parse(readFileSync(${JSON.stringify(boardFile)}, "utf8"));
+  process.stdout.write(JSON.stringify({ ok: true, data: { tasks: board.tasks, total: board.tasks.length } }) + "\\n");
+  process.exit(0);
+}
+if (args.includes("sla") && args.includes("list")) {
+  process.stdout.write(JSON.stringify({ ok: true, data: { alerts: [], config: { period_seconds: 300 } } }) + "\\n");
+  process.exit(0);
+}
+process.stdout.write(JSON.stringify({ ok: true, data: {} }) + "\\n");
+`,
+      );
+      const opts = {
+        state: join(dir, "supervisor.state.json"),
+        sessionState: join(dir, "sessions.state.json"),
+        log: join(dir, "supervisor.log"),
+        slaLedger: join(dir, "sla-ledger.json"),
+        slaLastOk: join(dir, "loop-patrol-last-ok.json"),
+        slaLeader: null,
+        slaPeer: null,
+        patrolInterval: 300,
+        actorKind: "claude",
+        agents: ["Developer"],
+        cli: fakeCli,
+        home: dir,
+        repo: dir,
+        dryRun: false,
+        runtimeGc: false,
+        diskFreeGb: 50,
+      };
+      const recoveryDeps = {
+        noDeliveryRecovery: {
+          checkProcess: () => ({ ok: true, reason: "session_exited_clean" }),
+          checkWorktree: () => ({ clean: true, checked: true, reason: "clean", dirtyPaths: [] }),
+        },
+      };
+
+      // Pass 1 -> releases attempt 1/2 to todo with note comment
+      const exit1 = await runPatrolOnce(opts, { HOME: dir }, { ...recoveryDeps, now: () => clockMs });
+      assert.equal(exit1, 0);
+
+      // Re-block at clockMs + 10s, advance 4 min (> 180s second backoff) -> releases attempt 2/2
+      const blockedAt2 = new Date(clockMs + 10_000).toISOString();
+      writeBoard([
+        {
+          id: "t-nd-1",
+          identifier: "TP-SUP-ND-1",
+          title: "No-delivery card",
+          status: "blocked",
+          blocked_reason: "worker_no_delivery",
+          blocked_at: blockedAt2,
+          status_changed_at: blockedAt2,
+          delivery_round: 1,
+          meta: { loop_hold_code: "WORKER_NO_DELIVERY", loop_hold_at: blockedAt2 },
+        },
+      ]);
+      clockMs += 250_000;
+      const exit2 = await runPatrolOnce(opts, { HOME: dir }, { ...recoveryDeps, now: () => clockMs });
+      assert.equal(exit2, 0);
+
+      // Re-block a 3rd time, advance 10 min -> exhausted (cap 2), stays blocked/worker_no_delivery
+      const blockedAt3 = new Date(clockMs + 10_000).toISOString();
+      writeBoard([
+        {
+          id: "t-nd-1",
+          identifier: "TP-SUP-ND-1",
+          title: "No-delivery card",
+          status: "blocked",
+          blocked_reason: "worker_no_delivery",
+          blocked_at: blockedAt3,
+          status_changed_at: blockedAt3,
+          delivery_round: 1,
+          meta: { loop_hold_code: "WORKER_NO_DELIVERY", loop_hold_at: blockedAt3 },
+        },
+      ]);
+      clockMs += 620_000;
+      const exit3 = await runPatrolOnce(opts, { HOME: dir }, { ...recoveryDeps, now: () => clockMs });
+      assert.equal(exit3, 0);
+
+      const cliCalls = readFileSync(cliLog, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+      const releaseCalls = cliCalls.filter((c) => c.args.includes("issue") && c.args.includes("release"));
+      assert.equal(releaseCalls.length, 2, "must auto-release at most 2 times per round");
+      assert.match(releaseCalls[0].input, /Automatic bounded recovery \(1\/2\)/);
+      assert.match(releaseCalls[1].input, /Automatic bounded recovery \(2\/2\)/);
+    } finally {
+      rmSyncSafe(dir);
+    }
+  });
+
+  it("runPatrolOnce trips the 30m silent waiting-hold breaker for settled waiting cards and skips fresh/active ones (TP-0862 R2)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-sup-wait-breaker-"));
+    try {
+      const cliLog = join(dir, "cli.jsonl");
+      const nowMs = Date.parse("2026-12-23T19:00:00.000Z");
+      const freshHb = new Date(nowMs - 10 * 60_000).toISOString();
+      const expiredHb = new Date(nowMs - 40 * 60_000).toISOString();
+      const boardFile = join(dir, "board.json");
+      writeFileSync(
+        boardFile,
+        JSON.stringify({
+          tasks: [
+            {
+              id: "t-wait-fresh",
+              identifier: "TP-WAIT-FRESH",
+              title: "Fresh waiting card",
+              status: "in_progress",
+              heartbeat_at: freshHb,
+              claimed_at: expiredHb,
+              meta: { heartbeat_waiting: "yes", heartbeat_waiting_since: expiredHb },
+            },
+            {
+              id: "t-wait-active",
+              identifier: "TP-WAIT-ACTIVE",
+              title: "Active queue waiting card",
+              status: "in_progress",
+              heartbeat_at: expiredHb,
+              claimed_at: expiredHb,
+              meta: { heartbeat_waiting: "yes", heartbeat_waiting_since: expiredHb },
+            },
+            {
+              id: "t-wait-expired",
+              identifier: "TP-WAIT-EXPIRED",
+              title: "Expired settled waiting card",
+              status: "in_progress",
+              heartbeat_at: expiredHb,
+              claimed_at: expiredHb,
+              meta: {
+                heartbeat_waiting: "yes",
+                heartbeat_waiting_since: expiredHb,
+                heartbeat_waiting_reason: "waiting on integration gate",
+              },
+            },
+          ],
+        }),
+      );
+      writeFileSync(
+        join(dir, "cards.queue.json"),
+        JSON.stringify({
+          version: 1,
+          cards: [{ id: "q-1", card: "TP-WAIT-ACTIVE", status: "processing" }],
+        }),
+      );
+      const fakeCli = join(dir, "fake-taskctl-wait.mjs");
+      writeFileSync(
+        fakeCli,
+        `import { appendFileSync, readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const input = readFileSync(0, "utf8");
+appendFileSync(${JSON.stringify(cliLog)}, JSON.stringify({ args, input }) + "\\n");
+if (args.includes("issue") && args.includes("list")) {
+  const board = JSON.parse(readFileSync(${JSON.stringify(boardFile)}, "utf8"));
+  process.stdout.write(JSON.stringify({ ok: true, data: { tasks: board.tasks, total: board.tasks.length } }) + "\\n");
+  process.exit(0);
+}
+if (args.includes("sla") && args.includes("list")) {
+  process.stdout.write(JSON.stringify({ ok: true, data: { alerts: [], config: { period_seconds: 300 } } }) + "\\n");
+  process.exit(0);
+}
+process.stdout.write(JSON.stringify({ ok: true, data: {} }) + "\\n");
+`,
+      );
+      const opts = {
+        state: join(dir, "supervisor.state.json"),
+        sessionState: join(dir, "sessions.state.json"),
+        log: join(dir, "supervisor.log"),
+        slaLedger: join(dir, "sla-ledger.json"),
+        slaLastOk: join(dir, "loop-patrol-last-ok.json"),
+        slaLeader: null,
+        slaPeer: null,
+        patrolInterval: 300,
+        actorKind: "claude",
+        agents: ["Developer"],
+        cli: fakeCli,
+        home: dir,
+        repo: dir,
+        dryRun: false,
+        runtimeGc: false,
+        diskFreeGb: 50,
+      };
+
+      const exitCode = await runPatrolOnce(opts, { HOME: dir }, { now: () => nowMs });
+      assert.equal(exitCode, 0);
+
+      const cliCalls = readFileSync(cliLog, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+      const holdCalls = cliCalls.filter((c) => c.args.includes("issue") && c.args.includes("hold"));
+      assert.equal(holdCalls.length, 1, "only the settled waiting-hold card silent >30m trips the breaker");
+      assert.ok(holdCalls[0].args.includes("TP-WAIT-EXPIRED"));
+      assert.equal(
+        holdCalls[0].args[holdCalls[0].args.indexOf("--blocked-reason") + 1],
+        "worker_no_delivery",
+      );
+      assert.equal(
+        holdCalls[0].args[holdCalls[0].args.indexOf("--code") + 1],
+        "WORKER_NO_DELIVERY",
+      );
+      assert.match(holdCalls[0].input, /waiting on integration gate/);
+      assert.match(holdCalls[0].input, /30-minute threshold/);
+
+      // Log confirms tripped event and blocked summary updated with the newly held card
+      const logText = readFileSync(opts.log, "utf8");
+      assert.match(logText, /heartbeat_waiting_breaker_tripped/);
+      assert.match(logText, /blocked\/worker_no_delivery: 1/);
     } finally {
       rmSyncSafe(dir);
     }

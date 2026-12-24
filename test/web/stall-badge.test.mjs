@@ -99,6 +99,7 @@ const REASONS = [
   "landing_hold",
   "review_unapplied",
   "awaiting_question",
+  "dependency_stall",
   "blocked_clarify",
   "blocked_decision",
   "blocked_dependency",
@@ -106,6 +107,7 @@ const REASONS = [
   "blocked_defect",
   "blocked_external",
   "blocked_resource",
+  "blocked_worker_no_delivery",
   "blocked_unknown",
   "unknown_stall",
 ];

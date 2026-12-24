@@ -84,8 +84,13 @@ import { resolveWakeTarget } from "../foundation/project-dir.mjs";
 import { reviewIdentityOf } from "../foundation/review-identity.mjs";
 import { isContainer } from "../foundation/task-kind.mjs";
 import { PATROL_STALE_MS, planPatrol } from "../foundation/scheduling.mjs";
-import { TERMINAL_STATUSES } from "../foundation/sla-patrol.mjs";
-import { REVIEW_UNAPPLIED_MS } from "../foundation/stall-watch.mjs";
+import {
+  TERMINAL_STATUSES,
+  blockedReasonOf,
+  formatBlockedSummary,
+  summarizeBlockedByReason,
+} from "../foundation/sla-patrol.mjs";
+import { dependencyNextAction, REVIEW_UNAPPLIED_MS } from "../foundation/stall-watch.mjs";
 import {
   collectLocalBoardRefs,
   readBoard,
@@ -113,7 +118,7 @@ import {
 } from "./orphan-recovery.mjs";
 import { detectOrphanedChildren } from "./process-reaper.mjs";
 import { readCards, readJsonFile } from "./queue.mjs";
-import { isProcessAlive, readPeerMarker } from "./runtime.mjs";
+import { inspectLiveWorkers, isProcessAlive, readPeerMarker } from "./runtime.mjs";
 import { readWorkerSessions, workerRecordIsRunning } from "./worker-session.mjs";
 import { probeSupervisor } from "./status.mjs";
 import {
@@ -1125,6 +1130,18 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   // patrol persists them and mirrors the marker to `meta.stall`); this
   // inspection reads the same projection the drawer does, so "the card says it
   // is stalled" and "doctor says it is stalled" cannot disagree.
+  //
+  // TP-0859: if a `todo` card still carries a stale `unknown_stall` marker from
+  // before the next patrol tick while `dispatch.blocked` already proves open
+  // dependency roots, upgrade the displayed record to `dependency_stall` with
+  // actionable blocker advice so `doctor` never tells the operator to check its
+  // assignee on a dependency deadlock.
+  const blockedRootsByRef = new Map(
+    (Array.isArray(dispatch.blocked) ? dispatch.blocked : []).map((row) => [
+      row.ref,
+      Array.isArray(row.roots) ? row.roots : [],
+    ]),
+  );
   const stalls = { cards: [], total: 0 };
   if (board.error === null) {
     for (const task of tasks) {
@@ -1132,15 +1149,29 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       if (stall === null || stall === undefined) continue;
       const since = stall.since ?? task.status_changed_at ?? null;
       const at = typeof since === "string" ? Date.parse(since) : Number.NaN;
+      const openRoots = blockedRootsByRef.get(task.identifier) ?? [];
+      const reclassifyLegacyTodo =
+        task.status === STATUS_TODO && stall.reason === "unknown_stall" && openRoots.length > 0;
+      const blockers = reclassifyLegacyTodo
+        ? openRoots.map((root) => ({
+            ref: root.ref ?? root.id ?? UNKNOWN_VALUE,
+            status: root.status ?? UNKNOWN_VALUE,
+          }))
+        : Array.isArray(stall.blockers)
+          ? stall.blockers
+          : [];
       stalls.cards.push({
         ref: task.identifier,
         title: task.title ?? null,
         status: task.status ?? null,
-        reason: stall.reason,
+        reason: reclassifyLegacyTodo ? "dependency_stall" : stall.reason,
         since,
         age_ms: Number.isFinite(at) ? Math.max(0, nowMs - at) : null,
-        next_action: stall.next_action ?? null,
+        next_action: reclassifyLegacyTodo
+          ? dependencyNextAction(openRoots)
+          : (stall.next_action ?? null),
         paths: Array.isArray(stall.paths) ? stall.paths : [],
+        ...(blockers.length === 0 ? {} : { blockers }),
       });
     }
     stalls.cards.sort(byAgeDesc);
@@ -1276,17 +1307,36 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     board.error === null
       ? tasks
           .filter((task) => String(task?.status ?? "") === STATUS_BLOCKED)
-          .map((task) => ({
-            ref: task.identifier ?? null,
-            title: task.title ?? null,
-            hold_code:
-              typeof task?.meta?.loop_hold_code === "string" && task.meta.loop_hold_code !== ""
-                ? task.meta.loop_hold_code
-                : null,
-            since: task.status_changed_at ?? task.updated_at ?? null,
-          }))
+          .map((task) => {
+            const since = task.blocked_at ?? task.status_changed_at ?? task.updated_at ?? null;
+            const at = since === null ? Number.NaN : Date.parse(since);
+            return {
+              ref: task.identifier ?? null,
+              title: task.title ?? null,
+              blocked_reason: blockedReasonOf(task),
+              hold_code:
+                typeof task?.meta?.loop_hold_code === "string" && task.meta.loop_hold_code !== ""
+                  ? task.meta.loop_hold_code
+                  : null,
+              since,
+              age_ms: Number.isFinite(at) ? Math.max(0, nowMs - at) : null,
+            };
+          })
           .sort((left, right) => String(left.ref).localeCompare(String(right.ref)))
       : [];
+  const notifyConfigured = typeof opts?.notify === "string" && opts.notify.trim() !== "";
+  const blockedByReason =
+    board.error === null
+      ? summarizeBlockedByReason(tasks, nowMs)
+      : { total: 0, oldest_age_ms: null, by_reason: [] };
+  const blockedFormatted = formatBlockedSummary(blockedByReason, { notifyConfigured });
+  const blockedSummary = {
+    total: blockedByReason.total,
+    oldest_age_ms: blockedByReason.oldest_age_ms,
+    by_reason: blockedByReason.by_reason,
+    notify_configured: notifyConfigured,
+    no_notify_warning: blockedFormatted.noNotifyWarning,
+  };
 
   // 7. The cards that look like they are looping. The board half reuses the
   // same snapshot; the local halves read the queue and ledger rows the sections
@@ -1900,9 +1950,17 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       const managedPids = Array.isArray(sessionsRead.value?.managedPids)
         ? sessionsRead.value.managedPids
         : (supervisor?.pool?.managedPids ?? []);
+      const retiredTokens = Array.isArray(sessionsRead.value?.retiredTokens)
+        ? sessionsRead.value.retiredTokens
+        : [];
+      const activeTokens = Array.isArray(sessionsRead.value?.activeTokens)
+        ? sessionsRead.value.activeTokens
+        : [];
       const detected = detectOrphanedChildren({
         projects,
         managedPids,
+        retiredTokens,
+        activeTokens,
         poolPid: supervisor?.pool?.poolPid ?? null,
         poolLive: supervisor?.pool?.live === true,
         runningSessions: workers.running,
@@ -1910,6 +1968,12 @@ export function doctorReport(opts, env = process.env, deps = {}) {
         startToken: typeof deps.startToken === "function" ? deps.startToken : undefined,
         listChildren:
           typeof deps.listChildProcesses === "function" ? deps.listChildProcesses : undefined,
+        listProcessTable:
+          typeof deps.listProcessTable === "function" ? deps.listProcessTable : undefined,
+        findEnvTokenProcesses:
+          typeof deps.findEnvTokenProcesses === "function" ? deps.findEnvTokenProcesses : undefined,
+        readProcessInfo:
+          typeof deps.readProcessInfo === "function" ? deps.readProcessInfo : undefined,
         nowMs,
       });
       return { ...detected, error: null };
@@ -1919,11 +1983,57 @@ export function doctorReport(opts, env = process.env, deps = {}) {
         total: 0,
         leaked: [],
         untracked: [],
+        descendants: [],
         excess: [],
         live_children: 0,
         running_sessions: workers.running,
         excess_children: 0,
         leaked_processes: 0,
+        error: error.message,
+      };
+    }
+  })();
+
+  // 8d. Live workers whose heartbeat exceeded HEARTBEAT_FRESH_MS (TP-0854 A5):
+  // worker OS liveness stays distinct from heartbeat freshness so a slow but
+  // alive worker is still counted live while heartbeat staleness is surfaced
+  // under its own `stale_heartbeat` metric.
+  const staleHeartbeat = (() => {
+    try {
+      const sessionsRead = readJsonFile(join(stateDir, QUEUE_FILES.sessions), null);
+      const boardHeartbeats = new Map();
+      if (board.error === null) {
+        for (const task of tasks) {
+          if (String(task?.status ?? "") !== STATUS_IN_PROGRESS) continue;
+          const ref = typeof task?.identifier === "string" ? task.identifier.trim() : "";
+          if (ref === "") continue;
+          boardHeartbeats.set(ref, {
+            heartbeatAt: typeof task.heartbeat_at === "string" ? task.heartbeat_at : null,
+            startedAt: typeof task.claimed_at === "string" ? task.claimed_at : null,
+          });
+        }
+      }
+      const checked = inspectLiveWorkers(sessionsRead.value, {
+        isAlive: typeof deps.isAlive === "function" ? deps.isAlive : isProcessAlive,
+        startToken: typeof deps.startToken === "function" ? deps.startToken : undefined,
+        now,
+        heartbeatFreshMs: HEARTBEAT_FRESH_MS,
+        boardHeartbeats: boardHeartbeats.size > 0 ? boardHeartbeats : null,
+      });
+      return {
+        total: checked.stale_heartbeat,
+        live_workers: checked.live,
+        threshold_ms: checked.threshold_ms,
+        workers: checked.stale_workers,
+        error: null,
+      };
+    } catch (error) {
+      errors.push(`stale_heartbeat: ${error.message}`);
+      return {
+        total: 0,
+        live_workers: 0,
+        threshold_ms: HEARTBEAT_FRESH_MS,
+        workers: [],
         error: error.message,
       };
     }
@@ -2021,6 +2131,9 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   if (orphanedChildren.excess_children > 0) {
     attentionReasons.push(`excess_children: ${orphanedChildren.excess_children}`);
   }
+  if (staleHeartbeat.total > 0) {
+    attentionReasons.push(`stale_heartbeat: ${staleHeartbeat.total}`);
+  }
   if (cycles.needs_human > 0) {
     attentionReasons.push(`cycles: ${cycles.needs_human} need a human`);
   }
@@ -2098,6 +2211,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     workflow_actions: workflowActions,
     claim_refusals: claimRefusals,
     blocked_cards: blockedCards,
+    blocked_summary: blockedSummary,
     stuck_cards: stuck,
     stalls,
     runtime_tracked: runtimeTracked.projects,
@@ -2113,6 +2227,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     landing_blocked: landingBlocked,
     workspaces,
     workers,
+    stale_heartbeat: staleHeartbeat,
     orphaned_children: orphanedChildren,
     orphan_recovery: orphanRecovery,
     errors,
@@ -2171,6 +2286,18 @@ function humanReport(report) {
       (report.board.error === null ? "" : `  ERROR ${report.board.error}`),
   );
 
+  // TP-0862 — prominent homepage summary of blocked cards grouped by reason
+  // with oldest stall age, plus explicit warning when `--notify` is unconfigured.
+  if (report.blocked_summary && report.blocked_summary.total > 0) {
+    const formatted = formatBlockedSummary(report.blocked_summary, {
+      notifyConfigured: report.blocked_summary.notify_configured === true,
+    });
+    lines.push(`blocked     ${formatted.summaryLine}`);
+    if (formatted.noNotifyWarning !== null) {
+      lines.push(`  WARNING: ${formatted.noNotifyWarning}`);
+    }
+  }
+
   if (report.log.missing) {
     lines.push(`log         ${report.log.path ?? "(none)"} (missing)`);
   } else if (report.log.error !== null) {
@@ -2206,6 +2333,18 @@ function humanReport(report) {
         ? ` (blocked ${report.workers.blocked.length}, stale ${report.workers.stale.length})`
         : ""),
   );
+  if ((report.stale_heartbeat?.total ?? 0) > 0) {
+    lines.push(
+      `stale-hb    ${report.stale_heartbeat.total} live worker(s) with heartbeat > ${minutes(report.stale_heartbeat.threshold_ms)} ` +
+        `(live ${report.stale_heartbeat.live_workers})`,
+    );
+    for (const worker of report.stale_heartbeat.workers) {
+      const age = worker.age_ms === null ? "?" : minutes(worker.age_ms);
+      lines.push(
+        `  pid ${worker.pid}  ${worker.card ?? worker.key}  ${worker.reason}  ${age} > ${minutes(worker.threshold_ms)}`,
+      );
+    }
+  }
   const leakedProcesses = Number(report.orphaned_children?.leaked_processes ?? 0);
   if (
     report.supervisor?.pool?.live === true ||
@@ -2233,9 +2372,13 @@ function humanReport(report) {
     }
   }
   if ((report.orphaned_children?.total ?? 0) > 0) {
+    const descList = Array.isArray(report.orphaned_children?.descendants)
+      ? report.orphaned_children.descendants
+      : [];
     lines.push(
       `orphans     ${report.orphaned_children.total} orphaned/leaked child process(es) ` +
-        `(leaked ${report.orphaned_children.leaked.length}, untracked ${report.orphaned_children.untracked.length})`,
+        `(leaked ${report.orphaned_children.leaked.length}, untracked ${report.orphaned_children.untracked.length}` +
+        `${descList.length > 0 ? `, descendants ${descList.length}` : ""})`,
     );
     for (const item of report.orphaned_children.leaked) {
       const age = item.age_ms === null ? "?" : minutes(item.age_ms);
@@ -2244,8 +2387,17 @@ function humanReport(report) {
       );
     }
     for (const item of report.orphaned_children.untracked) {
+      const procName = item.process_name ? `  ${item.process_name}` : "";
+      const started = item.started_at ? `  started ${item.started_at}` : "";
       lines.push(
-        `  pid ${item.pid}  untracked  ppid ${item.ppid}  ${oneLine(item.command)}`.trimEnd(),
+        `  pid ${item.pid}  untracked  ppid ${item.ppid}${procName}${started}  ${oneLine(item.command)}`.trimEnd(),
+      );
+    }
+    for (const item of descList) {
+      const procName = item.process_name ?? UNKNOWN_VALUE;
+      const started = item.started_at ?? item.pid_start ?? UNKNOWN_VALUE;
+      lines.push(
+        `  pid ${item.pid}  descendant  ${procName}  started ${started}  ${oneLine(item.command ?? "")}`.trimEnd(),
       );
     }
   }
@@ -2329,38 +2481,53 @@ function humanReport(report) {
       `${report.cycles.needs_human} need a human, ${report.cycles.in_flight} in flight`,
   );
 
-  // Why `poll: 0 action(s)` — the line that was missing for hours.
+  // Why `poll: 0 action(s)` — and which `todo` cards are held by open
+  // dependencies even when other cards are dispatchable (TP-0859).
   if (report.dispatch.checked !== true) {
     lines.push(
       `dispatch    not checked${report.dispatch.reason === null ? "" : ` (${report.dispatch.reason})`}`,
     );
-  } else if (report.dispatch.candidates > 0) {
-    lines.push(
-      `dispatch    ${report.dispatch.candidates} dispatchable (${report.dispatch.todo} todo card(s))`,
-    );
   } else {
     const inactive = Array.isArray(report.dispatch.inactive_projects) ? report.dispatch.inactive_projects : [];
-    const reasonSuffix =
-      report.dispatch.explained && report.dispatch.roots.length > 0
-        ? ` — held by ${report.dispatch.roots.length} root card(s)`
-        : inactive.length > 0
-          ? ` — ${inactive.reduce((sum, p) => sum + p.todo, 0)} todo card(s) in paused/archived project(s)`
-          : " — no todo card waits on an open dependency";
-    lines.push(
-      `dispatch    0 dispatchable (${report.dispatch.todo} todo card(s))${reasonSuffix}`,
-    );
+    const dispatchRoots = Array.isArray(report.dispatch.roots) ? report.dispatch.roots : [];
+    const dispatchBlocked = Array.isArray(report.dispatch.blocked) ? report.dispatch.blocked : [];
+    if (report.dispatch.candidates > 0) {
+      const blockedSuffix =
+        report.dispatch.explained && dispatchRoots.length > 0
+          ? ` — ${dispatchBlocked.length} blocked by ${dispatchRoots.length} root card(s)`
+          : inactive.length > 0
+            ? ` — ${inactive.reduce((sum, p) => sum + p.todo, 0)} todo card(s) in paused/archived project(s)`
+            : "";
+      lines.push(
+        `dispatch    ${report.dispatch.candidates} dispatchable (${report.dispatch.todo} todo card(s))${blockedSuffix}`,
+      );
+    } else {
+      const reasonSuffix =
+        report.dispatch.explained && dispatchRoots.length > 0
+          ? ` — held by ${dispatchRoots.length} root card(s)`
+          : inactive.length > 0
+            ? ` — ${inactive.reduce((sum, p) => sum + p.todo, 0)} todo card(s) in paused/archived project(s)`
+            : " — no todo card waits on an open dependency";
+      lines.push(
+        `dispatch    0 dispatchable (${report.dispatch.todo} todo card(s))${reasonSuffix}`,
+      );
+    }
     for (const project of inactive) {
       lines.push(
         `  project ${project.id}  ${project.status}  holds ${project.todo} todo card(s)`,
       );
     }
-    for (const root of report.dispatch.roots) {
+    for (const root of dispatchRoots) {
+      const hint =
+        root.status === STATUS_CANCELED
+          ? " — remove the `blocks` edge or reopen"
+          : "";
       lines.push(
         `  ${root.ref ?? root.id ?? "?"}  ${root.status ?? UNKNOWN_VALUE}  ` +
-          `holds ${root.blocks.length} todo card(s)`,
+          `holds ${root.blocks.length} todo card(s)${hint}`,
       );
     }
-    for (const card of report.dispatch.blocked) {
+    for (const card of dispatchBlocked) {
       const roots =
         card.roots.map((root) => `${root.ref ?? root.id ?? "?"} ${root.status ?? UNKNOWN_VALUE}`).join(", ") ||
         "an unreadable dependency";
@@ -2375,8 +2542,10 @@ function humanReport(report) {
   if (report.blocked_cards.length > 0) {
     lines.push(`blocked     ${report.blocked_cards.length} card(s) parked for a human`);
     for (const card of report.blocked_cards) {
+      const reasonTag = card.blocked_reason ? `blocked/${card.blocked_reason}` : "blocked/unspecified";
+      const ageTag = card.age_ms === null || card.age_ms === undefined ? "" : `  ${minutes(card.age_ms)}`;
       lines.push(
-        `  ${card.ref}  ${card.hold_code ?? "no loop_hold_code"}  ${card.title ?? ""}`.trimEnd(),
+        `  ${card.ref}  ${reasonTag}  ${card.hold_code ?? "no loop_hold_code"}${ageTag}  ${card.title ?? ""}`.trimEnd(),
       );
     }
   }

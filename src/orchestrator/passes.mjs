@@ -52,7 +52,9 @@ import {
   resolveWakeTarget,
 } from "../foundation/project-dir.mjs";
 import { reviewIdentityOf } from "../foundation/review-identity.mjs";
-import { planStalls } from "../foundation/stall-watch.mjs";
+import { formatBlockedSummary, summarizeBlockedByReason } from "../foundation/sla-patrol.mjs";
+import { planStalls, STALL_NO_PROGRESS_MS } from "../foundation/stall-watch.mjs";
+import { isContainer } from "../foundation/task-kind.mjs";
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { candidateArgs, pruneRegistry } from "../foundation/scheduling.mjs";
@@ -72,6 +74,7 @@ import { briefCards, openCardWatch, registerCardWatch, stopCardWatch } from "./c
 import { refreshOptsSnapshot } from "./config-reload.mjs";
 import { holdCard as holdOnBoard, releaseCard as releaseOnBoard } from "./holds.mjs";
 import { runHostDiskPatrol } from "./host-disk-patrol.mjs";
+import { recoverNoDeliveryCards, tripExpiredWaitingHolds } from "./no-delivery-recovery.mjs";
 import { sweepRuntimeDirs } from "./runtime-gc.mjs";
 import {
   createDeferralRecorder,
@@ -81,6 +84,7 @@ import {
   shouldHoldDeferral,
   writeDeferralLedger,
 } from "./deferrals.mjs";
+import { walkTodoDependencies } from "./dispatch-explain.mjs";
 import { effectiveScanAgents, parseArgs, resolveLoopConfig, roleIsReviewer, roleIsWorker, USAGE } from "./options.mjs";
 import {
   activeLandingHolds,
@@ -1771,6 +1775,77 @@ export async function runPatrolOnce(rawOpts, env = process.env, deps = {}) {
   // queued (pending or processing) row is left alone.
   const deferrals = deferralRecorderFor(opts, stateDir, log);
   const queueRows = readCards(stateDir).value.cards;
+  const patrolNowMs = typeof deps.now === "function" ? deps.now() : Date.now();
+  const patrolNowIso = new Date(patrolNowMs).toISOString();
+  // TP-0862 — 30-minute silent timeout breaker for settled waiting-hold cards
+  // (`in_progress` + `meta.heartbeat_waiting=yes` + no active queue row +
+  // heartbeat silent > 30m). Trips before recovery & poll so `poll --recover-stale`
+  // never resets the waiting clock.
+  const waitingHoldBreaker = tripExpiredWaitingHolds({
+    opts,
+    tasks,
+    queueRows,
+    nowMs: patrolNowMs,
+    dryRun: opts.dryRun === true,
+    log,
+    ...(deps.waitingHoldBreaker ?? {}),
+  });
+  const trippedWaitingRefs = new Set(
+    waitingHoldBreaker.tripped.map((item) => String(item.identifier ?? "")),
+  );
+  // TP-0862 — bounded cross-session auto-recovery for `agent_no_delivery`
+  // blocked cards (≤ 2 retries per delivery round, with backoff, only when
+  // old session exited, card worktree has no uncommitted changes, and no
+  // background child processes are alive). Runs in patrol before workflow/poll.
+  const noDeliveryRecovery = recoverNoDeliveryCards({
+    opts,
+    stateDir,
+    tasks,
+    queueRows,
+    nowMs: patrolNowMs,
+    dryRun: opts.dryRun === true,
+    log,
+    ...(deps.noDeliveryRecovery ?? {}),
+  });
+  const recoveredNoDeliveryRefs = new Set(
+    noDeliveryRecovery.recovered.map((item) => String(item.identifier ?? "")),
+  );
+  // TP-0862 — prominent blocked-card summary grouped by reason & oldest stall
+  // age, with an explicit warning when `--notify` is unconfigured.
+  const remainingTasks = tasks
+    .filter((task) => !recoveredNoDeliveryRefs.has(String(task?.identifier ?? "")))
+    .map((task) =>
+      trippedWaitingRefs.has(String(task?.identifier ?? ""))
+        ? {
+            ...task,
+            status: STATUS_BLOCKED,
+            blocked_reason: BLOCKED_REASON.WORKER_NO_DELIVERY,
+            blocked_at: patrolNowIso,
+            status_changed_at: patrolNowIso,
+          }
+        : task,
+    );
+  const blockedSummary = summarizeBlockedByReason(remainingTasks, patrolNowMs);
+  if (blockedSummary.total > 0) {
+    const notifyConfigured = typeof opts?.notify === "string" && opts.notify.trim() !== "";
+    const formatted = formatBlockedSummary(blockedSummary, { notifyConfigured });
+    log(`patrol: blocked summary — ${formatted.summaryLine}`, {
+      level: "warn",
+      event: "blocked_summary",
+      total: blockedSummary.total,
+      oldest_age_ms: blockedSummary.oldest_age_ms,
+      by_reason: blockedSummary.by_reason,
+      notify_configured: notifyConfigured,
+    });
+    if (formatted.noNotifyWarning !== null) {
+      log(`patrol: ${formatted.noNotifyWarning}`, {
+        level: "warn",
+        event: "blocked_no_notify",
+        total: blockedSummary.total,
+        by_reason: blockedSummary.by_reason,
+      });
+    }
+  }
   const busyPaths = new Set(
     queueRows
       .filter((card) => card.status === QUEUE_STATUS.PENDING || card.status === QUEUE_STATUS.PROCESSING)
@@ -1846,13 +1921,49 @@ export async function runPatrolOnce(rawOpts, env = process.env, deps = {}) {
     // The stall watchdog: the symptom layer over every non-terminal card. The
     // patrol is the seam that already holds the board snapshot, the queue and
     // the landing holds, so the decision and the card notice cost no extra
-    // read. One note per (card, round, reason); the marker is the wire's
-    // `task.stall`, which the drawer renders.
+    // read — except for `todo` cards already past the 60-minute no-progress
+    // bound, where we walk open `blocks` dependencies once so dependency-held
+    // cards (including `canceled` deadlocks) become `dependency_stall` with
+    // actionable blocker guidance instead of `unknown_stall`.
+    const stallNow = Date.now();
+    const activeHolds = activeLandingHolds(holds.value);
+    const heldRefs = new Set(activeHolds.map((entry) => String(entry?.identifier ?? "")));
+    const liveQueueRefs = new Set(
+      queueRows
+        .filter((row) => row?.status === QUEUE_STATUS.PENDING || row?.status === QUEUE_STATUS.PROCESSING)
+        .map((row) => String(row?.card ?? "")),
+    );
+    const agedTodos = tasks.filter((task) => {
+      if (task?.status !== STATUS_TODO || isContainer(task)) return false;
+      const ref = String(task?.identifier ?? "");
+      if (ref === "" || task?.live_session === true || heldRefs.has(ref) || liveQueueRefs.has(ref)) {
+        return false;
+      }
+      let newest = null;
+      for (const value of [task.status_changed_at, task.heartbeat_at, task.claimed_at, task.created_at]) {
+        const at = typeof value === "string" && value.trim() !== "" ? Date.parse(value) : Number.NaN;
+        if (Number.isFinite(at) && (newest === null || at > newest)) newest = at;
+      }
+      return newest !== null && Math.max(0, stallNow - newest) >= STALL_NO_PROGRESS_MS;
+    });
+    const blockersByRef = new Map();
+    if (agedTodos.length > 0) {
+      const walked = walkTodoDependencies({
+        opts,
+        tasks,
+        todoCards: agedTodos,
+        read: (args) => runCli(opts, BOARD_ACTOR_ID, args, { actorKind: SYSTEM_KIND }),
+      });
+      for (const row of walked.blocked) {
+        blockersByRef.set(row.ref, row.roots);
+      }
+    }
     const stalls = planStalls({
-      tasks,
+      tasks: remainingTasks,
       queueRows,
-      landingHolds: activeLandingHolds(holds.value),
-      now: Date.now(),
+      landingHolds: activeHolds,
+      blockersByRef,
+      now: stallNow,
     });
     const announced = announceStalls({
       stateDir,
@@ -1922,7 +2033,7 @@ export async function runPatrolOnce(rawOpts, env = process.env, deps = {}) {
     patrolRoleSet === null ? null : (selectWorkerRole(patrolRoleSet)?.agent ?? null);
 
   const patrol = await runPatrolTick({
-    tasks,
+    tasks: remainingTasks,
     config,
     spawnPatrol: async (alert) => {
       if (opts.dryRun) return { ok: false };

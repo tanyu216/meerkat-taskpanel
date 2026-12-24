@@ -41,6 +41,8 @@ import {
   AGENT_ENV,
   AGENT_TURN_ENV,
   HEARTBEAT_FRESH_MS,
+  HEARTBEAT_WAITING_META_KEY,
+  HEARTBEAT_WAITING_STALE_MS,
   LANE_ENV,
   BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
@@ -62,6 +64,7 @@ import {
 } from "../foundation/roles.mjs";
 import {
   buildSessionSystemPrompt,
+  resolveNoDeliveryResume,
   REVIEWER_SYSTEM_PROMPT_FALLBACK,
   WORKER_SYSTEM_PROMPT_FALLBACK,
 } from "../foundation/scheduling.mjs";
@@ -87,6 +90,7 @@ import {
   ORPHAN_RECOVERY_ACTION,
   ORPHAN_RECOVERY_EVENT,
   classifyOrphanedSession,
+  evaluateHeartbeatStale,
   formatOrphanEscalationBody,
   latestActivityMs,
   readOrphanRecoveryLedger,
@@ -123,7 +127,12 @@ import {
 import { drainInFlight, runCli, runCliAsync } from "./runtime.mjs";
 import { createBoardSession } from "./board-session.mjs";
 import {
+  FAILURE_REASON,
+  classifyNoDeliverySubreason,
   classifyTurnError,
+  formatLastToolSummary,
+  formatTurnEndDiagnostic,
+  holdPolicyForFailureReason,
   isRetryableFailureReason,
   isTransientTurnError,
 } from "./turn-errors.mjs";
@@ -187,6 +196,130 @@ import {
 
 /** Role warnings are configuration noise; say each one once per process. */
 const loggedRoleWarnings = new Set();
+
+function describePendingTasks(pendingTasks) {
+  if (!Array.isArray(pendingTasks) || pendingTasks.length === 0) return "";
+  return pendingTasks
+    .slice(0, 5)
+    .map((task) => {
+      const name = typeof task?.name === "string" && task.name.trim() !== "" ? task.name.trim() : "background_job";
+      const cmd = typeof task?.command === "string" && task.command.trim() !== ""
+        ? ` (${task.command.trim().slice(0, 120)})`
+        : "";
+      return `${name}${cmd}`;
+    })
+    .join("; ");
+}
+
+/**
+ * Build the one-shot contextual resume prompt sent on the same live session
+ * when a turn exits cleanly without delivering or asking (`agent_no_delivery`,
+ * TP-0854).
+ *
+ * @param {{
+ *   lastAssistantText?: string|null,
+ *   pendingWork?: boolean,
+ *   pendingBackgroundTasks?: Array<{id?: string, name?: string, command?: string|null}>,
+ *   review?: boolean,
+ * }} [input]
+ * @returns {string}
+ */
+export function buildNoDeliveryResumePrompt(input = {}) {
+  const lastText =
+    typeof input.lastAssistantText === "string" && input.lastAssistantText.trim() !== ""
+      ? input.lastAssistantText.trim().slice(0, 4_000)
+      : null;
+  const pendingTasks = Array.isArray(input.pendingBackgroundTasks) ? input.pendingBackgroundTasks : [];
+  const hasPending = input.pendingWork === true || pendingTasks.length > 0;
+  const lines = [];
+  if (lastText !== null) {
+    lines.push("Your previous assistant message was:", "", lastText, "");
+  }
+  if (input.review === true) {
+    lines.push(
+      "Your previous review turn ended without delivering a verdict.",
+      "Finish your review and deliver your verdict (`taskctl issue deliver ...`), or if blocked ask a question with `taskctl comment add ... --kind question` and `taskctl issue wait`.",
+    );
+  } else {
+    lines.push(
+      "Your previous turn ended without delivering or asking a question.",
+      "If you have background work still running, poll or wait for its result first; if you still cannot finish within this turn, deliver a partial report with logs or ask a question (`taskctl comment add ... --kind question` + `taskctl issue wait`).",
+    );
+  }
+  if (hasPending) {
+    const summary = describePendingTasks(pendingTasks);
+    lines.push(
+      "",
+      `Pending background work detected (${pendingTasks.length || 1})${summary ? `: ${summary}` : ""}.`,
+    );
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Build the diagnostic system `question` comment body written when a card is
+ * parked for `agent_no_delivery` (`blocked_reason=worker_no_delivery`,
+ * `hold_code=WORKER_NO_DELIVERY`, TP-0854 / TP-0862).
+ *
+ * @param {{
+ *   error?: string|null,
+ *   lastAssistantText?: string|null,
+ *   pendingWork?: boolean,
+ *   pendingBackgroundTasks?: Array<{id?: string, name?: string, command?: string|null}>,
+ *   resumeAttempted?: boolean,
+ *   subreason?: string|null,
+ *   lastTool?: object|null,
+ *   sessionExit?: string|null,
+ *   durationMs?: number|null,
+ *   delivered?: boolean,
+ * }} [input]
+ * @returns {string}
+ */
+export function formatNoDeliveryHoldBody(input = {}) {
+  const errorText = String(input.error ?? "worker turn ended without delivering or asking").slice(0, 500);
+  const lastText =
+    typeof input.lastAssistantText === "string" && input.lastAssistantText.trim() !== ""
+      ? input.lastAssistantText.trim().slice(0, 2_000)
+      : null;
+  const pendingTasks = Array.isArray(input.pendingBackgroundTasks) ? input.pendingBackgroundTasks : [];
+  const hasPending = input.pendingWork === true || pendingTasks.length > 0;
+  const summary = describePendingTasks(pendingTasks);
+  const subreason =
+    typeof input.subreason === "string" && input.subreason.trim() !== ""
+      ? input.subreason.trim()
+      : classifyNoDeliverySubreason({
+          error: errorText,
+          lastAssistantText: lastText,
+          lastTool: input.lastTool ?? null,
+          sessionExit: input.sessionExit ?? null,
+        });
+  const turnEndLine = formatTurnEndDiagnostic({
+    reason: FAILURE_REASON.AGENT_NO_DELIVERY,
+    subreason,
+    lastTool: input.lastTool ?? null,
+    sessionExit: input.sessionExit ?? null,
+    durationMs: input.durationMs ?? null,
+    delivered: input.delivered === true,
+  });
+  const resumeLine =
+    input.resumeAttempted === true
+      ? "The loop attempted one contextual resume in the same session, and the turn still ended without delivering or asking."
+      : "The loop stopped dispatching this card: its turn failed with an `agent_no_delivery` failure, which is not retried automatically.";
+  return [
+    resumeLine,
+    "",
+    turnEndLine,
+    "",
+    errorText,
+    "",
+    `Pending background tasks: ${hasPending ? `yes (${pendingTasks.length || 1}${summary ? `: ${summary}` : ""})` : "none"}`,
+    "",
+    "Last assistant message:",
+    lastText ?? "(none captured)",
+    "",
+    "Inspect the turn_end diagnostic, last assistant message and background-task status, then move this card back to `todo` (or `in_progress`) to release or resume.",
+  ].join("\n");
+}
 
 /**
  * Prepend `binDir` to an environment's PATH variable without creating duplicate
@@ -633,6 +766,11 @@ export function createSessionPool(input = {}) {
   const getOrphanIdleReapMs = () => Number(opts.orphanIdleReapMs ?? SESSION_DEFAULTS.orphanIdleReapMs);
   const getMaxOrphanRecoveries = () =>
     Number(opts.maxOrphanRecoveries ?? SESSION_DEFAULTS.maxOrphanRecoveries);
+  const getNoDeliveryResume = () =>
+    resolveNoDeliveryResume({
+      flag: opts.noDeliveryResume,
+      fallback: SESSION_DEFAULTS.noDeliveryResume,
+    });
   const getCpuPausePct = () => Number(opts.cpuPausePct ?? DEFAULT_CPU_PAUSE_PCT);
   const getDiskPauseFreeGb = () => Number(opts.diskPauseFreeGb ?? DEFAULT_DISK_PAUSE_FREE_GB);
   const getDiskResumeFreeGb = () => Number(opts.diskResumeFreeGb ?? DEFAULT_DISK_RESUME_FREE_GB);
@@ -732,6 +870,50 @@ export function createSessionPool(input = {}) {
   let poolAbortController = new AbortController();
   const activeCardHeartbeats = new Set();
   const managedPidTokens = new Map();
+  const RETIRED_TOKEN_PERSIST_TTL_MS = 60 * 60_000;
+  const RETIRED_TOKEN_PERSIST_MAX = 64;
+  const recordPersistedRetiredToken = (entry, pid = null) => {
+    const token =
+      typeof entry?.handle?.sessionToken === "string" && entry.handle.sessionToken !== ""
+        ? entry.handle.sessionToken
+        : null;
+    if (token === null) return;
+    const nowMs = now();
+    const list = Array.isArray(state.retiredTokens) ? state.retiredTokens : [];
+    const filtered = list.filter((item) => {
+      if (!item || typeof item !== "object" || typeof item.token !== "string" || item.token === "") return false;
+      if (item.token === token) return false;
+      const at = Date.parse(String(item.retiredAt ?? ""));
+      return !Number.isFinite(at) || nowMs - at <= RETIRED_TOKEN_PERSIST_TTL_MS;
+    });
+    filtered.push({
+      token,
+      key: typeof entry.key === "string" ? entry.key : null,
+      card: typeof entry.worker?.card === "string" ? entry.worker.card : null,
+      actorKind: entry.actorKind ?? opts.actorKind ?? "claude",
+      pid: Number.isInteger(pid) && pid > 1 ? pid : null,
+      cwd: typeof entry.cwd === "string" ? entry.cwd : null,
+      retiredAt: new Date(nowMs).toISOString(),
+    });
+    state.retiredTokens = filtered.slice(-RETIRED_TOKEN_PERSIST_MAX);
+  };
+  const prunePersistedRetiredTokens = (drainedTokens = []) => {
+    const drainedSet = new Set(drainedTokens);
+    const nowMs = now();
+    const activeSet = new Set();
+    for (const entry of sessions.values()) {
+      const tok = entry?.handle?.sessionToken;
+      if (typeof tok === "string" && tok !== "") activeSet.add(tok);
+    }
+    const list = Array.isArray(state.retiredTokens) ? state.retiredTokens : [];
+    const next = list.filter((item) => {
+      if (!item || typeof item !== "object" || typeof item.token !== "string" || item.token === "") return false;
+      if (activeSet.has(item.token) || drainedSet.has(item.token)) return false;
+      const at = Date.parse(String(item.retiredAt ?? ""));
+      return !Number.isFinite(at) || nowMs - at <= RETIRED_TOKEN_PERSIST_TTL_MS;
+    });
+    state.retiredTokens = next.slice(-RETIRED_TOKEN_PERSIST_MAX);
+  };
   let runtimeWatchSnapshot = null;
   let lastRecycle = null;
   const injectedKindPool = input.kindPool ?? null;
@@ -1615,6 +1797,8 @@ export function createSessionPool(input = {}) {
         const drainedTokens = retiredTokens.filter((tok) => !survivingTokens.has(tok));
         if (drainedTokens.length > 0) {
           clearRetiredSessionTokens(drainedTokens);
+          prunePersistedRetiredTokens(drainedTokens);
+          dirty = true;
         }
       }
       for (const victim of verifiedLeaked) {
@@ -2831,6 +3015,12 @@ export function createSessionPool(input = {}) {
       poisonedSessions,
       pid,
       pidStart: startTokenFor(entry, pid),
+      lastPid: pid ?? previous.lastPid ?? null,
+      lastPidStart: startTokenFor(entry, pid) ?? previous.lastPidStart ?? null,
+      sessionToken:
+        typeof entry.handle?.sessionToken === "string" && entry.handle.sessionToken !== ""
+          ? entry.handle.sessionToken
+          : (previous.sessionToken ?? null),
       ...(entry.handle?.ownsProcess === false ? { sharedProcess: true } : {}),
       leaked: false,
       dropped: false,
@@ -2844,6 +3034,10 @@ export function createSessionPool(input = {}) {
       lastBoardStatus: worker.lastBoardStatus ?? previous.lastBoardStatus ?? null,
       startedAt: entry.startedAt,
       lastHeartbeatAt: nowIso(now),
+      lastCardHeartbeatAt:
+        entry.lastCardHeartbeatAt !== undefined
+          ? entry.lastCardHeartbeatAt
+          : (previous.lastCardHeartbeatAt ?? null),
       lastUsedAt: entry.lastUsedAt,
       lastActivityAt: (() => {
         const candidates = [
@@ -2912,6 +3106,10 @@ export function createSessionPool(input = {}) {
         },
       ]),
     );
+    prunePersistedRetiredTokens();
+    const persistedActiveTokens = [...sessions.values()]
+      .map((entry) => entry?.handle?.sessionToken)
+      .filter((tok) => typeof tok === "string" && tok !== "");
     const next = {
       // 3 — worker sessions. The question lane is unchanged; a poll from this
       // release only enqueues question rows when the live pool advertises the
@@ -2936,6 +3134,10 @@ export function createSessionPool(input = {}) {
       controlMode,
       managedPids: managedEntries.map((item) => item.pid),
       managedPidMeta,
+      ...(persistedActiveTokens.length > 0 ? { activeTokens: persistedActiveTokens } : {}),
+      ...(Array.isArray(state.retiredTokens) && state.retiredTokens.length > 0
+        ? { retiredTokens: state.retiredTokens }
+        : {}),
       orphanScan: { ...orphanStats },
       enospcCircuit: {
         open: enospcCircuit.open,
@@ -3664,6 +3866,15 @@ export function createSessionPool(input = {}) {
       if (event.type === "skill") recordSkillEvidence(eventSession, event);
     }
     if (event.type === "assistant" && typeof event.text === "string" && event.text !== "") {
+      if (eventSession !== null) {
+        const full =
+          typeof event.fullText === "string" && event.fullText.trim() !== ""
+            ? event.fullText
+            : event.text;
+        if (full.trim() !== "") {
+          eventSession.lastAssistantText = full.trim().slice(0, 8_000);
+        }
+      }
       log(`session: ${eventSession?.key ?? event.sessionId ?? "?"} assistant: ${event.text.slice(0, 200)}`);
     }
   }
@@ -3984,6 +4195,7 @@ export function createSessionPool(input = {}) {
 
     if (!confirmedExited) {
       const reason = closeError?.message ?? "child process still alive after close";
+      recordPersistedRetiredToken(entry, pid);
       persistLeakedEntryTombstone(entry, {
         dropSession,
         reason,
@@ -3997,6 +4209,7 @@ export function createSessionPool(input = {}) {
       return { ok: false, leaked: true, method: "leaked", durationMs: closeDurationMs, pid };
     }
 
+    recordPersistedRetiredToken(entry, pid);
     log(`session: closed ${entry.key} (method=${closeMethod}, duration=${closeDurationMs}ms)`, {
       level: closeMethod === "sigkill" ? "warn" : "info",
       event: "session_close_completed",
@@ -4328,6 +4541,78 @@ export function createSessionPool(input = {}) {
     holdEvolutionNoPlan,
     parkCard,
   });
+
+  /**
+   * Check whether a turn that exited `ok` actually delivered or asked on the board.
+   * Returned once per turn so `card_turn` logs both `exit` and `delivered` and
+   * `settleOneJob` does not re-read the board unnecessarily (TP-0854).
+   */
+  async function checkDeliveryAfterTurn(row, review) {
+    if (revalidateCard === null) {
+      return { delivered: true, liveStatus: null, checked: false, openQuestion: false };
+    }
+    const live = await revalidateCard({ card: row.card, row });
+    const liveStatus =
+      live?.ok === true && typeof live.status === "string" ? live.status : null;
+    if (live?.ok !== true || live.status !== STATUS_IN_PROGRESS) {
+      return { delivered: true, liveStatus, checked: true, openQuestion: false };
+    }
+    // TP-0862 — explicit hold-while-waiting (`heartbeat --waiting yes`):
+    // while pulsed inside `HEARTBEAT_WAITING_STALE_MS` (30 min), the card is
+    // intentionally holding and must NOT be classified as `agent_no_delivery`.
+    // Only once the heartbeat expires past the threshold does the breaker trip.
+    if (live.meta?.[HEARTBEAT_WAITING_META_KEY] === "yes") {
+      const staleCheck = evaluateHeartbeatStale({
+        heartbeatAt: live.heartbeat_at ?? null,
+        claimedAt: live.claimed_at ?? null,
+        rowClaimedAt: row?.claimedAt ?? null,
+        startedAt: row?.startedAt ?? null,
+        nowMs: now(),
+        heartbeatStaleMs: HEARTBEAT_WAITING_STALE_MS,
+      });
+      if (staleCheck.stale !== true) {
+        log(
+          `session: ${review ? "review " : "worker "}${row.card} declared heartbeat waiting=yes — holding card (not agent_no_delivery)`,
+          {
+            level: "info",
+            event: "heartbeat_waiting_hold",
+            card: row.card,
+            heartbeat_age_ms: staleCheck.ageMs,
+          },
+        );
+        return { delivered: true, liveStatus, checked: true, openQuestion: false, waitingHold: true };
+      }
+      log(
+        `session: ${review ? "review " : "worker "}${row.card} heartbeat waiting=yes expired (age=${staleCheck.ageMs}ms > ${HEARTBEAT_WAITING_STALE_MS}ms) — tripping breaker`,
+        {
+          level: "warn",
+          event: "heartbeat_waiting_expired",
+          card: row.card,
+          heartbeat_age_ms: staleCheck.ageMs,
+          threshold_ms: HEARTBEAT_WAITING_STALE_MS,
+        },
+      );
+      return { delivered: false, liveStatus, checked: true, openQuestion: false, waitingExpired: true };
+    }
+    if (review) {
+      return { delivered: false, liveStatus, checked: true, openQuestion: false };
+    }
+    const question =
+      readOpenQuestion === null ? null : await readOpenQuestion({ card: row.card, row });
+    if (question === null || question.ok !== true) {
+      log(
+        `session: worker ${row.card} stayed in_progress and its question state is ` +
+          `${question === null ? "not injected" : "unreadable"} — handoff closed`,
+        { level: "warn" },
+      );
+      return { delivered: true, liveStatus, checked: true, openQuestion: false };
+    }
+    if (question.open === true) {
+      log(`session: worker ${row.card} asked a question and held — handoff closed`);
+      return { delivered: true, liveStatus, checked: true, openQuestion: true };
+    }
+    return { delivered: false, liveStatus, checked: true, openQuestion: false };
+  }
 
   /**
    * Plan one dispatch pass: recover, read the queue, open sessions, claim and
@@ -4860,7 +5145,15 @@ export function createSessionPool(input = {}) {
         activeCardHeartbeats.add(pulsePromise);
         void pulsePromise
           .then((result) => {
-            if (result.ok === true) return;
+            const key = typeof row.worker_key === "string" ? row.worker_key : job?.key ?? null;
+            const entry = key === null ? undefined : sessions.get(key);
+            if (result.ok === true) {
+              if (entry !== undefined) {
+                entry.lastCardHeartbeatAt = nowIso(now);
+                persistState();
+              }
+              return;
+            }
             stop();
             if (result.aborted === true) return;
             log(
@@ -4874,8 +5167,6 @@ export function createSessionPool(input = {}) {
             const status = result.details?.status;
             const leftClaimCycle = typeof status === "string" && !holdsClaim(status);
             if (!leftClaimCycle && result.code !== ERROR_CODE.EXECUTION_ACTIVE) return;
-            const key = typeof row.worker_key === "string" ? row.worker_key : job?.key ?? null;
-            const entry = key === null ? undefined : sessions.get(key);
             if (entry === undefined) return;
             void abortEntry(entry, row, null).catch((err) =>
               log(`session: could not interrupt ${card} after a refused pulse: ${err.message}`, {
@@ -4930,6 +5221,8 @@ export function createSessionPool(input = {}) {
       const run = async (entry, planMode, { skipOpener = false } = {}) => {
         entry.busy = true;
         entry.lastActivityAt = nowIso(now);
+        entry.lastCardHeartbeatAt = null;
+        entry.lastAssistantText = null;
         entry.turnToolsObserved = 0;
         entry.worker.queueId = row.id;
         entry.worker.dispatchGen = Number(row.dispatch_gen ?? 0);
@@ -5265,6 +5558,126 @@ export function createSessionPool(input = {}) {
       return null;
     }
 
+    const emitCardTurnLog = ({
+      job,
+      durationMs,
+      exit,
+      delivered,
+      runtimeDurationMs = null,
+      error = null,
+      noDeliveryResume = false,
+      pendingWork = false,
+      subreason = null,
+      lastTool = null,
+      sessionExit = null,
+    }) => {
+      const outcome = exit === "ok" && delivered === false ? "no_delivery" : exit;
+      const timing = {
+        key: job.key,
+        card: job.cards[0]?.card ?? null,
+        duration_ms: durationMs,
+        exit,
+        delivered,
+        outcome,
+        ...(runtimeDurationMs === null ? {} : { runtime_duration_ms: runtimeDurationMs }),
+        ...(error === null ? {} : { error }),
+        ...(noDeliveryResume ? { no_delivery_resume: true } : {}),
+        ...(pendingWork ? { pending_work: true } : {}),
+        ...(subreason === null ? {} : { subreason }),
+        ...(lastTool === null ? {} : { last_tool: formatLastToolSummary(lastTool) }),
+        ...(sessionExit === null ? {} : { session_exit: sessionExit }),
+      };
+      log(
+        `session: ${job.key} card turn finished in ${durationMs}ms (exit=${exit} delivered=${delivered})`,
+        {
+          // A claim-cycle exit is expected, not a failure (TP-0480); an exit=ok
+          // turn that did not deliver is warned so it never reads as healthy ok.
+          level: (exit === "ok" && delivered === true) || exit === "interrupted" ? "info" : "warn",
+          event: "card_turn",
+          ...timing,
+        },
+      );
+    };
+
+    const resolveSessionExitLabel = (turn, entry, extra = {}) => {
+      if (extra.resumeRefusedClosed === true) return "exited_before_resume";
+      if (typeof turn?.sessionExit === "string" && turn.sessionExit.trim() !== "") {
+        return turn.sessionExit.trim();
+      }
+      const exitInfo = turn?.exitInfo ?? entry?.handle?.exitInfo ?? null;
+      if (exitInfo && typeof exitInfo === "object") {
+        if (typeof exitInfo.signal === "string" && exitInfo.signal !== "") {
+          return `signal(${exitInfo.signal})`;
+        }
+        if (typeof exitInfo.code === "number" && Number.isFinite(exitInfo.code)) {
+          return exitInfo.code === 0 ? "clean_exit(code=0)" : `exit(code=${exitInfo.code})`;
+        }
+      }
+      if (entry?.handle?.exited === true) return "exited";
+      if (entry?.handle?.closed === true) return SESSION_STATUS.CLOSED;
+      if (turn?.ok === true) return "alive";
+      if (typeof turn?.error === "string" && turn.error.trim() !== "") {
+        return turn.error.replace(/\s+/g, " ").trim().slice(0, 120);
+      }
+      return UNKNOWN_VALUE;
+    };
+
+    const extractTurnDiagnostics = (turn, entry, fallbackAssistant = null, meta = {}) => {
+      const assistantFromTurn =
+        typeof turn?.lastAssistantText === "string" && turn.lastAssistantText.trim() !== ""
+          ? turn.lastAssistantText.trim()
+          : null;
+      const assistantFromEntry =
+        typeof entry?.lastAssistantText === "string" && entry.lastAssistantText.trim() !== ""
+          ? entry.lastAssistantText.trim()
+          : null;
+      const assistantFromResult =
+        typeof turn?.result === "string" && turn.result.trim() !== ""
+          ? turn.result.trim()
+          : null;
+      const lastAssistantText =
+        assistantFromTurn ?? assistantFromEntry ?? assistantFromResult ?? fallbackAssistant;
+      const pendingBackgroundTasks = Array.isArray(turn?.pendingBackgroundTasks)
+        ? turn.pendingBackgroundTasks
+        : [];
+      const pendingWork = turn?.pendingWork === true || pendingBackgroundTasks.length > 0;
+      const lastTool =
+        turn?.lastTool && typeof turn.lastTool === "object"
+          ? turn.lastTool
+          : (meta.fallbackLastTool ?? null);
+      const exitInfo = turn?.exitInfo ?? entry?.handle?.exitInfo ?? null;
+      const sessionExit = resolveSessionExitLabel(turn, entry, meta);
+      const durationMs =
+        Number.isFinite(Number(meta.durationMs)) && Number(meta.durationMs) >= 0
+          ? Math.round(Number(meta.durationMs))
+          : Number.isFinite(Number(turn?.turnDurationMs)) && Number(turn.turnDurationMs) >= 0
+            ? Math.round(Number(turn.turnDurationMs))
+            : null;
+      const delivered = meta.delivered === true;
+      const subreason = classifyNoDeliverySubreason({
+        outcome: turn,
+        error: meta.error ?? turn?.error ?? null,
+        sessionExit,
+        exitInfo,
+        lastTool,
+        lastAssistantText,
+        exited: entry?.handle?.exited === true,
+        closed: entry?.handle?.closed === true,
+        resumeRefusedClosed: meta.resumeRefusedClosed === true,
+      });
+      return {
+        lastAssistantText,
+        pendingWork,
+        pendingBackgroundTasks,
+        lastTool,
+        exitInfo,
+        sessionExit,
+        durationMs,
+        delivered,
+        subreason,
+      };
+    };
+
     // The pulse covers the opener and the card prompt, and is cleared whatever
     // path the turn takes.
     const sendCardJob = async (job) => {
@@ -5278,9 +5691,13 @@ export function createSessionPool(input = {}) {
       const dirLock = cardDirLockFor(job);
       const pulse = startCardPulse(job);
       const telemetrySync = startTurnTelemetrySync(job);
+      const row = job.cards[0];
+      const review = job.lane === "reviewer";
       const startedAt = now();
-      let outcome = "failed";
+      let exit = TURN_OUTCOME.FAILED;
+      let delivered = false;
       let error = null;
+      let loggedPrimary = false;
       // A runtime's own turn duration (Codex's `Turn.durationMs`): an optional
       // cross-check on the log line, never the duration source (TP-0418, plan §4.2.3).
       let runtimeDurationMs = null;
@@ -5292,16 +5709,237 @@ export function createSessionPool(input = {}) {
         // (SIGINT's `error_during_execution`) is the exit's artifact; the exit's
         // own story is the claim-cycle exit, so neither the outcome nor the
         // line carries it.
-        const interrupted = job.entry?.interrupted === true || isRowInterrupted(job.cards[0]);
-        if (turn?.ok === true) outcome = "ok";
-        else if (turn?.interrupted === true || interrupted) outcome = "interrupted";
+        const interrupted = job.entry?.interrupted === true || isRowInterrupted(row);
+        if (turn?.ok === true) exit = "ok";
+        else if (turn?.interrupted === true || interrupted) exit = "interrupted";
         if (turn?.ok !== true && interrupted !== true && typeof turn?.error === "string") {
           error = turn.error;
         }
         if (Number.isInteger(turn?.runtimeDurationMs) && turn.runtimeDurationMs >= 0) {
           runtimeDurationMs = turn.runtimeDurationMs;
         }
-        return result;
+        const primaryDurationMs = Math.max(0, now() - startedAt);
+        let deliveryCheck = null;
+        if (exit === "ok" && interrupted !== true) {
+          deliveryCheck = await checkDeliveryAfterTurn(row, review);
+          delivered = deliveryCheck.delivered === true;
+        }
+        const diag = extractTurnDiagnostics(turn, job.entry, null, {
+          durationMs: primaryDurationMs,
+          delivered,
+          error,
+        });
+        emitCardTurnLog({
+          job,
+          durationMs: primaryDurationMs,
+          exit,
+          delivered,
+          runtimeDurationMs,
+          error,
+          pendingWork: diag.pendingWork,
+          subreason: exit === "ok" && delivered === false ? diag.subreason : null,
+          lastTool: diag.lastTool,
+          sessionExit: diag.sessionExit,
+        });
+        loggedPrimary = true;
+
+        if (exit === "ok" && delivered === false && interrupted !== true) {
+          const resumeLimit = getNoDeliveryResume();
+          if (diag.pendingWork === true) {
+            log(
+              `session: ${review ? "review " : "worker "}${row.card} turn ended with ${diag.pendingBackgroundTasks.length || 1} pending background task(s)`,
+              {
+                level: "warn",
+                event: "ended_with_pending_work",
+                key: job.key,
+                card: row.card,
+                pending_count: diag.pendingBackgroundTasks.length || 1,
+                pending_tasks: diag.pendingBackgroundTasks,
+                no_delivery_resume: resumeLimit,
+              },
+            );
+          }
+          const entry = job.entry;
+          const canResume =
+            resumeLimit === 1 &&
+            entry !== undefined &&
+            entry !== null &&
+            entry.interrupted !== true &&
+            !isRowInterrupted(row) &&
+            entry.handle?.closed !== true &&
+            entry.handle?.exited !== true;
+          if (canResume) {
+            const resumePrompt = buildNoDeliveryResumePrompt({
+              lastAssistantText: diag.lastAssistantText,
+              pendingWork: diag.pendingWork,
+              pendingBackgroundTasks: diag.pendingBackgroundTasks,
+              review,
+            });
+            log(
+              `session: ${review ? "review " : "worker "}${row.card} ended without delivering — resuming once in same session`,
+              {
+                level: "info",
+                event: "no_delivery_resume",
+                key: job.key,
+                card: row.card,
+                pending_work: diag.pendingWork,
+              },
+            );
+            const resumeStartedAt = now();
+            let resumeTurn = null;
+            entry.busy = true;
+            entry.lastActivityAt = nowIso(now);
+            entry.lastAssistantText = null;
+            if (entry.worker) entry.worker.status = SESSION_STATUS.RUNNING;
+            persistState();
+            try {
+              appendWorkerTurn(stateDir, job.key, {
+                kind: "dispatch",
+                text: `no_delivery_resume ${row.card}`,
+              });
+              resumeTurn = await entry.handle.send(resumePrompt, {
+                idleTimeoutMs: getTurnIdleMs(),
+                toolTimeoutMs: getTurnToolMs(),
+              });
+            } finally {
+              annotateBoardSession(entry);
+              entry.busy = false;
+              entry.lastUsedAt = nowIso(now);
+            }
+            const resumeInterrupted = entry.interrupted === true || isRowInterrupted(row);
+            const resumeExit =
+              resumeTurn?.ok === true
+                ? "ok"
+                : resumeTurn?.interrupted === true || resumeInterrupted
+                  ? TURN_OUTCOME.INTERRUPTED
+                  : TURN_OUTCOME.FAILED;
+            const resumeError =
+              resumeTurn?.ok !== true && resumeInterrupted !== true && typeof resumeTurn?.error === "string"
+                ? resumeTurn.error
+                : null;
+            const resumeRuntimeDurationMs =
+              Number.isInteger(resumeTurn?.runtimeDurationMs) && resumeTurn.runtimeDurationMs >= 0
+                ? resumeTurn.runtimeDurationMs
+                : null;
+            const resumeDurationMs = Math.max(0, now() - resumeStartedAt);
+            const resumeDelivery =
+              resumeExit === "ok" && resumeInterrupted !== true
+                ? await checkDeliveryAfterTurn(row, review)
+                : { delivered: false, liveStatus: null, checked: false, openQuestion: false };
+            const resumeDiag = extractTurnDiagnostics(resumeTurn, entry, diag.lastAssistantText, {
+              durationMs: resumeDurationMs,
+              delivered: resumeDelivery.delivered === true,
+              error: resumeError,
+              fallbackLastTool: diag.lastTool,
+            });
+            emitCardTurnLog({
+              job,
+              durationMs: resumeDurationMs,
+              exit: resumeExit,
+              delivered: resumeDelivery.delivered === true,
+              runtimeDurationMs: resumeRuntimeDurationMs,
+              error: resumeError,
+              noDeliveryResume: true,
+              pendingWork: resumeDiag.pendingWork,
+              subreason: resumeExit === "ok" && resumeDelivery.delivered === false ? resumeDiag.subreason : null,
+              lastTool: resumeDiag.lastTool,
+              sessionExit: resumeDiag.sessionExit,
+            });
+            if (
+              resumeExit === "ok" &&
+              resumeDelivery.delivered === false &&
+              resumeInterrupted !== true &&
+              resumeDiag.pendingWork === true
+            ) {
+              log(
+                `session: ${review ? "review " : "worker "}${row.card} resumed turn ended with ${resumeDiag.pendingBackgroundTasks.length || 1} pending background task(s)`,
+                {
+                  level: "warn",
+                  event: "ended_with_pending_work",
+                  key: job.key,
+                  card: row.card,
+                  pending_count: resumeDiag.pendingBackgroundTasks.length || 1,
+                  pending_tasks: resumeDiag.pendingBackgroundTasks,
+                  after_resume: true,
+                },
+              );
+            }
+            // If the session exited/closed before accepting the resume turn, do
+            // not misclassify the original `agent_no_delivery` as retryable
+            // `session_died` / `resource` / `HANDOFF_FAILED` (TP-0854 R2).
+            const resumeRefusedClosed =
+              resumeTurn?.ok !== true &&
+              resumeInterrupted !== true &&
+              (entry.handle?.exited === true ||
+                entry.handle?.closed === true ||
+                resumeError === "session is closed");
+            if (resumeRefusedClosed) {
+              const closedDiag = extractTurnDiagnostics(turn, entry, diag.lastAssistantText, {
+                durationMs: primaryDurationMs,
+                delivered: false,
+                error: resumeError ?? error,
+                fallbackLastTool: diag.lastTool,
+                resumeRefusedClosed: true,
+              });
+              return {
+                ...result,
+                deliveryCheck,
+                noDeliveryContext: {
+                  lastAssistantText: closedDiag.lastAssistantText,
+                  pendingWork: closedDiag.pendingWork,
+                  pendingBackgroundTasks: closedDiag.pendingBackgroundTasks,
+                  lastTool: closedDiag.lastTool,
+                  sessionExit: closedDiag.sessionExit,
+                  durationMs: primaryDurationMs,
+                  delivered: false,
+                  subreason: closedDiag.subreason,
+                  resumeAttempted: false,
+                },
+              };
+            }
+            return {
+              ...result,
+              outcome: resumeTurn,
+              deliveryCheck: resumeDelivery,
+              noDeliveryContext: {
+                lastAssistantText: resumeDiag.lastAssistantText,
+                pendingWork: resumeDiag.pendingWork,
+                pendingBackgroundTasks: resumeDiag.pendingBackgroundTasks,
+                lastTool: resumeDiag.lastTool,
+                sessionExit: resumeDiag.sessionExit,
+                durationMs: primaryDurationMs + resumeDurationMs,
+                delivered: resumeDelivery.delivered === true,
+                subreason: resumeDiag.subreason,
+                resumeAttempted: true,
+              },
+            };
+          }
+          return {
+            ...result,
+            deliveryCheck,
+            noDeliveryContext: {
+              lastAssistantText: diag.lastAssistantText,
+              pendingWork: diag.pendingWork,
+              pendingBackgroundTasks: diag.pendingBackgroundTasks,
+              lastTool: diag.lastTool,
+              sessionExit: diag.sessionExit,
+              durationMs: primaryDurationMs,
+              delivered: false,
+              subreason: diag.subreason,
+              resumeAttempted: false,
+            },
+          };
+        }
+        return {
+          ...result,
+          turnEndDiag: {
+            lastTool: diag.lastTool,
+            sessionExit: diag.sessionExit,
+            durationMs: primaryDurationMs,
+            delivered,
+          },
+          ...(deliveryCheck === null ? {} : { deliveryCheck }),
+        };
       } finally {
         pulse.stop();
         telemetrySync.stop();
@@ -5320,20 +5958,16 @@ export function createSessionPool(input = {}) {
         if (finishTurnTelemetry(job.entry ?? null, durationMs)) {
           persistState();
         }
-        const timing = {
-          key: job.key,
-          card: job.cards[0]?.card ?? null,
-          duration_ms: durationMs,
-          outcome,
-          ...(runtimeDurationMs === null ? {} : { runtime_duration_ms: runtimeDurationMs }),
-          ...(error === null ? {} : { error }),
-        };
-        log(`session: ${job.key} card turn finished in ${durationMs}ms (${outcome})`, {
-          // A claim-cycle exit is expected, not a failure (TP-0480).
-          level: outcome === "ok" || outcome === "interrupted" ? "info" : "warn",
-          event: "card_turn",
-          ...timing,
-        });
+        if (!loggedPrimary) {
+          emitCardTurnLog({
+            job,
+            durationMs,
+            exit,
+            delivered,
+            runtimeDurationMs,
+            error,
+          });
+        }
       }
     };
     const sends = jobs.map((job) => sendCardJob(job));
@@ -5449,7 +6083,14 @@ export function createSessionPool(input = {}) {
       }
       return { dispatched };
     }
-    const { outcome, plan = null, inPlaceReran = false } = settledJob.value;
+    const {
+      outcome,
+      plan = null,
+      inPlaceReran = false,
+      deliveryCheck = null,
+      noDeliveryContext = null,
+      turnEndDiag = null,
+    } = settledJob.value;
     // BM-08 — a stale dispatch that lost its generation fence before turn start
     // leaves the newer generation's queue row and board session untouched.
     if (outcome?.staleDispatch === true) {
@@ -5489,18 +6130,21 @@ export function createSessionPool(input = {}) {
       return { dispatched };
     }
     if (outcome?.ok === true) {
-      let liveStatus = null;
+      let liveStatus = deliveryCheck?.liveStatus ?? null;
       // A review turn's whole deliverable is the verdict, so a "successful"
       // turn that left the card in_progress did not do its job. Keep the row
       // for another turn instead of closing the handoff in silence.
       if (review && revalidateCard !== null) {
-        const live = await revalidateCard({ card: row.card, row });
-        if (live?.ok === true && typeof live.status === "string") {
-          liveStatus = live.status;
-        }
-        if (live?.ok === true && live.status === STATUS_IN_PROGRESS) {
+        const checked =
+          deliveryCheck?.checked === true
+            ? deliveryCheck
+            : await checkDeliveryAfterTurn(row, true);
+        if (checked.liveStatus !== null) liveStatus = checked.liveStatus;
+        if (checked.delivered === false) {
           const error = "review turn ended without delivering a verdict";
-          const settleRes = await settleFailedHandoff(row, true, error);
+          const settleRes = await settleFailedHandoff(row, true, error, null, {
+            noDeliveryContext,
+          });
           entry.worker.status = "idle";
           if (settleRes.ioFailed === true) return retryableFail(settleRes.error, settleRes.code);
           if (settleRes.stale !== true) {
@@ -5522,46 +6166,35 @@ export function createSessionPool(input = {}) {
       // P7 — a worker turn's deliverable is the card's move: delivered
       // (`in_review`), parked with a question, or handed off. Left
       // `in_progress`, the turn is checked for the one legitimate hold —
-      // `issue wait` — before it is called a miss and requeued under the same
-      // attempt bound as any other failed handoff. An unreadable card or
-      // question read stays fail-soft: silence is not proof of a missing
-      // delivery, so the row closes exactly as it did before.
+      // `issue wait` — before it is called a miss and parked with dedicated
+      // `worker_no_delivery` / `WORKER_NO_DELIVERY` classification (TP-0854).
       if (!review && revalidateCard !== null) {
-        const live = await revalidateCard({ card: row.card, row });
-        if (live?.ok === true && typeof live.status === "string") {
-          liveStatus = live.status;
-        }
-        if (live?.ok === true && live.status === STATUS_IN_PROGRESS) {
-          const question =
-            readOpenQuestion === null ? null : await readOpenQuestion({ card: row.card, row });
-          if (question === null || question.ok !== true) {
-            log(
-              `session: worker ${row.card} stayed in_progress and its question state is ` +
-                `${question === null ? "not injected" : "unreadable"} — handoff closed`,
-              { level: "warn" },
-            );
-          } else if (question.open === true) {
-            log(`session: worker ${row.card} asked a question and held — handoff closed`);
-          } else {
-            const error = "worker turn ended without delivering or asking";
-            const settleRes = await settleFailedHandoff(row, false, error);
-            entry.worker.status = "idle";
-            if (settleRes.ioFailed === true) return retryableFail(settleRes.error, settleRes.code);
-            if (settleRes.stale !== true) {
-              entry.worker.lastError = error;
-              if (settleRes.terminal === true) {
-                await closeEntry(entry, {
-                  dropSession: false,
-                  boardStatus: SESSION_STATUS.FAILED,
-                  analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED),
-                });
-              } else {
-                closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
-                persistState();
-              }
+        const checked =
+          deliveryCheck?.checked === true
+            ? deliveryCheck
+            : await checkDeliveryAfterTurn(row, false);
+        if (checked.liveStatus !== null) liveStatus = checked.liveStatus;
+        if (checked.delivered === false) {
+          const error = "worker turn ended without delivering or asking";
+          const settleRes = await settleFailedHandoff(row, false, error, null, {
+            noDeliveryContext,
+          });
+          entry.worker.status = "idle";
+          if (settleRes.ioFailed === true) return retryableFail(settleRes.error, settleRes.code);
+          if (settleRes.stale !== true) {
+            entry.worker.lastError = error;
+            if (settleRes.terminal === true) {
+              await closeEntry(entry, {
+                dropSession: false,
+                boardStatus: SESSION_STATUS.FAILED,
+                analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED),
+              });
+            } else {
+              closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
+              persistState();
             }
-            return { dispatched };
           }
+          return { dispatched };
         }
       }
       // One terminal row per card turn. A card session is the whole unit of
@@ -5698,7 +6331,7 @@ export function createSessionPool(input = {}) {
           true,
           `review session resume/replay failed: ${error}`,
           outcome,
-          { resumeRejected },
+          { resumeRejected, turnEndDiag },
         );
         entry.worker.status = "idle";
         if (failedSettle.ioFailed === true) {
@@ -5794,7 +6427,10 @@ export function createSessionPool(input = {}) {
     }
     let settleResult = { terminal: false, stale: false, ioFailed: false };
     if (stillWorkable) {
-      settleResult = await settleFailedHandoff(row, review, error, outcome, { resumeRejected });
+      settleResult = await settleFailedHandoff(row, review, error, outcome, {
+        resumeRejected,
+        turnEndDiag,
+      });
       if (settleResult.ioFailed === true) {
         entry.worker.status = "idle";
         return retryableFail(settleResult.error, settleResult.code);
@@ -6610,20 +7246,78 @@ export function createSessionPool(input = {}) {
         );
         return { terminal: false, stale: true };
       }
+      const policy = holdPolicyForFailureReason(reason);
+      const subreason =
+        reason === FAILURE_REASON.AGENT_NO_DELIVERY
+          ? (options.noDeliveryContext?.subreason ??
+            classifyNoDeliverySubreason({
+              outcome,
+              error,
+              lastAssistantText: options.noDeliveryContext?.lastAssistantText ?? null,
+              lastTool: options.noDeliveryContext?.lastTool ?? outcome?.lastTool ?? null,
+              sessionExit: options.noDeliveryContext?.sessionExit ?? outcome?.sessionExit ?? null,
+            }))
+          : null;
+      const lastTool = options.noDeliveryContext?.lastTool ?? options.turnEndDiag?.lastTool ?? outcome?.lastTool ?? null;
+      const sessionExit =
+        options.noDeliveryContext?.sessionExit ??
+        options.turnEndDiag?.sessionExit ??
+        outcome?.sessionExit ??
+        null;
+      const durationMs =
+        options.noDeliveryContext?.durationMs ??
+        options.turnEndDiag?.durationMs ??
+        outcome?.turnDurationMs ??
+        null;
+      const turnEndLine = formatTurnEndDiagnostic({
+        reason,
+        subreason,
+        lastTool,
+        sessionExit,
+        durationMs,
+        delivered: false,
+      });
+      const holdBody =
+        reason === FAILURE_REASON.AGENT_NO_DELIVERY
+          ? formatNoDeliveryHoldBody({
+              error,
+              lastAssistantText: options.noDeliveryContext?.lastAssistantText ?? null,
+              pendingWork: options.noDeliveryContext?.pendingWork === true,
+              pendingBackgroundTasks: options.noDeliveryContext?.pendingBackgroundTasks ?? [],
+              resumeAttempted: options.noDeliveryContext?.resumeAttempted === true,
+              subreason,
+              lastTool,
+              sessionExit,
+              durationMs,
+              delivered: false,
+            })
+          : [
+              `The loop stopped dispatching this card: its turn failed with a \`${reason}\` failure, which is not retried automatically.`,
+              "",
+              turnEndLine,
+              "",
+              String(error ?? "").slice(0, 500),
+              "",
+              "Fix the cause, then move this card back to `todo` (or `in_progress`).",
+            ].join("\n");
       holdCard(opts, log, row.card, {
-        code: "HANDOFF_FAILED",
+        code: policy.holdCode,
+        blockedReason: policy.blockedReason,
         reason: error,
-        body: [
-          `The loop stopped dispatching this card: its turn failed with a \`${reason}\` failure, which is not retried automatically.`,
-          "",
-          String(error ?? "").slice(0, 500),
-          "",
-          "Fix the cause, then move this card back to `todo` (or `in_progress`).",
-        ].join("\n"),
+        body: holdBody,
       });
       log(
-        `session: ${label}${row.card} failed (${reason}): ${error} — not retried; card held blocked/resource`,
-        { level: "error" },
+        `session: ${label}${row.card} failed (${reason}${subreason ? `/${subreason}` : ""}): ${error} — not retried; card held blocked/${policy.blockedReason}`,
+        {
+          level: "error",
+          hold_code: policy.holdCode,
+          blocked_reason: policy.blockedReason,
+          ...(subreason === null ? {} : { subreason }),
+          last_tool: formatLastToolSummary(lastTool),
+          ...(sessionExit === null ? {} : { session_exit: sessionExit }),
+          ...(durationMs === null ? {} : { duration_ms: durationMs }),
+          delivered: false,
+        },
       );
       return { terminal: true, stale: false };
     }

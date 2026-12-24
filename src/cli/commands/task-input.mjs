@@ -203,7 +203,7 @@ export const SPELLING = Object.freeze({
       value: "<class>",
       summary:
         "What a blocked card is waiting for — written on a move into `blocked`, cleared on any move out of it. " +
-        "clarify · decision · dependency · out_of_bounds · defect · external · resource · unknown",
+        "clarify · decision · dependency · out_of_bounds · defect · external · resource · worker_no_delivery · unknown",
     },
     question: {
       value: "<text>",
@@ -284,6 +284,17 @@ export const SPELLING = Object.freeze({
   }),
   [TASK_OPS.archive]: Object.freeze({
     days: { value: "<n>", summary: "Override the 7-day window." },
+  }),
+  [TASK_OPS.heartbeat]: Object.freeze({
+    waiting: {
+      value: "<yes|no>",
+      summary:
+        "Declare an explicit hold-while-waiting state on an in_progress card (`yes` holds without triggering agent_no_delivery while pulsed; `no` clears).",
+    },
+    waiting_reason: {
+      value: "<why>",
+      summary: "Optional reason stored in meta.heartbeat_waiting_reason while waiting=yes.",
+    },
   }),
 });
 

@@ -954,4 +954,129 @@ rl.on("line", () => {
     const argv = JSON.parse(readFileSync(join(f.dir, "argv.jsonl"), "utf8").trim().split("\n")[0]);
     assert.equal(argv[argv.indexOf("--model") + 1], "claude-opus-4-6");
   });
+
+  it("tracks run_in_background tasks and full lastAssistantText on TurnOutcome (TP-0854)", async (t) => {
+    const f = fixture(t);
+    const bgBin = writeFakeCli(
+      f.dir,
+      "bg-task-claude.mjs",
+      `import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+let turn = 0;
+rl.on("line", () => {
+  turn += 1;
+  process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-bg-1" }) + "\\n");
+  if (turn === 1) {
+    process.stdout.write(JSON.stringify({
+      type: "assistant",
+      message: {
+        content: [
+          { type: "tool_use", id: "tu-bg-1", name: "Bash", input: { command: "docker buildx build .", run_in_background: true } },
+          { type: "text", text: "Started background docker build; waiting for completion notification." },
+        ],
+      },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      type: "user",
+      toolUseResult: { backgroundTaskId: "shell-bg-1", status: "running" },
+      message: { content: [{ type: "tool_result", tool_use_id: "tu-bg-1", content: "running in background" }] },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: "waiting" }) + "\\n");
+  } else {
+    process.stdout.write(JSON.stringify({
+      type: "assistant",
+      message: {
+        content: [
+          { type: "tool_use", id: "tu-bg-2", name: "Bash", input: { command: "sleep 1", run_in_background: true } },
+        ],
+      },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      type: "user",
+      toolUseResult: { backgroundTaskId: "shell-bg-2", status: "running" },
+      message: { content: [{ type: "tool_result", tool_use_id: "tu-bg-2", content: "running" }] },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      type: "system",
+      subtype: "task_notification",
+      task_id: "shell-bg-2",
+      status: "completed",
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      type: "assistant",
+      message: { content: [{ type: "text", text: "All background tasks completed." }] },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: "done" }) + "\\n");
+  }
+});`,
+    );
+    const pool = createClaudePool({ opts: {}, bin: bgBin, log: () => {} });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+
+    const first = await handle.send("build image", { timeoutMs: 5000 });
+    assert.equal(first.ok, true);
+    assert.equal(first.pendingWork, true);
+    assert.equal(first.pendingBackgroundTasks.length, 1);
+    assert.equal(first.pendingBackgroundTasks[0].name, "Bash");
+    assert.match(first.pendingBackgroundTasks[0].command, /docker buildx build/);
+    assert.equal(
+      first.lastAssistantText,
+      "Started background docker build; waiting for completion notification.",
+    );
+
+    const second = await handle.send("finish up", { timeoutMs: 5000 });
+    assert.equal(second.ok, true);
+    assert.equal(second.pendingWork ?? false, false);
+    assert.equal(second.lastAssistantText, "All background tasks completed.");
+  });
+
+  it("captures lastTool (name, command, exitCode) and sessionExit on TurnOutcome (TP-0862)", async (t) => {
+    const f = fixture(t);
+    const diagBin = writeFakeCli(
+      f.dir,
+      "fake-claude-diag.mjs",
+      `import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", () => {
+  process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-diag-1" }) + "\\n");
+  process.stdout.write(JSON.stringify({
+    type: "assistant",
+    message: {
+      content: [
+        { type: "tool_use", id: "tu-bash-1", name: "Bash", input: { command: "npm run verify:docker" } },
+      ],
+    },
+  }) + "\\n");
+  process.stdout.write(JSON.stringify({
+    type: "user",
+    toolUseResult: { stdout: "", stderr: "terminated" },
+    message: {
+      content: [
+        { type: "tool_result", tool_use_id: "tu-bash-1", is_error: true, content: "Exit code 143\\nSIGTERM" },
+      ],
+    },
+  }) + "\\n");
+  process.stdout.write(JSON.stringify({
+    type: "assistant",
+    message: { content: [{ type: "text", text: "Command exited with 143." }] },
+  }) + "\\n");
+  process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: "Command exited with 143." }) + "\\n");
+});`,
+    );
+    const pool = createClaudePool({ opts: {}, bin: diagBin, log: () => {} });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+
+    const out = await handle.send("run verify", { timeoutMs: 5000 });
+    assert.equal(out.ok, true);
+    assert.equal(out.sessionExit, "alive");
+    assert.ok(out.lastTool, "TurnOutcome must capture lastTool");
+    assert.equal(out.lastTool.name, "Bash");
+    assert.equal(out.lastTool.command, "npm run verify:docker");
+    assert.equal(out.lastTool.exitCode, 143);
+    assert.equal(out.lastTool.isError, true);
+    assert.equal(out.lastTool.completed, true);
+    assert.ok(typeof out.turnDurationMs === "number" && out.turnDurationMs >= 0);
+  });
 });

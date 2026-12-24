@@ -20,7 +20,14 @@
 
 import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { ACCEPTANCE_MODE, PROJECT_STATUS } from "../../../foundation/board-vocabulary.mjs";
-import { HEARTBEAT_FRESH_MS, HUMAN_KIND, TASK_LIST_DEFAULT_LIMIT } from "../../../foundation/constants.mjs";
+import {
+  HEARTBEAT_FRESH_MS,
+  HEARTBEAT_WAITING_META_KEY,
+  HEARTBEAT_WAITING_REASON_META_KEY,
+  HEARTBEAT_WAITING_SINCE_META_KEY,
+  HUMAN_KIND,
+  TASK_LIST_DEFAULT_LIMIT,
+} from "../../../foundation/constants.mjs";
 import { holderLabel, isUnownedContainer } from "../../domain/claim.mjs";
 import { TERMINAL_STATUSES, holdsClaim } from "../../domain/status.mjs";
 import { STATUS } from "../../domain/enums.mjs";
@@ -29,6 +36,40 @@ import { mapSqliteError } from "../sqlite-errors.mjs";
 import { transaction } from "../unit-of-work.mjs";
 
 /** Columns a caller may patch through `updateCas` (camelCase). */
+const HEARTBEAT_WAITING_META_KEYS = Object.freeze([
+  HEARTBEAT_WAITING_META_KEY,
+  HEARTBEAT_WAITING_SINCE_META_KEY,
+  HEARTBEAT_WAITING_REASON_META_KEY,
+]);
+
+/**
+ * Remove the three explicit hold-while-waiting markers from a metadata object
+ * (TP-0862). Returns `{ stripped: false }` when none were present so normal
+ * cards pay no extra `meta_json` write.
+ *
+ * @param {unknown} rawMeta
+ * @returns {{stripped: boolean, next: object}}
+ */
+function stripHeartbeatWaitingMeta(rawMeta) {
+  let obj = null;
+  if (typeof rawMeta === "string" && rawMeta.trim() !== "") {
+    try {
+      const parsed = JSON.parse(rawMeta);
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) obj = parsed;
+    } catch {
+      obj = null;
+    }
+  } else if (rawMeta !== null && typeof rawMeta === "object" && !Array.isArray(rawMeta)) {
+    obj = rawMeta;
+  }
+  if (obj === null) return { stripped: false, next: {} };
+  const hasAny = HEARTBEAT_WAITING_META_KEYS.some((key) => Object.hasOwn(obj, key));
+  if (!hasAny) return { stripped: false, next: obj };
+  const next = { ...obj };
+  for (const key of HEARTBEAT_WAITING_META_KEYS) delete next[key];
+  return { stripped: true, next };
+}
+
 const PATCHABLE = [
   "title",
   "description",
@@ -781,9 +822,23 @@ export function createTasksRepository(db) {
           // crash between two writes would leave a card in a new epoch with the
           // old slice baseline. `meta` is the already-merged object (the caller
           // read the current meta and patched it), encoded like `taskToRow`.
-          if (meta !== undefined) {
+          // TP-0862 — leaving `in_progress` (via moveStatus, deliverReport
+          // normal/waived, holdTask, releaseTask, settleReview, etc.) always
+          // strips `heartbeat_waiting*` in the SAME UPDATE so waiting markers
+          // can never leak into a later status or delivery round.
+          let effectiveMeta = meta;
+          if (to !== STATUS.IN_PROGRESS) {
+            if (effectiveMeta !== undefined) {
+              effectiveMeta = stripHeartbeatWaitingMeta(effectiveMeta).next;
+            } else {
+              const currentRow = selectById.get(id);
+              const cleaned = stripHeartbeatWaitingMeta(currentRow?.meta_json);
+              if (cleaned.stripped) effectiveMeta = cleaned.next;
+            }
+          }
+          if (effectiveMeta !== undefined) {
             sets.push("meta_json = ?");
-            values.push(JSON.stringify(meta));
+            values.push(JSON.stringify(effectiveMeta));
           }
           // M1 — the reason column follows the status: set on entry, cleared on
           // every exit (including a move that never touches `awaiting`).
@@ -886,6 +941,13 @@ export function createTasksRepository(db) {
             where.push("version = ?");
             values.push(ifVersion);
           }
+          // TP-0862 — a stale claim takeover starts fresh ownership and must
+          // clear any expired `heartbeat_waiting*` markers rather than resetting
+          // the 30-minute waiting clock on a silent card.
+          const currentRow = selectById.get(id);
+          const cleanedWaiting = stripHeartbeatWaitingMeta(currentRow?.meta_json);
+          const metaSetSql = cleanedWaiting.stripped ? ", meta_json = ?" : "";
+          const metaParams = cleanedWaiting.stripped ? [JSON.stringify(cleanedWaiting.next)] : [];
           const info = db
             .prepare(
               // Same rule as `claimCas`: an unowned row is adopted, a routed row
@@ -893,10 +955,10 @@ export function createTasksRepository(db) {
               `UPDATE tasks
                   SET claimed_by = ?, claimed_kind = ?, claimed_at = ?, heartbeat_at = ?,
                       assignee_id = COALESCE(assignee_id, ?), assignee_kind = COALESCE(assignee_kind, ?),
-                      version = version + 1, updated_at = ?
+                      version = version + 1, updated_at = ?${metaSetSql}
                 WHERE ${where.join(" AND ")}`,
             )
-            .run(actor, claimedKind, now, now, actor, claimedKind ?? "agent", now, ...values);
+            .run(actor, claimedKind, now, now, actor, claimedKind ?? "agent", now, ...metaParams, ...values);
           if (Number(info.changes) === 0) throw lostUpdate(db, id, ifVersion);
           return requireTask(id);
         },
@@ -926,14 +988,22 @@ export function createTasksRepository(db) {
      * @param {{id: string, actor: string, now: string, describeHolder?: ((id: string) => string|null|undefined)}} input
      */
     setHeartbeat(input) {
-      const { id, actor, now, describeHolder } = input;
+      const { id, actor, now, meta, describeHolder } = input;
       try {
-        const info = db
-          .prepare(
-            `UPDATE tasks SET heartbeat_at = ?, version = version + 1, updated_at = ?
-              WHERE id = ? AND status = 'in_progress' AND claimed_by = ?`,
-          )
-          .run(now, now, id, actor);
+        const info =
+          meta === undefined
+            ? db
+                .prepare(
+                  `UPDATE tasks SET heartbeat_at = ?, version = version + 1, updated_at = ?
+                    WHERE id = ? AND status = 'in_progress' AND claimed_by = ?`,
+                )
+                .run(now, now, id, actor)
+            : db
+                .prepare(
+                  `UPDATE tasks SET heartbeat_at = ?, meta_json = ?, version = version + 1, updated_at = ?
+                    WHERE id = ? AND status = 'in_progress' AND claimed_by = ?`,
+                )
+                .run(now, JSON.stringify(meta), now, id, actor);
         if (Number(info.changes) === 0) {
           const current = taskFromRow(selectById.get(id));
           if (current === null) {

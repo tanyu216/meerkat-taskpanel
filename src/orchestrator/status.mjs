@@ -251,12 +251,20 @@ export function probeSupervisor(opts, deps = {}) {
     managedPids: Array.isArray(sessions?.managedPids)
       ? sessions.managedPids
       : (pool.managedPids ?? []),
+    retiredTokens: Array.isArray(sessions?.retiredTokens) ? sessions.retiredTokens : [],
+    activeTokens: Array.isArray(sessions?.activeTokens) ? sessions.activeTokens : [],
     poolPid: pool.poolPid ?? null,
     poolLive: pool.live === true,
     isAlive,
     startToken: typeof deps.startToken === "function" ? deps.startToken : undefined,
     listChildren:
       typeof deps.listChildProcesses === "function" ? deps.listChildProcesses : undefined,
+    listProcessTable:
+      typeof deps.listProcessTable === "function" ? deps.listProcessTable : undefined,
+    findEnvTokenProcesses:
+      typeof deps.findEnvTokenProcesses === "function" ? deps.findEnvTokenProcesses : undefined,
+    readProcessInfo:
+      typeof deps.readProcessInfo === "function" ? deps.readProcessInfo : undefined,
     nowMs: typeof now === "function" ? now() : Date.now(),
   });
   // TP-0278 / TP-0826 / TP-0828 — the host CPU and disk gates, as read-only

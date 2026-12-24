@@ -40,10 +40,13 @@ import {
   STATUS_AWAITING,
   STATUS_BACKLOG,
   STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
   STATUS_IN_PROGRESS,
   STATUS_IN_REVIEW,
   STATUS_TODO,
   TERMINAL_STATUSES,
+  UNKNOWN_VALUE,
 } from "./constants.mjs";
 import { QUEUE_STATUS } from "./loop-state.mjs";
 import { isContainer } from "./task-kind.mjs";
@@ -93,6 +96,7 @@ export const BLOCKED_STALL_REASONS = Object.freeze([
   "blocked_defect",
   "blocked_external",
   "blocked_resource",
+  "blocked_worker_no_delivery",
   "blocked_unknown",
 ]);
 
@@ -101,6 +105,7 @@ export const STALL_REASONS = Object.freeze([
   "landing_hold",
   "review_unapplied",
   "awaiting_question",
+  "dependency_stall",
   ...BLOCKED_STALL_REASONS,
   "unknown_stall",
 ]);
@@ -156,6 +161,7 @@ const BLOCKED_NEXT_ACTION = Object.freeze({
   blocked_defect: "the defect fix is still pending; land it, then move this card out of blocked",
   blocked_external: "clear the external blocker named on the card, then move it out of blocked",
   blocked_resource: "free the resource the card needs, then move it out of blocked",
+  blocked_worker_no_delivery: "read the last assistant message and background-task status on the card, then decide whether to resume or release it",
   blocked_unknown: "the block names no category; inspect `taskctl doctor` and decide, then move it",
 });
 
@@ -195,14 +201,91 @@ function positiveCount(value) {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+/** The statuses whose blockers represent active work in flight (wait/drive). */
+const ACTIVE_DEPENDENCY_STATUSES = new Set([STATUS_TODO, STATUS_IN_PROGRESS, STATUS_IN_REVIEW]);
+
+/**
+ * Normalize one blocker descriptor (resolved `{ref, status}`, task-shaped
+ * `{identifier, status}`, or raw relation edge `{source}` looked up in `byId`).
+ * Returns `null` for `done` (closed) blockers or completely empty entries.
+ */
+function normalizeBlockerEntry(entry, byId) {
+  if (entry === null || entry === undefined || typeof entry !== "object") return null;
+  const sourceId = nonEmptyString(entry.source) ?? nonEmptyString(entry.id);
+  const resolved = sourceId !== null && byId instanceof Map ? (byId.get(sourceId) ?? null) : null;
+  const status = nonEmptyString(entry.status) ?? nonEmptyString(resolved?.status);
+  if (status === STATUS_DONE) return null;
+  const ref =
+    nonEmptyString(entry.ref) ??
+    nonEmptyString(entry.identifier) ??
+    nonEmptyString(resolved?.identifier) ??
+    sourceId;
+  if (ref === null) return null;
+  return { ref, status: status ?? UNKNOWN_VALUE };
+}
+
+/** Deduplicate and sort normalized open blockers by ref. */
+function normalizeBlockerList(entries, byId = null) {
+  if (!Array.isArray(entries) || entries.length === 0) return [];
+  const byRef = new Map();
+  for (const entry of entries) {
+    const normalized = normalizeBlockerEntry(entry, byId);
+    if (normalized === null) continue;
+    if (!byRef.has(normalized.ref)) byRef.set(normalized.ref, normalized);
+  }
+  return [...byRef.values()].sort((left, right) => left.ref.localeCompare(right.ref));
+}
+
+/**
+ * Actionable next-step guidance for a `todo` card held by open `blocks`
+ * predecessors.
+ *
+ * Lists every blocker's `ref (status)` and branches on status so a permanently
+ * deadlocked `canceled` predecessor advises removing the `blocks` edge or
+ * reopening, an in-flight `todo`/`in_progress`/`in_review` blocker advises
+ * waiting/driving that card, and a `blocked` predecessor advises clearing that
+ * card's block — never the misleading "check its assignee" fallback.
+ *
+ * @param {Array<{ref?: string|null, identifier?: string|null, id?: string|null, status?: string|null}>} blockers
+ * @returns {string}
+ */
+export function dependencyNextAction(blockers) {
+  const open = normalizeBlockerList(blockers);
+  if (open.length === 0) {
+    return "inspect blocking dependencies with `taskctl doctor`";
+  }
+  const list = open.map((blocker) => `${blocker.ref} (${blocker.status})`).join(", ");
+  const hasCanceled = open.some((blocker) => blocker.status === STATUS_CANCELED);
+  const hasBlocked = open.some((blocker) => blocker.status === STATUS_BLOCKED);
+  const hasAwaiting = open.some((blocker) => blocker.status === STATUS_AWAITING);
+  const hasActive = open.some((blocker) => ACTIVE_DEPENDENCY_STATUSES.has(blocker.status));
+  const hasOther = open.some(
+    (blocker) =>
+      blocker.status !== STATUS_CANCELED &&
+      blocker.status !== STATUS_BLOCKED &&
+      blocker.status !== STATUS_AWAITING &&
+      !ACTIVE_DEPENDENCY_STATUSES.has(blocker.status),
+  );
+  const actions = [];
+  if (hasCanceled) actions.push("remove the `blocks` edge or reopen the canceled blocker");
+  if (hasBlocked) actions.push("clear that card's block");
+  if (hasAwaiting) actions.push("answer the open question on that card");
+  if (hasActive) actions.push("wait for or drive that card");
+  if (hasOther && actions.length === 0) {
+    actions.push("move or unblock that predecessor, or remove the `blocks` edge");
+  }
+  return `blocked by ${list}; ${actions.join("; ")}`;
+}
+
 /**
  * Default classification when a legacy `meta.stall` marker carries no explicit
- * `needs_human` flag: a merge conflict hold is self-healing by default, while
- * dirty-target holds, awaiting questions, blocks and unknown stalls need a
- * human's attention.
+ * `needs_human` flag: a merge conflict hold is self-healing by default, a
+ * generic dependency wait belongs to its blocker card, while dirty-target
+ * holds, awaiting questions, blocks and unknown stalls need a human's attention.
  */
 function defaultStallNeedsHuman(reason, holdCode) {
   if (reason === "landing_hold" && holdCode === "WORKSPACE_MERGE_CONFLICT") return false;
+  if (reason === "dependency_stall") return false;
   return true;
 }
 
@@ -263,6 +346,60 @@ export function planStalls(input = {}) {
       reviewedWithLiveWork.add(original);
     }
   }
+
+  const byId = new Map();
+  const byRef = new Map();
+  for (const task of tasks) {
+    const id = nonEmptyString(task?.id);
+    if (id !== null) byId.set(id, task);
+    const ref = nonEmptyString(task?.identifier);
+    if (ref !== null) byRef.set(ref, task);
+  }
+
+  /** Direct open blockers for `ref`, from `input.blockersByRef` or `task.blocked_by`. */
+  const directBlockersOf = (ref) => {
+    const raw =
+      input.blockersByRef instanceof Map
+        ? input.blockersByRef.get(ref)
+        : input.blockersByRef !== null && typeof input.blockersByRef === "object"
+          ? input.blockersByRef[ref]
+          : undefined;
+    if (Array.isArray(raw)) return normalizeBlockerList(raw, byId);
+    const task = byRef.get(ref);
+    if (Array.isArray(task?.blocked_by)) return normalizeBlockerList(task.blocked_by, byId);
+    return [];
+  };
+
+  /**
+   * Resolve open blockers transitively through intermediate non-container `todo`
+   * cards so a chain `C(todo) <- B(todo) <- A(canceled)` names the root
+   * `A(canceled)`, while stopping at a ready `todo` blocker with no blockers of
+   * its own.
+   */
+  const rootBlockersOf = (ref, seen = new Set([ref])) => {
+    const direct = directBlockersOf(ref);
+    if (direct.length === 0) return [];
+    const found = new Map();
+    for (const blocker of direct) {
+      const blockerTask = byRef.get(blocker.ref) ?? null;
+      const isOrdinaryTodo =
+        blocker.status === STATUS_TODO &&
+        (blockerTask === null || !isContainer(blockerTask));
+      if (isOrdinaryTodo && !seen.has(blocker.ref)) {
+        const nextSeen = new Set(seen);
+        nextSeen.add(blocker.ref);
+        const deeper = rootBlockersOf(blocker.ref, nextSeen);
+        if (deeper.length > 0) {
+          for (const root of deeper) {
+            if (!found.has(root.ref)) found.set(root.ref, root);
+          }
+          continue;
+        }
+      }
+      if (!found.has(blocker.ref)) found.set(blocker.ref, blocker);
+    }
+    return [...found.values()].sort((left, right) => left.ref.localeCompare(right.ref));
+  };
 
   const records = [];
   for (const task of tasks) {
@@ -400,6 +537,31 @@ export function planStalls(input = {}) {
       if (humanAcceptanceWait) continue;
       // Work on the review card is work on this original.
       if (live || reviewedWithLiveWork.has(identifier)) continue;
+      if (status === STATUS_TODO) {
+        const blockers = rootBlockersOf(identifier);
+        if (blockers.length > 0) {
+          const hasCanceled = blockers.some((blocker) => blocker.status === STATUS_CANCELED);
+          records.push({
+            identifier,
+            status,
+            round,
+            reason: "dependency_stall",
+            since: progress === null ? null : new Date(progress).toISOString(),
+            next_action: dependencyNextAction(blockers),
+            paths: [],
+            project_dir: null,
+            hold_code: null,
+            count: null,
+            needs_human: hasCanceled,
+            blockers,
+            evidence: {
+              ...evidenceOf({ status, ageMs, task, row }),
+              blockers,
+            },
+          });
+          continue;
+        }
+      }
       records.push({
         identifier,
         status,
@@ -456,6 +618,7 @@ export function stallOf(task) {
   const reason = typeof value.reason === "string" && value.reason.trim() !== "" ? value.reason : null;
   if (reason === null) return null;
   const holdCode = nonEmptyString(value.hold_code);
+  const blockers = normalizeBlockerList(value.blockers);
   return {
     reason,
     since: typeof value.since === "string" && value.since !== "" ? value.since : null,
@@ -468,5 +631,6 @@ export function stallOf(task) {
       typeof value.needs_human === "boolean"
         ? value.needs_human
         : defaultStallNeedsHuman(reason, holdCode),
+    ...(blockers.length === 0 ? {} : { blockers }),
   };
 }

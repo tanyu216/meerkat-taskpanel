@@ -834,9 +834,10 @@ export async function notifySlaAlerts(deps) {
       observed_by: entry?.observed_by ?? [alert.mechanism],
     };
     const hint = alert.releasable ? ` [releasable: ${alert.releasable_basis}]` : "";
+    const limitLabel = alert.threshold_min === null ? "no-limit" : `${alert.threshold_min}m`;
     log(
       `patrol: sla ${alert.alert_id} (${alert.severity}, ${alert.elapsed_working_min}m of ` +
-        `${alert.threshold_min}m, ${alert.measure_start_kind})${hint}`,
+        `${limitLabel}, ${alert.measure_start_kind})${hint}`,
     );
     if (notify(enriched) === false) undelivered.push(enriched);
     else delivered.push(enriched);

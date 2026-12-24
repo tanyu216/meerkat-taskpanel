@@ -73,6 +73,7 @@ export const BLOCKED_REASON = Object.freeze({
   DEFECT: "defect",
   EXTERNAL: "external",
   RESOURCE: "resource",
+  WORKER_NO_DELIVERY: "worker_no_delivery",
   UNKNOWN: "unknown",
 });
 
@@ -378,3 +379,6 @@ export const SUPPLEMENT_AUTHOR_KIND = Object.freeze({
 });
 
 export const SUPPLEMENT_AUTHOR_KINDS = Object.freeze(Object.values(SUPPLEMENT_AUTHOR_KIND));
+
+/** Allowed values for `issue heartbeat --waiting <yes|no>` (TP-0862). */
+export const HEARTBEAT_WAITING_VALUES = Object.freeze(["yes", "no"]);

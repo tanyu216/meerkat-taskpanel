@@ -18,7 +18,7 @@ import { ACTIVITY_EVENT } from "./board-vocabulary.mjs";
 
 export const CLI_NAME = "taskctl";
 export const SKILL_NAME = "meerkat-cli";
-export const VERSION = "0.5.6";
+export const VERSION = "0.5.7";
 
 /**
  * The board's **contract schema generation** — which generation of the API/wire
@@ -269,6 +269,12 @@ export const ORPHAN_IDLE_REAP_MS_ENV = "MEERKAT_TASKPANEL_ORPHAN_IDLE_REAP_MS";
  */
 export const MAX_ORPHAN_RECOVERIES_ENV = "MEERKAT_TASKPANEL_MAX_ORPHAN_RECOVERIES";
 /**
+ * Contextual one-shot resume on `agent_no_delivery` (TP-0854).
+ * `1` (default) resumes the same live session once with the last assistant
+ * message and pending-work context before parking; `0` parks immediately.
+ */
+export const NO_DELIVERY_RESUME_ENV = "MEERKAT_TASKPANEL_NO_DELIVERY_RESUME";
+/**
  * Low-frequency periodic fallback interval for background CLI model catalog
  * probing (ms; 0 disables periodic fallback while fast-path local config
  * watching stays active). Default: 120000 (2 min).
@@ -370,6 +376,7 @@ export const LOOP_ENV = Object.freeze({
   MAX_CONCURRENCY: "MEERKAT_TASKPANEL_MAX_CONCURRENCY",
   MAX_ORPHAN_RECOVERIES: MAX_ORPHAN_RECOVERIES_ENV,
   MODEL_SYNC_MS: MODEL_SYNC_MS_ENV,
+  NO_DELIVERY_RESUME: NO_DELIVERY_RESUME_ENV,
   ORPHAN_IDLE_REAP_MS: ORPHAN_IDLE_REAP_MS_ENV,
   PING_INTERVAL: "MEERKAT_TASKPANEL_PING_INTERVAL",
   PROJECT_CONCURRENCY: "MEERKAT_TASKPANEL_PROJECT_CONCURRENCY",
@@ -601,6 +608,16 @@ export const TERMINAL_STATUSES = Object.freeze([STATUS_DONE, STATUS_CANCELED]);
 export const HEARTBEAT_FRESH_MS = 600_000;
 /** A claim older than 30 minutes is stale for its own holder (re-claimable by the same assignee). */
 export const CLAIM_STALE_SAME_MS = 30 * 60 * 1000;
+/**
+ * Explicit hold-while-waiting heartbeat threshold (TP-0862): an `in_progress`
+ * card that declared `heartbeat --waiting yes` stays exempt from
+ * `agent_no_delivery` while pulsed within 30 minutes, and trips the breaker
+ * once silent past this bound.
+ */
+export const HEARTBEAT_WAITING_STALE_MS = CLAIM_STALE_SAME_MS;
+export const HEARTBEAT_WAITING_META_KEY = "heartbeat_waiting";
+export const HEARTBEAT_WAITING_SINCE_META_KEY = "heartbeat_waiting_since";
+export const HEARTBEAT_WAITING_REASON_META_KEY = "heartbeat_waiting_reason";
 /**
  * A claim older than 6 hours has rotted: its assignee re-claims it (audited),
  * anyone else only with `--allow-steal --reason` (ADR 0015).

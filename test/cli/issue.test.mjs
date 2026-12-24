@@ -1369,6 +1369,56 @@ describe("cli/issue — `issue heartbeat` (T-20261017-063818)", () => {
       assert.match(error.message, /Linus/);
     });
   });
+
+  it("supports explicit hold-while-waiting via --waiting yes/no and --waiting-reason (TP-0862)", async () => {
+    await board(async ({ run }) => {
+      createIssue(run);
+      assignLinus(run);
+      dataOf(run(["issue", "move", "DEMO-0001", "in_progress", "--agent", "linus", "--json"]));
+
+      const enter = dataOf(
+        run([
+          "issue",
+          "heartbeat",
+          "DEMO-0001",
+          "--waiting",
+          "yes",
+          "--waiting-reason",
+          "waiting for docker buildx gate",
+          "--agent",
+          "linus",
+          "--json",
+        ]),
+      );
+      assert.equal(enter.task.status, "in_progress");
+      assert.equal(enter.task.meta.heartbeat_waiting, "yes");
+      assert.equal(enter.task.meta.heartbeat_waiting_reason, "waiting for docker buildx gate");
+      assert.ok(enter.task.meta.heartbeat_waiting_since);
+
+      // Plain heartbeat preserves waiting state and renders waiting=yes in human output
+      const human = run(["issue", "heartbeat", "DEMO-0001", "--agent", "linus"]);
+      assert.equal(human.status, 0, human.stderr);
+      assert.match(human.stdout, /waiting=yes/);
+
+      const afterPlain = dataOf(run(["issue", "get", "DEMO-0001", "--json"])).task;
+      assert.equal(afterPlain.meta.heartbeat_waiting, "yes");
+      assert.equal(afterPlain.meta.heartbeat_waiting_reason, "waiting for docker buildx gate");
+
+      // Clearing via --waiting no removes all heartbeat_waiting markers
+      const cleared = dataOf(
+        run(["issue", "heartbeat", "DEMO-0001", "--waiting", "no", "--agent", "linus", "--json"]),
+      );
+      assert.equal(cleared.task.meta.heartbeat_waiting, undefined);
+      assert.equal(cleared.task.meta.heartbeat_waiting_since, undefined);
+      assert.equal(cleared.task.meta.heartbeat_waiting_reason, undefined);
+
+      // Invalid --waiting value is refused with VALIDATION_FAILED
+      const bad = run(["issue", "heartbeat", "DEMO-0001", "--waiting", "maybe", "--agent", "linus", "--json"]);
+      assert.notEqual(bad.status, 0);
+      const err = JSON.parse(bad.stdout).error;
+      assert.equal(err.code, "VALIDATION_FAILED");
+    });
+  });
 });
 
 describe("cli/issue — `issue move --blocked-reason` (0016)", () => {
@@ -2752,6 +2802,112 @@ describe("cli/issue list — the scoped read's totals (TP-0212)", () => {
         run(["issue", "list", "--identifier", first.task.identifier, "--json"]),
       );
       assert.deepEqual(named.tasks.map((task) => task.identifier), [first.task.identifier]);
+    });
+  });
+});
+
+describe("cli/issue move — canceling a predecessor with open dependents (TP-0859)", () => {
+  it("warns with DEPENDENTS_OPEN, returns open_dependents in JSON, and leaves a note on dependents", async () => {
+    await board(async ({ run }) => {
+      const pred = createIssue(run, ["--title", "Predecessor", "--acceptance-mode", "off"]);
+      const dep = createIssue(run, ["--title", "Dependent", "--acceptance-mode", "off"]);
+      const standalone = createIssue(run, ["--title", "Standalone", "--acceptance-mode", "off"]);
+      const rel = dataOf(
+        run(["relation", "add", pred.task.identifier, "--type", "blocks", "--target", dep.task.identifier, "--json"]),
+      );
+
+      const moved = run(["issue", "move", pred.task.identifier, "canceled", "--json"]);
+      assert.equal(moved.status, 0);
+      assert.match(moved.stderr, /warning: DEPENDENTS_OPEN:/);
+      assert.match(moved.stderr, new RegExp(dep.task.identifier));
+      const payload = dataOf(moved);
+      assert.equal(payload.status, "canceled");
+      assert.deepEqual(payload.open_dependents, [
+        {
+          id: dep.task.id,
+          identifier: dep.task.identifier,
+          status: "todo",
+          relation_id: rel.relation.id,
+        },
+      ]);
+      assert.ok(Array.isArray(payload.warnings) && payload.warnings.some((w) => /DEPENDENTS_OPEN/.test(w)));
+
+      const comments = dataOf(run(["comment", "list", dep.task.identifier, "--json"])).comments;
+      assert.equal(comments.length, 1);
+      assert.match(comments[0].body, /DEPENDENTS_OPEN/);
+
+      // Canceling a card without open dependents stays quiet
+      const clean = run(["issue", "move", standalone.task.identifier, "canceled", "--json"]);
+      assert.equal(clean.status, 0);
+      assert.doesNotMatch(clean.stderr, /DEPENDENTS_OPEN/);
+      const cleanPayload = dataOf(clean);
+      assert.equal(cleanPayload.open_dependents, undefined);
+      assert.equal(cleanPayload.warnings, undefined);
+    });
+  });
+});
+
+describe("cli/issue — move/hold/release/settle/heartbeat usage & happy-path coverage", () => {
+  it("validates required/mutually-exclusive flags and exercises release & waiting heartbeat without reason", async () => {
+    await withCli(async ({ run }) => {
+      dataOf(run(["project", "create", "--id", "demo", "--name", "Demo", "--prefix", "DEMO", "--json"]));
+      const created = dataOf(run(["issue", "create", "--project", "demo", "--title", "Branch coverage card", "--json"]));
+      const ref = created.task.identifier;
+
+      // move awaiting without --awaiting-reason -> CLI usage error
+      const badAwaiting = run(["issue", "move", ref, "awaiting", "--json"]);
+      assert.notEqual(badAwaiting.status, 0);
+      assert.match(badAwaiting.stdout + badAwaiting.stderr, /--awaiting-reason/);
+
+      // hold without --code, and hold with both --body and --file
+      const holdNoCode = run(["issue", "hold", ref, "--json"]);
+      assert.notEqual(holdNoCode.status, 0);
+      assert.match(holdNoCode.stdout + holdNoCode.stderr, /--code/);
+
+      const holdBoth = run(["issue", "hold", ref, "--code", "HANDOFF_FAILED", "--body", "a", "--file", "-", "--json"]);
+      assert.notEqual(holdBoth.status, 0);
+      assert.match(holdBoth.stdout + holdBoth.stderr, /mutually exclusive/);
+
+      // settle without --outcome, and settle with both --body and --file
+      const settleNoOutcome = run(["issue", "settle", ref, "--json"]);
+      assert.notEqual(settleNoOutcome.status, 0);
+      assert.match(settleNoOutcome.stdout + settleNoOutcome.stderr, /--outcome/);
+
+      const settleBoth = run(["issue", "settle", ref, "--outcome", "approve", "--body", "a", "--file", "-", "--json"]);
+      assert.notEqual(settleBoth.status, 0);
+      assert.match(settleBoth.stdout + settleBoth.stderr, /mutually exclusive/);
+
+      // release with both --body and --file
+      const releaseBoth = run(["issue", "release", ref, "--body", "a", "--file", "-", "--json"]);
+      assert.notEqual(releaseBoth.status, 0);
+      assert.match(releaseBoth.stdout + releaseBoth.stderr, /mutually exclusive/);
+
+      // claim -> heartbeat --waiting yes (without --waiting-reason) -> hold -> release (human output)
+      dataOf(run(["issue", "claim", ref, "--agent", "linus", "--json"]));
+      const hbWaiting = run(["issue", "heartbeat", ref, "--waiting", "yes", "--agent", "linus"]);
+      assert.equal(hbWaiting.status, 0, hbWaiting.stderr);
+      assert.match(hbWaiting.stdout, /waiting=yes(?! \()/);
+
+      dataOf(
+        run([
+          "issue",
+          "hold",
+          ref,
+          "--code",
+          "WORKER_NO_DELIVERY",
+          "--blocked-reason",
+          "worker_no_delivery",
+          "--body",
+          "holding before release",
+          "--agent",
+          "linus",
+          "--json",
+        ]),
+      );
+
+      const released = run(["issue", "release", ref, "--reason", "retry", "--body", "retrying card", "--agent", "linus"]);
+      assert.equal(released.status, 0, released.stderr);
+      assert.match(released.stdout, new RegExp(`released ${ref} → todo`));
     });
   });
 });

@@ -22,6 +22,9 @@ describe("orchestrator/board-port — leaf Board settlement seam", () => {
     assert.deepEqual(okPort.readCardForRedispatch("TP-1"), {
       ok: true,
       status: "in_review",
+      meta: {},
+      heartbeat_at: null,
+      claimed_at: null,
       error: null,
     });
 
@@ -131,6 +134,7 @@ describe("orchestrator/board-port — leaf Board settlement seam", () => {
       status_changed_at: "2026-12-17T02:50:00.000Z",
       delivery_round: 2,
       blocked_reason: null,
+      meta: {},
       title: "Orphan check card",
       error: null,
     });
