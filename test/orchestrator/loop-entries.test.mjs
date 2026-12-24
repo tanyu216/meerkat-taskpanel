@@ -2557,7 +2557,14 @@ describe("readCardForRedispatch", () => {
       () => {},
       () => ({ ok: true, data: { task: { status: "in_review" } } }),
     );
-    assert.deepEqual(result, { ok: true, status: "in_review", error: null });
+    assert.deepEqual(result, {
+      ok: true,
+      status: "in_review",
+      meta: {},
+      heartbeat_at: null,
+      claimed_at: null,
+      error: null,
+    });
   });
 
   it("returns an unreadable check instead of throwing", () => {
