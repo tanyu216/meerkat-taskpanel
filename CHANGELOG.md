@@ -7,6 +7,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-24
+
+### Fixed
+
+- **test:** clear residual retired session tokens before TP-0829 scanOrphans test
+- **orchestrator,win32:** honor injected process-table seams on win32 and use .mjs for fake taskctl scripts
+- **test,docker:** align board-port test expectations with TP-0862 and ignore nested *.log in .dockerignore
+- **orchestrator,core:** TP-0862 R2 address review findings — business-strings, atomic heartbeat_waiting cleanup, 30m patrol breaker, narrowed no-delivery recovery, codex exitCode guard, and sessions fallback
+- **orchestrator,core,cli:** TP-0862 bounded no-delivery recovery, structured turn_end diagnostics, heartbeat waiting hold, and blocked summary
+- **core,skill:** TP-0859 R2 author DEPENDENTS_OPEN notes as BOARD_ACTOR, register listOpenDependents reader, trim skill docs under 248KB, and add patrol test
+- **orchestrator,core:** TP-0859 classify dependency_stall, explain blocked todos with candidates, notify open dependents on cancel, and reduce console noise
+- **orchestrator:** TP-0854 R2 strip macOS ps env secrets, decouple ping stale_heartbeat from pool beat, fix SIGTERM descendant check, and guard exited resume
+- **orchestrator:** TP-0854 classify worker_no_delivery, contextual resume, descendant reaping, and ping stale_heartbeat
+
 ## [0.5.6] - 2026-12-21
 
 ### Added
@@ -857,5 +871,6 @@ First public release.
 [0.5.4]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.4
 [0.5.5]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.5
 [0.5.6]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.6
-[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.5.6...HEAD
+[0.5.7]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.5.7
+[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.5.7...HEAD
 [0.1.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.1.0
