@@ -34,7 +34,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { IS_WINDOWS, rmSyncSafe, writeFakeCli } from "../helpers/cross-platform.mjs";
+import { IS_WINDOWS, rmSyncSafe } from "../helpers/cross-platform.mjs";
 import { runPatrolOnce } from "../../src/orchestrator/passes.mjs";
 
 import {
@@ -2090,9 +2090,9 @@ describe("blocked summary by reason and --notify warning in patrol (TP-0862)", (
           status_changed_at: "2026-12-23T18:00:00.000Z",
         },
       ];
-      const fakeCli = writeFakeCli(
-        dir,
-        "fake-taskctl-patrol-blk",
+      const fakeCli = join(dir, "fake-taskctl-patrol-blk.mjs");
+      writeFileSync(
+        fakeCli,
         `const args = process.argv.slice(2);
 if (args.includes("issue") && args.includes("list")) {
   process.stdout.write(JSON.stringify({ ok: true, data: { tasks: ${JSON.stringify(tasks)}, total: ${tasks.length} } }) + "\\n");

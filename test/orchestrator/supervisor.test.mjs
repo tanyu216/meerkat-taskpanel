@@ -25,7 +25,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
-import { mergeEnv, rmSyncSafe, skipOnWindows, writeFakeCli } from "../helpers/cross-platform.mjs";
+import { mergeEnv, rmSyncSafe, skipOnWindows } from "../helpers/cross-platform.mjs";
 import { runPatrolOnce } from "../../src/orchestrator/passes.mjs";
 
 import { repoRoot } from "../../src/foundation/runtime-locator.mjs";
@@ -4474,9 +4474,9 @@ describe("TP-0854 — worker_no_delivery classification & ping live vs stale_hea
           meta: { loop_hold_code: "WORKER_NO_DELIVERY", loop_hold_at: blockedAt },
         },
       ]);
-      const fakeCli = writeFakeCli(
-        dir,
-        "fake-taskctl-nd",
+      const fakeCli = join(dir, "fake-taskctl-nd.mjs");
+      writeFileSync(
+        fakeCli,
         `import { appendFileSync, readFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const input = readFileSync(0, "utf8");
@@ -4627,9 +4627,9 @@ process.stdout.write(JSON.stringify({ ok: true, data: {} }) + "\\n");
           cards: [{ id: "q-1", card: "TP-WAIT-ACTIVE", status: "processing" }],
         }),
       );
-      const fakeCli = writeFakeCli(
-        dir,
-        "fake-taskctl-wait",
+      const fakeCli = join(dir, "fake-taskctl-wait.mjs");
+      writeFileSync(
+        fakeCli,
         `import { appendFileSync, readFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const input = readFileSync(0, "utf8");

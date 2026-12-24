@@ -668,7 +668,7 @@ function buildSelfProtection(rows) {
  */
 export function listDescendantPids(rootPids, options = {}) {
   const platform = options.platform ?? process.platform;
-  if (platform === "win32") return [];
+  if (platform === "win32" && typeof options.listProcessTable !== "function") return [];
   const rows = snapshotPosixProcessTable(options);
   if (rows.length === 0) return [];
   const { protectedPids } = buildSelfProtection(rows);
@@ -821,7 +821,9 @@ export function extractEnvValueFromPsLine(line, envName = SESSION_TOKEN_ENV) {
  */
 export function findProcessesByEnvTokens(retiredTokens, options = {}) {
   const platform = options.platform ?? process.platform;
-  if (platform !== "linux" && platform !== "darwin") return [];
+  const hasInjectedSeam =
+    typeof options.listProcessTable === "function" || typeof options.readProcessEnv === "function";
+  if (platform !== "linux" && platform !== "darwin" && !hasInjectedSeam) return [];
   const envName =
     typeof options.envName === "string" && options.envName !== ""
       ? options.envName

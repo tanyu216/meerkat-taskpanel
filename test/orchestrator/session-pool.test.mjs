@@ -10258,7 +10258,8 @@ describe("TP-0829 — scanOrphans delegates to reapOrphanedSessions", () => {
     const nowMs = Date.parse("2026-12-16T12:00:00.000Z");
     const ago = (ms) => new Date(nowMs - ms).toISOString();
     const key = workerKey("TP-SCAN-ORPHAN", 1);
-    const alivePids = new Set([7401]);
+    const fakePid = process.pid === 7401 ? 7402 : 7401;
+    const alivePids = new Set([fakePid]);
     const signals = [];
 
     enqueueCard(f.dir, {
@@ -10286,7 +10287,7 @@ describe("TP-0829 — scanOrphans delegates to reapOrphanedSessions", () => {
         delivery_round: 1,
       }),
       processInspector: {
-        startToken: (pid) => (pid === 7401 ? "tok-7401" : null),
+        startToken: (pid) => (pid === fakePid ? "tok-7401" : null),
         kill: (pid, sig) => {
           signals.push({ pid, sig });
           alivePids.delete(Math.abs(pid));
@@ -10312,7 +10313,7 @@ describe("TP-0829 — scanOrphans delegates to reapOrphanedSessions", () => {
             card: "TP-SCAN-ORPHAN",
             cwd: f.app,
             sessionId: "sid-scan-1",
-            pid: 7401,
+            pid: fakePid,
             pidStart: "tok-7401",
             startedAt: ago(60 * 60_000),
             lastActivityAt: ago(45 * 60_000),
@@ -10328,7 +10329,7 @@ describe("TP-0829 — scanOrphans delegates to reapOrphanedSessions", () => {
     assert.equal(scan.sessionsRecovered, 1);
     assert.equal(scan.sessionsEscalated, 0);
     assert.deepEqual(signals, [
-      { pid: process.platform === "win32" ? 7401 : -7401, sig: "SIGTERM" },
+      { pid: process.platform === "win32" ? fakePid : -fakePid, sig: "SIGTERM" },
     ]);
 
     const [row] = readCards(f.dir).value.cards;
@@ -11879,9 +11880,9 @@ describe("TP-0862 — structured turn_end diagnostics on hold comments", () => {
   it("records last tool + exit code, session exit reason, duration, delivered=false, and subreason on agent_no_delivery hold", async (t) => {
     const f = fixture(t);
     const cliLog = join(f.dir, "cli-turn-end.jsonl");
-    const fakeCli = writeFakeCli(
-      f.dir,
-      "fake-cli-turn-end",
+    const fakeCli = join(f.dir, "fake-cli-turn-end.mjs");
+    writeFileSync(
+      fakeCli,
       `import { appendFileSync, readFileSync } from "node:fs";
 const input = readFileSync(0, "utf8");
 appendFileSync(${JSON.stringify(cliLog)}, JSON.stringify({ argv: process.argv.slice(2), input }) + "\\n");
@@ -11955,9 +11956,9 @@ process.stdout.write(JSON.stringify({ ok: true, data: {} }) + "\\n");
   it("classifies provider_error subreason on agent_no_delivery hold when upstream API error occurred", async (t) => {
     const f = fixture(t);
     const cliLog = join(f.dir, "cli-provider-err.jsonl");
-    const fakeCli = writeFakeCli(
-      f.dir,
-      "fake-cli-provider-err",
+    const fakeCli = join(f.dir, "fake-cli-provider-err.mjs");
+    writeFileSync(
+      fakeCli,
       `import { appendFileSync, readFileSync } from "node:fs";
 const input = readFileSync(0, "utf8");
 appendFileSync(${JSON.stringify(cliLog)}, JSON.stringify({ argv: process.argv.slice(2), input }) + "\\n");
@@ -12007,9 +12008,9 @@ process.stdout.write(JSON.stringify({ ok: true, data: {} }) + "\\n");
   it("does not classify in_progress card with fresh heartbeat waiting=yes as agent_no_delivery, and trips once silent past 30m", async (t) => {
     const f = fixture(t);
     const cliLog = join(f.dir, "cli-waiting-hold.jsonl");
-    const fakeCli = writeFakeCli(
-      f.dir,
-      "fake-cli-waiting-hold",
+    const fakeCli = join(f.dir, "fake-cli-waiting-hold.mjs");
+    writeFileSync(
+      fakeCli,
       `import { appendFileSync, readFileSync } from "node:fs";
 const input = readFileSync(0, "utf8");
 appendFileSync(${JSON.stringify(cliLog)}, JSON.stringify({ argv: process.argv.slice(2), input }) + "\\n");
