@@ -2846,3 +2846,68 @@ describe("cli/issue move — canceling a predecessor with open dependents (TP-08
     });
   });
 });
+
+describe("cli/issue — move/hold/release/settle/heartbeat usage & happy-path coverage", () => {
+  it("validates required/mutually-exclusive flags and exercises release & waiting heartbeat without reason", async () => {
+    await withCli(async ({ run }) => {
+      dataOf(run(["project", "create", "--id", "demo", "--name", "Demo", "--prefix", "DEMO", "--json"]));
+      const created = dataOf(run(["issue", "create", "--project", "demo", "--title", "Branch coverage card", "--json"]));
+      const ref = created.task.identifier;
+
+      // move awaiting without --awaiting-reason -> CLI usage error
+      const badAwaiting = run(["issue", "move", ref, "awaiting", "--json"]);
+      assert.notEqual(badAwaiting.status, 0);
+      assert.match(badAwaiting.stdout + badAwaiting.stderr, /--awaiting-reason/);
+
+      // hold without --code, and hold with both --body and --file
+      const holdNoCode = run(["issue", "hold", ref, "--json"]);
+      assert.notEqual(holdNoCode.status, 0);
+      assert.match(holdNoCode.stdout + holdNoCode.stderr, /--code/);
+
+      const holdBoth = run(["issue", "hold", ref, "--code", "HANDOFF_FAILED", "--body", "a", "--file", "-", "--json"]);
+      assert.notEqual(holdBoth.status, 0);
+      assert.match(holdBoth.stdout + holdBoth.stderr, /mutually exclusive/);
+
+      // settle without --outcome, and settle with both --body and --file
+      const settleNoOutcome = run(["issue", "settle", ref, "--json"]);
+      assert.notEqual(settleNoOutcome.status, 0);
+      assert.match(settleNoOutcome.stdout + settleNoOutcome.stderr, /--outcome/);
+
+      const settleBoth = run(["issue", "settle", ref, "--outcome", "approve", "--body", "a", "--file", "-", "--json"]);
+      assert.notEqual(settleBoth.status, 0);
+      assert.match(settleBoth.stdout + settleBoth.stderr, /mutually exclusive/);
+
+      // release with both --body and --file
+      const releaseBoth = run(["issue", "release", ref, "--body", "a", "--file", "-", "--json"]);
+      assert.notEqual(releaseBoth.status, 0);
+      assert.match(releaseBoth.stdout + releaseBoth.stderr, /mutually exclusive/);
+
+      // claim -> heartbeat --waiting yes (without --waiting-reason) -> hold -> release (human output)
+      dataOf(run(["issue", "claim", ref, "--agent", "linus", "--json"]));
+      const hbWaiting = run(["issue", "heartbeat", ref, "--waiting", "yes", "--agent", "linus"]);
+      assert.equal(hbWaiting.status, 0, hbWaiting.stderr);
+      assert.match(hbWaiting.stdout, /waiting=yes(?! \()/);
+
+      dataOf(
+        run([
+          "issue",
+          "hold",
+          ref,
+          "--code",
+          "WORKER_NO_DELIVERY",
+          "--blocked-reason",
+          "worker_no_delivery",
+          "--body",
+          "holding before release",
+          "--agent",
+          "linus",
+          "--json",
+        ]),
+      );
+
+      const released = run(["issue", "release", ref, "--reason", "retry", "--body", "retrying card", "--agent", "linus"]);
+      assert.equal(released.status, 0, released.stderr);
+      assert.match(released.stdout, new RegExp(`released ${ref} → todo`));
+    });
+  });
+});
