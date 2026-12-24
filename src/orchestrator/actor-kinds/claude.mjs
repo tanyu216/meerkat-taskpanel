@@ -166,7 +166,15 @@ function noteToolUses(event, ctx) {
     const toolId = typeof block.id === "string" && block.id !== "" ? block.id : null;
     ctx.recordToolCall?.(toolId);
     if (toolId === null) continue;
-    ctx.toolStart(toolId, block.name);
+    const toolCmd =
+      typeof block.input?.command === "string"
+        ? block.input.command
+        : typeof block.input?.file_path === "string"
+          ? block.input.file_path
+          : typeof block.input?.description === "string"
+            ? block.input.description
+            : null;
+    ctx.toolStart(toolId, block.name, { command: toolCmd });
     if (block.input?.run_in_background === true) {
       const cmd =
         typeof block.input?.command === "string"
@@ -230,7 +238,31 @@ function noteUserEvidence(event, ctx) {
   if (!Array.isArray(content)) return;
   for (const block of content) {
     if (block?.type === "tool_result" && typeof block.tool_use_id === "string") {
-      ctx.toolEnd(block.tool_use_id);
+      let exitCode = null;
+      const rawExit =
+        event?.toolUseResult?.exitCode ??
+        event?.toolUseResult?.exit_code ??
+        event?.toolUseResult?.returnCode;
+      if (typeof rawExit === "number" && Number.isFinite(rawExit)) {
+        exitCode = Math.trunc(rawExit);
+      } else {
+        const resultText =
+          typeof block.content === "string"
+            ? block.content
+            : Array.isArray(block.content)
+              ? block.content
+                  .filter((part) => part?.type === "text" && typeof part.text === "string")
+                  .map((part) => part.text)
+                  .join("\n")
+              : "";
+        const exitMatch = /(?:^|\n)Exit code\s+(\d+)\b/i.exec(resultText);
+        if (exitMatch !== null) {
+          exitCode = Number.parseInt(exitMatch[1], 10);
+        } else if (block.is_error !== true && event?.toolUseResult !== undefined) {
+          exitCode = 0;
+        }
+      }
+      ctx.toolEnd(block.tool_use_id, { exitCode, isError: block.is_error === true });
       ctx.skills.completeTool(block.tool_use_id, { ok: block.is_error !== true });
       const bgId =
         typeof event?.toolUseResult?.backgroundTaskId === "string"

@@ -252,7 +252,15 @@ const piPool = createPerSessionAdapter({
     if (event.type === "tool_execution_start") {
       const id = typeof event.toolCallId === "string" && event.toolCallId !== "" ? event.toolCallId : null;
       ctx.recordToolCall?.(id);
-      ctx.toolStart(id, event.toolName);
+      const toolCmd =
+        typeof event.args?.command === "string"
+          ? event.args.command
+          : typeof event.args?.path === "string"
+            ? event.args.path
+            : typeof event.args?.file_path === "string"
+              ? event.args.file_path
+              : null;
+      ctx.toolStart(id, event.toolName, { command: toolCmd });
       if (id !== null) {
         ctx.skills.beginTool(id, {
           toolName: String(event.toolName ?? ""),
@@ -264,7 +272,9 @@ const piPool = createPerSessionAdapter({
 
     if (event.type === "tool_execution_end") {
       const id = typeof event.toolCallId === "string" && event.toolCallId !== "" ? event.toolCallId : null;
-      ctx.toolEnd(id);
+      const rawExit = event.result?.exitCode ?? event.exitCode;
+      const exitCode = typeof rawExit === "number" && Number.isFinite(rawExit) ? Math.trunc(rawExit) : null;
+      ctx.toolEnd(id, { exitCode, isError: event.isError === true });
       noteToolEnd(event, ctx);
       return;
     }

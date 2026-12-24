@@ -1758,3 +1758,114 @@ export function pruneSlaLedger(ledger, options = {}) {
   }
   return { version: 1, seen: Object.fromEntries(entries) };
 }
+
+/**
+ * Group currently `blocked` cards by `blocked_reason` and measure the oldest
+ * stall age per reason bucket (TP-0862).
+ *
+ * Shared by `taskctl doctor` and `taskctl patrol` so both surfaces report one
+ * consistent summary. Pure: no I/O.
+ *
+ * @param {object[]} tasks
+ * @param {number|string} [now]
+ * @returns {{
+ *   total: number,
+ *   oldest_age_ms: number|null,
+ *   by_reason: Array<{
+ *     reason: string,
+ *     count: number,
+ *     oldest_since: string|null,
+ *     oldest_age_ms: number|null,
+ *     refs: string[],
+ *   }>,
+ * }}
+ */
+export function summarizeBlockedByReason(tasks, now = Date.now()) {
+  const nowMs = typeof now === "number" && Number.isFinite(now) ? now : (instant(now) ?? Date.now());
+  const buckets = new Map();
+  let total = 0;
+  let globalOldestAgeMs = null;
+
+  for (const task of Array.isArray(tasks) ? tasks : []) {
+    if (String(task?.status ?? "") !== STATUS_BLOCKED) continue;
+    total += 1;
+    const reason = blockedReasonOf(task) ?? "unspecified";
+    const since =
+      (instant(task?.blocked_at) !== null ? task.blocked_at : null) ??
+      (instant(task?.status_changed_at) !== null ? task.status_changed_at : null) ??
+      (instant(task?.updated_at) !== null ? task.updated_at : null) ??
+      (instant(task?.created_at) !== null ? task.created_at : null);
+    const sinceMs = since === null ? null : instant(since);
+    const ageMs = sinceMs === null ? null : Math.max(0, nowMs - sinceMs);
+    if (ageMs !== null && (globalOldestAgeMs === null || ageMs > globalOldestAgeMs)) {
+      globalOldestAgeMs = ageMs;
+    }
+
+    let bucket = buckets.get(reason);
+    if (bucket === undefined) {
+      bucket = {
+        reason,
+        count: 0,
+        oldest_since: null,
+        oldest_age_ms: null,
+        refs: [],
+      };
+      buckets.set(reason, bucket);
+    }
+    bucket.count += 1;
+    if (typeof task?.identifier === "string" && task.identifier !== "") {
+      bucket.refs.push(task.identifier);
+    }
+    if (ageMs !== null && (bucket.oldest_age_ms === null || ageMs > bucket.oldest_age_ms)) {
+      bucket.oldest_age_ms = ageMs;
+      bucket.oldest_since = since;
+    }
+  }
+
+  const byReason = [...buckets.values()]
+    .map((bucket) => ({
+      ...bucket,
+      refs: bucket.refs.sort((a, b) => a.localeCompare(b)),
+    }))
+    .sort(
+      (a, b) =>
+        b.count - a.count ||
+        (b.oldest_age_ms ?? -1) - (a.oldest_age_ms ?? -1) ||
+        a.reason.localeCompare(b.reason),
+    );
+
+  return {
+    total,
+    oldest_age_ms: globalOldestAgeMs,
+    by_reason: byReason,
+  };
+}
+
+/**
+ * Format a `summarizeBlockedByReason` result into human-readable summary lines
+ * and an explicit no-auto-recovery warning when `--notify` is unconfigured
+ * (TP-0862).
+ *
+ * @param {ReturnType<typeof summarizeBlockedByReason>} summary
+ * @param {{notifyConfigured?: boolean}} [options]
+ * @returns {{summaryLine: string, noNotifyWarning: string|null}}
+ */
+export function formatBlockedSummary(summary, options = {}) {
+  const notifyConfigured = options.notifyConfigured === true;
+  const rows = Array.isArray(summary?.by_reason) ? summary.by_reason : [];
+  if (rows.length === 0 || Number(summary?.total ?? 0) === 0) {
+    return { summaryLine: "", noNotifyWarning: null };
+  }
+  const parts = rows.map((row) => {
+    const oldestLabel =
+      typeof row.oldest_age_ms === "number" && Number.isFinite(row.oldest_age_ms)
+        ? ` (oldest ${Math.round(row.oldest_age_ms / 60_000)}m)`
+        : "";
+    return `blocked/${row.reason}: ${row.count}${oldestLabel}`;
+  });
+  const summaryLine = parts.join(", ");
+  const noNotifyWarning = notifyConfigured
+    ? null
+    : `no --notify configured — these ${summary.total} blocked card(s) will not auto-recover without manual intervention (configure --notify or release manually)`;
+  return { summaryLine, noNotifyWarning };
+}

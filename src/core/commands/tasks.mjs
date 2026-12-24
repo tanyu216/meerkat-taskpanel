@@ -19,6 +19,9 @@ import {
   CLAIM_STALE_SAME_MS,
   DIRECTOR_ACTOR_ID,
   HEARTBEAT_FRESH_MS,
+  HEARTBEAT_WAITING_META_KEY,
+  HEARTBEAT_WAITING_REASON_META_KEY,
+  HEARTBEAT_WAITING_SINCE_META_KEY,
   HUMAN_KIND,
   TASK_LIST_DEFAULT_LIMIT,
   UNKNOWN_VALUE,
@@ -29,6 +32,7 @@ import {
   BLOCKED_REASON,
   COMMENT_KIND,
   DICTIONARY_KIND,
+  HEARTBEAT_WAITING_VALUES,
   PROJECT_STATUS,
 } from "../../foundation/board-vocabulary.mjs";
 import { reviewIdentityOf } from "../../foundation/review-identity.mjs";
@@ -1631,13 +1635,51 @@ export function claim(ctx, input) {
 }
 
 /**
+ * Normalize the optional `waiting` flag on `tasks.heartbeat` (TP-0862).
+ *
+ * Accepts `undefined`/`null` (no change), `"yes"`/`true` (enter hold-while-waiting),
+ * or `"no"`/`false` (clear hold-while-waiting). Any other value is refused.
+ *
+ * @param {unknown} value
+ * @returns {"yes"|"no"|null}
+ */
+function normalizeHeartbeatWaiting(value) {
+  if (value === undefined || value === null) return null;
+  if (value === true) return "yes";
+  if (value === false) return "no";
+  if (typeof value === "string") {
+    const trimmed = value.trim().toLowerCase();
+    if (trimmed === "yes" || trimmed === "no") return trimmed;
+  }
+  throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+    message: `waiting must be one of ${HEARTBEAT_WAITING_VALUES.join("|")}, got ${JSON.stringify(value)}`,
+    details: { field: "waiting", received: value, allowed: HEARTBEAT_WAITING_VALUES },
+  });
+}
+
+/**
  * Pulse a claim. Never changes status, so it cannot resurrect finished work.
+ * Optionally toggles explicit hold-while-waiting (`waiting: "yes"|"no"`,
+ * `waitingReason`, TP-0862) in `meta`.
+ *
  * @param {object} ctx
- * @param {{id: string, actor: object}} input
+ * @param {{id: string, actor: object, waiting?: string|boolean|null, waitingReason?: string|null}} input
  */
 export function heartbeat(ctx, input) {
   const actor = actorOf(input.actor);
   const now = ctx.now();
+  const waiting = normalizeHeartbeatWaiting(input.waiting);
+  let waitingReason = null;
+  if (input.waitingReason !== undefined && input.waitingReason !== null) {
+    if (typeof input.waitingReason !== "string") {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+        message: `waiting_reason must be a string, got ${typeof input.waitingReason}`,
+        details: { field: "waiting_reason", received: typeof input.waitingReason },
+      });
+    }
+    const trimmed = input.waitingReason.trim();
+    if (trimmed !== "") waitingReason = trimmed.slice(0, 500);
+  }
 
   return transaction(
     ctx.db,
@@ -1663,6 +1705,39 @@ export function heartbeat(ctx, input) {
           details: { taskId: existing.id, status: existing.status },
         });
       }
+      if (
+        waitingReason !== null &&
+        waiting !== "yes" &&
+        existing.meta?.[HEARTBEAT_WAITING_META_KEY] !== "yes"
+      ) {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+          message: "waiting_reason requires waiting=yes (or an already-waiting heartbeat hold)",
+          details: { field: "waiting_reason" },
+        });
+      }
+      let nextMeta;
+      if (waiting === "yes") {
+        nextMeta = { ...(existing.meta ?? {}) };
+        nextMeta[HEARTBEAT_WAITING_META_KEY] = "yes";
+        if (
+          existing.meta?.[HEARTBEAT_WAITING_META_KEY] !== "yes" ||
+          typeof existing.meta?.[HEARTBEAT_WAITING_SINCE_META_KEY] !== "string" ||
+          existing.meta[HEARTBEAT_WAITING_SINCE_META_KEY] === ""
+        ) {
+          nextMeta[HEARTBEAT_WAITING_SINCE_META_KEY] = now;
+        }
+        if (waitingReason !== null) {
+          nextMeta[HEARTBEAT_WAITING_REASON_META_KEY] = waitingReason;
+        }
+      } else if (waiting === "no") {
+        nextMeta = { ...(existing.meta ?? {}) };
+        delete nextMeta[HEARTBEAT_WAITING_META_KEY];
+        delete nextMeta[HEARTBEAT_WAITING_SINCE_META_KEY];
+        delete nextMeta[HEARTBEAT_WAITING_REASON_META_KEY];
+      } else if (waitingReason !== null) {
+        nextMeta = { ...(existing.meta ?? {}) };
+        nextMeta[HEARTBEAT_WAITING_REASON_META_KEY] = waitingReason;
+      }
       // `claimed_by` is an actor id since 0020, so the holder is matched through
       // the dictionary: the pulsing actor's name resolves to the same row the
       // claim wrote (the audit row below keeps the name).
@@ -1671,6 +1746,7 @@ export function heartbeat(ctx, input) {
         id: input.id,
         actor: holderId,
         now,
+        ...(nextMeta === undefined ? {} : { meta: nextMeta }),
         // Name the holder in an `EXECUTION_ACTIVE` refusal (0020: `claimed_by` is
         // an id), the same way the claim refusals do.
         describeHolder: (id) => readableHolder(ctx, id),
@@ -1680,7 +1756,11 @@ export function heartbeat(ctx, input) {
         actorKind: actor.kind,
         actorId: actor.id,
         event: ACTIVITY_EVENT.TASK_HEARTBEAT,
-        changes: { heartbeatAt: task.heartbeatAt },
+        changes: {
+          heartbeatAt: task.heartbeatAt,
+          ...(waiting === null ? {} : { waiting }),
+          ...(waitingReason === null ? {} : { waitingReason }),
+        },
         createdAt: now,
       });
       return task;
@@ -1912,6 +1992,8 @@ export function moveStatus(ctx, input) {
       // deliberately exempt (the function checks the actor).
       if (input.to === STATUS.DONE) assertReviewReady(ctx, current, actor);
 
+      const epochMeta = evolutionEpochMeta(current, input.to, reopen);
+
       const task = ctx.repos.tasks.moveCas({
         id: input.id,
         ifVersion: input.ifVersion,
@@ -1925,8 +2007,9 @@ export function moveStatus(ctx, input) {
         reopen,
         // ADR 0027 §4 / TP-0233 — a release or a reopen starts a new epoch in
         // the same UPDATE, so no reader can see the new status with the old
-        // slice baseline.
-        meta: evolutionEpochMeta(current, input.to, reopen),
+        // slice baseline. Leaving `in_progress` also strips `heartbeat_waiting*`
+        // inside `moveCas` (TP-0862) so every move path shares one source of truth.
+        meta: epochMeta,
       });
       const openDependents =
         task.status === STATUS.CANCELED

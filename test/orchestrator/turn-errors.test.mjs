@@ -12,8 +12,12 @@ import { describe, it } from "node:test";
 
 import {
   FAILURE_REASON,
+  NO_DELIVERY_SUBREASON,
   RETRYABLE_FAILURE_REASONS,
+  classifyNoDeliverySubreason,
   classifyTurnError,
+  formatLastToolSummary,
+  formatTurnEndDiagnostic,
   holdPolicyForFailureReason,
   isRetryableFailureReason,
   isTransientTurnError,
@@ -234,5 +238,101 @@ describe("turn errors — transient or real (existing contract)", () => {
     const infra = holdPolicyForFailureReason(FAILURE_REASON.SESSION_DIED);
     assert.equal(infra.blockedReason, "resource");
     assert.equal(infra.holdCode, "HANDOFF_FAILED");
+  });
+});
+
+describe("agent_no_delivery subreasons and structured turn_end diagnostics (TP-0862)", () => {
+  it("exports frozen subreasons covering turn_ended_idle, session_killed, and provider_error", () => {
+    assert.equal(Object.isFrozen(NO_DELIVERY_SUBREASON), true);
+    assert.equal(NO_DELIVERY_SUBREASON.TURN_ENDED_IDLE, "turn_ended_idle");
+    assert.equal(NO_DELIVERY_SUBREASON.SESSION_KILLED, "session_killed");
+    assert.equal(NO_DELIVERY_SUBREASON.PROVIDER_ERROR, "provider_error");
+  });
+
+  it("classifies turn_ended_idle, session_killed, and provider_error accurately", () => {
+    // Normal idle end without delivery
+    assert.equal(
+      classifyNoDeliverySubreason({
+        outcome: { ok: true, result: "Finished updating tests." },
+        sessionExit: "alive",
+        lastTool: { name: "Bash", command: "npm test", exitCode: 0, isError: false, completed: true },
+      }),
+      NO_DELIVERY_SUBREASON.TURN_ENDED_IDLE,
+    );
+
+    // Session killed by signal, non-zero exit, exited before resume, or SIGTERM tool exit (143/137)
+    assert.equal(
+      classifyNoDeliverySubreason({
+        exitInfo: { code: null, signal: "SIGTERM", cleanExit: false },
+        sessionExit: "signal(SIGTERM)",
+      }),
+      NO_DELIVERY_SUBREASON.SESSION_KILLED,
+    );
+    assert.equal(
+      classifyNoDeliverySubreason({
+        exitInfo: { code: 137, signal: null, cleanExit: false },
+      }),
+      NO_DELIVERY_SUBREASON.SESSION_KILLED,
+    );
+    assert.equal(
+      classifyNoDeliverySubreason({
+        resumeRefusedClosed: true,
+        sessionExit: "exited_before_resume",
+      }),
+      NO_DELIVERY_SUBREASON.SESSION_KILLED,
+    );
+    assert.equal(
+      classifyNoDeliverySubreason({
+        sessionExit: "alive",
+        lastTool: { name: "Bash", command: "npm run verify:docker", exitCode: 143, isError: true, completed: true },
+      }),
+      NO_DELIVERY_SUBREASON.SESSION_KILLED,
+    );
+
+    // Upstream provider error
+    assert.equal(
+      classifyNoDeliverySubreason({
+        outcome: { ok: true, providerError: true },
+      }),
+      NO_DELIVERY_SUBREASON.PROVIDER_ERROR,
+    );
+    assert.equal(
+      classifyNoDeliverySubreason({
+        lastAssistantText: "API Error: 529 overloaded_error — upstream provider overloaded",
+        sessionExit: "alive",
+      }),
+      NO_DELIVERY_SUBREASON.PROVIDER_ERROR,
+    );
+    assert.equal(
+      classifyNoDeliverySubreason({
+        error: "HTTP 429 rate_limit exceeded",
+      }),
+      NO_DELIVERY_SUBREASON.PROVIDER_ERROR,
+    );
+  });
+
+  it("formats last tool summary and structured turn_end diagnostic line", () => {
+    assert.equal(formatLastToolSummary(null), "none");
+    assert.equal(
+      formatLastToolSummary({ name: "Bash", command: "npm test\n--watch", exitCode: 143 }),
+      "Bash(cmd=npm test --watch, exit=143)",
+    );
+    assert.equal(
+      formatLastToolSummary({ name: "Read", command: "src/app.mjs", completed: false }),
+      "Read(cmd=src/app.mjs, exit=in_flight)",
+    );
+
+    const line = formatTurnEndDiagnostic({
+      reason: FAILURE_REASON.AGENT_NO_DELIVERY,
+      subreason: NO_DELIVERY_SUBREASON.SESSION_KILLED,
+      lastTool: { name: "Bash", command: "docker buildx build .", exitCode: 143 },
+      sessionExit: "signal(SIGTERM)",
+      durationMs: 12345,
+      delivered: false,
+    });
+    assert.equal(
+      line,
+      "turn_end: reason=agent_no_delivery subreason=session_killed | delivered=false | duration=12345ms | session_exit=signal(SIGTERM) | last_tool=Bash(cmd=docker buildx build ., exit=143)",
+    );
   });
 });

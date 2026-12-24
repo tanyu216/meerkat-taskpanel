@@ -108,6 +108,9 @@ export const STATE_FILES = Object.freeze({
   // TP-0829 · per-card orphan-session recovery counters and bounded audit trail
   // (`orchestrator/orphan-recovery.mjs`), read by `session`, `doctor`, and `console`.
   orphanRecoveries: "orphan-recoveries.json",
+  // TP-0862 · per-card bounded cross-session auto-recovery ledger for
+  // `agent_no_delivery` (`orchestrator/no-delivery-recovery.mjs`).
+  noDeliveryRecoveries: "no-delivery-recoveries.json",
   // TP-0828 · cross-process disk low-water hysteresis gate marker (written only on transitions).
   diskGate: "disk-gate.json",
 });
@@ -189,6 +192,17 @@ export const MAX_ORPHAN_RECOVERIES_CAP = 10;
  * message and pending-work context before parking; `0` parks immediately.
  */
 export const DEFAULT_NO_DELIVERY_RESUME = 1;
+
+/**
+ * Bounded cross-session auto-recovery for `agent_no_delivery` (TP-0862).
+ *
+ * Constitution constants: keeps ADR 0050's `RETRYABLE_FAILURE_REASONS` narrow
+ * while letting clean, exited `blocked/worker_no_delivery` cards auto-release
+ * back to `todo` at most twice per delivery round with backoff before staying
+ * parked for a human.
+ */
+export const DEFAULT_MAX_NO_DELIVERY_RECOVERIES = 2;
+export const NO_DELIVERY_RECOVERY_BACKOFF_MS = Object.freeze([60_000, 180_000]);
 
 /**
  * Real-time platform / role-skill / LLM-config watch and slow-path model
@@ -798,6 +812,8 @@ export function statePathsForDir(stateDir) {
     diskAlert: join(dir, STATE_FILES.diskAlert),
     diskGate: join(dir, STATE_FILES.diskGate),
     interrupts: join(dir, STATE_FILES.interrupts),
+    sessions: join(dir, QUEUE_FILES.sessions),
     orphanRecoveries: join(dir, STATE_FILES.orphanRecoveries),
+    noDeliveryRecoveries: join(dir, STATE_FILES.noDeliveryRecoveries),
   };
 }

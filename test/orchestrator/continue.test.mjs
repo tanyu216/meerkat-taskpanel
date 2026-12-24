@@ -23,6 +23,17 @@ import { enqueueCard, readCards } from "../../src/orchestrator/queue.mjs";
 import { createSessionPool } from "../../src/orchestrator/session.mjs";
 import { requestInterrupt } from "../../src/orchestrator/interrupts.mjs";
 import { workerKey } from "../../src/orchestrator/worker-session.mjs";
+import {
+  NO_DELIVERY_RECOVERY_ACTION,
+  checkOldSessionAndBackgroundProcesses,
+  checkWorktreeClean,
+  evaluateNoDeliveryRecovery,
+  isNoDeliveryBlockedCard,
+  readNoDeliveryRecoveryLedger,
+  recoverNoDeliveryCards,
+  tripExpiredWaitingHolds,
+} from "../../src/orchestrator/no-delivery-recovery.mjs";
+import { runContinue } from "../../src/orchestrator/passes.mjs";
 
 describe("resolveContinueEnabled", () => {
   it("defaults to on", () => {
@@ -427,5 +438,388 @@ describe("no_delivery_resume & ended_with_pending_work (TP-0854)", () => {
     assert.equal(hold.argv[hold.argv.indexOf("--blocked-reason") + 1], "worker_no_delivery");
     assert.equal(hold.argv[hold.argv.indexOf("--code") + 1], "WORKER_NO_DELIVERY");
     assert.match(hold.input, /Finished partial build and process exited right after result/);
+  });
+});
+
+describe("bounded cross-session auto-recovery for agent_no_delivery (TP-0862)", () => {
+  it("enforces backoff, bounded retry cap (<=2), and fail-closed preconditions before auto-releasing to todo", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-nd-recover-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+    const baseMs = Date.parse("2026-12-23T18:00:00.000Z");
+    const blockedTask = (blockedAtMs) => ({
+      identifier: "TP-REC-1",
+      status: "blocked",
+      blocked_reason: "worker_no_delivery",
+      blocked_at: new Date(blockedAtMs).toISOString(),
+      delivery_round: 1,
+      meta: { loop_hold_code: "WORKER_NO_DELIVERY", loop_hold_at: new Date(blockedAtMs).toISOString() },
+    });
+    const exitedRecords = [{ card: "TP-REC-1", pid: 999999, pidStart: "old", closedAt: new Date(baseMs).toISOString(), status: "idle" }];
+
+    // 1. Inside 60s backoff -> skip (backoff_pending)
+    const tooEarly = evaluateNoDeliveryRecovery({
+      task: blockedTask(baseMs),
+      nowMs: baseMs + 30_000,
+      sessionRecords: exitedRecords,
+      checkProcess: () => ({ ok: true, reason: "session_exited_clean" }),
+      checkWorktree: () => ({ clean: true, checked: true, reason: "clean", dirtyPaths: [] }),
+    });
+    assert.equal(tooEarly.action, NO_DELIVERY_RECOVERY_ACTION.SKIP);
+    assert.equal(tooEarly.reason, "backoff_pending");
+
+    // 2. Old session still alive -> skip (fail closed, no double-run)
+    const sessionAlive = evaluateNoDeliveryRecovery({
+      task: blockedTask(baseMs),
+      nowMs: baseMs + 90_000,
+      sessionRecords: exitedRecords,
+      checkProcess: () => ({ ok: false, reason: "session_still_alive" }),
+      checkWorktree: () => ({ clean: true, checked: true, reason: "clean", dirtyPaths: [] }),
+    });
+    assert.equal(sessionAlive.action, NO_DELIVERY_RECOVERY_ACTION.SKIP);
+    assert.equal(sessionAlive.reason, "session_still_alive");
+
+    // 3. Running background child process -> skip (fail closed)
+    const bgAlive = checkOldSessionAndBackgroundProcesses({
+      records: [{ card: "TP-REC-1", lastPid: 55555, lastPidStart: "tok", sessionToken: "tok-1", closedAt: new Date(baseMs).toISOString(), status: "idle" }],
+      matchesPid: () => false,
+      isGroupAlive: () => false,
+      listDescendants: () => [],
+      findByTokens: () => [{ pid: 55556 }],
+    });
+    assert.equal(bgAlive.ok, false);
+    assert.equal(bgAlive.reason, "background_process_alive");
+
+    // 4. Dirty worktree -> skip (fail closed)
+    const dirtyWorktree = evaluateNoDeliveryRecovery({
+      task: blockedTask(baseMs),
+      nowMs: baseMs + 90_000,
+      sessionRecords: exitedRecords,
+      checkProcess: () => ({ ok: true, reason: "session_exited_clean" }),
+      checkWorktree: () => ({ clean: false, checked: true, reason: "worktree_dirty", dirtyPaths: [" M src/app.mjs"] }),
+    });
+    assert.equal(dirtyWorktree.action, NO_DELIVERY_RECOVERY_ACTION.SKIP);
+    assert.equal(dirtyWorktree.reason, "worktree_dirty");
+
+    // 5. Worktree clean check ignores `.meerkat/` brief directory, fails on real dirty files
+    const cleanOnlyMeerkat = checkWorktreeClean("/fake/wt", {
+      exists: () => true,
+      run: (_cmd, args) => {
+        if (args.includes("--is-inside-work-tree")) return { status: 0, stdout: "true\n", stderr: "" };
+        return { status: 0, stdout: "?? .meerkat/TP-REC-1/card.md\n", stderr: "" };
+      },
+    });
+    assert.equal(cleanOnlyMeerkat.clean, true);
+
+    const dirtyCodeFile = checkWorktreeClean("/fake/wt", {
+      exists: () => true,
+      run: (_cmd, args) => {
+        if (args.includes("--is-inside-work-tree")) return { status: 0, stdout: "true\n", stderr: "" };
+        return { status: 0, stdout: "?? .meerkat/TP-REC-1/card.md\n M src/index.mjs\n", stderr: "" };
+      },
+    });
+    assert.equal(dirtyCodeFile.clean, false);
+    assert.equal(dirtyCodeFile.reason, "worktree_dirty");
+
+    // 6. Full bounded lifecycle: retry 1 (after 60s), retry 2 (after 180s), then exhausted on 3rd hold
+    const releases = [];
+    const releaseStub = (_opts, _log, ref, options) => {
+      releases.push({ ref, reason: options.reason, body: options.body });
+      return { ok: true };
+    };
+    const commonDeps = {
+      opts: { dryRun: false },
+      stateDir: dir,
+      sessionState: { projects: {} },
+      queueRows: [
+        { id: "r1", card: "TP-REC-1", status: "failed", lastError: "worker turn ended without delivering or asking" },
+      ],
+      release: releaseStub,
+      checkProcess: () => ({ ok: true, reason: "session_exited_clean" }),
+      checkWorktree: () => ({ clean: true, checked: true, reason: "clean", dirtyPaths: [] }),
+    };
+
+    // Attempt 1 succeeds after 60s backoff
+    const pass1 = recoverNoDeliveryCards({
+      ...commonDeps,
+      tasks: [blockedTask(baseMs)],
+      nowMs: baseMs + 65_000,
+    });
+    assert.equal(pass1.recovered.length, 1);
+    assert.equal(pass1.recovered[0].nextAttempt, 1);
+    assert.equal(releases.length, 1);
+    assert.match(releases[0].reason, /1\/2/);
+    assert.match(releases[0].body, /worker turn ended without delivering or asking/);
+
+    // Second failure: inside 180s backoff -> skipped
+    const secondBlockMs = baseMs + 100_000;
+    const pass2Early = recoverNoDeliveryCards({
+      ...commonDeps,
+      tasks: [blockedTask(secondBlockMs)],
+      nowMs: secondBlockMs + 90_000, // 90s < 180s second backoff
+    });
+    assert.equal(pass2Early.recovered.length, 0);
+    assert.equal(pass2Early.skipped[0].reason, "backoff_pending");
+
+    // Attempt 2 succeeds after 180s backoff
+    const pass2 = recoverNoDeliveryCards({
+      ...commonDeps,
+      tasks: [blockedTask(secondBlockMs)],
+      nowMs: secondBlockMs + 185_000,
+    });
+    assert.equal(pass2.recovered.length, 1);
+    assert.equal(pass2.recovered[0].nextAttempt, 2);
+    assert.equal(releases.length, 2);
+    assert.match(releases[1].reason, /2\/2/);
+
+    // Third failure (exceeded cap 2): stays blocked/worker_no_delivery and never auto-releases again
+    const thirdBlockMs = secondBlockMs + 200_000;
+    const pass3 = recoverNoDeliveryCards({
+      ...commonDeps,
+      tasks: [blockedTask(thirdBlockMs)],
+      nowMs: thirdBlockMs + 600_000,
+    });
+    assert.equal(pass3.recovered.length, 0);
+    assert.equal(pass3.exhausted.length, 1);
+    assert.equal(releases.length, 2, "must not release past the <=2 bound");
+
+    const ledger = readNoDeliveryRecoveryLedger(dir).value;
+    assert.equal(ledger.cards["TP-REC-1"].count, 2);
+    assert.equal(ledger.cards["TP-REC-1"].exhausted, true);
+    assert.equal(ledger.cards["TP-REC-1"].history.length, 2);
+  });
+
+  it("runs patrol recovery before poll inside runContinue so a recovered card is immediately pollable", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-continue-nd-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const order = [];
+    const code = await runContinue(
+      {
+        continueState: join(dir, "continue.state.json"),
+        continueInterval: 600,
+        actorKind: "claude",
+        dryRun: false,
+      },
+      {
+        log: () => {},
+        runPatrol: async () => {
+          order.push("patrol");
+          return 0;
+        },
+        runWorkflow: async () => {
+          order.push("workflow");
+          return 0;
+        },
+        runPoll: async () => {
+          order.push("poll");
+          return 0;
+        },
+      },
+    );
+    assert.equal(code, 0);
+    assert.deepEqual(order, ["patrol", "workflow", "poll"]);
+  });
+
+  it("never matches or auto-releases non-no-delivery blocked cards that carry historical loop_hold_code=WORKER_NO_DELIVERY (TP-0862 R2)", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-nd-narrow-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const blockedAt = "2026-12-23T18:00:00.000Z";
+    const nowMs = Date.parse("2026-12-23T18:10:00.000Z");
+
+    // Explicit non-no-delivery reasons must NEVER match even with historical WORKER_NO_DELIVERY hold code
+    for (const blockedReason of ["decision", "dependency", "external", "clarify", "defect", "out_of_bounds", "unknown"]) {
+      const card = {
+        identifier: `TP-BLOCK-${blockedReason}`,
+        status: "blocked",
+        blocked_reason: blockedReason,
+        blocked_at: blockedAt,
+        delivery_round: 1,
+        meta: { loop_hold_code: "WORKER_NO_DELIVERY", loop_hold_at: blockedAt },
+      };
+      assert.equal(
+        isNoDeliveryBlockedCard(card),
+        false,
+        `blocked/${blockedReason} with stale WORKER_NO_DELIVERY must not match`,
+      );
+    }
+
+    // Legacy blocked/resource or empty blocked_reason with WORKER_NO_DELIVERY still matches, as does worker_no_delivery
+    assert.equal(
+      isNoDeliveryBlockedCard({
+        identifier: "TP-LEGACY-RES",
+        status: "blocked",
+        blocked_reason: "resource",
+        meta: { loop_hold_code: "WORKER_NO_DELIVERY" },
+      }),
+      true,
+    );
+    assert.equal(
+      isNoDeliveryBlockedCard({
+        identifier: "TP-LEGACY-EMPTY",
+        status: "blocked",
+        blocked_reason: "",
+        meta: { loop_hold_code: "WORKER_NO_DELIVERY" },
+      }),
+      true,
+    );
+    assert.equal(
+      isNoDeliveryBlockedCard({
+        identifier: "TP-MODERN-ND",
+        status: "blocked",
+        blocked_reason: "worker_no_delivery",
+        meta: {},
+      }),
+      true,
+    );
+
+    // End-to-end: recoverNoDeliveryCards leaves blocked/decision & blocked/dependency untouched
+    const released = [];
+    const result = recoverNoDeliveryCards({
+      opts: { dryRun: false },
+      stateDir: dir,
+      sessionState: { projects: {} },
+      nowMs,
+      tasks: [
+        {
+          identifier: "TP-HUMAN-DECISION",
+          status: "blocked",
+          blocked_reason: "decision",
+          blocked_at: blockedAt,
+          delivery_round: 1,
+          meta: { loop_hold_code: "WORKER_NO_DELIVERY" },
+        },
+        {
+          identifier: "TP-DEP-BLOCKED",
+          status: "blocked",
+          blocked_reason: "dependency",
+          blocked_at: blockedAt,
+          delivery_round: 1,
+          meta: { loop_hold_code: "WORKER_NO_DELIVERY" },
+        },
+      ],
+      release: (_opts, _log, ref) => {
+        released.push(ref);
+        return { ok: true };
+      },
+      checkProcess: () => ({ ok: true, reason: "session_exited_clean" }),
+      checkWorktree: () => ({ clean: true, checked: true, reason: "clean", dirtyPaths: [] }),
+    });
+    assert.deepEqual(released, []);
+    assert.equal(result.recovered.length, 0);
+  });
+
+  it("falls back to statePathsForDir(stateDir).sessions when opts.sessionState is omitted (TP-0862 R2)", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-nd-sessfallback-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const blockedAt = "2026-12-23T18:00:00.000Z";
+    const nowMs = Date.parse("2026-12-23T18:10:00.000Z");
+
+    // Write sessions.state.json directly into stateDir without passing opts.sessionState
+    writeFileSync(
+      join(dir, "sessions.state.json"),
+      JSON.stringify({
+        projects: {
+          "worker:TP-FALLBACK-1": {
+            card: "TP-FALLBACK-1",
+            status: "running",
+            closedAt: null,
+            pid: process.pid,
+          },
+        },
+      }),
+    );
+
+    const released = [];
+    const result = recoverNoDeliveryCards({
+      opts: { dryRun: false }, // sessionState intentionally omitted
+      stateDir: dir,
+      nowMs,
+      tasks: [
+        {
+          identifier: "TP-FALLBACK-1",
+          status: "blocked",
+          blocked_reason: "worker_no_delivery",
+          blocked_at: blockedAt,
+          delivery_round: 1,
+          meta: { loop_hold_code: "WORKER_NO_DELIVERY" },
+        },
+      ],
+      release: (_opts, _log, ref) => {
+        released.push(ref);
+        return { ok: true };
+      },
+      checkWorktree: () => ({ clean: true, checked: true, reason: "clean", dirtyPaths: [] }),
+    });
+    assert.deepEqual(released, []);
+    assert.equal(result.recovered.length, 0);
+    assert.equal(result.skipped.length, 1);
+    assert.equal(result.skipped[0].reason, "session_still_running");
+  });
+
+  it("tripExpiredWaitingHolds trips settled waiting-hold cards silent > 30m while sparing fresh or active-queue cards (TP-0862 R2)", () => {
+    const nowMs = Date.parse("2026-12-23T19:00:00.000Z");
+    const freshHb = new Date(nowMs - 10 * 60_000).toISOString(); // 10m ago
+    const expiredHb = new Date(nowMs - 35 * 60_000).toISOString(); // 35m ago (> 30m)
+    const held = [];
+
+    const result = tripExpiredWaitingHolds({
+      opts: { dryRun: false },
+      nowMs,
+      queueRows: [{ card: "TP-WAIT-ACTIVE", status: "processing" }],
+      tasks: [
+        {
+          identifier: "TP-WAIT-FRESH",
+          status: "in_progress",
+          heartbeat_at: freshHb,
+          claimed_at: expiredHb,
+          meta: { heartbeat_waiting: "yes", heartbeat_waiting_since: expiredHb },
+        },
+        {
+          identifier: "TP-WAIT-ACTIVE",
+          status: "in_progress",
+          heartbeat_at: expiredHb,
+          claimed_at: expiredHb,
+          meta: { heartbeat_waiting: "yes", heartbeat_waiting_since: expiredHb },
+        },
+        {
+          identifier: "TP-WAIT-EXPIRED",
+          status: "in_progress",
+          heartbeat_at: expiredHb,
+          claimed_at: expiredHb,
+          meta: {
+            heartbeat_waiting: "yes",
+            heartbeat_waiting_since: expiredHb,
+            heartbeat_waiting_reason: "long docker build",
+          },
+        },
+        {
+          identifier: "TP-NORMAL-STALE",
+          status: "in_progress",
+          heartbeat_at: expiredHb,
+          claimed_at: expiredHb,
+          meta: {},
+        },
+      ],
+      hold: (_opts, _log, ref, payload) => {
+        held.push({ ref, payload });
+        return { ok: true };
+      },
+    });
+
+    assert.equal(result.tripped.length, 1);
+    assert.equal(result.tripped[0].identifier, "TP-WAIT-EXPIRED");
+    assert.equal(held.length, 1);
+    assert.equal(held[0].ref, "TP-WAIT-EXPIRED");
+    assert.equal(held[0].payload.code, "WORKER_NO_DELIVERY");
+    assert.equal(held[0].payload.blockedReason, "worker_no_delivery");
+    assert.match(held[0].payload.body, /long docker build/);
+    assert.match(held[0].payload.body, /30-minute threshold/);
+    assert.deepEqual(
+      result.skipped.map((s) => [s.identifier, s.reason]),
+      [
+        ["TP-WAIT-FRESH", "heartbeat_fresh"],
+        ["TP-WAIT-ACTIVE", "queue_row_active"],
+      ],
+    );
   });
 });

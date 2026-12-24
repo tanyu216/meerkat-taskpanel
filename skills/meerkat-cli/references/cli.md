@@ -62,7 +62,7 @@
 | `issue release <ref> [--reason "<why>"] [--body "<text>" \| --file <path\|->]` | See [cli/issue.md](cli/issue.md). |
 | `issue settle <ref> --outcome <kind> [--review-ref <ref>] [--meta k=v]… [--must-fix "<text>"]… [--review-note "<text>"] [--body "<text>" \| --file <path\|->]` | See [cli/issue.md](cli/issue.md). |
 | `issue claim <ref> [--check-blockers] [--allow-steal --reason "<why>"]` | See [cli/issue.md](cli/issue.md). |
-| `issue heartbeat <ref>` | See [cli/issue.md](cli/issue.md). |
+| `issue heartbeat <ref> [--waiting <yes\|no>] [--waiting-reason "<why>"]` | See [cli/issue.md](cli/issue.md). |
 | `issue wait <ref> [--question <comment-id>] [--timeout <ms>] [--interval <ms>] [--heartbeat <sec>]` | See [cli/issue.md](cli/issue.md). |
 | `issue assign <ref> [--assignee <text>] [--assignee-kind <platform\|human>] [--assignee-id <id>] [--reporter <text>] [--reporter-kind <platform\|human>] [--reporter-id <id>] [--force-create]` | See [cli/issue.md](cli/issue.md). |
 | `issue archive <ref> [--days <n>]` | See [cli/issue.md](cli/issue.md). |

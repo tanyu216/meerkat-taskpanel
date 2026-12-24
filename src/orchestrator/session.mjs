@@ -41,6 +41,8 @@ import {
   AGENT_ENV,
   AGENT_TURN_ENV,
   HEARTBEAT_FRESH_MS,
+  HEARTBEAT_WAITING_META_KEY,
+  HEARTBEAT_WAITING_STALE_MS,
   LANE_ENV,
   BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
@@ -88,6 +90,7 @@ import {
   ORPHAN_RECOVERY_ACTION,
   ORPHAN_RECOVERY_EVENT,
   classifyOrphanedSession,
+  evaluateHeartbeatStale,
   formatOrphanEscalationBody,
   latestActivityMs,
   readOrphanRecoveryLedger,
@@ -125,7 +128,10 @@ import { drainInFlight, runCli, runCliAsync } from "./runtime.mjs";
 import { createBoardSession } from "./board-session.mjs";
 import {
   FAILURE_REASON,
+  classifyNoDeliverySubreason,
   classifyTurnError,
+  formatLastToolSummary,
+  formatTurnEndDiagnostic,
   holdPolicyForFailureReason,
   isRetryableFailureReason,
   isTransientTurnError,
@@ -253,7 +259,7 @@ export function buildNoDeliveryResumePrompt(input = {}) {
 /**
  * Build the diagnostic system `question` comment body written when a card is
  * parked for `agent_no_delivery` (`blocked_reason=worker_no_delivery`,
- * `hold_code=WORKER_NO_DELIVERY`, TP-0854).
+ * `hold_code=WORKER_NO_DELIVERY`, TP-0854 / TP-0862).
  *
  * @param {{
  *   error?: string|null,
@@ -261,6 +267,11 @@ export function buildNoDeliveryResumePrompt(input = {}) {
  *   pendingWork?: boolean,
  *   pendingBackgroundTasks?: Array<{id?: string, name?: string, command?: string|null}>,
  *   resumeAttempted?: boolean,
+ *   subreason?: string|null,
+ *   lastTool?: object|null,
+ *   sessionExit?: string|null,
+ *   durationMs?: number|null,
+ *   delivered?: boolean,
  * }} [input]
  * @returns {string}
  */
@@ -273,12 +284,31 @@ export function formatNoDeliveryHoldBody(input = {}) {
   const pendingTasks = Array.isArray(input.pendingBackgroundTasks) ? input.pendingBackgroundTasks : [];
   const hasPending = input.pendingWork === true || pendingTasks.length > 0;
   const summary = describePendingTasks(pendingTasks);
+  const subreason =
+    typeof input.subreason === "string" && input.subreason.trim() !== ""
+      ? input.subreason.trim()
+      : classifyNoDeliverySubreason({
+          error: errorText,
+          lastAssistantText: lastText,
+          lastTool: input.lastTool ?? null,
+          sessionExit: input.sessionExit ?? null,
+        });
+  const turnEndLine = formatTurnEndDiagnostic({
+    reason: FAILURE_REASON.AGENT_NO_DELIVERY,
+    subreason,
+    lastTool: input.lastTool ?? null,
+    sessionExit: input.sessionExit ?? null,
+    durationMs: input.durationMs ?? null,
+    delivered: input.delivered === true,
+  });
   const resumeLine =
     input.resumeAttempted === true
       ? "The loop attempted one contextual resume in the same session, and the turn still ended without delivering or asking."
       : "The loop stopped dispatching this card: its turn failed with an `agent_no_delivery` failure, which is not retried automatically.";
   return [
     resumeLine,
+    "",
+    turnEndLine,
     "",
     errorText,
     "",
@@ -287,7 +317,7 @@ export function formatNoDeliveryHoldBody(input = {}) {
     "Last assistant message:",
     lastText ?? "(none captured)",
     "",
-    "Inspect the last assistant message and background-task status, then move this card back to `todo` (or `in_progress`) to release or resume.",
+    "Inspect the turn_end diagnostic, last assistant message and background-task status, then move this card back to `todo` (or `in_progress`) to release or resume.",
   ].join("\n");
 }
 
@@ -2985,6 +3015,12 @@ export function createSessionPool(input = {}) {
       poisonedSessions,
       pid,
       pidStart: startTokenFor(entry, pid),
+      lastPid: pid ?? previous.lastPid ?? null,
+      lastPidStart: startTokenFor(entry, pid) ?? previous.lastPidStart ?? null,
+      sessionToken:
+        typeof entry.handle?.sessionToken === "string" && entry.handle.sessionToken !== ""
+          ? entry.handle.sessionToken
+          : (previous.sessionToken ?? null),
       ...(entry.handle?.ownsProcess === false ? { sharedProcess: true } : {}),
       leaked: false,
       dropped: false,
@@ -4521,6 +4557,43 @@ export function createSessionPool(input = {}) {
     if (live?.ok !== true || live.status !== STATUS_IN_PROGRESS) {
       return { delivered: true, liveStatus, checked: true, openQuestion: false };
     }
+    // TP-0862 — explicit hold-while-waiting (`heartbeat --waiting yes`):
+    // while pulsed inside `HEARTBEAT_WAITING_STALE_MS` (30 min), the card is
+    // intentionally holding and must NOT be classified as `agent_no_delivery`.
+    // Only once the heartbeat expires past the threshold does the breaker trip.
+    if (live.meta?.[HEARTBEAT_WAITING_META_KEY] === "yes") {
+      const staleCheck = evaluateHeartbeatStale({
+        heartbeatAt: live.heartbeat_at ?? null,
+        claimedAt: live.claimed_at ?? null,
+        rowClaimedAt: row?.claimedAt ?? null,
+        startedAt: row?.startedAt ?? null,
+        nowMs: now(),
+        heartbeatStaleMs: HEARTBEAT_WAITING_STALE_MS,
+      });
+      if (staleCheck.stale !== true) {
+        log(
+          `session: ${review ? "review " : "worker "}${row.card} declared heartbeat waiting=yes — holding card (not agent_no_delivery)`,
+          {
+            level: "info",
+            event: "heartbeat_waiting_hold",
+            card: row.card,
+            heartbeat_age_ms: staleCheck.ageMs,
+          },
+        );
+        return { delivered: true, liveStatus, checked: true, openQuestion: false, waitingHold: true };
+      }
+      log(
+        `session: ${review ? "review " : "worker "}${row.card} heartbeat waiting=yes expired (age=${staleCheck.ageMs}ms > ${HEARTBEAT_WAITING_STALE_MS}ms) — tripping breaker`,
+        {
+          level: "warn",
+          event: "heartbeat_waiting_expired",
+          card: row.card,
+          heartbeat_age_ms: staleCheck.ageMs,
+          threshold_ms: HEARTBEAT_WAITING_STALE_MS,
+        },
+      );
+      return { delivered: false, liveStatus, checked: true, openQuestion: false, waitingExpired: true };
+    }
     if (review) {
       return { delivered: false, liveStatus, checked: true, openQuestion: false };
     }
@@ -5494,6 +5567,9 @@ export function createSessionPool(input = {}) {
       error = null,
       noDeliveryResume = false,
       pendingWork = false,
+      subreason = null,
+      lastTool = null,
+      sessionExit = null,
     }) => {
       const outcome = exit === "ok" && delivered === false ? "no_delivery" : exit;
       const timing = {
@@ -5507,6 +5583,9 @@ export function createSessionPool(input = {}) {
         ...(error === null ? {} : { error }),
         ...(noDeliveryResume ? { no_delivery_resume: true } : {}),
         ...(pendingWork ? { pending_work: true } : {}),
+        ...(subreason === null ? {} : { subreason }),
+        ...(lastTool === null ? {} : { last_tool: formatLastToolSummary(lastTool) }),
+        ...(sessionExit === null ? {} : { session_exit: sessionExit }),
       };
       log(
         `session: ${job.key} card turn finished in ${durationMs}ms (exit=${exit} delivered=${delivered})`,
@@ -5520,7 +5599,30 @@ export function createSessionPool(input = {}) {
       );
     };
 
-    const extractTurnDiagnostics = (turn, entry, fallbackAssistant = null) => {
+    const resolveSessionExitLabel = (turn, entry, extra = {}) => {
+      if (extra.resumeRefusedClosed === true) return "exited_before_resume";
+      if (typeof turn?.sessionExit === "string" && turn.sessionExit.trim() !== "") {
+        return turn.sessionExit.trim();
+      }
+      const exitInfo = turn?.exitInfo ?? entry?.handle?.exitInfo ?? null;
+      if (exitInfo && typeof exitInfo === "object") {
+        if (typeof exitInfo.signal === "string" && exitInfo.signal !== "") {
+          return `signal(${exitInfo.signal})`;
+        }
+        if (typeof exitInfo.code === "number" && Number.isFinite(exitInfo.code)) {
+          return exitInfo.code === 0 ? "clean_exit(code=0)" : `exit(code=${exitInfo.code})`;
+        }
+      }
+      if (entry?.handle?.exited === true) return "exited";
+      if (entry?.handle?.closed === true) return SESSION_STATUS.CLOSED;
+      if (turn?.ok === true) return "alive";
+      if (typeof turn?.error === "string" && turn.error.trim() !== "") {
+        return turn.error.replace(/\s+/g, " ").trim().slice(0, 120);
+      }
+      return UNKNOWN_VALUE;
+    };
+
+    const extractTurnDiagnostics = (turn, entry, fallbackAssistant = null, meta = {}) => {
       const assistantFromTurn =
         typeof turn?.lastAssistantText === "string" && turn.lastAssistantText.trim() !== ""
           ? turn.lastAssistantText.trim()
@@ -5539,7 +5641,41 @@ export function createSessionPool(input = {}) {
         ? turn.pendingBackgroundTasks
         : [];
       const pendingWork = turn?.pendingWork === true || pendingBackgroundTasks.length > 0;
-      return { lastAssistantText, pendingWork, pendingBackgroundTasks };
+      const lastTool =
+        turn?.lastTool && typeof turn.lastTool === "object"
+          ? turn.lastTool
+          : (meta.fallbackLastTool ?? null);
+      const exitInfo = turn?.exitInfo ?? entry?.handle?.exitInfo ?? null;
+      const sessionExit = resolveSessionExitLabel(turn, entry, meta);
+      const durationMs =
+        Number.isFinite(Number(meta.durationMs)) && Number(meta.durationMs) >= 0
+          ? Math.round(Number(meta.durationMs))
+          : Number.isFinite(Number(turn?.turnDurationMs)) && Number(turn.turnDurationMs) >= 0
+            ? Math.round(Number(turn.turnDurationMs))
+            : null;
+      const delivered = meta.delivered === true;
+      const subreason = classifyNoDeliverySubreason({
+        outcome: turn,
+        error: meta.error ?? turn?.error ?? null,
+        sessionExit,
+        exitInfo,
+        lastTool,
+        lastAssistantText,
+        exited: entry?.handle?.exited === true,
+        closed: entry?.handle?.closed === true,
+        resumeRefusedClosed: meta.resumeRefusedClosed === true,
+      });
+      return {
+        lastAssistantText,
+        pendingWork,
+        pendingBackgroundTasks,
+        lastTool,
+        exitInfo,
+        sessionExit,
+        durationMs,
+        delivered,
+        subreason,
+      };
     };
 
     // The pulse covers the opener and the card prompt, and is cleared whatever
@@ -5588,7 +5724,11 @@ export function createSessionPool(input = {}) {
           deliveryCheck = await checkDeliveryAfterTurn(row, review);
           delivered = deliveryCheck.delivered === true;
         }
-        const diag = extractTurnDiagnostics(turn, job.entry);
+        const diag = extractTurnDiagnostics(turn, job.entry, null, {
+          durationMs: primaryDurationMs,
+          delivered,
+          error,
+        });
         emitCardTurnLog({
           job,
           durationMs: primaryDurationMs,
@@ -5597,6 +5737,9 @@ export function createSessionPool(input = {}) {
           runtimeDurationMs,
           error,
           pendingWork: diag.pendingWork,
+          subreason: exit === "ok" && delivered === false ? diag.subreason : null,
+          lastTool: diag.lastTool,
+          sessionExit: diag.sessionExit,
         });
         loggedPrimary = true;
 
@@ -5683,7 +5826,12 @@ export function createSessionPool(input = {}) {
               resumeExit === "ok" && resumeInterrupted !== true
                 ? await checkDeliveryAfterTurn(row, review)
                 : { delivered: false, liveStatus: null, checked: false, openQuestion: false };
-            const resumeDiag = extractTurnDiagnostics(resumeTurn, entry, diag.lastAssistantText);
+            const resumeDiag = extractTurnDiagnostics(resumeTurn, entry, diag.lastAssistantText, {
+              durationMs: resumeDurationMs,
+              delivered: resumeDelivery.delivered === true,
+              error: resumeError,
+              fallbackLastTool: diag.lastTool,
+            });
             emitCardTurnLog({
               job,
               durationMs: resumeDurationMs,
@@ -5693,6 +5841,9 @@ export function createSessionPool(input = {}) {
               error: resumeError,
               noDeliveryResume: true,
               pendingWork: resumeDiag.pendingWork,
+              subreason: resumeExit === "ok" && resumeDelivery.delivered === false ? resumeDiag.subreason : null,
+              lastTool: resumeDiag.lastTool,
+              sessionExit: resumeDiag.sessionExit,
             });
             if (
               resumeExit === "ok" &&
@@ -5723,13 +5874,25 @@ export function createSessionPool(input = {}) {
                 entry.handle?.closed === true ||
                 resumeError === "session is closed");
             if (resumeRefusedClosed) {
+              const closedDiag = extractTurnDiagnostics(turn, entry, diag.lastAssistantText, {
+                durationMs: primaryDurationMs,
+                delivered: false,
+                error: resumeError ?? error,
+                fallbackLastTool: diag.lastTool,
+                resumeRefusedClosed: true,
+              });
               return {
                 ...result,
                 deliveryCheck,
                 noDeliveryContext: {
-                  lastAssistantText: diag.lastAssistantText,
-                  pendingWork: diag.pendingWork,
-                  pendingBackgroundTasks: diag.pendingBackgroundTasks,
+                  lastAssistantText: closedDiag.lastAssistantText,
+                  pendingWork: closedDiag.pendingWork,
+                  pendingBackgroundTasks: closedDiag.pendingBackgroundTasks,
+                  lastTool: closedDiag.lastTool,
+                  sessionExit: closedDiag.sessionExit,
+                  durationMs: primaryDurationMs,
+                  delivered: false,
+                  subreason: closedDiag.subreason,
                   resumeAttempted: false,
                 },
               };
@@ -5742,6 +5905,11 @@ export function createSessionPool(input = {}) {
                 lastAssistantText: resumeDiag.lastAssistantText,
                 pendingWork: resumeDiag.pendingWork,
                 pendingBackgroundTasks: resumeDiag.pendingBackgroundTasks,
+                lastTool: resumeDiag.lastTool,
+                sessionExit: resumeDiag.sessionExit,
+                durationMs: primaryDurationMs + resumeDurationMs,
+                delivered: resumeDelivery.delivered === true,
+                subreason: resumeDiag.subreason,
                 resumeAttempted: true,
               },
             };
@@ -5753,12 +5921,23 @@ export function createSessionPool(input = {}) {
               lastAssistantText: diag.lastAssistantText,
               pendingWork: diag.pendingWork,
               pendingBackgroundTasks: diag.pendingBackgroundTasks,
+              lastTool: diag.lastTool,
+              sessionExit: diag.sessionExit,
+              durationMs: primaryDurationMs,
+              delivered: false,
+              subreason: diag.subreason,
               resumeAttempted: false,
             },
           };
         }
         return {
           ...result,
+          turnEndDiag: {
+            lastTool: diag.lastTool,
+            sessionExit: diag.sessionExit,
+            durationMs: primaryDurationMs,
+            delivered,
+          },
           ...(deliveryCheck === null ? {} : { deliveryCheck }),
         };
       } finally {
@@ -5910,6 +6089,7 @@ export function createSessionPool(input = {}) {
       inPlaceReran = false,
       deliveryCheck = null,
       noDeliveryContext = null,
+      turnEndDiag = null,
     } = settledJob.value;
     // BM-08 — a stale dispatch that lost its generation fence before turn start
     // leaves the newer generation's queue row and board session untouched.
@@ -6151,7 +6331,7 @@ export function createSessionPool(input = {}) {
           true,
           `review session resume/replay failed: ${error}`,
           outcome,
-          { resumeRejected },
+          { resumeRejected, turnEndDiag },
         );
         entry.worker.status = "idle";
         if (failedSettle.ioFailed === true) {
@@ -6247,7 +6427,10 @@ export function createSessionPool(input = {}) {
     }
     let settleResult = { terminal: false, stale: false, ioFailed: false };
     if (stillWorkable) {
-      settleResult = await settleFailedHandoff(row, review, error, outcome, { resumeRejected });
+      settleResult = await settleFailedHandoff(row, review, error, outcome, {
+        resumeRejected,
+        turnEndDiag,
+      });
       if (settleResult.ioFailed === true) {
         entry.worker.status = "idle";
         return retryableFail(settleResult.error, settleResult.code);
@@ -7064,6 +7247,36 @@ export function createSessionPool(input = {}) {
         return { terminal: false, stale: true };
       }
       const policy = holdPolicyForFailureReason(reason);
+      const subreason =
+        reason === FAILURE_REASON.AGENT_NO_DELIVERY
+          ? (options.noDeliveryContext?.subreason ??
+            classifyNoDeliverySubreason({
+              outcome,
+              error,
+              lastAssistantText: options.noDeliveryContext?.lastAssistantText ?? null,
+              lastTool: options.noDeliveryContext?.lastTool ?? outcome?.lastTool ?? null,
+              sessionExit: options.noDeliveryContext?.sessionExit ?? outcome?.sessionExit ?? null,
+            }))
+          : null;
+      const lastTool = options.noDeliveryContext?.lastTool ?? options.turnEndDiag?.lastTool ?? outcome?.lastTool ?? null;
+      const sessionExit =
+        options.noDeliveryContext?.sessionExit ??
+        options.turnEndDiag?.sessionExit ??
+        outcome?.sessionExit ??
+        null;
+      const durationMs =
+        options.noDeliveryContext?.durationMs ??
+        options.turnEndDiag?.durationMs ??
+        outcome?.turnDurationMs ??
+        null;
+      const turnEndLine = formatTurnEndDiagnostic({
+        reason,
+        subreason,
+        lastTool,
+        sessionExit,
+        durationMs,
+        delivered: false,
+      });
       const holdBody =
         reason === FAILURE_REASON.AGENT_NO_DELIVERY
           ? formatNoDeliveryHoldBody({
@@ -7072,9 +7285,16 @@ export function createSessionPool(input = {}) {
               pendingWork: options.noDeliveryContext?.pendingWork === true,
               pendingBackgroundTasks: options.noDeliveryContext?.pendingBackgroundTasks ?? [],
               resumeAttempted: options.noDeliveryContext?.resumeAttempted === true,
+              subreason,
+              lastTool,
+              sessionExit,
+              durationMs,
+              delivered: false,
             })
           : [
               `The loop stopped dispatching this card: its turn failed with a \`${reason}\` failure, which is not retried automatically.`,
+              "",
+              turnEndLine,
               "",
               String(error ?? "").slice(0, 500),
               "",
@@ -7087,8 +7307,17 @@ export function createSessionPool(input = {}) {
         body: holdBody,
       });
       log(
-        `session: ${label}${row.card} failed (${reason}): ${error} — not retried; card held blocked/${policy.blockedReason}`,
-        { level: "error", hold_code: policy.holdCode, blocked_reason: policy.blockedReason },
+        `session: ${label}${row.card} failed (${reason}${subreason ? `/${subreason}` : ""}): ${error} — not retried; card held blocked/${policy.blockedReason}`,
+        {
+          level: "error",
+          hold_code: policy.holdCode,
+          blocked_reason: policy.blockedReason,
+          ...(subreason === null ? {} : { subreason }),
+          last_tool: formatLastToolSummary(lastTool),
+          ...(sessionExit === null ? {} : { session_exit: sessionExit }),
+          ...(durationMs === null ? {} : { duration_ms: durationMs }),
+          delivered: false,
+        },
       );
       return { terminal: true, stale: false };
     }

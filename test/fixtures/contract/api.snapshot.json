@@ -1966,7 +1966,18 @@
       "request": {
         "body": {
           "additionalProperties": true,
-          "properties": {},
+          "properties": {
+            "waiting": {
+              "enum": [
+                "no",
+                "yes"
+              ],
+              "type": "string"
+            },
+            "waiting_reason": {
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         },

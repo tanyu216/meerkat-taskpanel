@@ -1736,4 +1736,41 @@ describe("orchestrator/orphan-recovery — pool state-machine integration (TP-08
     assert.equal(pidAlive(worker.pid), false, "stalled worker PID must be reaped");
     assert.equal(pidAlive(gcPid), false, "detached non-claude descendant must also be reaped");
   });
+
+  it("respects 30m heartbeat_waiting=yes threshold before classifying as orphaned (TP-0862)", () => {
+    const nowMs = Date.parse("2026-12-23T19:00:00.000Z");
+    const row = { id: "row-wait", card: "T-WAIT", round: 1, startedAt: new Date(nowMs - 60 * MIN).toISOString() };
+    const record = { lastActivityAt: new Date(nowMs - 40 * MIN).toISOString() };
+
+    // Heartbeat 20m ago: >10m normal fresh window, but <=30m waiting hold window -> skip
+    const holding = classifyOrphanedSession({
+      row,
+      record,
+      board: {
+        ok: true,
+        status: "in_progress",
+        heartbeat_at: new Date(nowMs - 20 * MIN).toISOString(),
+        meta: { heartbeat_waiting: "yes" },
+      },
+      nowMs,
+      orphanIdleReapMs: 30 * MIN,
+    });
+    assert.equal(holding.action, ORPHAN_RECOVERY_ACTION.SKIP);
+    assert.equal(holding.reason, "heartbeat_fresh");
+
+    // Heartbeat 35m ago: >30m waiting hold threshold -> recover_resume (trips breaker)
+    const expired = classifyOrphanedSession({
+      row,
+      record,
+      board: {
+        ok: true,
+        status: "in_progress",
+        heartbeat_at: new Date(nowMs - 35 * MIN).toISOString(),
+        meta: { heartbeat_waiting: "yes" },
+      },
+      nowMs,
+      orphanIdleReapMs: 30 * MIN,
+    });
+    assert.equal(expired.action, ORPHAN_RECOVERY_ACTION.RECOVER_RESUME);
+  });
 });

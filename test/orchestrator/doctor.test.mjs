@@ -4369,3 +4369,108 @@ describe("taskctl doctor — TP-0854 live worker vs stale_heartbeat metric (A5)"
     assert.match(human, /pid 9101\s+T-LIVE-STALE/);
   });
 });
+
+describe("taskctl doctor — TP-0862 blocked summary by reason, oldest age, and --notify warning", () => {
+  it("lists blocked cards grouped by reason with oldest stall duration and warns when --notify is unconfigured", async () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, {
+      tasks: [
+        {
+          id: "t-res-1",
+          identifier: "TP-BLK-1",
+          title: "Resource hold old",
+          status: "blocked",
+          blocked_reason: "resource",
+          blocked_at: at(83 * MIN),
+          status_changed_at: at(83 * MIN),
+          meta: { loop_hold_code: "HANDOFF_FAILED" },
+        },
+        {
+          id: "t-res-2",
+          identifier: "TP-BLK-2",
+          title: "Resource hold newer",
+          status: "blocked",
+          blocked_reason: "resource",
+          blocked_at: at(25 * MIN),
+          status_changed_at: at(25 * MIN),
+          meta: { loop_hold_code: "HANDOFF_FAILED" },
+        },
+        {
+          id: "t-nd-1",
+          identifier: "TP-BLK-3",
+          title: "Worker no delivery",
+          status: "blocked",
+          blocked_reason: "worker_no_delivery",
+          blocked_at: at(57 * MIN),
+          status_changed_at: at(57 * MIN),
+          meta: { loop_hold_code: "WORKER_NO_DELIVERY" },
+        },
+      ],
+    });
+
+    // Without --notify
+    const reportNoNotify = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+    assert.equal(reportNoNotify.blocked_summary.total, 3);
+    assert.equal(reportNoNotify.blocked_summary.notify_configured, false);
+    assert.match(reportNoNotify.blocked_summary.no_notify_warning, /no --notify configured.*will not auto-recover/i);
+    assert.deepEqual(
+      reportNoNotify.blocked_summary.by_reason.map((r) => [r.reason, r.count, Math.round(r.oldest_age_ms / MIN)]),
+      [
+        ["resource", 2, 83],
+        ["worker_no_delivery", 1, 57],
+      ],
+    );
+
+    let humanNoNotify = "";
+    const exit1 = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      deps(),
+      { out: (text) => (humanNoNotify += text), err: () => {} },
+    );
+    assert.equal(exit1, 0);
+    assert.match(humanNoNotify, /blocked\s+blocked\/resource: 2 \(oldest 83m\), blocked\/worker_no_delivery: 1 \(oldest 57m\)/);
+    assert.match(humanNoNotify, /WARNING: no --notify configured.*will not auto-recover/i);
+    // Homepage summary appears right after the board summary line
+    const boardIdx = humanNoNotify.indexOf("board       ");
+    const summaryIdx = humanNoNotify.indexOf("blocked/resource: 2 (oldest 83m)");
+    assert.ok(boardIdx >= 0 && summaryIdx > boardIdx && summaryIdx - boardIdx < 200, "blocked summary must appear prominently near the top");
+
+    // With --notify configured -> no no_notify_warning
+    const reportWithNotify = doctorReport(
+      optsFor(dir, script, ["--notify", "/usr/local/bin/notify-hook"]),
+      { HOME: dir },
+      deps(),
+    );
+    assert.equal(reportWithNotify.blocked_summary.notify_configured, true);
+    assert.equal(reportWithNotify.blocked_summary.no_notify_warning, null);
+
+    let humanWithNotify = "";
+    const exit2 = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--notify", "/usr/local/bin/notify-hook",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      deps(),
+      { out: (text) => (humanWithNotify += text), err: () => {} },
+    );
+    assert.equal(exit2, 0);
+    assert.match(humanWithNotify, /blocked\/resource: 2 \(oldest 83m\), blocked\/worker_no_delivery: 1 \(oldest 57m\)/);
+    assert.doesNotMatch(humanWithNotify, /no --notify configured/);
+  });
+});

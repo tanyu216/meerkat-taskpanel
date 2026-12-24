@@ -29,6 +29,8 @@ import { statSync } from "node:fs";
 
 import {
   HEARTBEAT_FRESH_MS,
+  HEARTBEAT_WAITING_META_KEY,
+  HEARTBEAT_WAITING_STALE_MS,
   STATUS_AWAITING,
   STATUS_BACKLOG,
   STATUS_BLOCKED,
@@ -261,7 +263,11 @@ export function classifyOrphanedSession(input = {}) {
     0,
     Number(input.maxOrphanRecoveries ?? DEFAULT_MAX_ORPHAN_RECOVERIES),
   );
-  const heartbeatStaleMs = Number(input.heartbeatStaleMs ?? HEARTBEAT_FRESH_MS);
+  const baseHeartbeatStaleMs = Number(input.heartbeatStaleMs ?? HEARTBEAT_FRESH_MS);
+  const heartbeatStaleMs =
+    input.board?.meta?.[HEARTBEAT_WAITING_META_KEY] === "yes"
+      ? Math.max(baseHeartbeatStaleMs, HEARTBEAT_WAITING_STALE_MS)
+      : baseHeartbeatStaleMs;
   const board = input.board ?? null;
   const boardStatus =
     board?.ok === true && typeof board.status === "string" && board.status !== ""

@@ -769,22 +769,25 @@ export const COMMANDS = [
     name: "heartbeat",
     summary: "Pulse a claimed card so its heartbeat stays inside the fresh window.",
     op: TASK_OPS.heartbeat,
-    usage: "issue heartbeat <id|identifier>",
+    usage: 'issue heartbeat <id|identifier> [--waiting <yes|no>] [--waiting-reason "<why>"]',
     positionals: [{ name: "ref", summary: "Task id or identifier." }],
-    // No flags of its own: the card is the positional and the pulsing actor is
-    // the caller, whom the global attribution flags (`--agent`, `--actor-kind`,
-    // `--session-id`) already name. `projectFlags` returns `[]` here, and that
-    // empty list is asserted against the declaration by the route-request gate.
     flags: projectFlags(TASK_OPS.heartbeat),
     async run(ctx) {
       const payload = await ctx.client.post(
         `/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}/heartbeat`,
-        projectBody(TASK_OPS.heartbeat, {}),
+        projectBody(TASK_OPS.heartbeat, {
+          waiting: ctx.flags.waiting,
+          waiting_reason: ctx.flags.waitingReason,
+        }),
       );
       const task = payload.task;
+      const waitingSuffix =
+        task?.meta?.heartbeat_waiting === "yes"
+          ? `  waiting=yes${task?.meta?.heartbeat_waiting_reason ? ` (${task.meta.heartbeat_waiting_reason})` : ""}`
+          : "";
       return {
         data: payload,
-        human: `pulsed ${task.identifier}  ${task.status}  heartbeat ${task.heartbeat_at}`,
+        human: `pulsed ${task.identifier}  ${task.status}  heartbeat ${task.heartbeat_at}${waitingSuffix}`,
       };
     },
   },
